@@ -81,6 +81,14 @@ PROJ_OFF_WAIT = 14.0
 PROJ_PRESS_GAP = 2.0
 PROJ_ATTEMPTS = 3
 
+# The HDMI monitor select (VSMONI2 = projector, VSMONI1 = TV) is NOT acknowledged
+# reliably: a receiver that has just powered on from standby silently drops the
+# first select and keeps the previous monitor live. So we re-send and read back the
+# receiver's own VSMONI state until it reports the monitor we asked for — a present
+# output sync alone is not proof, since the active (wrong) monitor may still carry it.
+MON_SELECT_TRIES = 5
+MON_SETTLE = 1.0
+
 
 def _discover_host(iface_ip: str, timeout: float = 3.0) -> str | None:
     # Only ACT-Denon devices answer this ST, so the first reply is our AVR.
@@ -134,6 +142,10 @@ class DenonAdapter:
         # Verified projector power (see PROJ_* constants). _out_sig caches the
         # receiver's HDMI output sync on the active monitor (None = "---").
         self._out_sig: str | None = None
+        # The receiver's reported HDMI monitor-out select (VSMONI reply suffix):
+        # "2" = projector, "1" = TV, "AUTO" = both. Drives an honest projector-on
+        # confirm — sync on the wrong monitor must not read as "projector on".
+        self._mon_out: str | None = None
         self._proj_task: asyncio.Task | None = None
         self._proj_entity = "broadlink:projector_power"
 
@@ -296,6 +308,9 @@ class DenonAdapter:
             self._table_entry(self._sssod, s[5:])
         elif s.startswith("SSINFSIGRES"):
             await self._on_signal(s[len("SSINFSIGRES"):].strip())
+        elif s.startswith("VSMONI"):
+            # HDMI monitor-out select echo/status: "VSMONI2" -> "2", "VSMONIAUTO" -> "AUTO".
+            self._mon_out = s[len("VSMONI"):].strip()
         elif s.startswith("Z2"):
             # Zone 2 (check before the Main MV/MU/SI prefixes can't collide; Z2*).
             await self._on_zone2(s[2:])
@@ -526,6 +541,23 @@ class DenonAdapter:
         await asyncio.sleep(settle)
         return self._out_sig
 
+    async def _read_monitor_out(self, settle: float = MON_SETTLE) -> str | None:
+        """Query and return the receiver's HDMI monitor-out select suffix
+        ("2"/"1"/"AUTO"). The reply lands as a frame in _on_line, so settle briefly."""
+        await self._send("VSMONI ?")
+        await asyncio.sleep(settle)
+        return self._mon_out
+
+    async def _assert_monitor(self, n: str) -> bool:
+        """Select HDMI Monitor `n` and confirm the receiver actually took it. A
+        just-woken or busy receiver drops the first select silently, so re-send and
+        read back until it reports monitor `n` (or we exhaust the tries)."""
+        for _ in range(MON_SELECT_TRIES):
+            await self._send(f"VSMONI{n}")
+            if (await self._read_monitor_out() or "").endswith(n):
+                return True
+        return False
+
     async def _press_projector(self) -> None:
         if self._bus is None:
             return
@@ -534,20 +566,26 @@ class DenonAdapter:
             ts_ns=time.time_ns(), args={}, source="automation:projector-verify"))
 
     async def _projector_on(self) -> None:
-        await self._send("VSMONI2")
         for attempt in range(1, PROJ_ATTEMPTS + 1):
+            # Pin Monitor 2 BEFORE the long warm-up wait, confirming the select took —
+            # else the ~42s is spent watching the TV monitor and a false "on" follows.
+            on_mon2 = await self._assert_monitor("2")
             await self._press_projector()
-            log.info("denon: projector ON attempt %d/%d — waiting %.0fs for sync",
-                     attempt, PROJ_ATTEMPTS, PROJ_ON_WAIT)
+            log.info("denon: projector ON attempt %d/%d (monitor2=%s) — waiting %.0fs for sync",
+                     attempt, PROJ_ATTEMPTS, on_mon2, PROJ_ON_WAIT)
             await asyncio.sleep(PROJ_ON_WAIT)
-            if sig := await self._read_output_sync():
-                log.info("denon: projector ON confirmed (output %s)", sig)
+            on_mon2 = (await self._read_monitor_out() or "").endswith("2")
+            sig = await self._read_output_sync()
+            if on_mon2 and sig:
+                log.info("denon: projector ON confirmed (Monitor 2, output %s)", sig)
                 return
-            log.warning("denon: projector ON attempt %d — no output sync, retrying", attempt)
-        log.error("denon: projector ON failed after %d attempts (no output sync)", PROJ_ATTEMPTS)
+            log.warning("denon: projector ON attempt %d — monitor2=%s sync=%s, retrying",
+                        attempt, on_mon2, sig)
+        log.error("denon: projector ON failed after %d attempts (Monitor 2 + output sync not confirmed)",
+                  PROJ_ATTEMPTS)
 
     async def _projector_off(self) -> None:
-        await self._send("VSMONI2")  # read the projector's HPD, not the TV's
+        await self._assert_monitor("2")  # read the projector's HPD, not the TV's
         ok = False
         for attempt in range(1, PROJ_ATTEMPTS + 1):
             await self._press_projector()
@@ -563,7 +601,8 @@ class DenonAdapter:
             log.warning("denon: projector OFF attempt %d — still synced, retrying", attempt)
         if not ok:
             log.error("denon: projector OFF failed after %d attempts (still synced)", PROJ_ATTEMPTS)
-        await self._send("VSMONI1")
+        await self._assert_monitor("1")  # return the TV monitor, confirmed — a dropped
+        # select would leave the amp on the (now dark) projector output and the TV black
         # Big-screen teardown, powered off LAST — AFTER the projector-off verify, since a
         # powered-off amp drops HDMI sync and would else read as a false "projector off".
         # Tear down THROUGH Harmony so its activity state follows reality: the physical

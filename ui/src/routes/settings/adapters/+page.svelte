@@ -567,7 +567,7 @@
   // --- per-device field toggles (expose/hide) shown inside each adapter card ---
   // Metadata capabilities are companions (options lists), not user-facing fields.
   const META_CAPS = new Set([
-    "number_options", "enum_options", "effect_options", "source_options",
+    "number_options", "enum_options", "effect_options", "source_options", "source_labels",
     "hvac_mode_options", "fan_mode_options", "vacuum_mode_options",
     // media_display is a static "this player has a screen" marker, not a field.
     "media_display",

@@ -187,3 +187,37 @@ def test_cooldown_seconds_validates_and_defaults_off():
     for bad in (-1, float("nan"), float("inf")):
         with pytest.raises(CapabilityError, match="cooldown_seconds"):
             validate_definition({**_typed([]), "cooldown_seconds": bad})
+
+
+def test_from_narrows_a_trigger_to_the_step_out_of_a_value():
+    t = Trigger(entity_id="harmony:hub", capability="source", from_="4")
+    assert trigger_matches(t, "harmony:hub", "source", "-1", "4")
+    assert not trigger_matches(t, "harmony:hub", "source", "-1", "1"), "came from elsewhere"
+    assert not trigger_matches(t, "harmony:hub", "source", "-1", None), "nothing seen before"
+    assert not trigger_matches(t, "harmony:hub", "source", "4", "4"), "a re-report is no step out"
+    both = Trigger(entity_id="harmony:hub", capability="source", from_="4", to="1")
+    assert trigger_matches(both, "harmony:hub", "source", "1", "4")
+    assert not trigger_matches(both, "harmony:hub", "source", "-1", "4")
+
+
+def test_from_is_stored_and_read_as_from():
+    defn = validate_definition({
+        "triggers": [{"entity_id": "harmony:hub", "capability": "source", "from": "4"}],
+        "actions": [{"entity_id": "denon:amp", "capability": "on_off", "command": "turn_off"}],
+    })
+    assert defn.triggers[0].from_ == "4"
+    import msgspec
+    assert msgspec.to_builtins(defn.triggers[0])["from"] == "4"
+
+
+@pytest.mark.parametrize(("trig", "match"), [
+    ({"capability": "button", "from": "on"}, "momentary"),
+    ({"capability": "source", "from": "4", "to": "4"}, "same value"),
+    ({"capability": "on_off", "from": "yes"}, None),
+])
+def test_a_from_that_can_never_fire_is_rejected(trig, match):
+    with pytest.raises(CapabilityError, match=match):
+        validate_definition({
+            "triggers": [{"entity_id": "x:y", **trig}],
+            "actions": [{"entity_id": "denon:amp", "capability": "on_off", "command": "turn_off"}],
+        })

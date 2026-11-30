@@ -370,7 +370,8 @@ async def _voice(ctx: Ctx, adapter: str, activities: list[str] | None = None) ->
             f"{_VOICED} AND e.device_type = 'cover' AND {_has('on_off')}", ["on_off"],
             name="COALESCE(e.label, e.name)"),
         "activities": await kind(
-            "e.entity_id = ANY($1::text[])", ["source", "source_options"], list(activities or [])),
+            "e.entity_id = ANY($1::text[])", ["source", "source_options", "source_labels"],
+            list(activities or [])),
     }
 
 

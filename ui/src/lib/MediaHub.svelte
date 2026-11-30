@@ -15,7 +15,7 @@
   import { Button, Dialog, Picks, i18n, toasts } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import Library from "#lib/Library.svelte";
-  import { mediaSource, mediaTitle, setSource, sourceOptions, sourceValue, transport } from "#lib/media.js";
+  import { mediaSource, mediaTitle, setSource, SOURCE_OFF, sourceOptions, sourceValue, transport } from "#lib/media.js";
   import { mediaSpaces, resolvedSources, selectSource, sourceIcon, type ResolvedSource } from "#lib/mediaSources.js";
   import MediaPlayer from "#lib/MediaPlayer.svelte";
   import MediaSpaceEditor from "#lib/MediaSpaceEditor.svelte";
@@ -223,7 +223,7 @@
     if (s.src.remote && s.src.activity) {
       // End the Harmony activity, then make sure the AVR main zone it left on goes
       // to standby too (Harmony's activity power-off doesn't switch it off).
-      await api.sendCommand({ entity_id: s.src.remote, capability: "source", command: "set_source", args: { value: "PowerOff" } });
+      await api.sendCommand({ entity_id: s.src.remote, capability: "source", command: "set_source", args: { value: SOURCE_OFF } });
       if (s.src.avr) await api.sendCommand({ entity_id: s.src.avr, capability: "on_off", command: "turn_off" });
       // A media box (Shield) stays on after the activity ends, so its live screen
       // keeps showing — sleep it so "off" is really off.
@@ -329,10 +329,12 @@
       {#if spaceSources.length > 1}
         <div class="flex flex-wrap gap-1.5 *:min-w-[6rem] *:flex-1 sm:*:min-w-[7rem]">
           {#each spaceSources as s (s.src.key)}
-            <Button selected={!!selected && selected.src.key === s.src.key} onclick={() => pick(s)} disabled={busy}>
+            <Button selected={!!selected && selected.src.key === s.src.key} onclick={() => pick(s)} disabled={busy || s.missing}
+                    title={s.missing ? t("media.activityMissing") : undefined}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
                    stroke-linejoin="round" class="size-4 shrink-0">{@html ICONS[sourceIcon(s.src)] ?? ICONS.media}</svg>
               <span class="truncate">{s.src.label}</span>
+              {#if s.missing}<span class="shrink-0 text-s text-dida-text-faint">{t("media.missing")}</span>{/if}
               {#if s.active}<span class="size-1.5 shrink-0 rounded-full bg-dida-accent" title={t("media.active")}></span>{/if}
             </Button>
           {/each}

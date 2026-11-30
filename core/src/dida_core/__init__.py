@@ -130,6 +130,7 @@ from dida_core.references import (
     rewrite_setting,
     rewrite_starlark,
     setting_references,
+    starlark_calls,
     starlark_references,
 )
 from dida_core.retention import apply_retention
@@ -234,6 +235,7 @@ __all__ = [
     "setup_logging",
     "slug",
     "ssdp_msearch",
+    "starlark_calls",
     "starlark_references",
     "state_subject",
     "status_subject",

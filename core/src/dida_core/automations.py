@@ -36,6 +36,11 @@ class Trigger(msgspec.Struct, frozen=True):
     set, fires only when the new value equals it (e.g. contact -> true);
     otherwise fires on any reported value (change/refresh).
 
+    `from` (field `from_`) narrows it to a transition OUT of that value: with a
+    Harmony activity, `from: "4"` is "left SHIELD TV" whatever came next, and
+    `from` + `to` is one exact step. A first report with nothing seen before it
+    is not a transition out of anything, so it never matches `from`.
+
     `for_seconds` adds a hold: the trigger fires only after the value has held
     (uninterrupted) for that many seconds — HA's `for:`. The single most-used
     primitive in real automations (motion off held 30 s -> lights off). The
@@ -45,6 +50,7 @@ class Trigger(msgspec.Struct, frozen=True):
     entity_id: str
     capability: str
     to: Value | None = None
+    from_: Value | None = msgspec.field(default=None, name="from")
     for_seconds: float | None = None
     id: str = ""  # optional label; a Starlark script branches on it via event["trigger_id"]
 
@@ -114,20 +120,7 @@ def validate_definition(raw: object) -> AutomationDef:
     if not trigs:
         raise CapabilityError("automation has no trigger")
     for trig in trigs:
-        # A hold duration, if given, must be a FINITE non-negative number of seconds
-        # (NaN slips through a bare `< 0` check and later kills asyncio.sleep).
-        fs = trig.for_seconds
-        if fs is not None and not (math.isfinite(fs) and fs >= 0):
-            raise CapabilityError(f"trigger for_seconds must be a finite number >= 0, got {fs}")
-        # An empty trigger entity_id = a rule that can never fire — reject loudly.
-        if not trig.entity_id.strip():
-            raise CapabilityError("trigger entity_id must not be empty")
-        # Trigger capability must be real; a fixed `to` must be a valid value.
-        if trig.to is not None:
-            validate_state(trig.capability, trig.to)
-        else:
-            # Touch the spec so an unknown capability is rejected even without `to`.
-            validate_state(trig.capability, _probe_value(trig.capability))
+        _validate_trigger(trig)
 
     # A cooldown silences REPEATS of a rule that keeps matching truthfully — a zone
     # people walk through reports every crossing, and one visit crosses it both ways.
@@ -159,6 +152,32 @@ def validate_definition(raw: object) -> AutomationDef:
         validate_command_args(act.capability, act.command, dict(act.args))
 
     return defn
+
+
+def _validate_trigger(trig: Trigger) -> None:
+    """One trigger of a rule (fail loud)."""
+    # A hold duration, if given, must be a FINITE non-negative number of seconds
+    # (NaN slips through a bare `< 0` check and later kills asyncio.sleep).
+    fs = trig.for_seconds
+    if fs is not None and not (math.isfinite(fs) and fs >= 0):
+        raise CapabilityError(f"trigger for_seconds must be a finite number >= 0, got {fs}")
+    # An empty trigger entity_id = a rule that can never fire — reject loudly.
+    if not trig.entity_id.strip():
+        raise CapabilityError("trigger entity_id must not be empty")
+    # Trigger capability must be real; a fixed `to` must be a valid value.
+    if trig.to is not None:
+        validate_state(trig.capability, trig.to)
+    else:
+        # Touch the spec so an unknown capability is rejected even without `to`.
+        validate_state(trig.capability, _probe_value(trig.capability))
+    if trig.from_ is not None:
+        validate_state(trig.capability, trig.from_)
+        # A momentary event has no value to leave (every press is fresh), and a
+        # step from a value to itself is no step: both would never fire.
+        if trig.capability == "button":
+            raise CapabilityError("trigger 'from' has no meaning on a momentary button event")
+        if trig.to is not None and trig.to == trig.from_:
+            raise CapabilityError("trigger 'from' and 'to' are the same value")
 
 
 def _validate_condition(cond: Condition) -> None:
@@ -283,7 +302,12 @@ def compare(op: str, a: Value, b: Value) -> bool:
     return False
 
 
-def trigger_matches(trigger: Trigger, entity_id: str, capability: str, value: Value) -> bool:
+def trigger_matches(
+    trigger: Trigger, entity_id: str, capability: str, value: Value, previous: Value | None = None,
+) -> bool:
+    """`previous` is the value seen before this one (None = nothing seen yet)."""
     if trigger.entity_id != entity_id or trigger.capability != capability:
+        return False
+    if trigger.from_ is not None and (previous is None or previous != trigger.from_ or value == trigger.from_):
         return False
     return trigger.to is None or trigger.to == value

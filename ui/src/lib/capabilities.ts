@@ -129,7 +129,7 @@ export const PLAN_HIDDEN_READINGS = new Set<string>(["battery", "signal", "perso
 // list. They are never a reading, so nothing that shows values shows these.
 export const OPTION_CAPS = new Set<string>([
   "enum_options", "effect_options", "number_options",
-  "hvac_mode_options", "fan_mode_options", "vacuum_mode_options", "source_options",
+  "hvac_mode_options", "fan_mode_options", "vacuum_mode_options", "source_options", "source_labels",
 ]);
 
 /** Translated capability label, e.g. "Napajanje" / "Power". */

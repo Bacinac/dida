@@ -185,7 +185,8 @@ async def test_the_matter_bridge_hears_what_the_house_voices(ctx):
             ("tuya:zzb-ac", "climate", None, True, {"on_off": True, "hvac_mode": "cool"}),
             ("tuya:zzb-gate", "cover", "Kapija", True, {"on_off": False}),
             ("tuya:zzb-mute", "light", None, False, {"on_off": True}),
-            ("tuya:zzb-hub", "remote", None, False, {"source": "PS5", "source_options": ["PS5", "TV"]})]
+            ("tuya:zzb-hub", "remote", None, False, {"source": "4", "source_options": ["4", "8"],
+             "source_labels": {"4": "PS5", "8": "TV"}})]
     for eid, device_type, label, voiced, states in rows:
         await ctx.pool.execute(
             "INSERT INTO entities (entity_id, adapter, name, label, device_type, voice_exposed) "
@@ -208,5 +209,6 @@ async def test_the_matter_bridge_hears_what_the_house_voices(ctx):
     assert ours("activities") == {"tuya:zzb-hub": "zzb-hub"}
     lamp = {s["capability"]: s["value"] for s in voice["controllables"]["states"] if s["entity_id"] == "tuya:zzb-lamp"}
     assert lamp == {"on_off": True, "brightness": 40}
-    assert {s["capability"] for s in voice["activities"]["states"]} == {"source", "source_options"}
+    assert {s["capability"] for s in voice["activities"]["states"]} == {"source", "source_options", "source_labels"}, \
+        "the bridge names each activity switch from its id"
     assert not [s for k in voice.values() for s in k["states"] if s["entity_id"] == "tuya:zzb-mute"]

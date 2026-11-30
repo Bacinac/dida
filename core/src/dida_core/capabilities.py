@@ -137,6 +137,11 @@ class CapabilityKind(StrEnum):
     # dropdown from source_options and sets `source` via set_source.
     SOURCE = "source"
     SOURCE_OPTIONS = "source_options"
+    # Display names for a source picker whose values are stable ids rather than
+    # names (a Harmony activity is "4", shown as "SHIELD TV"): a JSON object
+    # {value: label}. Optional — without it a source value is its own label. A
+    # rule keys on the id, so renaming an activity never silently unbinds it.
+    SOURCE_LABELS = "source_labels"
     # AV receiver video OUTPUT selection (which HDMI monitor + its resolution),
     # distinct from `source` (the input). Write-only control; the adapter maps a
     # small closed set ("tv" / "projector") onto the receiver's raw commands.
@@ -531,6 +536,9 @@ CAPABILITIES: dict[CapabilityKind, CapabilitySpec] = {
     CapabilityKind.SOURCE_OPTIONS: CapabilitySpec(
         CapabilityKind.SOURCE_OPTIONS, ValueType.STRING, Access.READ, is_json=True,
     ),
+    CapabilityKind.SOURCE_LABELS: CapabilitySpec(
+        CapabilityKind.SOURCE_LABELS, ValueType.STRING, Access.READ, is_json=True,
+    ),
     # Tune a channel — the value is app-specific (a number for an IPTV app the
     # adapter types on the device). Options come from curated config, not the device.
     CapabilityKind.CHANNEL: CapabilitySpec(
@@ -868,9 +876,11 @@ OPTION_CAPABILITIES: frozenset[str] = frozenset(
 # Everything whose VALUE enumerates the choices a sibling command will accept.
 # `<x>_options` by name, plus media_favorites — the same idea under an older name:
 # it is the list of presets `play_preset` takes, and a caller that cannot read it
-# has to guess a preset number.
+# has to guess a preset number. source_labels names the choices source_options
+# lists by id, so a caller can match what the user said to the id it must send.
 CHOICE_CAPABILITIES: frozenset[str] = OPTION_CAPABILITIES | {
-    CapabilityKind.MEDIA_FAVORITES.value
+    CapabilityKind.MEDIA_FAVORITES.value,
+    CapabilityKind.SOURCE_LABELS.value,
 }
 
 

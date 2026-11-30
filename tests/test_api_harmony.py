@@ -1,4 +1,4 @@
-"""Integration test — the Harmony custom-button webhook (dida_api.harmony) end
+"""Integration tests — the Harmony custom-button webhook (dida_api.harmony) end
 to end against a real Postgres: the shared `harmony_hook_token` (X-Harmony-Token,
 compared with secrets.compare_digest), a button press announcing one `button`
 entity grouped under the hub and publishing a momentary event, the non-press
@@ -6,11 +6,24 @@ phase carried in the value, and the auth-reject paths (missing / wrong token).
 
 Like the OwnTracks receiver this endpoint bypasses the login/JWT stack — it is
 driven straight off the shared token — so only app.state.pool/.bus need wiring.
+
+And the hub's configuration (dida_api.harmony_hub): live reads in the hub's own
+format with credentials hidden, drafts checked against the hub document they were
+made on, the diff, and Send in the hub's write order, stopping at a conflict or a
+refused write. The hub side is an httpx MockTransport answering from excerpts of
+the real hub's responses and recording each write.
 Runs in the api image; the runner supplies the ephemeral Postgres (tests/run.sh).
 """
+import base64
+import copy
+import json
+
 import dida_api.app as appmod
 import dida_api.harmony as harmony
+import dida_api.harmony_hub as harmony_hub
+import httpx
 from dida_core import apply_migrations, ensure_app_setting, jsonb_init, pg_pool, slug
+from home_core.auth import hash_password
 from httpx import ASGITransport, AsyncClient
 
 
@@ -94,4 +107,385 @@ async def test_harmony_custom_button_webhook():
         assert bus.states[-1].value == "BigScreen:hold", "the phase is suffixed onto the value"
 
     await _cleanup(pool)
+    await pool.close()
+
+
+# ---- hub configuration: live reads, drafts, diff, send (dida_api.harmony_hub) ----
+
+# Excerpts of what HarmonyNG v3.1.2 answered on 30.11.2026, shapes unchanged.
+_ACTIVITIES = {"activities": [
+    {"id": "4", "name": "SHIELD TV", "type": "WatchShieldTV", "icon": "shield.png", "order": 0,
+     "deviceIds": ["4", "2", "1", "6"],
+     "startSequence": [{"type": "Command", "command": "InputDvd", "deviceId": "2", "delay": 1000}],
+     "stopSequence": []},
+    {"id": "8", "name": "SAT TV", "type": "WatchTV", "icon": "D22A587C_small.png", "order": 1,
+     "deviceIds": ["3", "2"], "startSequence": [], "stopSequence": []},
+], "currentId": "4", "state": 2}
+_MAPPING = {"remote": "Harmony Remote", "devices": {"2": {}}, "activities": {
+    "4": {"VolumeUp": {"type": "command", "action": "device_cmd", "deviceId": "2", "command": "VolumeUp"},
+          "screen_buttons": [{"type": "command", "action": "device_cmd", "deviceId": "6",
+                              "command": "BigScreen", "label": "Big Screen", "icon": "projector"}]},
+}}
+_SCREEN = {"slot": 1, "brightness": 2, "timeout": 10, "theme": "colourful", "layout": "grid",
+           "language": "en", "version": 8}
+_DEVICES = {"commandPorts": [], "devices": [
+    {"id": "1", "name": "Samsung TV", "type": "IR", "commands": [{"name": "InputHdmi2"}]},
+    {"id": "2", "name": "Marantz AV Receiver", "type": "IR", "commands": [{"name": "VolumeUp"}]},
+    {"id": "3", "name": "Dream Multimedia DVR", "type": "IR", "commands": []},
+    {"id": "4", "name": "NVIDIA Game Console", "type": "BT", "commands": [{"name": "Home"}]},
+    {"id": "6", "name": "DIDA", "type": "HTTP", "commands": [{"name": "BigScreen"}],
+     "httpHeaders": [{"name": "X-Harmony-Token", "value": "hub-secret-token"}]},
+]}
+_PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 64).decode()
+
+
+class RecordingHub:
+    """Answers the hub's read routes from the excerpts above and records every
+    write in order; a write it accepts changes what it reads afterwards, as the
+    hub's files do."""
+
+    def __init__(self):
+        self.activities = copy.deepcopy(_ACTIVITIES)
+        self.mapping = copy.deepcopy(_MAPPING)
+        self.screen = copy.deepcopy(_SCREEN)
+        self.devices = copy.deepcopy(_DEVICES)
+        self.icons: list[dict] = []
+        self.capture: str | None = None
+        self.sync_pending = False
+        self.writes: list[tuple[str, str, object]] = []
+        self.refuse: set[str] = set()
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path, query = request.url.path, request.url.query.decode()
+        if request.method == "GET":
+            body = {
+                "/api/status": {"ok": True, "version": "3.1.2", "activity": "4"},
+                "/api/rf/status": {"ok": True, "sync_pending": self.sync_pending,
+                                   "ota": {"in_progress": False},
+                                   "slots": [{"slot": 1, "in_sync": not self.sync_pending}]},
+                "/api/activities": self.activities,
+                "/api/rf-mapping": self.mapping,
+                "/api/rf/remote-config": self.screen,
+                "/api/devices": self.devices,
+                "/api/custom-icons": self.icons,
+            }.get(path)
+            return httpx.Response(200, json=body) if body is not None else httpx.Response(404)
+        body = json.loads(request.content or b"null")
+        self.writes.append((path, query, body))
+        if path in self.refuse:
+            return httpx.Response(500, json={"ok": False, "error": "flash full"})
+        if path == "/api/activity-save":
+            acts = self.activities["activities"]
+            ids = [a["id"] for a in acts]
+            if body["id"] in ids:
+                acts[ids.index(body["id"])] = body
+            else:
+                acts.append(body)
+        elif path == "/api/activity-delete":
+            self.activities["activities"] = [a for a in self.activities["activities"] if a["id"] != body["id"]]
+        elif path == "/api/command-save":
+            dev = next(d for d in self.devices["devices"] if d["id"] == body["deviceId"])
+            dev["commands"] = [c for c in dev["commands"] if c["name"] != body["name"]] + [
+                {"name": body["name"], "raw": body["raw"]}]
+        elif path == "/api/ir-send":
+            return httpx.Response(200, json={"ok": True})
+        elif path == "/api/capture":
+            if self.capture is None:
+                return httpx.Response(408, json={"ok": False, "error": "No IR signal received"})
+            return httpx.Response(200, json={"ok": True, "raw": self.capture, "carrier_hz": 38000,
+                                             "pulses": 67, "duration_us": 67500, "frames": 1})
+        elif path == "/api/rf-mapping-save":
+            self.mapping = body
+        elif path == "/api/rf/remote-config":
+            self.screen = {**body, "version": self.screen["version"] + 1}
+        elif path == "/api/custom-icons":
+            self.icons.append({"filename": f"{body['type']}_{body['id']}.png"})
+        elif path == "/api/rf/push-config":
+            self.sync_pending = False
+            return httpx.Response(200, json={"status": "push_started"})
+        if path not in ("/api/rf/push-config", "/api/ir-send", "/api/capture"):
+            self.sync_pending = True
+        return httpx.Response(200, json={"ok": True})
+
+
+async def _hub_cleanup(pool):
+    await pool.execute("DELETE FROM harmony_drafts")
+    await pool.execute("DELETE FROM adapter_config WHERE adapter = 'harmony' AND key = 'host'")
+    await pool.execute("DELETE FROM users WHERE username = 'hubadmin'")
+    await pool.execute("DELETE FROM automations WHERE name LIKE 'zz-hub-%'")
+
+
+async def test_harmony_hub_reads_drafts_diff_and_send(monkeypatch):
+    pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
+    await apply_migrations(pool, "db/migrations")
+    await _hub_cleanup(pool)
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('hubadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
+    )
+    hub = RecordingHub()
+    monkeypatch.setattr(harmony_hub, "client", lambda base: httpx.AsyncClient(
+        base_url=base, transport=httpx.MockTransport(hub)))
+    appmod.app.state.pool = pool
+    appmod.app.state.secret_key = "harmony-hub-test-secret-0123456789abcdef"
+
+    async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        assert (await c.get("/harmony/hub/status")).status_code == 401, "admin only"
+        assert (await c.post("/auth/login", json={"username": "hubadmin", "password": "adminpw12"})).status_code == 200
+
+        r = await c.get("/harmony/hub/status")
+        assert r.status_code == 503 and "no hub configured" in r.json()["detail"], "an unset hub is said, not empty"
+        await pool.execute("INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'host', 'hub.test')")
+
+        # Reads: the hub's documents unchanged, the credential hidden.
+        st = (await c.get("/harmony/hub/status")).json()
+        assert st["hub"]["version"] == "3.1.2" and st["rf"]["slots"][0]["in_sync"] and st["changes"] == 0
+        acts = (await c.get("/harmony/hub/activities")).json()
+        assert acts["hub"] == _ACTIVITIES and acts["drafts"] == {} and acts["conflicts"] == []
+        devs = (await c.get("/harmony/hub/devices")).json()["hub"]
+        header = next(d for d in devs["devices"] if d["id"] == "6")["httpHeaders"][0]
+        assert header["name"] == "X-Harmony-Token" and header["value"] != "hub-secret-token"
+        assert "hub-secret-token" not in json.dumps(devs), "no header value leaves the api"
+        mapping = (await c.get("/harmony/hub/mapping", params={"slot": 1})).json()
+        assert mapping["hub"] == _MAPPING and mapping["draft"] is None
+        screen = (await c.get("/harmony/hub/screen", params={"slot": 1})).json()
+        assert screen["hub"] == _SCREEN
+        assert (await c.get("/harmony/hub/mapping", params={"slot": 7})).status_code == 422
+
+        # Drafts: an edit made on an older hub document is refused.
+        shield = copy.deepcopy(_ACTIVITIES["activities"][0])
+        shield["icon"] = "Satellite Receiver"
+        r = await c.put("/harmony/hub/draft/activity/4", json={"etag": "stale", "body": shield})
+        assert r.status_code == 409
+        r = await c.put("/harmony/hub/draft/activity/4", json={"etag": acts["etags"]["4"], "body": shield})
+        assert r.json() == {"kind": "activity", "ref": "4", "changed": True}
+        same = copy.deepcopy(_ACTIVITIES["activities"][1])
+        r = await c.put("/harmony/hub/draft/activity/8", json={"etag": acts["etags"]["8"], "body": same})
+        assert r.json()["changed"] is False, "a draft equal to the hub is no change"
+        assert (await c.put("/harmony/hub/draft/activity/9", json={"etag": "x", "body": {"id": "9"}})).status_code == 404
+
+        bad = copy.deepcopy(_MAPPING)
+        bad["activities"]["4"]["VolumeUp"]["deviceId"] = "77"
+        r = await c.put("/harmony/hub/draft/mapping/1", json={"etag": mapping["etag"], "body": bad})
+        assert r.status_code == 422 and "no device '77'" in r.json()["detail"], "a dead key is refused"
+        new_map = copy.deepcopy(_MAPPING)
+        new_map["activities"]["4"]["screen_buttons"][0]["label"] = "Projektor"
+        r = await c.put("/harmony/hub/draft/mapping/1", json={"etag": mapping["etag"], "body": new_map})
+        assert r.json()["changed"] is True
+
+        new_screen = {**_SCREEN, "theme": "dark", "version": 99}
+        r = await c.put("/harmony/hub/draft/screen/1", json={"etag": screen["etag"], "body": new_screen})
+        assert r.json()["changed"] is True
+        only_version = {**_SCREEN, "version": 12}
+        assert (await c.put("/harmony/hub/draft/screen/2", json={"etag": screen["etag"], "body": only_version})
+                ).json()["changed"] is False, "the hub's own version stamp is not an edit"
+
+        assert (await c.put("/harmony/hub/draft/icon/activity_4.png",
+                            json={"image_base64": base64.b64encode(b"GIF89a").decode()})).status_code == 422
+        assert (await c.put("/harmony/hub/draft/icon/../x.png", json={"image_base64": _PNG})).status_code in (404, 422)
+        assert (await c.put("/harmony/hub/draft/icon/activity_4.png", json={"image_base64": _PNG})).status_code == 200
+
+        # Diff: one item per document, the changed fields named.
+        d = (await c.get("/harmony/hub/diff")).json()
+        assert d["changes"] == 4 and d["conflicts"] == 0 and d["sync_pending"] is False
+        fields = {(i["kind"], i["ref"]): i["fields"] for i in d["items"]}
+        assert fields[("activity", "4")] == ["icon"]
+        assert fields[("mapping", "1")] == ["activities.4.screen_buttons[0].label"]
+        assert fields[("screen", "1")] == ["theme"]
+        assert fields[("icon", "activity_4.png")] == ["image"]
+        assert (await c.get("/harmony/hub/status")).json()["changes"] == 4
+        assert hub.writes == [], "nothing reached the hub before Send"
+
+        # A hub that changed under a draft is a conflict, and Send writes nothing.
+        hub.activities["activities"][0]["name"] = "SHIELD"
+        assert (await c.get("/harmony/hub/activities")).json()["conflicts"] == ["4"]
+        d = (await c.get("/harmony/hub/diff")).json()
+        assert [i["status"] for i in d["items"] if i["kind"] == "activity"] == ["conflict"]
+        r = await c.post("/harmony/hub/send")
+        assert r.status_code == 409 and hub.writes == [], "a conflict stops Send before the first write"
+        assert (await c.delete("/harmony/hub/draft/activity/4")).json()["discarded"] is True
+        assert (await c.delete("/harmony/hub/draft/activity/4")).status_code == 404
+        hub.activities["activities"][0]["name"] = "SHIELD TV"
+        acts = (await c.get("/harmony/hub/activities")).json()
+        await c.put("/harmony/hub/draft/activity/4", json={"etag": acts["etags"]["4"], "body": shield})
+
+        # A hub refusing half-way: what it accepted leaves the drafts, the rest stays, no push.
+        hub.refuse = {"/api/rf-mapping-save"}
+        r = await c.post("/harmony/hub/send")
+        assert r.status_code == 502 and "flash full" in r.json()["detail"]
+        assert [w[0] for w in hub.writes] == ["/api/activity-save", "/api/rf-mapping-save"]
+        left = {(row["kind"], row["ref"]) for row in await pool.fetch("SELECT kind, ref FROM harmony_drafts")}
+        assert left == {("mapping", "1"), ("screen", "1"), ("icon", "activity_4.png")}
+
+        # Send, in the hub's order, then the push to the remotes.
+        hub.refuse, hub.writes = set(), []
+        r = await c.post("/harmony/hub/send")
+        assert r.status_code == 200 and r.json()["pushed"] is True
+        assert [(w[0], w[1]) for w in hub.writes] == [
+            ("/api/rf-mapping-save", "slot=1"),
+            ("/api/rf/remote-config", "slot=1"),
+            ("/api/custom-icons", ""),
+            ("/api/rf/push-config", ""),
+        ]
+        assert hub.writes[0][2] == new_map, "the mapping goes as the hub stores it"
+        assert hub.writes[1][2]["theme"] == "dark" and hub.writes[1][2]["slot"] == 1
+        assert hub.writes[2][2] == {"type": "activity", "id": "4", "image_base64": _PNG}
+        assert hub.activities["activities"][0]["icon"] == "Satellite Receiver"
+        assert await pool.fetchval("SELECT count(*) FROM harmony_drafts") == 0
+
+        # Nothing to send and the remotes in sync: no write at all.
+        hub.writes = []
+        assert (await c.post("/harmony/hub/send")).json() == {"sent": [], "pushed": False}
+        assert hub.writes == []
+        # A push that never reached the remotes is retried alone.
+        hub.sync_pending = True
+        r = await c.post("/harmony/hub/send")
+        assert r.json()["pushed"] is True and [w[0] for w in hub.writes] == ["/api/rf/push-config"]
+
+        assert (await c.delete("/harmony/hub/draft")).json() == {"discarded": 0}
+
+    await _hub_cleanup(pool)
+    await pool.close()
+
+
+async def test_harmony_hub_activity_lifecycle_and_ir(monkeypatch):
+    """A new activity carries a temporary ref until Send, which creates it first,
+    takes the id it got and moves the drafts naming it (buttons, icon) there; a
+    deletion goes last and names the rules still referring to it. Trying a
+    command sends it at once; learning one captures a signal into a draft."""
+    pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
+    await apply_migrations(pool, "db/migrations")
+    await _hub_cleanup(pool)
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('hubadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
+    )
+    await pool.execute("INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'host', 'hub.test')")
+    rule = await pool.fetchval(
+        "INSERT INTO automations (name, enabled, definition) VALUES ('zz-hub-sat-off', true, $1) RETURNING id",
+        {"triggers": [{"type": "state", "entity_id": "harmony:hub", "capability": "source", "to": "8"}],
+         "actions": [{"entity_id": "denon:zz_amp", "capability": "on_off", "command": "turn_off"}]},
+    )
+    script = await pool.fetchval(
+        "INSERT INTO automations (name, enabled, definition) VALUES ('zz-hub-tv-script', false, $1) RETURNING id",
+        {"triggers": [{"entity_id": "opus:zz_tv", "capability": "on_off", "to": True}],
+         "script": 'def run():\n'
+                   '    if state("harmony:hub", "source") != "4":\n'
+                   '        command("harmony:hub", "source", "set_source", "4")\n'
+                   '    notify("all", "harmony:hub set_source 8")\n'},
+    )
+    typed = await pool.fetchval(
+        "INSERT INTO automations (name, enabled, definition) VALUES ('zz-hub-tv-typed', true, $1) RETURNING id",
+        {"triggers": [{"entity_id": "harmony:hub", "capability": "source", "from": "4"}],
+         "conditions": [{"kind": "not", "conditions": [
+             {"entity_id": "harmony:hub", "capability": "source", "op": "==", "value": "8"}]}],
+         "actions": [{"entity_id": "harmony:hub", "capability": "source", "command": "set_source",
+                      "args": {"value": "4"}}]},
+    )
+    hub = RecordingHub()
+    monkeypatch.setattr(harmony_hub, "client", lambda base: httpx.AsyncClient(
+        base_url=base, transport=httpx.MockTransport(hub)))
+    appmod.app.state.pool = pool
+    appmod.app.state.secret_key = "harmony-hub-test-secret-0123456789abcdef"
+
+    async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        assert (await c.post("/auth/login", json={"username": "hubadmin", "password": "adminpw12"})).status_code == 200
+        acts = (await c.get("/harmony/hub/activities")).json()
+        sat_rule = {"id": rule, "name": "zz-hub-sat-off", "enabled": True}
+        sat_rules = {"triggered": [{**sat_rule, "on": "to"}],
+                     "requires": [{"id": typed, "name": "zz-hub-tv-typed", "enabled": True, "op": "=="}],
+                     "starts": []}
+        assert acts["rules"]["8"] == sat_rules, \
+            "a notify text naming the hub is not a reference; a condition inside a group is"
+        assert acts["rules"]["4"] == {
+            "triggered": [{"id": typed, "name": "zz-hub-tv-typed", "enabled": True, "on": "from"}],
+            "requires": [],
+            "starts": [{"id": script, "name": "zz-hub-tv-script", "enabled": False},
+                       {"id": typed, "name": "zz-hub-tv-typed", "enabled": True}],
+        }, "a script's set_source counts as a typed one does"
+
+        # A new activity, its buttons and its icon, all under the temporary ref.
+        movie = {"name": "MOVIE", "type": "Custom", "icon": "movie", "deviceIds": ["2"],
+                 "startSequence": [], "stopSequence": []}
+        assert (await c.put("/harmony/hub/draft/activity/new-x", json={"body": {**movie, "id": "9"}})
+                ).status_code == 422, "the hub gives the id"
+        assert (await c.put("/harmony/hub/draft/activity/new-x",
+                            json={"body": {**movie, "deviceIds": ["77"]}})).status_code == 422
+        assert (await c.put("/harmony/hub/draft/activity/new-x", json={"body": movie})).json()["changed"] is True
+        mapping = (await c.get("/harmony/hub/mapping", params={"slot": 1})).json()
+        new_map = copy.deepcopy(_MAPPING)
+        new_map["activities"]["new-x"] = {
+            "VolumeUp": {"type": "command", "action": "device_cmd", "deviceId": "2", "command": "VolumeUp"}}
+        assert (await c.put("/harmony/hub/draft/mapping/1", json={"etag": mapping["etag"], "body": new_map})
+                ).json()["changed"] is True, "a mapping may name a new activity's ref"
+        await c.put("/harmony/hub/draft/icon/activity_new-x.png", json={"image_base64": _PNG})
+
+        # Delete SAT TV: the diff names the rule that still refers to it.
+        assert (await c.put("/harmony/hub/draft/activity-delete/8", json={"etag": "old"})).status_code == 409
+        r = await c.put("/harmony/hub/draft/activity-delete/8", json={"etag": acts["etags"]["8"]})
+        assert r.json()["rules"] == sat_rules
+        d = (await c.get("/harmony/hub/diff")).json()
+        by = {(i["kind"], i["ref"]): i for i in d["items"]}
+        assert by[("activity", "new-x")]["fields"] == ["new"]
+        assert by[("activity_delete", "8")]["rules"]["triggered"][0]["id"] == rule
+        assert by[("activity_delete", "8")]["fields"] == ["deleted"]
+        assert (await c.get("/harmony/hub/activities")).json()["deleted"] == ["8"]
+
+        # Learn: an IR device only, no signal is said, a signal becomes a draft.
+        assert (await c.post("/harmony/hub/devices/6/learn", json={"name": "Zoom"})).status_code == 422
+        assert (await c.post("/harmony/hub/devices/99/learn", json={"name": "Zoom"})).status_code == 404
+        r = await c.post("/harmony/hub/devices/2/learn", json={"name": "Zoom", "timeout": 3})
+        assert r.status_code == 408 and "No IR signal" in r.json()["detail"]
+        assert ("/api/capture", "", {"timeout": 3}) in hub.writes
+        hub.capture = "F9470P0156S00A9"
+        r = await c.post("/harmony/hub/devices/2/learn", json={"name": "Zoom"})
+        assert r.json()["ref"] == "2:Zoom" and r.json()["capture"]["carrier_hz"] == 38000
+        devs = (await c.get("/harmony/hub/devices")).json()
+        assert devs["learned"] == [{"ref": "2:Zoom", "deviceId": "2", "name": "Zoom", "raw": "F9470P0156S00A9"}]
+
+        # Try: a hub command, a learned one from its code, an unknown one refused.
+        hub.writes = []
+        assert (await c.post("/harmony/hub/devices/2/try", json={"command": "VolumeUp"})).status_code == 200
+        assert (await c.post("/harmony/hub/devices/2/try", json={"command": "Zoom", "learned": True})
+                ).status_code == 200
+        assert (await c.post("/harmony/hub/devices/2/try", json={"command": "Nope"})).status_code == 404
+        assert hub.writes == [
+            ("/api/ir-send", "", {"deviceId": "2", "command": "VolumeUp"}),
+            ("/api/ir-send", "", {"deviceId": "2", "command": "Zoom", "raw": "F9470P0156S00A9"}),
+        ], "try goes straight to the hub, nothing else"
+
+        # Send: create first under a fresh id, the drafts follow it, deletion last.
+        hub.writes = []
+        r = await c.post("/harmony/hub/send")
+        assert r.status_code == 200, r.text
+        assert r.json()["sent"][0] == {"kind": "activity", "ref": "new-x", "id": "9"}
+        assert [(w[0], w[1]) for w in hub.writes] == [
+            ("/api/activity-save", ""),
+            ("/api/command-save", ""),
+            ("/api/rf-mapping-save", "slot=1"),
+            ("/api/custom-icons", ""),
+            ("/api/activity-delete", ""),
+            ("/api/rf/push-config", ""),
+        ]
+        assert hub.writes[0][2] == {**movie, "id": "9"}
+        assert hub.writes[1][2] == {"deviceId": "2", "name": "Zoom", "raw": "F9470P0156S00A9"}
+        assert set(hub.writes[2][2]["activities"]) == {"4", "9"}, "the buttons moved to the hub's id"
+        assert hub.writes[3][2]["id"] == "9", "the icon moved to the hub's id"
+        assert hub.writes[4][2] == {"id": "8"}
+        assert [a["id"] for a in hub.activities["activities"]] == ["4", "9"]
+        assert await pool.fetchval("SELECT count(*) FROM harmony_drafts") == 0
+
+        # A new activity discarded before Send takes its buttons and icon along.
+        await c.put("/harmony/hub/draft/activity/new-y", json={"body": movie})
+        mapping = (await c.get("/harmony/hub/mapping", params={"slot": 1})).json()
+        m2 = copy.deepcopy(mapping["hub"])
+        m2["activities"]["new-y"] = {}
+        await c.put("/harmony/hub/draft/mapping/1", json={"etag": mapping["etag"], "body": m2})
+        await c.put("/harmony/hub/draft/icon/activity_new-y.png", json={"image_base64": _PNG})
+        assert (await c.delete("/harmony/hub/draft/activity/new-y")).status_code == 200
+        left = await pool.fetch("SELECT kind, ref, body FROM harmony_drafts")
+        assert [(r["kind"], r["ref"]) for r in left] == [("mapping", "1")]
+        assert "new-y" not in left[0]["body"]["activities"]
+
+    await _hub_cleanup(pool)
     await pool.close()

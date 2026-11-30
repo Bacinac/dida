@@ -9,6 +9,8 @@
   import { dateTime } from "#lib/dt.js";
   import { SECTION_TITLE_CLASS, SUBSECTION_TITLE_CLASS } from "#lib/ui/index.js";
   import EntityPicker, { pickerItem, type PickerItem } from "#lib/EntityPicker.svelte";
+  import { sourceLabel } from "#lib/media.js";
+  import { readRuleLink } from "#lib/remote/links.js";
 
   const OPERATORS = ["==", "!=", "<", "<=", ">", ">="];
 
@@ -17,7 +19,7 @@
   // `sub` (a list of leaves). The top-level list is AND-ed; one level of nesting.
   type FCond = FLeaf & { kind: "" | "or" | "not"; sub: FLeaf[] };
   type FAction = { entity_id: string; capability: string; command: string; value: string; delay: string };
-  type FTrigger = { entity_id: string; capability: string; to: string; for_seconds: string; id: string };
+  type FTrigger = { entity_id: string; capability: string; from: string; to: string; for_seconds: string; id: string };
   interface Form {
     id: number | null;
     name: string;
@@ -31,7 +33,7 @@
     queued: boolean;
   }
   const blankTrigger = (entityId: string): FTrigger =>
-    ({ entity_id: entityId, capability: capsOf(entityId)[0] ?? "", to: "", for_seconds: "", id: "" });
+    ({ entity_id: entityId, capability: capsOf(entityId)[0] ?? "", from: "", to: "", for_seconds: "", id: "" });
   const blankLeaf = (entityId: string): FLeaf =>
     ({ entity_id: entityId, capability: capsOf(entityId)[0] ?? "", op: "==", value: "" });
 
@@ -112,8 +114,19 @@
     refresh();
     // Deep-link from a helper: ?q=<name> pre-filters the list to the automations
     // that helper drives (filterName also matches referenced device names).
-    const q = new URLSearchParams(location.search).get("q");
+    const params = new URLSearchParams(location.search);
+    const q = params.get("q");
     if (q) filterName = q;
+    // Deep-link from the remote page: a new rule with its trigger filled in.
+    const link = readRuleLink(params);
+    if (link) {
+      startCreate();
+      if (form) {
+        form.name = link.name;
+        form.triggers = [{ ...blankTrigger(""), entity_id: link.entity_id, capability: link.capability, from: link.from, to: link.to }];
+      }
+      history.replaceState(history.state, "", location.pathname);
+    }
   });
 
   // Self-heal: the list is fetched once on mount, so an API bounce (e.g. a
@@ -150,10 +163,11 @@
   }
   // Candidate lists for the searchable EntityPicker (area/type filters + search).
   // Actions target only actuators (+notify); triggers/conditions observe entities
-  // that actually CARRY a state — never command-only ones (announce/notify = "event",
-  // a remote key = "press"), which have nothing to fire on.
+  // that actually CARRY a state or report events — never command-only ones
+  // (announce/notify, a key DIDA presses = "press"), which have nothing to fire on.
+  // A physical remote's `button` is "event" too, but it is what a rule fires on.
   const OBSERVABLE = (entityId: string): boolean =>
-    capsOf(entityId).some((c) => capMeta(c).control !== "event" && capMeta(c).control !== "press");
+    capsOf(entityId).some((c) => c === "button" || (capMeta(c).control !== "event" && capMeta(c).control !== "press"));
   // Trigger/condition candidates: only entities with an observable state.
   const triggerItems = $derived(devices.list.filter((d) => OBSERVABLE(d.entityId)).map(pickerItem));
   const actionItems = $derived([
@@ -204,6 +218,7 @@
       triggers: (d.triggers ?? []).map((tr) => ({
         entity_id: tr.entity_id,
         capability: tr.capability,
+        from: tr.from === undefined || tr.from === null ? "" : String(tr.from),
         to: tr.to === undefined || tr.to === null ? "" : String(tr.to),
         for_seconds: tr.for_seconds ? String(tr.for_seconds) : "",
         id: tr.id ?? "",
@@ -324,6 +339,7 @@
   function buildDef(f: Form): AutomationDef {
     const triggers: Trigger[] = f.triggers.map((ft) => {
       const trig: Trigger = { entity_id: ft.entity_id, capability: ft.capability };
+      if (ft.from !== "") trig.from = conv(ft.capability, ft.from);
       if (ft.to !== "") trig.to = conv(ft.capability, ft.to);
       const hold = Number(ft.for_seconds);
       if (ft.for_seconds !== "" && hold > 0) trig.for_seconds = hold;
@@ -436,15 +452,25 @@
     return [capBadge(cap, true), capBadge(cap, false)];
   }
 
+  // How a trigger value reads: a bool as its badge, an option by its label.
+  function valueText(entityId: string, capability: string, v: Scalar): string {
+    if (typeof v === "boolean") return capBadge(capability, v);
+    return optionText(entityId, capability, String(v));
+  }
+  function optionText(entityId: string, capability: string, v: string): string {
+    return capability === "source" ? sourceLabel(devices.byId[entityId], v) : optionLabel(v);
+  }
+
   function summary(a: Automation): string {
     const trigs = a.definition.triggers ?? [];
     const trg = trigs[0];
     if (!trg) return "—";
-    const toTxt = trg.to === undefined || trg.to === null
+    const has = (v: Scalar | null | undefined): v is Scalar => v !== undefined && v !== null;
+    const toTxt = !has(trg.to) && !has(trg.from)
       ? t("auto.sumChange")
-      : typeof trg.to === "boolean"
-        ? `= ${capBadge(trg.capability, trg.to)}`
-        : `= ${trg.to}`;
+      : has(trg.from)
+        ? `${valueText(trg.entity_id, trg.capability, trg.from)} → ${has(trg.to) ? valueText(trg.entity_id, trg.capability, trg.to) : "…"}`
+        : `= ${valueText(trg.entity_id, trg.capability, trg.to!)}`;
     const holdTxt = trg.for_seconds ? ` ${fmtDelay(trg.for_seconds * 1000)}` : "";
     const more = trigs.length > 1 ? ` (+${trigs.length - 1})` : "";
     const head = `${t("auto.sumWhen")} ${entLabel(trg.entity_id)} · ${capLabel(trg.capability)} ${toTxt}${holdTxt}${more}`;
@@ -586,6 +612,27 @@
   <Notice tone="err">{loadErr}</Notice>
 {/if}
 
+{#snippet triggerValue(tr: FTrigger, key: "from" | "to", any: string, hint: string, off = false)}
+  {@const opts = actionOptions(tr.entity_id, tr.capability)}
+  <div>
+    {#if valueKind(tr.capability) === "bool"}
+      <select bind:value={tr[key]} class="w-full" title={hint} disabled={off}>
+        <option value="">{any}</option>
+        <option value="true">{boolLabels(tr.capability)[0]}</option>
+        <option value="false">{boolLabels(tr.capability)[1]}</option>
+      </select>
+    {:else if opts.length}
+      <select bind:value={tr[key]} class="w-full" title={hint} disabled={off}>
+        <option value="">{any}</option>
+        {#if tr[key] && !opts.includes(tr[key])}<option value={tr[key]}>{optionText(tr.entity_id, tr.capability, tr[key])}</option>{/if}
+        {#each opts as o (o)}<option value={o}>{optionText(tr.entity_id, tr.capability, o)}</option>{/each}
+      </select>
+    {:else}
+      <input bind:value={tr[key]} class="w-full" placeholder={hint} disabled={off} />
+    {/if}
+  </div>
+{/snippet}
+
 {#snippet formEditor()}
 {#if form}
   <!-- create / edit rule editor. Rendered at the top for a NEW rule (next to the
@@ -624,25 +671,16 @@
       </div>
       <div class="space-y-2">
         {#each form.triggers as tr, i (i)}
-          <div class="grid grid-cols-[minmax(0,1fr)_8rem_8rem_auto_auto] items-center gap-2">
+          <div class="grid grid-cols-[minmax(0,1fr)_8rem_8rem_8rem_auto_auto] items-center gap-2">
             <EntityPicker
               bind:value={tr.entity_id} items={triggerItems}
-              onchange={(id) => { tr.capability = capsOf(id)[0] ?? ""; }}
+              onchange={(id) => { tr.capability = capsOf(id)[0] ?? ""; if (tr.capability === "button") tr.from = ""; }}
             />
-            <select bind:value={tr.capability} class="w-full">
+            <select bind:value={tr.capability} class="w-full" onchange={() => { if (tr.capability === "button") tr.from = ""; }}>
               {#each capsOf(tr.entity_id) as c (c)}<option value={c}>{capLabel(c)}</option>{/each}
             </select>
-            <div>
-              {#if valueKind(tr.capability) === "bool"}
-                <select bind:value={tr.to} class="w-full">
-                  <option value="">{t("auto.anyChange")}</option>
-                  <option value="true">{boolLabels(tr.capability)[0]}</option>
-                  <option value="false">{boolLabels(tr.capability)[1]}</option>
-                </select>
-              {:else}
-                <input bind:value={tr.to} class="w-full" placeholder={t("auto.valueOpt")} />
-              {/if}
-            </div>
+            {@render triggerValue(tr, "from", t("auto.fromAny"), tr.capability === "button" ? t("auto.fromPress") : t("auto.fromOpt"), tr.capability === "button")}
+            {@render triggerValue(tr, "to", t("auto.anyChange"), t("auto.valueOpt"))}
             <label class="flex items-center gap-1 text-s text-dida-text-faint">
               {t("auto.hold")}
               <input bind:value={tr.for_seconds} type="number" min="0" step="1" class="w-14" placeholder="0" />

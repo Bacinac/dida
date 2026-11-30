@@ -91,6 +91,28 @@ def starlark_references(script: str) -> set[str]:
     return {m.group("eid") for m in _CALL.finditer(script or "")}
 
 
+# The same calls, with the string literals that follow the entity: a call's
+# arguments up to the first one that is not a literal.
+_CALL_ARGS = re.compile(
+    r"\b(?P<func>" + "|".join(STARLARK_ENTITY_FUNCS) + r")\s*\(\s*(['\"])(?P<eid>[^'\"]+)\2"
+    r"(?P<rest>(?:\s*,\s*(?:'[^']*'|\"[^\"]*\"))*)"
+)
+_LITERAL = re.compile(r"'([^']*)'|\"([^\"]*)\"")
+
+
+def starlark_calls(script: str) -> list[tuple[str, str, tuple[str, ...]]]:
+    """Each call in a Starlark body that names an entity as a literal: the
+    function, the entity and the string literals after it, in order —
+    `command("harmony:hub", "source", "set_source", "4")` gives
+    `("command", "harmony:hub", ("source", "set_source", "4"))`."""
+    return [
+        (m.group("func"), m.group("eid"),
+         tuple(lit.group(1) if lit.group(1) is not None else lit.group(2)
+               for lit in _LITERAL.finditer(m.group("rest"))))
+        for m in _CALL_ARGS.finditer(script or "")
+    ]
+
+
 def _rewrite(obj, mapping: dict[str, str]):
     if isinstance(obj, dict):
         out = {}

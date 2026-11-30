@@ -9,7 +9,7 @@
 // registry (areas.media_config) stays the single source of truth for the mapping.
 
 import { api, type MediaSource } from "#lib/api.js";
-import { isActive, transport } from "#lib/media.js";
+import { isActive, SOURCE_OFF, sourceLabels, sourceOptions, transport } from "#lib/media.js";
 import { devices, type Device } from "#lib/store.svelte.js";
 
 /** A registry source resolved against live devices, ready for the widget. */
@@ -18,6 +18,7 @@ export interface ResolvedSource {
   areaId: number | null;
   areaName: string | null;
   active: boolean;             // derived from live state (reflects the physical remote too)
+  missing: boolean;            // kind=activity: the hub no longer has this activity
   player: Device | null;       // kind=player: the renderer
   zone: Device | null;         // optional AVR zone (route + volume target)
   avr: Device | null;          // AVR main zone (volume target when the source has no own zone)
@@ -39,17 +40,11 @@ export function deriveSources(): MediaSource[] {
   const out: MediaSource[] = [];
   for (const d of devices.list) {
     if (d.deviceType !== "remote" || !d.capabilities.includes("source")) continue;
-    const raw = d.caps["source_options"]?.value;
-    let acts: string[] = [];
-    try {
-      const arr = typeof raw === "string" ? JSON.parse(raw) : [];
-      acts = Array.isArray(arr) ? arr.map(String) : [];
-    } catch {
-      acts = [];
-    }
-    for (const a of acts) {
-      if (a === "PowerOff") continue; // the off state, not a source
-      out.push({ key: `${slugify(d.entityId)}-${slugify(a)}`, label: a, kind: "activity", remote: d.entityId, activity: a });
+    const names = sourceLabels(d);
+    for (const a of sourceOptions(d)) {
+      if (a === SOURCE_OFF) continue; // the off state, not a source
+      const label = names[a] ?? a;
+      out.push({ key: `${slugify(d.entityId)}-${slugify(label)}`, label, kind: "activity", remote: d.entityId, activity: a });
     }
   }
   return out;
@@ -112,6 +107,7 @@ function resolve(s: MediaSource, areaId: number | null): ResolvedSource {
     areaId,
     areaName: areaId == null ? null : devices.areaName(areaId),
     active: computeActive(s, zone, player, remoteHead, avr),
+    missing: !!s.remote && !!s.activity && !(remoteHead && sourceOptions(remoteHead).includes(s.activity)),
     player,
     zone,
     avr,

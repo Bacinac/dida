@@ -9,7 +9,7 @@
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
   import { ICONS } from "#lib/deviceIcons.js";
-  import { isAvrZone, sourceOptions } from "#lib/media.js";
+  import { isAvrZone, SOURCE_OFF, sourceLabel, sourceOptions } from "#lib/media.js";
   import { deriveSources } from "#lib/mediaSources.js";
   import { devices, type Device } from "#lib/store.svelte.js";
   import VolumePresetEditor from "#lib/VolumePresetEditor.svelte";
@@ -32,7 +32,7 @@
 
   const activitiesOf = (remoteId: string | undefined): string[] => {
     const d = remoteId ? devices.byId[remoteId] : null;
-    return d ? sourceOptions(d).filter((x) => x !== "PowerOff") : [];
+    return d ? sourceOptions(d).filter((x) => x !== SOURCE_OFF) : [];
   };
   const inputsOf = (zoneId: string | undefined): string[] => {
     const d = zoneId ? devices.byId[zoneId] : null;
@@ -202,7 +202,8 @@
             <label class="text-s text-dida-text-muted">{t("media.activity")}
               <select bind:value={s.activity} class="mt-0.5 w-full">
                 <option value={undefined}>—</option>
-                {#each activitiesOf(s.remote) as act (act)}<option value={act}>{act}</option>{/each}
+                {#if s.activity && !activitiesOf(s.remote).includes(s.activity)}<option value={s.activity}>{t("media.activityGone", { id: s.activity })}</option>{/if}
+                {#each activitiesOf(s.remote) as act (act)}<option value={act}>{sourceLabel(s.remote ? devices.byId[s.remote] : null, act)}</option>{/each}
               </select>
             </label>
             <label class="text-s text-dida-text-muted">{t("media.nowPlayingFrom")}

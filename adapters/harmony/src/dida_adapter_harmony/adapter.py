@@ -35,14 +35,22 @@ log = logging.getLogger("dida.adapter.harmony")
 
 _UNSET = object()  # sentinel: forces a button-map rebuild on the first sync
 
+# Pace of a held remote key (see `_emit_button`). A tap is released well inside
+# the delay, so it stays one press.
+HOLD_DELAY_S = 0.5
+HOLD_INTERVAL_S = 0.2
+HOLD_MAX_S = 8.0
+
 
 class HarmonyAdapter:
     """Drives a HarmonyNG hub (`hub_daemon`'s REST API on :8089), modelled as ONE
     `remote` device:
 
-      * a `source` capability whose value is the current activity and whose
-        options are the hub's activities (set_source starts an activity / powers
-        off) — the single real, readable state;
+      * a `source` capability whose value is the current activity's hub id and
+        whose options are the hub's activity ids, named in `source_labels`
+        (set_source starts an activity by id / powers off with "-1") — the single
+        real, readable state. A rule keys on the id, so renaming an activity on
+        the hub never silently unbinds it;
       * a fixed cluster of momentary `press` buttons (D-pad / transport / volume)
         as sibling entities. Harmony is a blind remote: a key has no readable
         state, so it is write-only. A press is routed, through the RUNNING
@@ -63,9 +71,8 @@ class HarmonyAdapter:
         self._client: httpx.AsyncClient | None = None
         self._reach: bool | None = None  # last reachability we published (edge-trigger)
         self._name = "Harmony Hub"
-        self._by_name: dict[str, str] = {}      # activity name -> id
-        self._id_to_name: dict[str, str] = {}   # activity id -> name
-        self._options: list[str] = []
+        self._labels: dict[str, str] = {}       # activity id -> name, PowerOff first
+        self._options: list[str] = []           # activity ids, in the hub's display order
         self._rf_activities: dict = {}          # the rf-mapping `activities` object
         self._buttons: dict[str, tuple[str, str]] = {}  # suffix -> (deviceId, command)
         self._cur_activity_id: object = _UNSET
@@ -75,6 +82,7 @@ class HarmonyAdapter:
         self._cfg_version: object = None       # last hub_config_version seen on /ws
         self._catalog_dirty = False            # a live config change asks the REST loop to re-read
         self._btn_announced: set[str] = set()  # remote-slot button entities already declared
+        self._repeats: dict[int, asyncio.Task] = {}  # remote slot -> the held key's repeat ticks
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
@@ -132,6 +140,7 @@ class HarmonyAdapter:
         self._cfg_version = None
         self._catalog_dirty = False
         self._btn_announced.clear()
+        self._stop_repeats()
 
     async def _connect(self) -> None:
         self.status.connecting(f"{self._host}:{self._port}")
@@ -145,7 +154,7 @@ class HarmonyAdapter:
             await client.aclose()
             raise
         self._client = client
-        self._by_name, self._id_to_name, self._options = activity_options(acts)
+        self._labels, self._options = activity_options(acts)
         self._rf_activities = (rf or {}).get("activities", {}) or {}
         self._name = await self._hub_name(client)
         self._cur_activity_id = _UNSET  # first _sync rebuilds the button map
@@ -189,7 +198,8 @@ class HarmonyAdapter:
         assert self._bus is not None
         await self._bus.publish_entity(EntityInfo(
             entity_id=HUB_ENTITY, adapter=NAMESPACE, name=self._name, device_type="remote",
-            device=HUB_ENTITY, device_name=self._name, capabilities=["source", "source_options"],
+            device=HUB_ENTITY, device_name=self._name,
+            capabilities=["source", "source_options", "source_labels"],
         ))
         for suffix, (_cands, label) in REMOTE_KEYS.items():
             await self._bus.publish_entity(EntityInfo(
@@ -204,14 +214,13 @@ class HarmonyAdapter:
         if self._client is None or self._bus is None:
             return
         cur = await self._get(self._client, "/api/activity")
-        act_id = str(cur.get("activity", "-1"))
-        label = POWER_OFF if act_id == "-1" else self._id_to_name.get(act_id, act_id)
+        act_id = str(cur.get("activity", POWER_OFF))
         if act_id != self._cur_activity_id:
             self._cur_activity_id = act_id
             self._buttons = build_button_map(self._rf_activities, act_id)
         await self._publish_reach(True)
-        await self._publish("source", label)
-        await self._publish("source_options", json.dumps(self._options, ensure_ascii=False))
+        await self._publish_catalog()
+        await self._publish("source", act_id)
 
     # --- live /ws event ingest -------------------------------------------------
     # The REST poll is the reachability + catalog authority; the hub's /ws stream
@@ -255,6 +264,9 @@ class HarmonyAdapter:
             raise
         except Exception as exc:
             log.debug("harmony: /ws ended: %s", exc, exc_info=True)
+        finally:
+            # A release cannot arrive on a dropped stream: a held key stops here.
+            self._stop_repeats()
 
     async def _on_ws(self, frame: object) -> None:
         if not isinstance(frame, dict):
@@ -276,15 +288,14 @@ class HarmonyAdapter:
 
     async def _on_activity_state(self, frame: dict) -> None:
         """A live activity change pushed by the hub — publish `source` at once
-        instead of waiting for the next poll. The id→name map is the poll's."""
+        instead of waiting for the next poll."""
         if self._bus is None:
             return
-        act_id = str(frame.get("activity", "-1"))
-        label = POWER_OFF if act_id == "-1" else self._id_to_name.get(act_id, act_id)
+        act_id = str(frame.get("activity", POWER_OFF))
         if act_id != self._cur_activity_id:
             self._cur_activity_id = act_id
             self._buttons = build_button_map(self._rf_activities, act_id)
-        await self._publish("source", label)
+        await self._publish("source", act_id)
 
     def _note_cfg_version(self, version: object) -> None:
         """Remember the hub's config version; a change queues a catalog re-read
@@ -307,12 +318,12 @@ class HarmonyAdapter:
             return
         acts = await self._get(self._client, "/api/activities")
         rf = await self._get(self._client, "/api/rf-mapping?slot=1")
-        self._by_name, self._id_to_name, self._options = activity_options(acts)
+        self._labels, self._options = activity_options(acts)
         self._rf_activities = (rf or {}).get("activities", {}) or {}
         self._cur_activity_id = _UNSET  # force a button-map rebuild on the next _sync
         self._catalog_dirty = False
         await self._announce()
-        await self._publish("source_options", json.dumps(self._options, ensure_ascii=False))
+        await self._publish_catalog()
         log.info("harmony: catalog refreshed — %d activities", len(self._options))
 
     async def _emit_button(self, frame: dict) -> None:
@@ -320,7 +331,16 @@ class HarmonyAdapter:
         Modelled as a momentary `button` event source, one entity per remote
         slot: its value is the key name (`btn`, or `btn:hold`/`btn:release` for
         the non-press phases). Write-nothing — automations react to it. No dedup:
-        every press is an event."""
+        every press is an event.
+
+        Holding a key is ours to pace: the hub reports only the press and the
+        release (v3.1.2 keeps its own hold repeats off the event bus), so from
+        HOLD_DELAY_S after the press we tick `btn:hold` every HOLD_INTERVAL_S
+        until the release. A rule that steps the Marantz volume on `VolumeUp` and
+        on `VolumeUp:hold` then keeps stepping while the key is down. HOLD_MAX_S
+        caps it, because a release lost on the radio would otherwise run the
+        volume to the top. A hub `hold` frame is dropped, so a firmware that does
+        forward its repeats cannot double the cadence."""
         if self._bus is None:
             return
         btn = frame.get("button")
@@ -328,6 +348,8 @@ class HarmonyAdapter:
             return
         slot = frame.get("slot", 1)
         action = frame.get("action", "press")
+        if action == "hold":
+            return
         eid = f"{HUB_ENTITY}_remote{slot}"
         name = f"{self._name} — remote {slot}"
         if eid not in self._btn_announced:
@@ -336,12 +358,44 @@ class HarmonyAdapter:
                 entity_id=eid, adapter=NAMESPACE, name=name, device_type="button",
                 device=HUB_ENTITY, device_name=self._name, capabilities=["button"],
             ))
-        value = str(btn) if action == "press" else f"{btn}:{action}"
+        self._stop_repeat(slot)
+        await self._publish_button(eid, name, str(btn) if action == "press" else f"{btn}:{action}")
+        if action == "press":
+            self._repeats[slot] = spawn(
+                self._repeat_hold(slot, eid, name, str(btn)), log=log, name=f"harmony hold {btn}",
+            )
+
+    async def _repeat_hold(self, slot: int, eid: str, name: str, btn: str) -> None:
+        await asyncio.sleep(HOLD_DELAY_S)
+        deadline = time.monotonic() + HOLD_MAX_S
+        while time.monotonic() < deadline:
+            await self._publish_button(eid, name, f"{btn}:hold")
+            await asyncio.sleep(HOLD_INTERVAL_S)
+        log.warning("harmony: %s on remote %s held past %.0f s without a release — repeat stopped",
+                    btn, slot, HOLD_MAX_S)
+
+    def _stop_repeat(self, slot: int) -> None:
+        task = self._repeats.pop(slot, None)
+        if task is not None:
+            task.cancel()
+
+    def _stop_repeats(self) -> None:
+        for slot in list(self._repeats):
+            self._stop_repeat(slot)
+
+    async def _publish_button(self, eid: str, name: str, value: str) -> None:
+        assert self._bus is not None
         await self._bus.publish_state(StateUpdate(
             entity_id=eid, capability="button", value=value,
             adapter=NAMESPACE, ts_ns=time.time_ns(), name=name,
             device=HUB_ENTITY, device_name=self._name,
         ))
+
+    async def _publish_catalog(self) -> None:
+        """The picker's ids and their names, labels first: a consumer that sees a
+        new id already has the name to show for it."""
+        await self._publish("source_labels", json.dumps(self._labels, ensure_ascii=False))
+        await self._publish("source_options", json.dumps(self._options, ensure_ascii=False))
 
     async def _publish(self, cap: str, value: object) -> None:
         if self._last.get(cap) == value:
@@ -375,11 +429,10 @@ class HarmonyAdapter:
         try:
             if value == POWER_OFF:
                 await self._post("/api/poweroff", {})
+            elif value in self._labels:
+                await self._post("/api/activity", {"activity": value})
             else:
-                act_id = self._by_name.get(value)
-                if act_id is None:
-                    raise CommandRejected(f"unknown activity {value!r}")
-                await self._post("/api/activity", {"activity": act_id})
+                raise CommandRejected(f"unknown activity id {value!r} (known: {self._labels})")
             await asyncio.sleep(2)
             await self._sync()
         except CommandRejected:

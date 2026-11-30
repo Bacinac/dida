@@ -67,7 +67,7 @@
   const HIDDEN = new Set([
     "on_off", "enum_options", "effect_options", "number_options", "hvac_mode_options", "fan_mode_options",
     "vacuum_mode_options",
-    "source", "source_options", "scene_state",
+    "source", "source_options", "source_labels", "scene_state",
     // footnote of identity_presence, never its own row
     "identity_since",
   ]);

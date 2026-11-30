@@ -613,7 +613,7 @@ class DenonAdapter:
         if self._bus is not None:
             await self._bus.publish_command(Command(
                 entity_id="harmony:hub", capability="source", command="set_source",
-                args={"value": "PowerOff"}, ts_ns=time.time_ns(),
+                args={"value": "-1"}, ts_ns=time.time_ns(),
                 source="automation:projector-verify"))
         await asyncio.sleep(0.3)
         await self._send("ZMOFF")

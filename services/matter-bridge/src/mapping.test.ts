@@ -4,7 +4,8 @@
 import { describe, expect, it } from "vitest";
 import {
     CLIMATE_MAX_C, CLIMATE_MIN_C, HVAC_TO_SYSTEMMODE, SYSTEMMODE_TO_HVAC,
-    c100, clampC, fromC100, isPowerOff, levelToPct, niceName, pctToLevel, prettify, slug,
+    c100, clampC, collectActivities, fromC100, isPowerOff, levelToPct, niceName, optionLabel, pctToLevel,
+    prettify, slug,
 } from "./mapping.js";
 
 describe("brightness", () => {
@@ -73,5 +74,37 @@ describe("activity power-off detection", () => {
         for (const s of ["Power off", "power_off", "POWER-OFF", "poweroff"]) expect(isPowerOff(s)).toBe(true);
         expect(isPowerOff("Power on")).toBe(false);
         expect(isPowerOff("Kodi")).toBe(false);
+    });
+});
+
+describe("activity switches", () => {
+    const hub = (states: Record<string, unknown>) => collectActivities(
+        [{ entity_id: "harmony:hub", name: "Harmony Hub" }],
+        Object.entries(states).map(([capability, value]) => ({ entity_id: "harmony:hub", capability, value })),
+    ).get("harmony:hub");
+
+    it("keys each switch on the activity id and shows its name", () => {
+        const info = hub({
+            source: "4",
+            source_options: JSON.stringify(["-1", "4", "1"]),
+            source_labels: JSON.stringify({ "-1": "PowerOff", "4": "SHIELD TV", "1": "MUSIC" }),
+        })!;
+        expect(info.options).toEqual(["4", "1"]);
+        expect(info.powerOff).toBe("-1");
+        expect(info.current).toBe("4");
+        expect(info.options.map((o) => optionLabel(info, o))).toEqual(["SHIELD TV", "MUSIC"]);
+    });
+
+    it("leaves a picker without labels named by its values", () => {
+        const info = hub({ source: "TV", source_options: JSON.stringify(["PowerOff", "TV"]) })!;
+        expect(info.options).toEqual(["TV"]);
+        expect(info.powerOff).toBe("PowerOff");
+        expect(optionLabel(info, "TV")).toBe("TV");
+    });
+
+    it("exposes nothing for a malformed or empty option list", () => {
+        expect(hub({ source_options: "not json" })).toBeUndefined();
+        expect(hub({ source_options: JSON.stringify(["-1"]), source_labels: JSON.stringify({ "-1": "PowerOff" }) }))
+            .toBeUndefined();
     });
 });

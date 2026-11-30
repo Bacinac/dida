@@ -1,0 +1,116 @@
+// The Elite's screen drawn by the remote's own firmware code: HarmonyNG's
+// remote_render.wasm (MIT, vendored under static/remote-render, see NOTICE.md there),
+// fed the hub's config in the hub's own format.
+
+const BASE = "/remote-render/";
+// The vendored build; also busts the browser cache when the files are replaced.
+export const RENDER_BUILD = "bd0b4b1";
+
+/** /api/activities `activities[]` as the hub returns it. */
+export interface HubActivity {
+  id: string;
+  name: string;
+  type?: string;
+  icon?: string;
+  order?: number;
+  deviceIds?: string[];
+  [k: string]: unknown;
+}
+/** /api/devices `devices[]` as the hub returns it. */
+export interface HubDevice {
+  id: string;
+  name: string;
+  type?: string;
+  icon?: string;
+  commands?: ({ name: string } | string)[];
+  [k: string]: unknown;
+}
+/** /api/rf-mapping?slot=N: the keys and on-screen buttons per activity and device. */
+export interface HubMapping {
+  activities?: Record<string, HubButtons>;
+  devices?: Record<string, HubButtons>;
+  /** the remote's name */
+  remote?: string;
+}
+/** What a key or an on-screen button does. */
+export interface HubAction {
+  type?: string;
+  action: string;
+  deviceId?: string;
+  command?: string;
+  [k: string]: unknown;
+}
+export interface HubScreenButton extends HubAction {
+  label: string;
+  icon?: string;
+}
+/** One activity's or device's keys, by the Elite's key name, and its screen buttons. */
+export type HubButtons = { screen_buttons?: HubScreenButton[] } & { [key: string]: HubAction | HubScreenButton[] | undefined };
+/** /api/rf/remote-config?slot=N: the remote's own settings. */
+export interface HubRemoteConfig {
+  theme?: string;
+  layout?: "list" | "grid" | "carousel";
+  [k: string]: unknown;
+}
+export interface HubScreenConfig {
+  activities: HubActivity[];
+  devices: HubDevice[];
+  mapping: HubMapping;
+  remote: HubRemoteConfig;
+}
+
+export type EliteView = "activities" | "commands" | "devices" | "device" | "settings";
+
+export interface RenderState {
+  view: EliteView;
+  select?: number;
+  active?: string; // the remote's activity id (remoteActivityId)
+  theme?: string;
+  layout?: string;
+  battery?: number;
+  minutes?: number;
+}
+type Module = { readonly __module: unique symbol };
+type Hit = { activity: string } | { device: number } | null | undefined;
+interface PreviewApi {
+  loadRenderer(): Promise<Module>;
+  writeRemoteConfig(m: Module, c: { activities: HubActivity[]; devices: HubDevice[]; remoteMap: HubMapping }): unknown;
+  render(m: Module, canvas: HTMLCanvasElement, s: RenderState): { listTop: number; homePageSize: number };
+  loadTheme(m: Module, name: string): Promise<boolean>;
+  hitTest(m: Module, x: number, y: number): Hit;
+  remoteActivityId(id: string): string;
+}
+
+export interface Renderer {
+  draw(canvas: HTMLCanvasElement, config: HubScreenConfig, state: RenderState): Promise<{ themeMissing: string | null }>;
+  hit(x: number, y: number): Hit;
+  remoteActivityId(id: string): string;
+}
+
+let loading: Promise<Renderer> | null = null;
+
+/** One renderer per page: the WebAssembly module and its loaded themes are shared. */
+export function loadRenderer(): Promise<Renderer> {
+  loading ??= (async () => {
+    const url = new URL(`${BASE}remote_preview.js?v=${RENDER_BUILD}`, location.origin).href;
+    const api = (await import(/* @vite-ignore */ url)) as PreviewApi;
+    const module = await api.loadRenderer();
+    return {
+      async draw(canvas, config, state) {
+        const theme = config.remote.theme || "classic";
+        const loaded = await api.loadTheme(module, theme);
+        api.writeRemoteConfig(module, { activities: config.activities, devices: config.devices, remoteMap: config.mapping });
+        api.render(module, canvas, {
+          ...state,
+          theme: loaded ? theme : "classic",
+          layout: config.remote.layout || "theme",
+        });
+        return { themeMissing: loaded ? null : theme };
+      },
+      hit: (x, y) => api.hitTest(module, x, y),
+      remoteActivityId: (id) => api.remoteActivityId(id),
+    };
+  })();
+  loading.catch(() => (loading = null));
+  return loading;
+}

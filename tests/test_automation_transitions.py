@@ -553,3 +553,73 @@ async def test_fires_landing_mid_run_are_dropped_or_run_after(run_mode, branches
     await asyncio.sleep(0.4)
     assert len(eng._bus.commands) == runs
     assert not eng._firing and not eng._queued
+
+
+def _activity_rule(rid: int, **trig) -> Rule:
+    defn = AutomationDef(
+        triggers=[Trigger(entity_id="harmony:hub", capability="source", **trig)],
+        actions=[Action(entity_id="denon:amp", capability="on_off", command="turn_off")],
+    )
+    return Rule(rid, "activity", defn)
+
+
+@pytest.mark.parametrize(("steps", "fires"), [
+    (["4", "-1"], 1),       # left SHIELD TV for PowerOff
+    (["4", "1"], 1),        # left SHIELD TV for MUSIC
+    (["1", "-1"], 0),       # a step that never was in SHIELD TV
+    (["4", "4", "1"], 1),   # an unchanged re-report is no extra step out
+])
+async def test_from_fires_on_the_step_out_of_the_value(steps, fires):
+    eng = AutomationEngine(FakeBus(), FakePool())
+    eng._rules = [_activity_rule(20, from_="4")]
+    for v in steps:
+        await eng.on_event(upd("harmony:hub", "source", v))
+        await asyncio.sleep(0.01)
+    assert len(eng._bus.commands) == fires
+
+
+async def test_the_first_report_is_no_step_out_of_anything():
+    """A boot with an empty cache sees the activity once, with nothing before it."""
+    eng = AutomationEngine(FakeBus(), FakePool())
+    eng._rules = [_activity_rule(21, from_="4")]
+    await eng.on_event(upd("harmony:hub", "source", "-1"))
+    await asyncio.sleep(0.01)
+    assert eng._bus.commands == []
+
+
+async def test_from_and_to_fire_on_that_one_step_only():
+    eng = AutomationEngine(FakeBus(), FakePool())
+    eng._rules = [_activity_rule(22, from_="4", to="-1")]
+    eng._last = {("harmony:hub", "source"): "4"}
+    for v in ("1", "-1", "4", "-1"):
+        await eng.on_event(upd("harmony:hub", "source", v))
+        await asyncio.sleep(0.01)
+    assert len(eng._bus.commands) == 1, "4->1 and 1->-1 are other steps; only 4->-1 fires"
+
+
+async def test_a_from_hold_measures_time_away_and_ignores_later_steps():
+    eng = AutomationEngine(FakeBus(), FakePool())
+    eng._rules = [_activity_rule(23, from_="4", for_seconds=300)]
+    eng._last = {("harmony:hub", "source"): "4"}
+    await eng.on_event(upd("harmony:hub", "source", "1"))
+    held = eng._pending.get((23, 0))
+    assert held is not None, "the step out of SHIELD TV arms the hold"
+    await eng.on_event(upd("harmony:hub", "source", "-1"))
+    assert eng._pending.get((23, 0)) is held, "MUSIC -> PowerOff is still away: neither restart nor cancel"
+    await eng.on_event(upd("harmony:hub", "source", "4"))
+    assert eng._pending.get((23, 0)) is None, "back in SHIELD TV cancels it"
+    await asyncio.sleep(0.01)
+    assert held.cancelled() or held.done()
+
+
+async def test_a_from_hold_does_not_fire_when_the_value_came_back():
+    class BackPool(FakePool):
+        async def fetchval(self, *a, **k):
+            return "4"  # the re-confirm finds the activity back where it started
+
+    eng = AutomationEngine(FakeBus(), BackPool())
+    eng._rules = [_activity_rule(24, from_="4", for_seconds=0.02)]
+    eng._last = {("harmony:hub", "source"): "4"}
+    await eng.on_event(upd("harmony:hub", "source", "1"))
+    await asyncio.sleep(0.08)
+    assert eng._bus.commands == []

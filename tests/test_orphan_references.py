@@ -23,7 +23,7 @@ import pathlib
 import re
 
 import pytest
-from dida_core import STARLARK_ENTITY_FUNCS, entity_references, starlark_references
+from dida_core import STARLARK_ENTITY_FUNCS, entity_references, starlark_calls, starlark_references
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "services/automation/src/dida_automation/starlark_runtime.py"
@@ -75,6 +75,23 @@ def test_starlark_literals_are_found():
     )
     assert starlark_references(script) == {
         "helper:quiet_hours", "denon:marantz_main", "mqtt:kitchen_light", "harmony:hub"}
+
+
+def test_starlark_calls_carry_the_literals_after_the_entity():
+    """What a call says about its entity, read the same way the entity is found:
+    the literals that follow it, stopping at the first computed argument."""
+    script = (
+        'if state("harmony:hub", "source") != "4":\n'
+        "    command('harmony:hub', 'source', 'set_source', '4')\n"
+        '    command("denon:marantz_main", "volume", "set_volume", 25 if quiet else 40)\n'
+        '    notify("all", "harmony:hub")\n'
+    )
+    assert starlark_calls(script) == [
+        ("state", "harmony:hub", ("source",)),
+        ("command", "harmony:hub", ("source", "set_source", "4")),
+        ("command", "denon:marantz_main", ("volume", "set_volume")),
+    ]
+    assert {eid for _, eid, _ in starlark_calls(script)} == starlark_references(script)
 
 
 def test_an_automation_that_is_BOTH_typed_and_scripted_is_scanned_whole():

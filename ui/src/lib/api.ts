@@ -2,6 +2,7 @@
 // SvelteKit, which proxies /api/* to the FastAPI service (see vite.config.ts).
 
 import { tr } from "#lib/translations.svelte.js";
+import type { HubActivity, HubDevice, HubMapping, HubRemoteConfig } from "#lib/remote/renderer.js";
 import { ApiError, refusal, send, TRANSFER_MS, type AiSetting, type Locale, type Sending, type Theme } from "#lib/kit/index.js";
 import { t } from "#lib/i18n/index.js";
 
@@ -416,6 +417,7 @@ export interface EntryConfigIn {
 export interface Trigger {
   entity_id: string;
   capability: string;
+  from?: Scalar | null; // fires only when the value leaves this one
   to?: Scalar | null;
   for_seconds?: number | null; // hold: value must persist this long before firing
   id?: string; // label; a Starlark script branches on it via event["trigger_id"]
@@ -1837,6 +1839,52 @@ export const api = {
   deleteScene: (id: number): Promise<null> =>
     request(`/scenes/${id}`, { method: "DELETE" }).then(jsonOrThrow),
 
+  // --- Harmony hub: its documents read live, edits kept as drafts until Send ---
+  hubStatus: (): Promise<HubStatus> => request(`/harmony/hub/status`).then(jsonOrThrow),
+  hubActivities: (): Promise<HubActivitiesDoc> => request(`/harmony/hub/activities`).then(jsonOrThrow),
+  hubMapping: (slot: number): Promise<HubSlotDoc<HubMapping>> => request(`/harmony/hub/mapping?slot=${slot}`).then(jsonOrThrow),
+  hubScreen: (slot: number): Promise<HubSlotDoc<HubRemoteConfig>> => request(`/harmony/hub/screen?slot=${slot}`).then(jsonOrThrow),
+  hubDevices: (): Promise<HubDevicesDoc> => request(`/harmony/hub/devices`).then(jsonOrThrow),
+  hubIcons: (): Promise<{ hub: HubIcon[]; drafts: string[] }> => request(`/harmony/hub/icons`).then(jsonOrThrow),
+  hubDiff: (): Promise<HubDiff> => request(`/harmony/hub/diff`).then(jsonOrThrow),
+  /** `etag` is null for a new activity (ref `new-<x>`), which has no hub copy yet */
+  putHubDraft: (kind: "activity" | "mapping" | "screen", ref: string, etag: string | null, body: object): Promise<HubDraftResult> =>
+    request(`/harmony/hub/draft/${kind}/${encodeURIComponent(ref)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(etag === null ? { body } : { etag, body }),
+    }).then(jsonOrThrow),
+  deleteHubActivity: (id: string, etag: string): Promise<HubDraftResult & { rules: HubActivityRules }> =>
+    request(`/harmony/hub/draft/activity-delete/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ etag }),
+    }).then(jsonOrThrow),
+  tryHubCommand: (deviceId: string, command: string, learned: boolean): Promise<unknown> =>
+    request(`/harmony/hub/devices/${encodeURIComponent(deviceId)}/try`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(learned ? { command, learned } : { command }),
+    }).then(jsonOrThrow),
+  learnHubCommand: (deviceId: string, name: string, timeout: number): Promise<HubDraftResult> =>
+    request(`/harmony/hub/devices/${encodeURIComponent(deviceId)}/learn`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name, timeout }),
+    }).then(jsonOrThrow),
+  putHubIcon: (name: string, imageBase64: string): Promise<HubDraftResult> =>
+    request(`/harmony/hub/draft/icon/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ image_base64: imageBase64 }),
+    }).then(jsonOrThrow),
+  discardHubDraft: (kind: string, ref: string): Promise<{ discarded: boolean }> =>
+    request(`/harmony/hub/draft/${encodeURIComponent(kind)}/${encodeURIComponent(ref)}`, { method: "DELETE" }).then(jsonOrThrow),
+  discardHubDrafts: (): Promise<{ discarded: number }> =>
+    request(`/harmony/hub/draft`, { method: "DELETE" }).then(jsonOrThrow),
+  sendToHub: (): Promise<{ sent: { kind: string; ref: string; id?: string }[]; pushed: boolean }> =>
+    request(`/harmony/hub/send`, { method: "POST" }).then(jsonOrThrow),
+
   // Scheduled (automatic) backups — two independent jobs (config + history).
   getSchedule: (): Promise<BackupSchedule> =>
     request(`/system/backup/schedule`).then(jsonOrThrow),
@@ -2550,3 +2598,49 @@ export interface VacuumLive {
   track: [number, number][];
   at_ms: number;
 }
+
+// --- Harmony hub (services/api harmony_hub.py): hub documents in the hub's format ---
+export interface HubSlot {
+  slot: number;
+  name: string;
+  model_name: string | null;
+  active: boolean;
+  in_sync: boolean;
+  sw_version: string;
+  battery: { percent: number; charging: boolean };
+  link: { last_seen_s: number };
+}
+export interface HubStatus {
+  hub: { ok: boolean; version: string; firmware: string; commit: string; hub_name: string; ip: string; activity: string };
+  rf: { paired: boolean; sync_pending: boolean; ota: { in_progress: boolean }; slots: HubSlot[] };
+  changes: number;
+}
+export interface HubActivitiesDoc {
+  hub: { activities: HubActivity[]; currentId?: string; state?: number };
+  etags: Record<string, string>;
+  /** a new activity's draft is keyed `new-<x>` until Send gives it the hub's id */
+  drafts: Record<string, HubActivity>;
+  deleted: string[];
+  conflicts: string[];
+  rules: Record<string, HubActivityRules>;
+}
+export interface HubRule { id: number; name: string; enabled: boolean }
+export interface HubActivityRules {
+  /** rules whose trigger is the hub going to (`to`) or leaving (`from`) the activity */
+  triggered: (HubRule & { on: "to" | "from" })[];
+  /** rules with a condition on the hub's current activity being (or not being) it */
+  requires: (HubRule & { op: string })[];
+  /** rules that switch the activity on */
+  starts: HubRule[];
+}
+export interface HubLearned { ref: string; deviceId: string; name: string; raw: string }
+export interface HubDevicesDoc { hub: { devices: HubDevice[] }; learned: HubLearned[] }
+export interface HubSlotDoc<T> { slot: number; hub: T; etag: string; draft: T | null; conflict: boolean }
+export interface HubDiffItem {
+  kind: string; ref: string; label: string; status: "changed" | "conflict"; fields: string[]; updated_at: string;
+  /** an activity to be deleted: the rules that still name it */
+  rules?: HubActivityRules;
+}
+export interface HubDiff { changes: number; conflicts: number; sync_pending: boolean; items: HubDiffItem[] }
+export interface HubIcon { filename: string; url: string; size: number; type?: string; id: string }
+export interface HubDraftResult { kind: string; ref: string; changed: boolean }

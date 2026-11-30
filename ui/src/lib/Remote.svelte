@@ -9,7 +9,7 @@
   import { errMsg } from "#lib/errors.js";
   import { toasts } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
-  import { mediaCmd, nextTrack, prevTrack, setSource, sourceOptions, sourceValue } from "#lib/media.js";
+  import { mediaCmd, nextTrack, prevTrack, setSource, sourceLabel, sourceOptions, sourceValue } from "#lib/media.js";
   import { pressKey, remoteButtons, remoteHead, type RemoteKey } from "#lib/remote.js";
   import type { Device } from "#lib/store.svelte.js";
 
@@ -192,8 +192,8 @@
         aria-label={t("media.source")}
         class="min-w-0 flex-1"
       >
-        {#if cur && !opts.includes(cur)}<option value={cur}>{cur}</option>{/if}
-        {#each opts as o (o)}<option value={o}>{o}</option>{/each}
+        {#if cur && !opts.includes(cur)}<option value={cur}>{sourceLabel(head, cur)}</option>{/if}
+        {#each opts as o (o)}<option value={o}>{sourceLabel(head, o)}</option>{/each}
       </select>
     </div>
   {/if}

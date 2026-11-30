@@ -2247,9 +2247,10 @@ services:
 
   adapter-harmony:
     # Harmony Hub running HarmonyNG over its local REST API (:8089) — no cloud,
-    # no Logitech. The hub is one `remote` device: a source picker over the
-    # activities (Watch TV / PowerOff / …) plus D-pad / transport / volume press
-    # buttons. Hub IP in DIDA_HARMONY_HOST. Needs reachability (VLAN20 here).
+    # no Logitech. The hub is one `remote` device: a source picker whose values
+    # are the hub's activity ids ("-1" = PowerOff, names in source_labels) plus
+    # D-pad / transport / volume press buttons. Hub host in Settings → Adapters.
+    # Needs reachability (VLAN20 here).
     build:
       context: .
       dockerfile: adapters/harmony/Dockerfile

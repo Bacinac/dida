@@ -33,7 +33,7 @@ const nodeKey = (d: Device): string => d.deviceKey || derivedKey(d.entityId);
 // everywhere on the plan — consistent with the adapter's expose toggles.
 const shown = (d: Device, c: string): boolean => c in d.caps && !d.hiddenCaps.includes(c);
 const isPrimary = (d: Device): boolean => PRIMARY.some((c) => shown(d, c));
-const NOEXTRA = new Set(["on_off", "enum_options", "effect_options", "number_options", "hvac_mode_options", "fan_mode_options", "vacuum_mode_options", "source", "source_options"]);
+const NOEXTRA = new Set(["on_off", "enum_options", "effect_options", "number_options", "hvac_mode_options", "fan_mode_options", "vacuum_mode_options", "source", "source_options", "source_labels"]);
 // Settable helper caps: a grouped non-actuator entity carrying one of these (e.g. a
 // mower-intensity number helper sharing the mower's device_key) rides on the actuator's
 // card. Pure sensors (temp/lux/motion) are excluded so they don't clutter it.
@@ -228,7 +228,7 @@ export function itemPosOn(it: PlaceItem, floor: string): { x: number; y: number 
 // FloorMarker so its controls/badge survive.
 const LABEL_META = new Set([
   "on_off", "enum_options", "effect_options", "number_options", "hvac_mode_options", "fan_mode_options",
-  "vacuum_mode_options", "source", "source_options",
+  "vacuum_mode_options", "source", "source_options", "source_labels",
 ]);
 const READOUT = new Set(["sensor", "binary", "event"]);
 export function isSensorLabel(it: PlaceItem): boolean {

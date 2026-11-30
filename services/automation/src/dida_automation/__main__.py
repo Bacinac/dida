@@ -474,6 +474,12 @@ class AutomationEngine:
                     continue
                 if float(row["age"] or 0) > SCHEDULE_RECOVER_S:
                     continue  # too long ago to still be "the step we interrupted"
+                if trig.from_ is not None:
+                    # current_state keeps the value, not the one before it, so a boot
+                    # cannot tell whether the step came out of `from`.
+                    log.warning("missed schedule trigger for %r (id=%s t=%d) not recovered: it names 'from'",
+                             rule.name, rule.id, tidx)
+                    continue
                 update = StateUpdate(
                     entity_id=trig.entity_id, capability=trig.capability,
                     value=trig.to, adapter="reconstruct", ts_ns=time.time_ns(),
@@ -499,6 +505,10 @@ class AutomationEngine:
                     continue
                 row = await self._trigger_at_rest(rule, trig)
                 if row is None or row["value"] != trig.to or row["evaluated"]:
+                    continue
+                if trig.from_ is not None:
+                    log.warning("hold for %r (id=%s t=%d) not reconstructed: it names 'from', "
+                             "and current_state does not keep the value before", rule.name, rule.id, tidx)
                     continue
                 remaining = max(0.0, trig.for_seconds - float(row["age"]))
                 update = StateUpdate(
@@ -576,11 +586,14 @@ class AutomationEngine:
             for tidx, trig in enumerate(rule.defn.triggers):
                 if trig.entity_id != update.entity_id or trig.capability != update.capability:
                     continue
+                before = None if prev is _MISSING else prev
                 if trig.for_seconds:
                     # Held trigger: (re)start on a fresh transition, cancel when it
                     # moves away (stale may cancel too — safe side), never fire now.
-                    self._handle_hold(rule, tidx, trig, update, changed, fresh)
-                elif (changed or is_event) and trigger_matches(trig, update.entity_id, update.capability, update.value):
+                    self._handle_hold(rule, tidx, trig, update, changed, fresh, before)
+                elif (changed or is_event) and trigger_matches(
+                    trig, update.entity_id, update.capability, update.value, before,
+                ):
                     if not fresh:
                         self._skip_stale(rule, update, age_ns)
                         continue
@@ -599,7 +612,10 @@ class AutomationEngine:
             if key in helper.inputs:
                 spawn(self._eval_helper(helper), log=log, name=f"helper {helper.name}")
 
-    def _handle_hold(self, rule: Rule, tidx: int, trig, update: StateUpdate, changed: bool, fresh: bool) -> None:
+    def _handle_hold(
+        self, rule: Rule, tidx: int, trig, update: StateUpdate, changed: bool, fresh: bool,
+        before: object = None,
+    ) -> None:
         """A `for_seconds` trigger reported. Start the hold when the value
         TRANSITIONS into the qualifying state; cancel when it moves away; ignore an
         unchanged re-report while a hold is already pending (so a periodic re-report
@@ -611,10 +627,16 @@ class AutomationEngine:
         reconstruct_holds() armed the hold from that newer current_state — so a stale
         replayed move-away must NOT cancel it (it would be dropped and, being stale,
         never re-armed → the action silently lost, H). The hold's own expiry
-        re-checks current_state before firing, so keeping it is safe."""
+        re-checks current_state before firing, so keeping it is safe.
+
+        With `from`, the hold arms only on the step out of `from` and measures how
+        long the value has stayed away from it (and in `to`, if set): a later step
+        between two other values neither restarts nor cancels it."""
         key = (rule.id, tidx)
         pending = self._pending.get(key)
-        qualifies = trig.to is None or trig.to == update.value
+        qualifies = (trig.to is None or trig.to == update.value) and (
+            trig.from_ is None or trig.from_ != update.value
+        )
         if not qualifies:
             # value left the trigger condition — a FRESH move-away cancels the hold
             # (don't restart); a stale one is ignored (see the docstring — H).
@@ -631,6 +653,8 @@ class AutomationEngine:
             # fired and cleared `pending`, a steady re-report must NOT re-arm and
             # re-fire (F2). The next arm needs a real transition away and back.
             return
+        if trig.from_ is not None and before != trig.from_:
+            return  # not the step out of `from`: a pending hold keeps counting
         if pending is not None:
             pending.cancel()  # a genuine re-transition restarts the timer (HA `for:`)
         self._pending[key] = spawn(
@@ -647,12 +671,12 @@ class AutomationEngine:
             await asyncio.sleep(trig.for_seconds if delay is None else delay)
             if trig.entity_id in self._unreachable:
                 return
-            if trig.to is not None:
+            if trig.to is not None or trig.from_ is not None:
                 cur = await self._pool.fetchval(
                     "SELECT value FROM current_state WHERE entity_id = $1 AND capability = $2",
                     trig.entity_id, trig.capability,
                 )
-                if cur != trig.to:
+                if (trig.to is not None and cur != trig.to) or (trig.from_ is not None and cur == trig.from_):
                     return  # changed during the window (and we missed the cancel) — don't fire
             # COMMITTED to fire past here: un-register from `_pending` FIRST so a
             # move-away arriving mid-fire (which cancels the pending task) can no

@@ -25,7 +25,8 @@ let shuttingDown = false;
 
 import {
     CLIMATE_MAX_C, CLIMATE_MIN_C, HVAC_TO_SYSTEMMODE, SYSTEMMODE_TO_HVAC,
-    c100, clampC, fromC100, isPowerOff, levelToPct, niceName, pctToLevel, slug,
+    type Activity, c100, clampC, collectActivities, fromC100, levelToPct, niceName, optionLabel,
+    pctToLevel, slug,
 } from "./mapping.js";
 
 // ---- helpers ----------------------------------------------------------------
@@ -96,33 +97,8 @@ function controllablesOf({ controllables: { entities, states } }: Voice): Map<st
 }
 
 // ---- activity pickers (source -> one switch per option) ---------------------
-function activitiesOf({ activities: { entities, states } }: Voice): Map<string, { name: string | null; current: string; options: string[]; powerOff: string | null }> {
-    const out = new Map<string, { name: string | null; current: string; options: string[]; powerOff: string | null }>();
-    for (const e of entities) out.set(e.entity_id, { name: e.name, current: "", options: [], powerOff: null });
-    for (const s of states) {
-        const cur = out.get(s.entity_id);
-        if (!cur) continue;
-        if (s.capability === "source") cur.current = String(s.value);
-        else if (s.capability === "source_options") {
-            // source_options is a JSON-encoded list; a malformed value is a real
-            // contract bug on the adapter side — log loud, expose nothing.
-            try {
-                const opts = JSON.parse(String(s.value));
-                if (Array.isArray(opts)) cur.options = opts.map(String);
-            } catch (err) {
-                console.warn(`[matter] bad source_options for ${s.entity_id}:`, (err as Error).message);
-            }
-        }
-    }
-    for (const [eid, info] of out) {
-        info.powerOff = info.options.find(isPowerOff) ?? null;
-        info.options = info.options.filter((o) => !isPowerOff(o));
-        if (!info.options.length) {
-            console.warn(`[matter] ${eid} configured as activity entity but has no source options — skipping`);
-            out.delete(eid);
-        }
-    }
-    return out;
+function activitiesOf({ activities: { entities, states } }: Voice): Map<string, Activity> {
+    return collectActivities(entities, states);
 }
 
 // ---- climate (AC / thermostat) ----------------------------------------------
@@ -431,7 +407,7 @@ for (const [entityId, info] of activitiesOf(voice)) {
     for (const option of info.options) {
         const endpoint = new Endpoint(OnOffPlugInUnitDevice.with(BridgedDeviceBasicInformationServer), {
             id: slug(`${entityId}:${option}`),
-            bridgedDeviceBasicInformation: { nodeLabel: option, reachable: true },
+            bridgedDeviceBasicInformation: { nodeLabel: optionLabel(info, option), reachable: true },
             onOff: { onOff: info.current === option },
         });
         await aggregator.add(endpoint);
@@ -486,9 +462,12 @@ function signatureOf(v: Voice): string {
     for (const [eid, info] of ctrl) parts.push(`${eid}:${info.brightness !== null ? "d" : info.light ? "o" : "p"}`);
     for (const eid of clim.keys()) parts.push(`${eid}:c`);
     for (const eid of covs.keys()) parts.push(`${eid}:cover`);
-    // Options are part of the signature: a renamed/added Harmony activity must
-    // re-expose (restart), same as a device appearing or vanishing.
-    for (const [eid, info] of acts) parts.push(`${eid}:a:${[...info.options].sort().join(",")}`);
+    // Options and their labels are part of the signature: an added activity must
+    // re-expose (restart), same as a device appearing or vanishing, and a renamed
+    // one must carry its new name to the controller.
+    for (const [eid, info] of acts) {
+        parts.push(`${eid}:a:${[...info.options].sort().map((o) => `${o}=${optionLabel(info, o)}`).join(",")}`);
+    }
     return parts.sort().join("|");
 }
 writeFileSync(SIGNATURE, bootSig);

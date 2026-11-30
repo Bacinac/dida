@@ -19,6 +19,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
       { href: "/settings/adapters", key: "nav.adapters", page: "adapters" },
       { href: "/settings/helpers", key: "nav.helpers", admin: true },
       { href: "/settings/scenes", key: "nav.scenes", admin: true },
+      { href: "/settings/remote", key: "nav.remote", admin: true },
     ],
   },
   {

@@ -1,7 +1,8 @@
 """Harmony ↔ canonical-capability translation (HarmonyNG REST API).
 
 The hub runs HarmonyNG (`hub_daemon`) and is modelled as ONE `remote` device: a
-`source` picker (the activities — the only real, readable state) plus a fixed
+`source` picker (the activities — the only real, readable state; its value is the
+hub's activity id, its name only a label in `source_labels`) plus a fixed
 cluster of momentary `press` buttons (D-pad / transport / volume) exposed as
 sibling entities. Harmony has no global key map, only a per-activity one
 (`GET /api/rf-mapping`): a press is routed, through the running activity's key
@@ -15,7 +16,9 @@ from __future__ import annotations
 
 NAMESPACE = "harmony"
 HUB_ENTITY = f"{NAMESPACE}:hub"
-POWER_OFF = "PowerOff"
+# The hub's own id for "no activity" (`GET /api/activity` reports it as -1).
+POWER_OFF = "-1"
+POWER_OFF_LABEL = "PowerOff"
 
 # Canonical remote key set — suffix -> (candidate HarmonyNG remote button names in
 # priority order, label). The button entity id is HUB_ENTITY + "_" + suffix; the
@@ -48,23 +51,20 @@ def button_entity(suffix: str) -> str:
     return f"{HUB_ENTITY}_{suffix}"
 
 
-def activity_options(activities: dict) -> tuple[dict[str, str], dict[str, str], list[str]]:
+def activity_options(activities: dict) -> tuple[dict[str, str], list[str]]:
     """Parse `GET /api/activities`.
 
-    Returns (name -> id, id -> name, ordered source options). PowerOff is the
-    "off" state and leads the list; the activities follow in Display Order
-    (`order`, lowest first)."""
+    Returns (id -> name, ordered source options). The options are activity ids, a
+    rule's stable handle: renaming an activity changes only its label. PowerOff
+    ("-1") is the "off" state and leads the list; the activities follow in
+    Display Order (`order`, lowest first)."""
     acts = (activities or {}).get("activities", []) or []
     ordered = sorted(acts, key=lambda a: (a.get("order", 99), str(a.get("id"))))
-    by_name: dict[str, str] = {}
-    id_to_name: dict[str, str] = {}
+    labels: dict[str, str] = {POWER_OFF: POWER_OFF_LABEL}
     for a in ordered:
         aid = str(a.get("id"))
-        name = a.get("name") or aid
-        by_name[name] = aid
-        id_to_name[aid] = name
-    options = [POWER_OFF] + [a.get("name") or str(a.get("id")) for a in ordered]
-    return by_name, id_to_name, options
+        labels[aid] = a.get("name") or aid
+    return labels, list(labels)
 
 
 def build_button_map(rf_activities: dict, activity_id: object) -> dict[str, tuple[str, str]]:

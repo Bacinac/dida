@@ -130,6 +130,21 @@ export function sourceOptions(d: Device): string[] {
     return [];
   }
 }
+// A source value is a name, except where the adapter keys it by id (a Harmony activity
+// id) and publishes the names as `source_labels`, a JSON object {value: name}.
+export function sourceLabels(d: Device | null | undefined): Record<string, string> {
+  const v = d?.caps["source_labels"]?.value;
+  if (typeof v !== "string") return {};
+  try {
+    const o = JSON.parse(v);
+    return o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).map(([k, n]) => [k, String(n)])) : {};
+  } catch {
+    return {};
+  }
+}
+export const sourceLabel = (d: Device | null | undefined, value: string): string => sourceLabels(d)[value] ?? value;
+// The Harmony hub's source value when no activity runs.
+export const SOURCE_OFF = "-1";
 export const setSource = (id: string, value: string) =>
   api.sendCommand({ entity_id: id, capability: "source", command: "set_source", args: { value } });
 

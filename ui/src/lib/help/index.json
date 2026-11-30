@@ -180,6 +180,21 @@
 		}
 	},
 	{
+		"slug": "remote",
+		"group": "operating",
+		"pages": [
+			"/settings/remote"
+		],
+		"title": {
+			"en": "Remote",
+			"hr": "Daljinski"
+		},
+		"summary": {
+			"en": "The Harmony remote's activities, keys and screen, sent to the hub in one step.",
+			"hr": "Aktivnosti, tipke i ekran Harmony daljinskog, poslani na hub u jednom koraku."
+		}
+	},
+	{
 		"slug": "heating",
 		"group": "operating",
 		"pages": [

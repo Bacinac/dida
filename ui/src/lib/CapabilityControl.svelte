@@ -9,7 +9,8 @@
   import { Button, Dialog, Tag, Toggle, formatNumber } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import LiveVideo from "#lib/LiveVideo.svelte";
-  import type { CapState } from "#lib/store.svelte.js";
+  import { devices, type CapState } from "#lib/store.svelte.js";
+  import { sourceLabels } from "#lib/media.js";
 
   let { entityId, capability, cs, options = [], range, compact = false, name, sinceIso }: {
     entityId: string;
@@ -25,6 +26,7 @@
   } = $props();
 
   const meta = $derived(capMeta(capability));
+  const labels = $derived(capability === "source" ? sourceLabels(devices.byId[entityId]) : {});
   // Device-provided range wins over the static CAP_META one (a generic `number`
   // has no static range — it comes from the entity's number_options).
   const lo = $derived(range?.min ?? meta.min);
@@ -273,7 +275,7 @@
         aria-label={label}
        
       >
-        {#each options as opt (opt)}<option value={opt}>{optionLabel(opt)}</option>{/each}
+        {#each options as opt (opt)}<option value={opt}>{labels[opt] ?? optionLabel(opt)}</option>{/each}
       </select>
 
     {:else if meta.control === "color"}

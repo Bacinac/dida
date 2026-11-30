@@ -89,3 +89,42 @@ async def test_status_reporter_serve_replies_with_snapshot():
     assert data["state"] == "ok", "reply carries the current state"
     assert data["detail"] == "connected to broker", "reply carries the current detail"
     assert isinstance(data["since"], float), "reply carries the since timestamp"
+
+
+# --- liveness (dida_core.liveness) -------------------------------------------
+
+async def test_liveness_answers_with_the_age_of_the_services_own_marker(tmp_path):
+    import os
+    import time
+
+    from dida_core.liveness import liveness_subject, serve_liveness
+    from home_core.health import HealthMarker
+
+    class Bus:
+        def __init__(self):
+            self.nc = self
+            self.cbs = {}
+
+        async def subscribe(self, subject, cb):
+            self.cbs[subject] = cb
+
+    class Msg:
+        async def respond(self, data):
+            self.body = json.loads(data)
+
+    marker = HealthMarker("dida", "automation", path=tmp_path / "m")
+    bus = Bus()
+    await serve_liveness(bus, "automation", marker)
+    cb = bus.cbs[liveness_subject("automation")]
+
+    msg = Msg()
+    await cb(msg)
+    assert msg.body["service"] == "automation" and msg.body["loop_age_s"] is None, \
+        "a marker never touched is a service that never said it works"
+
+    marker.touch()
+    old = time.time() - 120
+    os.utime(marker.path, (old, old))
+    msg = Msg()
+    await cb(msg)
+    assert 119 <= msg.body["loop_age_s"] <= 125, "the age is the marker's, not the reply's"

@@ -97,6 +97,7 @@ class UnifiAdapter:
         self._recon = PresenceReconciler(grace_seconds=self._GRACE_S)
         self._source_ok: dict[str, tuple[bool, str]] = {}
         self._source_fails: dict[str, int] = {}
+        self._log_fails: dict[str, int] = {}   # what -> failures in a row, for the log only
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
@@ -112,10 +113,11 @@ class UnifiAdapter:
         while True:
             try:
                 await self._scan_once()
+                self._log_ok("poll")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                log.warning("unifi: poll failed: %s", exc, exc_info=True)
+                log.log(self._fail_level("poll"), "unifi: poll failed: %s", exc, exc_info=True)
                 self.status.error(str(exc) or "poll failed")
             await asyncio.sleep(self._cfg.int("poll_seconds", 30))
 
@@ -180,8 +182,9 @@ class UnifiAdapter:
                 up = str(d.get("state", "ONLINE")).upper() not in ("OFFLINE", "DISCONNECTED")
                 await self._pub(f"{NAMESPACE}:{slug(name)}", "connectivity", up, name)
             self._set_source("devices", True, f"{len(devices)} device(s)")
+            self._log_ok("device poll")
         except Exception as exc:
-            log.warning("unifi: device poll failed: %s", exc, exc_info=True)
+            log.log(self._fail_level("device poll"), "unifi: device poll failed: %s", exc, exc_info=True)
             self._set_source("devices", False, f"devices: {exc}" if str(exc) else "device poll failed")
 
         if not self._people:
@@ -200,8 +203,9 @@ class UnifiAdapter:
                         await self._pub(f"{NAMESPACE}:{slug(person['user'])}", "text", ap,
                                         f"{person['name']} — AP", diagnostic=True)
             self._set_source("clients", True, f"{len(self._people)} tracked / {len(clients)} online")
+            self._log_ok("client poll")
         except Exception as exc:
-            log.warning("unifi: client poll failed: %s", exc, exc_info=True)
+            log.log(self._fail_level("client poll"), "unifi: client poll failed: %s", exc, exc_info=True)
             self._set_source("clients", False, f"clients: {exc}" if str(exc) else "client poll failed")
 
     @staticmethod
@@ -218,6 +222,19 @@ class UnifiAdapter:
             if str(c.get("name") or "").lower() == want:
                 return c
         return None
+
+    def _fail_level(self, what: str) -> int:
+        """A controller that is down fails every poll until it is back. The first
+        failure of a streak is a WARNING, the rest DEBUG, and the recovery is said
+        once more; the badge carries the state meanwhile."""
+        fails = self._log_fails.get(what, 0) + 1
+        self._log_fails[what] = fails
+        return logging.WARNING if fails == 1 else logging.DEBUG
+
+    def _log_ok(self, what: str) -> None:
+        fails = self._log_fails.pop(what, 0)
+        if fails:
+            log.info("unifi: %s answering again after %d failure(s)", what, fails)
 
     # ── publishing ────────────────────────────────────────────────────────────
 

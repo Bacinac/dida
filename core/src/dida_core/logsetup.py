@@ -24,6 +24,11 @@ LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 FORMAT = "%(asctime)s %(name)s %(levelname)s %(message)s"
 
+# Libraries that log one INFO line per request: the api's httpx client (every
+# panel photo, every frame from a remote site) and ecowitt's aiohttp push receiver. On
+# production they were three quarters of `app_logs` and buried the real errors.
+CHATTY = ("httpx", "httpcore", "aiohttp.access")
+
 
 def setup_logging(*, default: str = "INFO", env: str = "DIDA_LOG_LEVEL") -> int:
     """Configure the root logger and return the level actually applied."""
@@ -35,6 +40,9 @@ def setup_logging(*, default: str = "INFO", env: str = "DIDA_LOG_LEVEL") -> int:
         return logging.INFO
     level = getattr(logging, raw)
     logging.basicConfig(level=level, format=FORMAT)
+    if level > logging.DEBUG:
+        for name in CHATTY:
+            logging.getLogger(name).setLevel(logging.WARNING)
     if level != logging.INFO:
         # Say so once at boot. A service running at DEBUG for a forgotten reason is
         # a cost (disk, and now ClickHouse rows) that should never be invisible.

@@ -138,7 +138,7 @@ async def _credentials(pool) -> tuple[str, str, str]:
     if rows.get("source") == "ponistra":
         raise HTTPException(409, "The address book is kept in Ponistra; edit it there.")
     if "_oauth" not in rows:
-        raise HTTPException(409, "Nisi povezan s Google kontaktima.")
+        raise HTTPException(409, "Not connected to Google Contacts.")
     secret = _secret()
     client_secret = decrypt_secret(secret, rows.get("client_secret", ""),
                                    adapter="contacts", key="client_secret")
@@ -153,14 +153,15 @@ async def _token(pool) -> str:
             "client_id": client_id, "client_secret": client_secret,
             "refresh_token": refresh, "grant_type": "refresh_token"})
     if r.status_code != 200:
-        raise HTTPException(502, f"Google je odbio token: {r.text[:200]}")
+        log.warning("upkeep: Google refused the token: %s", r.text[:200])
+        raise HTTPException(502, "Google refused the token.")
     scopes = set(r.json().get("scope", "").split())
     if "https://www.googleapis.com/auth/contacts" not in scopes:
         # Read-only grants reach every proposal and none of the writes. Saying so
         # here beats a 403 from the middle of an apply, half a list in.
         raise HTTPException(
-            409, "Povezano je samo za čitanje. Odspoji pa se ponovno poveži — "
-                 "zahtjev sada traži i pravo pisanja.")
+            409, "Connected read-only. Disconnect and connect again — "
+                 "the request now asks for write access too.")
     return r.json()["access_token"]
 
 
@@ -250,7 +251,6 @@ class Proposal(BaseModel):
     name: str
     before: str = ""
     after: str = ""
-    detail: str = ""
     context: str = ""
     labels: list[str] = Field(default_factory=list)
     applicable: bool = True
@@ -275,7 +275,6 @@ def _empty_proposals(book: list[dict], labels: dict[str, str] | None = None) -> 
             id=f"empty:{p['resourceName']}", kind="empty", contact=p["resourceName"],
             name=name, before=name, after="—",
             labels=_label_names(p, labels or {}),
-            detail="Nema ni broja, ni maila, ni rođendana, ni tvrtke.",
         ))
     return out
 
@@ -289,14 +288,14 @@ def _duplicate_findings(book: list[dict]) -> list[Proposal]:
     buckets: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for p in book:
         if _display(p):
-            buckets[("ime", plain(_display(p)))].append(p)
+            buckets[("name", plain(_display(p)))].append(p)
         for e in p.get("emailAddresses") or []:
             if e.get("value"):
-                buckets[("mail", e["value"].strip().lower())].append(p)
+                buckets[("email", e["value"].strip().lower())].append(p)
         for ph in p.get("phoneNumbers") or []:
             d = _digits(ph.get("value", ""))
             if len(d) >= 6:
-                buckets[("broj", d)].append(p)
+                buckets[("phone", d)].append(p)
 
     seen: set[frozenset] = set()
     out = []
@@ -308,12 +307,11 @@ def _duplicate_findings(book: list[dict]) -> list[Proposal]:
         if key in seen:
             continue
         seen.add(key)
-        who = ", ".join(sorted({_display(p) or "(bez imena)" for p in people}))
+        who = ", ".join(sorted({_display(p) or "—" for p in people}))
         out.append(Proposal(
             id=f"duplicate:{'+'.join(sorted(names))}", kind="duplicate",
             contact=sorted(names)[0], name=who, before=who, after="",
-            detail=f"Dijele isti {why}: {value}. Spoji ih u Google kontaktima — "
-                   f"njihovo spajanje zna što zadržati.",
+            payload={"shared": why, "value": value},
             applicable=False,
         ))
     return out
@@ -340,16 +338,11 @@ def _label_proposals(book: list[dict], labels: dict[str, str]) -> list[Proposal]
         domains = {e.get("value", "").rsplit("@", 1)[-1].lower()
                    for e in (p.get("emailAddresses") or []) if "@" in e.get("value", "")}
         business = domains - _FREEMAIL
-        if org:
-            target, why = "Work", f"Radi u: {org}."
-        elif business:
-            target, why = "Work", f"Adresa na {sorted(business)[0]}, nije osobna."
-        else:
-            target, why = "Private", "Ni tvrtke ni poslovne adrese."
+        target = "Work" if org or business else "Private"
         out.append(Proposal(
             id=f"label:{target}:{p['resourceName']}", kind="label",
-            contact=p["resourceName"], name=_display(p), before="(bez oznake)",
-            after=target, detail=why, sure=bool(org or business),
+            contact=p["resourceName"], name=_display(p),
+            after=target, sure=bool(org or business),
             context=_about(p), labels=_label_names(p, labels),
         ))
     return out
@@ -398,7 +391,6 @@ async def _spelling_proposals(author: Llm | None, book: list[dict],
                 contact=p["resourceName"], name=_display(p),
                 labels=_label_names(p, labels),
                 before=_display(p), after=" ".join(x for x in (given, family) if x),
-                detail="" if item.get("confident") else "Moglo bi se pisati i drugačije — provjeri.",
                 sure=bool(item.get("confident")),
                 payload={"givenName": given, "familyName": family},
             ))
@@ -410,7 +402,6 @@ class Suggestion(BaseModel):
     given: str
     family: str
     sure: bool = True
-    why: str = ""
 
 
 class PersonRow(BaseModel):
@@ -442,7 +433,8 @@ class Finding(BaseModel):
 
     id: str
     who: str
-    detail: str
+    shared: str      # name | email | phone; the page words it
+    value: str
 
 
 class ApplyItem(BaseModel):
@@ -603,7 +595,7 @@ async def proposals(request: Request, _admin: AuthUser = Depends(require_admin))
             extra=_extra_name(person),
             suggest=Suggestion(
                 given=fix.payload.get("givenName", ""), family=fix.payload.get("familyName", ""),
-                sure=fix.sure, why=fix.detail,
+                sure=fix.sure,
             ) if fix else None,
         ))
 
@@ -613,7 +605,7 @@ async def proposals(request: Request, _admin: AuthUser = Depends(require_admin))
         "assistant": author is not None,
         "suggested": sum(1 for r in rows if r.suggest),
         "people": [r.model_dump() for r in rows],
-        "duplicates": [Finding(id=f.id, who=f.name, detail=f.detail).model_dump()
+        "duplicates": [Finding(id=f.id, who=f.name, **f.payload).model_dump()
                        for f in _duplicate_findings(book)],
     }
 
@@ -629,9 +621,10 @@ class _Plan:
     add_to_label: defaultdict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     drop_from_label: defaultdict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
 
-    def fail(self, rid: str, why: str) -> None:
+    def fail(self, rid: str, code: str, detail: str = "") -> None:
+        """`code` is worded by the page; `detail` is the one value it quotes."""
         who = _display(self.by_id.get(rid, {})) or rid
-        self.failed.append({"id": rid, "error": f"{who}: {why}"[:220]})
+        self.failed.append({"id": rid, "who": who, "code": code, "detail": detail[:200]})
 
 
 def _born_change(item: ApplyItem, person: dict) -> tuple[bool, list[dict] | None, str | None]:
@@ -643,7 +636,7 @@ def _born_change(item: ApplyItem, person: dict) -> tuple[bool, list[dict] | None
         return True, [], None
     date = _parse_born(item.born)
     if date is None:
-        return True, None, f"„{item.born}” nije cijeli datum"
+        return True, None, "not_full_date"
     return True, [{"date": date}], None
 
 
@@ -652,7 +645,7 @@ def _plan_filing(plan: _Plan, item: ApplyItem, person: dict) -> None:
     if not target:
         return
     if target not in plan.labels:
-        plan.fail(item.id, f"oznaka {target!r} više ne postoji")
+        plan.fail(item.id, "label_gone", target)
         return
     filed = _label_names(person, plan.labels)
     if target in filed:
@@ -666,7 +659,7 @@ def _plan_filing(plan: _Plan, item: ApplyItem, person: dict) -> None:
 def _plan_item(plan: _Plan, item: ApplyItem) -> None:
     person = plan.by_id.get(item.id)
     if person is None:
-        plan.fail(item.id, "kontakt više ne postoji")
+        plan.fail(item.id, "contact_gone")
         return
     if item.remove:
         plan.remove.append(item.id)
@@ -676,12 +669,12 @@ def _plan_item(plan: _Plan, item: ApplyItem) -> None:
     given, family = item.given.strip(), item.family.strip()
     name_moved = (given, family) != (was.get("givenName", ""), was.get("familyName", ""))
     if name_moved and not (given or family):
-        plan.fail(item.id, "ime ne smije ostati prazno")
+        plan.fail(item.id, "name_empty")
         return
 
     born_moved, born, error = _born_change(item, person)
     if error:
-        plan.fail(item.id, error)
+        plan.fail(item.id, error, item.born)
         return
 
     if name_moved or born_moved:
@@ -711,12 +704,14 @@ async def _send_writes(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
                 # the rest, and a silent omission is still a failure.
                 if (results.get(rid) or {}).get("person"):
                     plan.done.append(rid)
+                elif status := (results.get(rid) or {}).get("status"):
+                    plan.fail(rid, "google", str(status))
                 else:
-                    plan.fail(rid, str((results.get(rid) or {}).get("status") or "nije upisano"))
+                    plan.fail(rid, "not_written")
         except Exception as exc:
             log.warning("upkeep: write batch failed: %s", exc, exc_info=True)
             for rid in chunk:
-                plan.fail(rid, str(exc))
+                plan.fail(rid, "google", str(exc))
 
 
 async def _send_removals(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
@@ -731,7 +726,7 @@ async def _send_removals(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
         except Exception as exc:
             log.warning("upkeep: delete batch failed: %s", exc, exc_info=True)
             for rid in chunk:
-                plan.fail(rid, str(exc))
+                plan.fail(rid, "google", str(exc))
 
 
 async def _send_filing(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
@@ -755,7 +750,7 @@ async def _send_filing(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
         except Exception as exc:
             log.warning("upkeep: filing into %s failed: %s", group, exc, exc_info=True)
             for rid in people:
-                plan.fail(rid, str(exc))
+                plan.fail(rid, "google", str(exc))
 
 
 @router.post("/apply")

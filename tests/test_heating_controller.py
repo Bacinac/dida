@@ -713,6 +713,51 @@ async def test_a_moving_room_reading_is_fed_again():
     assert options(bus, "external_temperature_input") == [19.2]
 
 
+async def test_a_head_that_never_takes_the_reading_is_a_valve_error_and_written_less():
+    """A head that stops taking writes never echoes the reading, so it looks as if the
+    room moved on every tick: it must be resent like any unechoed write, then
+    reported and slowed down, not written every two minutes for good."""
+    feed = f"{VALVE}:external_temperature_input"
+    ctrl, bus = await run(house({**SONOFF, (feed, "number"): (17.0, 5)}))
+    assert options(bus, "external_temperature_input") == [19.0]
+    bus.commands.clear()
+    await ctrl.tick()
+    assert options(bus, "external_temperature_input") == [], "too soon to tell a lost write from a slow echo"
+    ctrl._sent[feed] = time.monotonic() - H.RESEND_S - 1
+    await ctrl.tick()
+    assert options(bus, "external_temperature_input") == [19.0]
+    assert published(bus, "heating:room:7", "text") != H.ST_VALVE_ERROR, "not yet a faulty valve"
+
+    ctrl._written[feed] = (19.0, time.monotonic() - H.VERIFY_S - 1)
+    ctrl._sent[feed] = time.monotonic() - H.RESEND_S - 1
+    bus.commands.clear()
+    await ctrl.tick()
+    assert published(bus, "heating:room:7", "text") == H.ST_VALVE_ERROR
+    assert options(bus, "external_temperature_input") == [], "a broken head is retried at the slow pace"
+    ctrl._sent[feed] = time.monotonic() - H.VERIFY_S - 1
+    await ctrl.tick()
+    assert options(bus, "external_temperature_input") == [19.0]
+
+    ctrl._pool.state[(feed, "number")] = (19.0, 5)
+    await ctrl.tick()
+    assert published(bus, "heating:room:7", "text") != H.ST_VALVE_ERROR, "an echo makes it healthy again"
+
+
+async def test_a_room_that_moves_while_the_head_echoes_is_never_a_valve_error():
+    feed = f"{VALVE}:external_temperature_input"
+    ctrl, _ = await run(house(SONOFF))
+    ctrl._pool.state[(feed, "number")] = (19.0, 5)
+    await ctrl.tick()
+    assert feed not in ctrl._written, "an echoed reading leaves nothing pending"
+    ctrl._pool.state[(SENSOR, "temperature")] = (19.4, 5)
+    ctrl._sent[feed] = time.monotonic() - H.RESEND_S - 1
+    await ctrl.tick()
+    assert ctrl._written[feed][0] == 19.4
+    ctrl._pool.state[(feed, "number")] = (19.4, 5)
+    await ctrl.tick()
+    assert feed not in ctrl._written
+
+
 async def test_a_head_in_a_room_without_a_thermometer_uses_its_own():
     pool = house({**SONOFF, (f"{VALVE}:temperature_sensor_select", "enum"): ("remote_temperature", 60),
                   (VALVE, "temperature"): (19.0, 60)},

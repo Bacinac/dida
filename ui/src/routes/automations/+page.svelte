@@ -544,8 +544,6 @@
   });
 </script>
 
-<svelte:head><title>{t("nav.automations")}</title></svelte:head>
-
 {#if !form}
   <PageActions>
     <Button selected={showRuns} onclick={toggleRuns}>{t("auto.runs")}</Button>

@@ -139,7 +139,7 @@ async def create_user(body: UserCreate, request: Request, _admin: AuthUser = Dep
             body.username.strip(), pw_hash, role,
         )
     except asyncpg.UniqueViolationError as exc:
-        raise HTTPException(409, "korisničko ime već postoji") from exc
+        raise HTTPException(409, "That username already exists.") from exc
     return {"id": str(row["id"]), "username": row["username"], "role": row["role"]}
 
 
@@ -183,7 +183,7 @@ async def update_user(user_id: int, body: UserPatch, request: Request,
 @router.delete("/users/{user_id}", status_code=204)
 async def delete_user(user_id: int, request: Request, admin: AuthUser = Depends(require_admin)) -> None:
     if admin.id == user_id:
-        raise HTTPException(400, "ne možeš obrisati vlastiti račun")
+        raise HTTPException(400, "You cannot delete your own account.")
     pool = request.app.state.pool
     if await _is_last_admin(pool, user_id):
         raise HTTPException(400, "at least one administrator must remain")

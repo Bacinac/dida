@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import socket
 import time
 
@@ -324,6 +325,30 @@ async def test_a_socket_answering_without_a_status_is_reopened(rig):
     assert stale.polls == _STALE_REOPEN
     assert "bf1234" in rig._seen
     assert ("tuya:strip_patio_left_r", "on_off", True) in rig._bus.published
+
+
+class _Script(_Handle):
+    """Answers from a list, then repeats the last answer."""
+
+    def __init__(self, replies) -> None:
+        super().__init__(None)
+        self.replies = list(replies)
+
+    def status(self):
+        self.polls += 1
+        return self.replies[min(self.polls, len(self.replies)) - 1]
+
+
+async def test_a_failure_streak_is_said_once_and_the_recovery_once(rig, caplog):
+    # A strip switched off at the wall used to write 1 901 warnings a day.
+    down = {"Error": "Network Error: Device Unreachable", "Err": "905"}
+    handle = _Script([down] * 6 + [{"dps": {"20": True}}])
+    with caplog.at_level(logging.DEBUG, logger="dida.adapter.tuya"):
+        await _poll_until(rig, [handle], lambda made: rig._bus.published)
+    said = [(r.levelno, r.getMessage()) for r in caplog.records if "Strip Patio" in r.getMessage()]
+    assert [lvl for lvl, _ in said if lvl >= logging.WARNING] == [logging.WARNING]
+    assert sum(lvl == logging.DEBUG for lvl, _ in said) == 5
+    assert any(lvl == logging.INFO and "after 6 failed poll(s)" in m for lvl, m in said)
 
 
 async def test_a_status_carrying_only_unmapped_dps_still_counts_as_alive(rig):

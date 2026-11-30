@@ -37,6 +37,7 @@ from dida_core import (
     run_service,
     setup_logging,
 )
+from dida_core.liveness import serve_liveness
 from home_core.health import HealthMarker
 
 setup_logging()
@@ -152,6 +153,7 @@ async def main() -> None:
     log.info("journal up — dida.journal -> device_events, dida.logs -> app_logs")
 
     health = HealthMarker("dida", "journal")
+    await serve_liveness(bus, "journal", health)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):

@@ -71,8 +71,6 @@
   onMount(load);
 </script>
 
-<svelte:head><title>{t("heating.title")}</title></svelte:head>
-
 {#if err}<Notice tone="err">{err}</Notice>{/if}
 
 {#if view && draft}

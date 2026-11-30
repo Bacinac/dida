@@ -191,7 +191,7 @@ async def lifespan(app: FastAPI):
             await app.state.ch.close()
 
 
-app = FastAPI(title="DIDA API", lifespan=lifespan)
+app = FastAPI(title="DIDA API", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.state.hub = Hub()
 
 

@@ -734,8 +734,9 @@ def copy_history(days: int = 8) -> None:
     """Replace the demo's energy window without replaying it through the rollup views."""
     if type(days) is not int or days < 1:
         raise ValueError("history days must be a positive integer")
-    lock_path = Path(__file__).resolve().parent.parent / "state" / ".demo-history.lock"
-    with lock_path.open("a") as lock:
+    # The script itself is the lock: `state/` belongs to root on a real install, so
+    # a lock file there stopped every unprivileged daily refresh at this line.
+    with Path(__file__).resolve().open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         cutoff = int(_prod_history("SELECT toUnixTimestamp(toStartOfHour(now('UTC')))").strip())
         snapshots = []

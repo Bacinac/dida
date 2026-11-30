@@ -216,8 +216,6 @@
   </div>
 {/snippet}
 
-<svelte:head><title>{t("schedules.title")}</title></svelte:head>
-
 {#if !auth.isAdmin}
   <p class="text-m text-dida-text-muted">{t("settings.adminOnly")}</p>
 {:else}

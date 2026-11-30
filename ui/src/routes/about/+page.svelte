@@ -5,8 +5,6 @@
   import { version } from "#lib/version.svelte.js";
 </script>
 
-<svelte:head><title>DIDA</title></svelte:head>
-
 <About
   tagline={t("about.tagline")}
   intro={t("about.intro")}

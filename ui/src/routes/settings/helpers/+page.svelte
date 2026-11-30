@@ -231,8 +231,6 @@
   onMount(load);
 </script>
 
-<svelte:head><title>{t("helpers.pageTitle")}</title></svelte:head>
-
 {#if !auth.isAdmin}
   <p class="text-m text-dida-text-muted">{t("settings.adminOnly")}</p>
 {:else}

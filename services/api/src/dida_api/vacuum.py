@@ -10,12 +10,15 @@ translated into the robot's millimetres works from that one arrangement.
 from __future__ import annotations
 
 import json
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, can_see_page, current_user, require_admin
 from dida_api.visibility import can_view_entity
+
+log = logging.getLogger("dida.api.vacuum")
 
 router = APIRouter(prefix="/vacuum", tags=["vacuum"])
 
@@ -55,10 +58,11 @@ async def vacuum_map(request: Request, _user: AuthUser = Depends(vacuum_user)) -
     try:
         reply = await request.app.state.bus.nc.request(MAP_SUBJECT, b"{}", timeout=25)
     except Exception as exc:
-        raise HTTPException(503, f"Robot ne odgovara: {exc}") from exc
+        log.warning("vacuum did not answer: %s", exc)
+        raise HTTPException(503, "The robot is not answering.") from exc
     data = json.loads(reply.data)
     if not data.get("ok"):
-        raise HTTPException(409, data.get("error") or "Karta nije dostupna")
+        raise HTTPException(409, data.get("error") or "The map is not available.")
     async with request.app.state.pool.acquire() as conn:
         raw = await conn.fetchval(
             "SELECT value FROM adapter_config WHERE adapter = 'dreame' AND key = $1", PLACEMENT_KEY)
@@ -85,7 +89,8 @@ async def vacuum_live(request: Request, _user: AuthUser = Depends(vacuum_user)) 
     try:
         reply = await request.app.state.bus.nc.request(LIVE_SUBJECT, b"{}", timeout=8)
     except Exception as exc:
-        raise HTTPException(503, f"Robot ne odgovara: {exc}") from exc
+        log.warning("vacuum did not answer: %s", exc)
+        raise HTTPException(503, "The robot is not answering.") from exc
     return json.loads(reply.data)
 
 

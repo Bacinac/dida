@@ -53,8 +53,6 @@
   onMount(load);
 </script>
 
-<svelte:head><title>{t("nav.commands")}</title></svelte:head>
-
 <p class="mb-3 text-m text-dida-text-faint">{t("cmdlog.help")}</p>
 
 <Card>

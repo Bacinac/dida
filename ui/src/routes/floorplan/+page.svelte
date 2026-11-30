@@ -1172,8 +1172,6 @@
   }
 </script>
 
-<svelte:head><title>{t("nav.floorplan")}</title></svelte:head>
-
 <PageActions>
   {#if !edit}
     <Button selected={replay.active} onclick={toggleReplay} disabled={replay.loading || replayEntities.length === 0} title={replayEntities.length === 0 ? t("replay.noEntities") : undefined}>{t("replay.open")}</Button>

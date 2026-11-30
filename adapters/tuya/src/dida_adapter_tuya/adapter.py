@@ -438,14 +438,32 @@ class TuyaAdapter:
         self._handles[dev["id"]] = await loop.run_in_executor(self._exec, self._make_handle, dev)
         poll = self._cfg.int("poll_seconds", 10) if self._cfg else 10
         log.info("tuya device %s (%s) polling every %ds", dev.get("name", "?"), dev["ip"], poll)
+        name = dev.get("name", dev["ip"])
         empty = 0
+        # A device that is switched off fails every poll for days. The first failure
+        # of a streak is said out loud and the recovery once more; the polls in
+        # between go to DEBUG, so one dark strip no longer writes thousands of lines a
+        # day over the errors that matter. The badge carries the state meanwhile.
+        fails = 0
+        said = False
+
+        def level() -> int:
+            nonlocal said
+            if said:
+                return logging.DEBUG
+            said = True
+            return logging.WARNING
+
         while True:
             try:
                 handle = self._handles[dev["id"]]
                 async with self._lock_for(dev["id"]):
                     data = await loop.run_in_executor(self._exec, _fresh, handle, handle.status)
                 if isinstance(data, dict) and isinstance(data.get("dps"), dict):
-                    empty = 0
+                    if fails:
+                        log.info("tuya %s: answering again after %d failed poll(s)", name, fails)
+                    empty = fails = 0
+                    said = False
                     self._seen[dev["id"]] = time.monotonic()
                     if dev["id"] in self._lost:
                         self._lost.discard(dev["id"])
@@ -454,18 +472,21 @@ class TuyaAdapter:
                     self._emit(dev, dev_slug, data["dps"])
                 elif isinstance(data, dict) and data.get("Error"):
                     self._lost.add(dev["id"])
-                    log.warning("tuya %s: %s", dev.get("name", dev["ip"]), data.get("Error"))
+                    fails += 1
+                    log.log(level(), "tuya %s: %s", name, data.get("Error"))
                 else:
                     self._lost.add(dev["id"])
+                    fails += 1
                     empty += 1
                     if empty >= _STALE_REOPEN:
-                        log.warning("tuya %s: %d polls answered without a status, reopening the connection",
-                                    dev.get("name", dev["ip"]), empty)
+                        log.log(level(), "tuya %s: %d polls answered without a status, reopening the connection",
+                                name, empty)
                         await self._reopen(dev)
                         empty = 0
             except Exception as exc:
                 self._lost.add(dev["id"])
-                log.warning("tuya %s poll: %s", dev.get("name", dev["ip"]), exc, exc_info=True)
+                fails += 1
+                log.log(level(), "tuya %s poll: %s", name, exc, exc_info=True)
             await asyncio.sleep(self._cfg.int("poll_seconds", 10) if self._cfg else 10)
 
     async def _restore_power(self, dev: dict, dev_slug: str, dps: dict) -> None:

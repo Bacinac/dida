@@ -189,7 +189,8 @@ def test_copy_history_exports_a_bounded_snapshot_and_is_stable_across_native_blo
 
     source = ast.parse((Path(__file__).parents[1] / "scripts/refresh-demo-data.py").read_text())
     function = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == "copy_history")
-    (tmp_path / "state").mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/refresh-demo-data.py").touch()
     namespace = {"Path": Path, "fcntl": fcntl, "__file__": str(tmp_path / "scripts/refresh-demo-data.py"),
                  "_prod_history": export, "_dev_history": query(client), "_insert_history": insert(client),
                  "_pause_history_writer": pause(events), "replace_history": replace_history, "dev_psql": lambda sql: None}

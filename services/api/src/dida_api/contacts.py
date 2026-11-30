@@ -213,10 +213,10 @@ async def import_export(
     and no token. Never prunes: an export is usually a subset, and pruning against
     one would empty the table."""
     if len(text) > _MAX_EXPORT:
-        raise HTTPException(413, "Datoteka je prevelika.")
+        raise HTTPException(413, "The file is too large.")
     book = read_export(text)
     if not book:
-        raise HTTPException(400, "U datoteci nema nijednog kontakta s rođendanom.")
+        raise HTTPException(400, "The file has no contact with a birthday.")
     return await store_book(request.app.state.pool, book, source="file", prune=False)
 
 

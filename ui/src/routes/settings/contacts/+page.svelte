@@ -17,7 +17,23 @@
   type Row = Loaded["people"][number];
   type Edit = { given: string; family: string; born: string; label: string; remove: boolean };
 
+  type Failure = Awaited<ReturnType<typeof api.upkeepApply>>["failed"][number];
+  type Duplicate = Loaded["duplicates"][number];
+
   const LABELS = ["Work", "Private"] as const;
+  const SHARED: Record<Duplicate["shared"], (value: string) => string> = {
+    name: () => t("upkeep.shared.name"),
+    email: (value) => t("upkeep.shared.email", { value }),
+    phone: (value) => t("upkeep.shared.phone", { value }),
+  };
+  const FAILED: Record<Failure["code"], (f: Failure) => string> = {
+    contact_gone: ({ who }) => t("upkeep.fail.contact_gone", { who }),
+    name_empty: ({ who }) => t("upkeep.fail.name_empty", { who }),
+    not_full_date: ({ who, detail }) => t("upkeep.fail.not_full_date", { who, detail }),
+    label_gone: ({ who, detail }) => t("upkeep.fail.label_gone", { who, detail }),
+    not_written: ({ who }) => t("upkeep.fail.not_written", { who }),
+    google: ({ who, detail }) => t("upkeep.fail.google", { who, detail }),
+  };
 
   let survey = $state<Awaited<ReturnType<typeof api.upkeepSurvey>> | null>(null);
   let people = $state<Row[]>([]);
@@ -33,7 +49,7 @@
   let only = $state<"all" | "suggested" | "noBirthday" | "changed">("all");
   let busy = $state<"" | "load" | "apply">("");
   let msg = $state("");
-  let failures = $state<{ id: string; error: string }[]>([]);
+  let failures = $state<Failure[]>([]);
 
   const flat = (s: string) =>
     s.normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[đĐ]/g, "d").toLowerCase();
@@ -216,7 +232,7 @@
     <div class="mt-3"><Notice tone="err">
       <p class="text-s">{t("upkeep.someFailed", { count: failures.length })}</p>
       {#each failures as f (f.id)}
-        <p class="text-s text-dida-text-faint">{f.error}</p>
+        <p class="text-s text-dida-text-faint">{FAILED[f.code](f)}</p>
       {/each}
     </Notice></div>
   {/if}
@@ -277,8 +293,11 @@
               <input type="date" bind:value={edit[p.id].born} aria-label={t("upkeep.born")}
                 title={t("upkeep.born")} class="w-40" />
             </div>
-            {#if p.suggest?.why}
-              <p class="mt-1 text-s text-dida-text-faint">{p.suggest.why}</p>
+            {#if p.suggest && !p.suggest.sure}
+              <p class="mt-1 text-s text-dida-text-faint">{t("upkeep.why.spelling")}</p>
+            {/if}
+            {#if p.empty}
+              <p class="mt-1 text-s text-dida-text-faint">{t("upkeep.why.empty")}</p>
             {/if}
           {/if}
         </div>
@@ -295,7 +314,7 @@
           <div class="flex items-start gap-3 rounded border border-dida-border bg-dida-panel-2 px-3 py-2">
             <div class="min-w-0 flex-1">
               <div class="text-m">{d.who}</div>
-              <p class="mt-0.5 text-s text-dida-text-faint">{d.detail}</p>
+              <p class="mt-0.5 text-s text-dida-text-faint">{SHARED[d.shared](d.value)}</p>
             </div>
             <a href="https://contacts.google.com" target="_blank" rel="noreferrer"
               class="shrink-0 text-s text-dida-accent hover:underline">{t("upkeep.openGoogle")}</a>

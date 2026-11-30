@@ -85,3 +85,33 @@ def test_no_service_hardcodes_the_level_any_more():
             if "logging.basicConfig(level=logging.INFO" in f.read_text(errors="ignore"):
                 offenders.append(str(f.relative_to(root)))
     assert not offenders, f"hardcoded log level in: {offenders}"
+
+
+@pytest.fixture
+def _restore_chatty():
+    from dida_core.logsetup import CHATTY
+    saved = {n: logging.getLogger(n).level for n in CHATTY}
+    yield CHATTY
+    for n, lvl in saved.items():
+        logging.getLogger(n).setLevel(lvl)
+
+
+def test_per_request_libraries_are_quiet_at_info(monkeypatch, _restore_chatty):
+    """httpx and aiohttp.access log one INFO line per request; on production that
+    was three quarters of `app_logs`. Their warnings and errors still pass."""
+    monkeypatch.delenv("DIDA_LOG_LEVEL", raising=False)
+    setup_logging()
+    for name in _restore_chatty:
+        log = logging.getLogger(name)
+        assert not log.isEnabledFor(logging.INFO), name
+        assert log.isEnabledFor(logging.WARNING), name
+
+
+def test_debug_lets_them_through(monkeypatch, _restore_chatty):
+    # Someone who raised one container to DEBUG mid-incident wants every request.
+    for name in _restore_chatty:
+        logging.getLogger(name).setLevel(logging.NOTSET)
+    monkeypatch.setenv("DIDA_LOG_LEVEL", "DEBUG")
+    setup_logging()
+    for name in _restore_chatty:
+        assert logging.getLogger(name).level == logging.NOTSET, f"{name} follows the root"

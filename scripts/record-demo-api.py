@@ -15,10 +15,13 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
-BASE = os.environ.get("DIDA_DEMO_UI", "http://localhost:5273")
+BASE = os.environ.get("DIDA_DEMO_UI", "http://localhost:5173")
 USER = os.environ.get("DIDA_DEMO_USER", "admin")
 PW = os.environ.get("DIDA_DEMO_PASS", "")
 OUT = Path(os.environ.get("DIDA_DEMO_OUT", "/out"))
+# Keyed outside the path namespace (every path starts with "/"); demo-net.js
+# answers these with their recorded status instead of a 200 it never saw.
+ERRORS = "__errors__"
 
 ROUTES = [
     "/floorplan", "/cameras", "/media", "/heating", "/automations",
@@ -62,10 +65,41 @@ def scrub_cloudflare(fixtures: dict[str, object]) -> int:
     return dropped
 
 
+def unanswered(errors: dict[str, dict], fixtures: dict[str, object]) -> dict[str, dict]:
+    """The error replies to calls that never once answered 200.
+
+    Dropping them left a hole the replay filled with `[]`, a body of the wrong
+    shape: the contacts page read `labels` off a list and threw. A call that did
+    answer 200 at some point keeps that body (the pre-login 401 of /auth/me).
+    A 401 is never replayed: the client reads it as a lost session and the demo,
+    whose visitor is always signed in, would send them to the login page."""
+    return {k: v for k, v in errors.items() if k not in fixtures and v["status"] != 401}
+
+
+def visit(page, route: str, seen: list[str], fixtures: dict[str, object]) -> bool:
+    """Open one route, twice if it stays silent; True once it has answered."""
+    for attempt in (1, 2):
+        before = len(seen)
+        with contextlib.suppress(Exception):     # a poll-forever page never settles
+            page.goto(f"{BASE}{route}", wait_until="networkidle", timeout=25000)
+        waited = 0
+        while len(seen) == before and waited < 10000:
+            page.wait_for_timeout(100)
+            waited += 100
+        if len(seen) > before:
+            page.wait_for_timeout(1200)
+            late = f" (first answer after {waited} ms)" if waited > 1200 else ""
+            print(f"  {route}: {len(fixtures)} recorded{late}", flush=True)
+            return True
+        print(f"  {route}: silent, attempt {attempt}/2", flush=True)
+    return False
+
+
 def main() -> int:
     fixtures: dict[str, object] = {}
+    errors: dict[str, dict] = {}
     misses: list[str] = []
-    seen: list[str] = []          # every recorded response, in order — the liveness signal
+    seen: list[str] = []          # every answer, error or not, in order — the liveness signal
     gone: set[str] = set()
 
     with sync_playwright() as p:
@@ -81,12 +115,24 @@ def main() -> int:
             u = urlsplit(res.url)
             if "/api/" not in u.path or res.request.method != "GET":
                 return
-            # Only successful bodies, and let later (authenticated) responses win:
-            # the first /auth/me of the session is the pre-login 401.
-            if res.status != 200:
+            if res.status != 200 and res.status < 400:
                 return
             key = u.path.split("/api", 1)[1] + (("?" + u.query) if u.query else "")
+            # An error is an answer too: a route whose only call failed is not
+            # silent, and the log says which call and how.
             seen.append(key)
+            # Only the app's own calls: a camera <img> that 404s is not a body
+            # anything reads, and the replay answers snapshots itself.
+            if res.status >= 400 and res.request.resource_type in ("fetch", "xhr"):
+                try:
+                    body = res.json()
+                except (ValueError, PlaywrightError):
+                    body = None
+                if key not in errors:
+                    print(f"    {key}: {res.status}", flush=True)
+                errors[key] = {"status": res.status, "body": body}
+            if res.status >= 400:
+                return
             try:
                 fixtures[key] = res.json()
             except ValueError:
@@ -124,24 +170,7 @@ def main() -> int:
         #
         # Networkidle can also come before the page has asked for anything, on a dev
         # server still compiling after its restart, so the wait is for the first answer.
-        failed: list[str] = []
-        for r in ROUTES:
-            for attempt in (1, 2):
-                before = len(seen)
-                with contextlib.suppress(Exception):     # a poll-forever page never settles
-                    page.goto(f"{BASE}{r}", wait_until="networkidle", timeout=25000)
-                waited = 0
-                while len(seen) == before and waited < 10000:
-                    page.wait_for_timeout(100)
-                    waited += 100
-                if len(seen) > before:
-                    page.wait_for_timeout(1200)
-                    late = f" (first answer after {waited} ms)" if waited > 1200 else ""
-                    print(f"  {r}: {len(fixtures)} recorded{late}", flush=True)
-                    break
-                print(f"  {r}: silent, attempt {attempt}/2", flush=True)
-                if attempt == 2:
-                    failed.append(r)
+        failed = [r for r in ROUTES if not visit(page, r, seen, fixtures)]
 
         ctx.close()
         b.close()
@@ -151,8 +180,12 @@ def main() -> int:
         return 1
 
     print("cloudflare rows dropped:", scrub_cloudflare(fixtures))
+    failures = unanswered(errors, fixtures)
+    fixtures[ERRORS] = failures
     (OUT / "api-fixtures.json").write_text(json.dumps(fixtures))
-    print("endpoints:", len(fixtures))
+    print("endpoints:", len(fixtures) - 1)
+    print("error answers replayed as recorded:",
+          ", ".join(f"{k} ({v['status']})" for k, v in sorted(failures.items())) or "none")
     print("non-JSON responses:", misses[:8] or "none")
     print("bodies dropped before they were read:", sorted(gone - fixtures.keys()) or "none")
     return 0

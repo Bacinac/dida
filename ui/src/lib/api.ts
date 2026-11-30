@@ -1555,13 +1555,19 @@ export const api = {
       id: string; name: string; given: string; family: string;
       born: string; born_raw: string; labels: string[]; context: string;
       empty: boolean; extra: string;
-      suggest: { given: string; family: string; sure: boolean; why: string } | null;
+      suggest: { given: string; family: string; sure: boolean } | null;
     }[];
-    duplicates: { id: string; who: string; detail: string }[];
+    duplicates: { id: string; who: string; shared: "name" | "email" | "phone"; value: string }[];
   }> => request(`/contacts/upkeep/proposals`, { method: "POST", deadlineMs: MODEL_MS }).then(jsonOrThrow),
   upkeepApply: (
     items: { id: string; given: string; family: string; born: string; target: string; remove: boolean }[],
-  ): Promise<{ applied: number; failed: { id: string; error: string }[] }> =>
+  ): Promise<{
+    applied: number;
+    failed: {
+      id: string; who: string; detail: string;
+      code: "contact_gone" | "name_empty" | "not_full_date" | "label_gone" | "not_written" | "google";
+    }[];
+  }> =>
     request(`/contacts/upkeep/apply`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

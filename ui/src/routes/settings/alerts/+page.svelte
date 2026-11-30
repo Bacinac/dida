@@ -101,8 +101,6 @@
   }
 </script>
 
-<svelte:head><title>{t("alerts.title")} · DIDA</title></svelte:head>
-
 {#if err}
   <Notice tone="err">{err}</Notice>
 {/if}

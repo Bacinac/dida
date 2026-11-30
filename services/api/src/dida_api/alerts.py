@@ -20,10 +20,12 @@ silences in `alert_silences` (/system/alerts/silence).
 Deliberately NOT device automations: system health is not a device capability, so
 routing it through the canonical entity model would pollute the capability
 vocabulary and clutter the device pickers. This is a purpose-built ops watchdog
-that reuses the one notify delivery path (bus → notify adapter → Web Push). It
-covers IN-BAND degradation (a peripheral fails while the core is up); whole-service
-outages (engine/nats/postgres down) stay with the external liveness monitor —
-belt and suspenders, same split as the CI/local-gate story.
+that reuses the one notify delivery path (bus → notify adapter → Web Push). Core
+services are watched here too: engine, automation and journal each answer
+`dida.alive.<service>` with the age of their own health marker (service_down),
+because docker leaves an `unhealthy` container running and nothing else would say
+so. The one thing this process cannot report is its own death, nor a dead bus or
+Postgres under it — that stays with a watcher outside the box polling /healthz.
 """
 
 from __future__ import annotations
@@ -37,11 +39,14 @@ from datetime import UTC, datetime, timedelta
 
 import asyncpg
 from dida_core import app_setting, prepare_command, set_app_setting
+from dida_core.heating import validate_settings
+from dida_core.liveness import LIVENESS_SERVICES, STALE_AFTER_S, liveness_subject
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.backup import _BACKUP_DIR
+from dida_api.heating import SETTINGS_KEY as HEATING_KEY
 from dida_api.system import _gather
 
 log = logging.getLogger("dida.api.alerts")
@@ -106,6 +111,69 @@ def _disk_free_pct(path: str) -> float | None:
     return 100.0 * st.f_bavail / st.f_blocks
 
 
+# Room statuses that mean the controller cannot do its job there (heating.py's
+# vocabulary), each with what to tell the person who has to go and look.
+_HEATING_FAULTS = {
+    "valve_error": "glava ne prima postavku ili javlja kvar",
+    "stale": "nema svježeg očitanja temperature, soba se ne grije",
+    "no_sensor": "nema senzora temperature, soba se ne grije",
+}
+
+_HEATING_ROOMS_SQL = (
+    "SELECT cs.entity_id, cs.value #>> '{}' AS status, "
+    "COALESCE(a.name, a.kind, cs.entity_id) AS nm "
+    "FROM current_state cs "
+    "LEFT JOIN areas a ON cs.entity_id = 'heating:room:' || a.id "
+    "WHERE cs.entity_id LIKE 'heating:room:%' AND cs.capability = 'text' "
+    "ORDER BY cs.entity_id"
+)
+
+# The boiler is judged the way the controller judges it: no on_off row, or a row
+# on a device its adapter has declared unreachable, is a state nobody knows.
+_BOILER_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM current_state WHERE entity_id = $1 AND capability = 'on_off') "
+    "AS reported, d.reachable "
+    "FROM (SELECT $1::text AS eid) q "
+    "LEFT JOIN entities e ON e.entity_id = q.eid "
+    "LEFT JOIN devices d ON d.device_key = e.device_key"
+)
+
+# What the BABA mirror publishes per install (adapters/baba): `watchdog` and
+# `backup` text entities under the install's device, which goes unreachable when
+# the install stops sending its health snapshot.
+_BABA_FAULTS = {
+    ("watchdog", "gave_up"): "nadzor je odustao od servisa koji se ne oporavlja",
+    ("watchdog", "stale"): "nadzor servisa ne radi",
+    ("backup", "failed"): "sigurnosna kopija nije uspjela",
+    ("backup", "overdue"): "sigurnosna kopija kasni",
+}
+
+_BABA_HEALTH_SQL = (
+    "SELECT cs.entity_id, cs.value #>> '{}' AS state, "
+    "split_part(cs.entity_id, ':', 4) AS part, "
+    "COALESCE(d.label, d.name, 'BABA ' || split_part(cs.entity_id, ':', 3)) AS site, d.reachable "
+    "FROM current_state cs "
+    "JOIN entities e ON e.entity_id = cs.entity_id "
+    "LEFT JOIN devices d ON d.device_key = e.device_key "
+    "WHERE cs.entity_id LIKE 'baba:site:%' AND cs.capability = 'text' "
+    "AND split_part(cs.entity_id, ':', 4) IN ('watchdog', 'backup') "
+    "ORDER BY cs.entity_id"
+)
+
+# A lens BABA's tracker has seen something hanging on. An unreachable camera is
+# not judged: its last value is nobody's truth, and device_unreachable says that.
+_LENS_SQL = (
+    "SELECT cs.entity_id, (cs.value = 'true'::jsonb AND d.reachable IS NOT FALSE) AS on, "
+    "COALESCE(cam.label, cam.name, d.label, d.name, e.device_key) AS nm "
+    "FROM current_state cs "
+    "JOIN entities e ON e.entity_id = cs.entity_id "
+    "LEFT JOIN entities cam ON cam.entity_id = e.device_key "
+    "LEFT JOIN devices d ON d.device_key = e.device_key "
+    "WHERE cs.entity_id LIKE 'baba:%:lens' AND cs.capability = 'binary' "
+    "ORDER BY cs.entity_id"
+)
+
+
 class Evaluator:
     """Holds the anti-flap hold timers, the active-alert set, and the buffer-drop
     edge baseline across ticks. One instance per API process, on app.state."""
@@ -133,8 +201,8 @@ class Evaluator:
         if "consumer_lag" in rules:
             backlog = eng.get("backlog", -1)
             thr = rules["consumer_lag"]["threshold"] or 1000
-            # backlog == -1 → engine silent (its own out-of-band concern, watched
-            # externally); don't fire a lag alert on a down engine.
+            # backlog == -1 → engine silent: that is service_down's alert, and a lag
+            # alert on top of it would page twice for one fault.
             active = backlog >= 0 and backlog > thr
             out.append(("consumer_lag", "", active, float(max(backlog, 0)),
                         f"JetStream zaostatak: {max(backlog, 0)} poruka u redu"))
@@ -181,17 +249,7 @@ class Evaluator:
                         f"{n} automatizacija zaustavljeno breakerom (ponovljene greške)"))
 
         if "device_unreachable" in rules:
-            # One alert per device the adapter has declared unreachable. Scoped by
-            # device_key so several down devices are several alerts, each clearing on
-            # its own recovery. The verdict comes from the adapter (esphome
-            # connection, z2m availability, …), never from a stale timestamp — a
-            # switch quiet for hours is not unreachable, and this must not say so.
-            for d in await self.app.state.pool.fetch(
-                "SELECT device_key, COALESCE(label, name, device_key) AS nm "
-                "FROM devices WHERE reachable = false ORDER BY device_key"
-            ):
-                out.append(("device_unreachable", d["device_key"], True, 1.0,
-                            f"Uređaj „{d['nm']}” nedostupan"))
+            out += await self._device_unreachable()
 
         if "backup_stale" in rules:
             # The one failure that stays invisible until the day it matters. A
@@ -217,18 +275,124 @@ class Evaluator:
                         else "Disk stanja nedostupan"))
 
         if "alert_unrouted" in rules:
-            wanted = await alert_recipients(self.app.state.pool)
-            routes = await notify_routes(self.app)
-            reached = [r for r in wanted if routes is not None and r in routes]
-            if routes is None:
-                msg = "Notify adapter ne odgovara — kritične uzbune ne mogu izaći"
-            elif not wanted:
-                msg = "Kritične uzbune nemaju odabranog primatelja"
-            else:
-                names = ", ".join(w.split(":", 1)[-1] for w in wanted)
-                msg = f"Nijedan primatelj kritičnih uzbuna nema uređaj za obavijesti ({names})"
-            out.append(("alert_unrouted", "", not reached, float(len(reached)), msg))
+            out.append(await self._alert_unrouted())
 
+        if "service_down" in rules:
+            out += await self._service_down()
+        if "heating_fault" in rules:
+            out += await self._heating_fault()
+        if "baba_health" in rules:
+            out += await self._baba_health()
+        if "lens_obstructed" in rules:
+            out += await self._lens_obstructed()
+
+        return out
+
+    async def _device_unreachable(self) -> list[tuple[str, str, bool, float, str]]:
+        """One alert per device the adapter has declared unreachable. Scoped by
+        device_key so several down devices are several alerts, each clearing on its
+        own recovery. The verdict comes from the adapter (esphome connection, z2m
+        availability, …), never from a stale timestamp — a switch quiet for hours is
+        not unreachable, and this must not say so."""
+        return [("device_unreachable", d["device_key"], True, 1.0, f"Uređaj „{d['nm']}” nedostupan")
+                for d in await self.app.state.pool.fetch(
+                    "SELECT device_key, COALESCE(label, name, device_key) AS nm "
+                    "FROM devices WHERE reachable = false ORDER BY device_key")]
+
+    async def _alert_unrouted(self) -> tuple[str, str, bool, float, str]:
+        wanted = await alert_recipients(self.app.state.pool)
+        routes = await notify_routes(self.app)
+        reached = [r for r in wanted if routes is not None and r in routes]
+        if routes is None:
+            msg = "Notify adapter ne odgovara — kritične uzbune ne mogu izaći"
+        elif not wanted:
+            msg = "Kritične uzbune nemaju odabranog primatelja"
+        else:
+            names = ", ".join(w.split(":", 1)[-1] for w in wanted)
+            msg = f"Nijedan primatelj kritičnih uzbuna nema uređaj za obavijesti ({names})"
+        return ("alert_unrouted", "", not reached, float(len(reached)), msg)
+
+    async def _lens_obstructed(self) -> list[tuple[str, str, bool, float, str]]:
+        return [("lens_obstructed", r["entity_id"], r["on"], 1.0 if r["on"] else 0.0,
+                 f"Na leći kamere „{r['nm']}” nešto visi — treba je očistiti"
+                 if r["on"] else f"Leća kamere „{r['nm']}” je čista")
+                for r in await self.app.state.pool.fetch(_LENS_SQL)]
+
+    async def _service_down(self) -> list[tuple[str, str, bool, float, str]]:
+        """One condition per core service: down when it does not answer, or answers
+        with a marker older than the compose healthcheck allows (a main loop that
+        stopped, or an engine that withholds its own health)."""
+        nc = self.app.state.bus.nc
+
+        async def ask(svc: str) -> float | None:
+            try:
+                resp = await nc.request(liveness_subject(svc), b"", timeout=2)
+                age = json.loads(resp.data).get("loop_age_s")
+                return float(age) if age is not None else float("inf")
+            except Exception:
+                log.debug("liveness of %s not answered", svc, exc_info=True)
+                return None
+
+        ages = await asyncio.gather(*(ask(s) for s in LIVENESS_SERVICES))
+        out = []
+        for svc, age in zip(LIVENESS_SERVICES, ages, strict=True):
+            if age is None:
+                out.append(("service_down", svc, True, -1.0, f"Servis „{svc}” ne odgovara"))
+            elif age > STALE_AFTER_S:
+                stuck = "nikad nije javila da radi" if age == float("inf") else f"stoji {age:.0f} s"
+                out.append(("service_down", svc, True, age if age != float("inf") else -1.0,
+                            f"Servis „{svc}” ne radi — glavna petlja {stuck}"))
+            else:
+                out.append(("service_down", svc, False, age, f"Servis „{svc}” radi"))
+        return out
+
+    async def _heating_fault(self) -> list[tuple[str, str, bool, float, str]]:
+        """A heated room the controller cannot drive, and a boiler it cannot judge.
+        The controller says so once in its log and in the room's status; this is
+        what makes it reach a person. Read only while heating is commissioned: with
+        the master off nothing is driven, so nothing can be failing."""
+        pool = self.app.state.pool
+        raw = await app_setting(pool, HEATING_KEY)
+        out = []
+        try:
+            settings = validate_settings(json.loads(raw)) if raw else None
+            broken = False
+        except Exception:
+            log.debug("stored heating settings invalid", exc_info=True)
+            settings, broken = None, True
+        # The controller idles on a config it cannot decode, so a broken one is a
+        # house without heating — the fault, not a reason to judge nothing.
+        out.append(("heating_fault", "settings", broken, 1.0 if broken else 0.0,
+                    "Grijanje: spremljene postavke su neispravne, kontroler ne grije"
+                    if broken else "Grijanje: postavke u redu"))
+        enabled = settings is not None and settings.enabled
+        for r in await pool.fetch(_HEATING_ROOMS_SQL):
+            status = r["status"]
+            why = _HEATING_FAULTS.get(status) if enabled else None
+            out.append(("heating_fault", r["entity_id"], why is not None, 1.0 if why else 0.0,
+                        f"Grijanje, {r['nm']}: {why}" if why
+                        else f"Grijanje, {r['nm']}: u redu"))
+        if settings is not None and settings.boiler:
+            row = await pool.fetchrow(_BOILER_SQL, settings.boiler)
+            known = row is not None and row["reported"] and row["reachable"] is not False
+            out.append(("heating_fault", "boiler", enabled and not known, 0.0 if known else 1.0,
+                        "Grijanje: kotao ne javlja stanje — nema odluke o paljenju"
+                        if not known else "Grijanje: kotao javlja stanje"))
+        return out
+
+    async def _baba_health(self) -> list[tuple[str, str, bool, float, str]]:
+        """Each BABA install's own safety nets, as its mirror reports them: the
+        container watchdog, the DR backup, and whether the install reports at all."""
+        out = []
+        for r in await self.app.state.pool.fetch(_BABA_HEALTH_SQL):
+            part, state, site = r["part"], r["state"], r["site"]
+            if r["reachable"] is False:
+                why = "BABA ne javlja stanje — api ne radi ili veza ne prolazi"
+            else:
+                why = _BABA_FAULTS.get((part, state))
+            name = "nadzor servisa" if part == "watchdog" else "sigurnosna kopija"
+            out.append(("baba_health", r["entity_id"], why is not None, 1.0 if why else 0.0,
+                        f"{site}: {why}" if why else f"{site}: {name} u redu"))
         return out
 
     async def _load_silences(self) -> None:

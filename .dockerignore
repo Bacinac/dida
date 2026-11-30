@@ -28,16 +28,16 @@ media/
 logs/
 
 # Installed dependency trees: every image installs its own from a lockfile.
-node_modules/
-.venv/
-venv/
-.uv-cache/
+**/node_modules/
+**/.venv/
+**/venv/
+**/.uv-cache/
 
 # Build outputs and caches that regenerate inside the image.
-__pycache__/
-*.py[cod]
-*.egg-info/
-.svelte-kit/
+**/__pycache__/
+**/*.py[cod]
+**/*.egg-info/
+**/.svelte-kit/
 ui/build/
 android/.gradle/
 android/build/

@@ -94,7 +94,7 @@ async def create_scene(
             body.name.strip(), states,
         )
     except asyncpg.UniqueViolationError as exc:
-        raise HTTPException(409, "scena s tim imenom već postoji") from exc
+        raise HTTPException(409, "A scene with that name already exists.") from exc
     return {"id": row["id"], "name": row["name"], "count": len(states),
             "created_at": row["created_at"]}
 

@@ -102,8 +102,6 @@
   }
 </script>
 
-<svelte:head><title>{t("onboard.title")}</title></svelte:head>
-
 <div class="min-h-dvh bg-dida-bg text-dida-text">
   <div class="mx-auto flex max-w-md flex-col gap-4 px-5 py-8">
     <div class="flex justify-center"><Brand size="md" /></div>

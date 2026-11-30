@@ -58,3 +58,16 @@ def test_mac_picks_one_of_two_clients_sharing_a_name():
 def test_match_carries_the_access_point_so_the_zone_is_known():
     person = _parse_people("ana: Mobile Ana")[0]
     assert UnifiAdapter._match(CLIENTS, person)["uplinkDeviceId"] == "ap-up"
+
+
+def test_a_failure_streak_is_said_once_and_the_recovery_once(caplog):
+    # A controller that was down for six hours used to write 1 506 traces.
+    import logging
+    a = UnifiAdapter()
+    assert [a._fail_level("client poll") for _ in range(4)] == [logging.WARNING] + [logging.DEBUG] * 3
+    assert a._fail_level("device poll") == logging.WARNING, "each poll keeps its own streak"
+    with caplog.at_level(logging.INFO, logger="dida.adapter.unifi"):
+        a._log_ok("client poll")
+        a._log_ok("client poll")
+    assert [r.getMessage() for r in caplog.records] == ["unifi: client poll answering again after 4 failure(s)"]
+    assert a._fail_level("client poll") == logging.WARNING, "a new streak is loud again"

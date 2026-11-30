@@ -1,0 +1,31 @@
+-- Croatian for the API's error messages. The API answers in English and the
+-- client localises `detail` through this table (ui/src/lib/api.ts, tr()).
+INSERT INTO translations (key, lang, value) VALUES
+  ('The runner is not answering.', 'hr', 'Runner ne odgovara.'),
+  ('This adapter cannot scan the network.', 'hr', 'Adapter ne podržava skeniranje mreže.'),
+  ('The adapter is not answering.', 'hr', 'Adapter ne odgovara.'),
+  ('No such node.', 'hr', 'Nod ne postoji.'),
+  ('Host is required.', 'hr', 'Host je obavezan.'),
+  ('URL is required.', 'hr', 'URL je obavezan.'),
+  ('The NATS address is required.', 'hr', 'NATS adresa je obavezna.'),
+  ('The NATS user and password go in their own fields, not in the address.', 'hr',
+   'Korisnik i lozinka NATS-a upisuju se u zasebna polja, ne u adresu.'),
+  ('The Tuya adapter is not answering.', 'hr', 'Tuya adapter ne odgovara.'),
+  ('Enter the Tuya cloud Access ID and Secret (and the region), then save.', 'hr',
+   'Unesi Tuya cloud Access ID i Secret (i regiju) pa spremi.'),
+  ('The HomeKit adapter is not answering.', 'hr', 'HomeKit adapter ne odgovara.'),
+  ('The Android TV adapter is not answering.', 'hr', 'Android TV adapter ne odgovara.'),
+  ('The Cloudflare adapter is not answering.', 'hr', 'Cloudflare adapter ne odgovara.'),
+  ('The MQTT adapter is not answering.', 'hr', 'MQTT adapter ne odgovara.'),
+  ('The robot is not answering.', 'hr', 'Robot ne odgovara.'),
+  ('The map is not available.', 'hr', 'Karta nije dostupna.'),
+  ('The file is too large.', 'hr', 'Datoteka je prevelika.'),
+  ('The file has no contact with a birthday.', 'hr', 'U datoteci nema nijednog kontakta s rođendanom.'),
+  ('A scene with that name already exists.', 'hr', 'Scena s tim imenom već postoji.'),
+  ('That username already exists.', 'hr', 'Korisničko ime već postoji.'),
+  ('You cannot delete your own account.', 'hr', 'Ne možeš obrisati vlastiti račun.'),
+  ('Not connected to Google Contacts.', 'hr', 'Nisi povezan s Google kontaktima.'),
+  ('Google refused the token.', 'hr', 'Google je odbio token.'),
+  ('Connected read-only. Disconnect and connect again — the request now asks for write access too.', 'hr',
+   'Povezano je samo za čitanje. Odspoji pa se ponovno poveži — zahtjev sada traži i pravo pisanja.')
+ON CONFLICT (key, lang) DO NOTHING;

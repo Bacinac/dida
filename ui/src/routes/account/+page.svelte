@@ -107,8 +107,6 @@
 
 </script>
 
-<svelte:head><title>{t("account.title")}</title></svelte:head>
-
 <p class="mb-5 text-m text-dida-text-muted">{t("account.loggedAs")} <strong>{auth.user?.username}</strong> ({auth.user?.role ? t(`role.${auth.user.role}` as MessageKey) : ""}).</p>
 
 <!-- Cards flow into columns (masonry) so the page fills the width instead of one

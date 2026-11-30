@@ -1146,8 +1146,6 @@
   };
 </script>
 
-<svelte:head><title>{t("system.adapters")}</title></svelte:head>
-
 <PageHead
   sticky={false}
   facts={[

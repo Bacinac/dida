@@ -19,7 +19,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-UI_URL="${DIDA_DEMO_UI:-http://localhost:5273}"
+# The recorder's browser lives in the ui container's network namespace, so this is
+# the dev server's own port there, not the one published on the host.
+UI_URL="${DIDA_DEMO_UI:-http://localhost:5173}"
 # The recorder signs in as the dev admin. Keep that password in a 0600 file
 # rather than in a crontab line, which is world-readable on most systems and
 # ends up in shell history and process listings.
@@ -35,8 +37,8 @@ PROJECT="${DIDA_DEMO_PROJECT:-dida-demo}"
 # Not /tmp: a sandboxed shell has a private /tmp, and the daemon would mount its
 # own directory of that name, so the recorder's output never reaches this script.
 WORK="$(mktemp -d "$ROOT/.git/demo.XXXXXX")"
-# The build/deploy containers write as root, so hand the cleanup to a container
-# too — a plain rm -rf here fails on their files and leaves the tree behind.
+# Every container that writes into $WORK runs as this user, so a plain rm clears it.
+AS_ME="$(id -u):$(id -g)"
 ENGINE_HELD=0
 cleanup() {
     # The engine comes back whatever happened above — a failed gate must not leave
@@ -45,8 +47,11 @@ cleanup() {
         echo "== releasing the engine =="
         (cd "$ROOT" && docker compose start engine >/dev/null) || true
     fi
-    docker run --rm -v "$WORK":/w alpine:3 sh -c 'rm -rf /w/* /w/.[!.]* 2>/dev/null' || true
-    rmdir "$WORK" 2>/dev/null || true
+    rm -rf "$WORK" || true
+    if [[ -e "$WORK" ]]; then
+        echo "FAILED: $WORK is still there after cleanup" >&2
+        exit 1
+    fi
 }
 trap cleanup EXIT
 
@@ -83,23 +88,30 @@ python3 "$ROOT/scripts/refresh-demo-data.py" --anonymise-only
 # clean bundle before the browser ever opens.
 echo "== restarting dev ui for a clean recorder run =="
 (cd "$ROOT" && docker compose restart ui >/dev/null)
+ready=0
 for _ in $(seq 1 60); do
-    curl -fsS -o /dev/null "$UI_URL" 2>/dev/null && break
+    docker exec dida-ui node -e \
+        "fetch('$UI_URL/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" 2>/dev/null \
+        && { ready=1; break; }
     sleep 1
 done
+[[ "$ready" == 1 ]] || { echo "dev ui did not answer at $UI_URL within 60 s" >&2; exit 1; }
 
+# Not --network host: Chromium aborts every in-flight load with ERR_NETWORK_CHANGED
+# whenever an interface appears on the host, which every container start does. A
+# parallel test run then blanked whole routes (/settings/users "silent" twice in a
+# row). The ui container's namespace has one interface that never changes.
 echo "== recording API fixtures from $UI_URL =="
-docker run --rm --network host \
+docker run --rm --user "$AS_ME" -e HOME=/tmp --network container:dida-ui \
     -v "$ROOT/scripts":/s:ro -v "$WORK":/out -w /s \
     -e DIDA_DEMO_UI="$UI_URL" -e DIDA_DEMO_PASS="$DEMO_PASS" -e DIDA_DEMO_OUT=/out \
     mcr.microsoft.com/playwright/python:v1.49.1-noble \
-    sh -lc "pip -q install 'playwright==1.49.1' >/dev/null 2>&1; python record-demo-api.py"
+    sh -lc "pip -q install --user 'playwright==1.49.1' >/dev/null 2>&1; python record-demo-api.py"
 
 # Live adapter status echoes hosts the DB never held (an adapter names the AVR
 # it is connected to), so those identifiers can only be caught here, after the
-# recording. The container wrote the file as root — hand it back first.
+# recording.
 echo "== scrubbing fixture identifiers =="
-docker run --rm -v "$WORK":/w alpine:3 chown "$(id -u):$(id -g)" /w/api-fixtures.json
 python3 "$ROOT/scripts/refresh-demo-data.py" --scrub-fixtures "$WORK/api-fixtures.json"
 
 # A demo that leaked a household name would be unfixable once cached publicly.
@@ -127,12 +139,12 @@ import json;print(' '.join(f['key'] for f in json.load(open('$WORK/api-fixtures.
 done
 
 echo "== building demo =="
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+docker run --rm --user "$AS_ME" -e HOME=/tmp \
     -v "$ROOT/ui":/app -v "$WORK":/w -v "$ROOT/demo-snapshots":/snaps:ro -w /app node:24 \
     sh -lc "./build-demo.sh /w/api-fixtures.json /w/demo-dist /w/plans /snaps" | tail -1
 
 echo "== link card =="
-docker run --rm --user "$(id -u):$(id -g)" -v "$ROOT:$ROOT:ro" -v "$WORK:$WORK" node:24 \
+docker run --rm --user "$AS_ME" -v "$ROOT:$ROOT:ro" -v "$WORK:$WORK" node:24 \
     node "$ROOT/ui/src/lib/kit/linkcard.mjs" "$WORK/demo-dist" https://demo-dida.boskovic.biz \
     "$ROOT/docs/screenshots/social-preview.png" "DIDA — live demo" \
     "Home automation on industrial foundations: every protocol isolated in its own process, a validated capability model at the core, control from the floor plan. A public demo over a recorded, anonymised house."
@@ -142,7 +154,7 @@ docker run --rm --pull=never -v "$ROOT:/w:ro" -v "$WORK/demo-dist:/site:ro" \
     --entrypoint python dida/api:latest /w/scripts/demo-visual-gate.py /site
 
 echo "== deploying to $PROJECT =="
-docker run --rm -v "$WORK/demo-dist":/site -w /site \
+docker run --rm --user "$AS_ME" -e HOME=/tmp -v "$WORK/demo-dist":/site -w /site \
     -e CLOUDFLARE_API_TOKEN="$(tr -d ' \n' < "$CF_TOKEN_FILE")" \
     -e CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT" node:24 \
     sh -lc "npx -y wrangler@latest pages deploy /site --project-name $PROJECT 2>&1 | grep -E 'Deployment complete|error'"

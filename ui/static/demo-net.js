@@ -154,6 +154,8 @@
     }
 
     if (method === "GET") {
+      const failed = db.__errors__?.[path];
+      if (failed) return jsonRes(failed.body ?? { detail: "" }, failed.status);
       const hit = lookup(path);
       if (hit === undefined) {
         // Loud in the console so a thin page is traceable to a missing

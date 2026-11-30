@@ -30,7 +30,8 @@ SEVERITIES = frozenset({"debug", "info", "notice", "warning", "error"})
 # its raw key, so a new one is added here and given its words in the UI catalogue.
 JournalKind = Literal[
     "automation_error", "automation_fired", "automation_stale", "breaker_trip",
-    "command_failed", "device_left", "device_renamed", "dhcp_lease", "manual_override",
+    "command_failed", "device_left", "device_renamed", "dhcp_lease", "health_failed",
+    "health_recovered", "manual_override",
     "manual_released", "offline", "online", "pairing", "pairing_failed", "removed", "restored",
     "state_restored", "validation_rejected", "vehicle_arrived", "vehicle_left", "vlan_down", "vlan_up",
 ]

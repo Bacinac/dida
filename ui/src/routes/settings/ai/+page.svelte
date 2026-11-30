@@ -30,8 +30,6 @@
   });
 </script>
 
-<svelte:head><title>{t("settings.title")}</title></svelte:head>
-
 {#if !auth.isAdmin}
   <p class="text-m text-dida-text-muted">{t("settings.adminOnly")}</p>
 {:else if err}

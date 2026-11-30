@@ -4,6 +4,8 @@ import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { sveltekit } from "@sveltejs/kit/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const publicHosts = [process.env.DIDA_APP_URL ?? "", ...(process.env.DIDA_CORS_ORIGINS ?? "").split(",")]
   .map((origin) => URL.parse(origin.trim())?.hostname)
@@ -14,6 +16,13 @@ const publicHosts = [process.env.DIDA_APP_URL ?? "", ...(process.env.DIDA_CORS_O
 // the demo network shim injected. Normal builds are untouched — adapter-node,
 // no shim.
 const demo = process.env.DIDA_DEMO === "1";
+
+// app.html's own inline scripts are not Kit's to nonce (a nonce in the template
+// breaks the prerendered demo fallback), so they are allowed by hash, taken from
+// the template itself so an edit there can never drift from the policy.
+const templateScriptHashes = [
+  ...readFileSync(new URL("./src/app.html", import.meta.url), "utf8").matchAll(/<script>([\s\S]*?)<\/script>/g),
+].map(([, body]) => `sha256-${createHash("sha256").update(body).digest("base64")}` as const);
 
 // The browser always talks to SvelteKit; /api/* is proxied to the FastAPI
 // service (dev) so there is no CORS dance and the WebSocket upgrade works.
@@ -34,6 +43,30 @@ export default defineConfig({
       // script with different types replace each other on every load — the
       // worker's activate then reloads every open tab, forever.
       serviceWorker: { register: false },
+      // Every page is rendered per request (and its boot script differs by route
+      // depth), so a per-request nonce is the only script allowance that holds.
+      // img-src stays open to https: because media players report artwork on
+      // whatever CDN the stream comes from; remote_render.wasm needs wasm-unsafe-eval.
+      csp: demo
+        ? undefined
+        : {
+            mode: "auto",
+            directives: {
+              "default-src": ["self"],
+              "script-src": ["self", "wasm-unsafe-eval", ...templateScriptHashes],
+              "style-src": ["self", "unsafe-inline"],
+              "img-src": ["self", "data:", "blob:", "https:"],
+              "media-src": ["self", "blob:"],
+              "connect-src": ["self"],
+              "font-src": ["self", "data:"],
+              "worker-src": ["self"],
+              "manifest-src": ["self"],
+              "object-src": ["none"],
+              "base-uri": ["self"],
+              "form-action": ["self"],
+              "frame-ancestors": ["none"],
+            },
+          },
     }),
   ],
   server: {

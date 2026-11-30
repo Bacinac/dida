@@ -77,9 +77,10 @@ OPEN_SETPOINT, SHUT_SETPOINT = 28.0, 10.0
 # an open room gets the whole radiator.
 HEATING_VALVE_POSITION = 100.0
 # The room's reading fed to a head that regulates on an external one: resent once it
-# moves this far, and this often regardless — a head whose feed goes quiet falls
-# back to its own thermometer on the radiator.
-FEED_DELTA, FEED_S = 0.2, 600.0
+# moves this far, and this often regardless. A TRV-ZBT falls back to its own
+# thermometer two hours after the last reading it took, and an unchanged reading
+# restarts that clock, so the refresh leaves three lost writes of margin.
+FEED_DELTA, FEED_S = 0.2, 1800.0
 # A valve's own facets the controller reads. Window detection is `window_detection`
 # on a Tuya head and `open_window` on a Sonoff one.
 WINDOW_DETECTION = ("window_detection", "open_window")
@@ -558,12 +559,7 @@ class HeatingController:
         if temperature is not None:
             want = round(min(max(temperature, limits.get("min", temperature)),
                              limits.get("max", temperature)), 1)
-            fed = state.value(feed, "number")
-            since = time.monotonic() - self._sent.get(feed, 0.0)
-            moved = not isinstance(fed, int | float) or round(abs(float(fed) - want), 1) >= FEED_DELTA
-            if since >= FEED_S or (moved and since >= RESEND_S):
-                self._sent[feed] = time.monotonic()
-                await self._command(feed, "number", "set_value", {"value": want}, room)
+            await self._feed(room, feed, want, state)
         source = "remote_temperature" if temperature is not None else "local_temperature"
         if source not in _options(state, select, "enum"):
             room.status = ST_VALVE_ERROR
@@ -572,6 +568,31 @@ class HeatingController:
                 log.error("heating: %s offers no %r — unknown sensor vocabulary", select, source)
             return
         await self._converge(room, select, "enum", "set_option", source, state)
+
+    async def _feed(self, room: Room, feed: str, want: float, state: _State) -> None:
+        """`_converge` for a target that moves with the room: a head that stops taking
+        the reading never echoes one, so every write would count as the room having
+        moved. Unechoed since the first write it missed, it is resent every RESEND_S,
+        and after VERIFY_S reported once as a faulty valve and retried every VERIFY_S."""
+        fed = state.value(feed, "number")
+        now = time.monotonic()
+        since_sent = now - self._sent.get(feed, 0.0)
+        if isinstance(fed, int | float) and round(abs(float(fed) - want), 1) < FEED_DELTA:
+            self._written.pop(feed, None)
+            self._valve_errors.discard(feed)
+            if since_sent >= FEED_S:
+                await self._send(room, feed, "number", "set_value", want)
+            return
+        missed = feed in self._written
+        if missed and now - self._written[feed][1] >= VERIFY_S and feed not in self._valve_errors:
+            self._valve_errors.add(feed)
+            log.error("heating: %s did not take %s (reports %r) — check battery/pairing", feed, want, fed)
+        if feed in self._valve_errors:
+            room.status = ST_VALVE_ERROR
+        if since_sent >= (VERIFY_S if feed in self._valve_errors else RESEND_S):
+            if not missed:
+                self._written[feed] = (want, now)
+            await self._send(room, feed, "number", "set_value", want)
 
     def _check_fault(self, valve: str, state: _State, room: Room) -> None:
         fault = state.value(f"{valve}:fault_status", "text")

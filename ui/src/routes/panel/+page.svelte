@@ -379,8 +379,6 @@
     `/api/camera/${encodeURIComponent(id)}/snapshot?w=640&t=p${snapTick}`;
 </script>
 
-<svelte:head><title>{t("panel.view.title")}</title></svelte:head>
-
 <div class="fixed inset-0 flex flex-col overflow-hidden bg-dida-bg text-dida-text select-none">
   {#if status === "denied"}
     <div class="flex flex-1 flex-col items-center justify-center gap-3 text-center">

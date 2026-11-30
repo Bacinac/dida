@@ -21,7 +21,12 @@ Three planes:
   2. ROSTER (`baba.roster` + request/reply `baba.roster.get`) — the inventory:
      every camera + zone up front (not only ones that have fired), each camera's
      stable UUID and display name. Drives the entity catalog + prune.
-  3. MEDIA — pixels never touch the bus: each camera carries a `camera` descriptor
+  3. HEALTH (`baba.health`) — each install's own safety nets (the container
+     watchdog and the DR backup), a snapshot on start and every 60 s. Mirrored
+     onto one device per install, `baba:site:<key>`, which goes unreachable when
+     the snapshots stop: that is BABA's api gone, the same signal as a silent
+     `baba.state`.
+  4. MEDIA — pixels never touch the bus: each camera carries a `camera` descriptor
      (go2rtc live + BABA's REST archive); the browser pulls frames through DIDA's
      own proxy, which presents the peer key server-side.
 
@@ -107,6 +112,8 @@ PLACE_KINDS: tuple[JournalKind, ...] = ("vehicle_arrived", "vehicle_left")
 # Full inventory: pushed on every change + served on request (we may start later).
 ROSTER_SUBJECT = "baba.roster"
 ROSTER_REQUEST = "baba.roster.get"
+# Each install's watchdog + backup snapshot (BABA routes_health.py).
+HEALTH_SUBJECT = "baba.health"
 # BABA's mirror account may subscribe to replies under this prefix only. The
 # default `_INBOX` is shared with BABA's own services, whose replies a mirror must
 # neither read nor answer.
@@ -144,6 +151,23 @@ _CAM_CAPS = ("motion", "person_count", "object_class", "light_condition")
 # the camera it is named after.
 _LIGHT_NAME = "Floodlight"
 _LIGHT_SUFFIX = ":light"
+# Something hanging on the lens (BABA's tracker confirms it: a leaf, a spider on its
+# thread). Its own `binary` entity beside the camera, for the same reason as the
+# floodlight: the camera entity's capabilities are its vision state, and a generic
+# `binary` among them would show as a nameless flag. Announced the first time BABA
+# sends the field, so an install that does not yet have it grows no dead row.
+_LENS_NAME = "Lens obstructed"
+_LENS_SUFFIX = ":lens"
+
+# The install-level device and its two facets. `site` is not a camera UUID, so the
+# camera prune must leave this prefix alone.
+_SITE_PREFIX = f"{NAMESPACE}:site:"
+_HEALTH_PARTS = {"watchdog": "Service watchdog", "backup": "Backup"}
+# The states BABA itself calls a fault (`ok` is false for them, routes_health.py).
+# `off`/`none` mean the safety net is not installed on that host, which is a fact
+# about the host, not a failure.
+_HEALTH_FAULTS = {"watchdog": frozenset({"gave_up", "stale"}),
+                  "backup": frozenset({"failed", "overdue"})}
 # BABA reads the lamp off the DEVICE on every request, so this is how quickly DIDA
 # learns about a change made outside it — the vendor's app, or the camera's own
 # schedule, which stays in place as the fallback for the nights DIDA is down.
@@ -264,6 +288,9 @@ class _Site:
         self.media_error: str = ""
         # Last state snapshot from this install; the silence clock starts at connect.
         self.heard = time.monotonic()
+        # Last health snapshot, None until the install has sent one: a BABA that
+        # does not publish `baba.health` at all has no install device to time out.
+        self.health_heard: float | None = None
 
     @property
     def name(self) -> str:
@@ -312,6 +339,11 @@ class BabaAdapter:
         self._known_zones: set[str] = set()      # zone entity_ids announced
         self._known_scenes: set[str] = set()     # scene-region entity_ids announced
         self._known_bells: set[str] = set()      # bell entity_ids announced
+        self._known_lenses: set[str] = set()     # lens entity_ids announced
+        self._known_site_health: set[str] = set()  # install health entity_ids announced
+        # (site key, part) -> the state last journalled, seeded from current_state so
+        # a restart neither repeats a fault nor misses one that began while down.
+        self._health_state: dict[tuple[str, str], str] = {}
         # The floodlight: entity ids announced, the state last read off the device
         # (`toggle` has to know what it is toggling), and which cameras have a lamp
         # at all. The state cache is a mirror of the device, never a substitute for
@@ -482,6 +514,7 @@ class BabaAdapter:
         # the absent pass clears anyone no longer there.
         await self._rebuild_known_persons()
         await self._rebuild_known_objects()
+        await self._rebuild_health_state()
         spawn(self._cfg.poll_loop(), log=log, name="baba config poll")  # live edits
         spawn(self._camera_refresh_loop(), log=log, name="baba camera refresh")
         spawn(self._light_refresh_loop(), log=log, name="baba light refresh")
@@ -541,6 +574,8 @@ class BabaAdapter:
         for cid in site.roster:
             self._reach.pop(cid, None)
             forget_reachable(self._cam_dev(cid), NAMESPACE)
+        self._reach.pop(self._site_dev(site), None)
+        forget_reachable(self._site_dev(site), NAMESPACE)
         log.info("baba: stopped mirroring %s (no longer configured)", site.name)
 
     async def _connect_site(self, site: _Site) -> None:
@@ -559,6 +594,7 @@ class BabaAdapter:
             site.error = f"{host} disconnected"
             self._ok_status()
             await self._cameras_unreachable(site.roster, f"{site.name}: {host} disconnected")
+            await self._site_unreachable(site, f"{host} disconnected")
 
         async def _reconnected() -> None:
             log.info("baba: NATS reconnected (%s @ %s)", site.name, host)
@@ -593,10 +629,12 @@ class BabaAdapter:
         await site.nc.subscribe(STATE_SUBJECT, cb=partial(self._on_state, site))
         await site.nc.subscribe(BELL_SUBJECT, cb=partial(self._on_bell, site))
         await site.nc.subscribe(PLACE_SUBJECT, cb=partial(self._on_place, site))
+        await site.nc.subscribe(HEALTH_SUBJECT, cb=partial(self._on_health, site))
         # Names every subject, so this line stays the answer to "what is this
         # mirror actually reading" — it listed three while subscribing to four.
         log.info("baba: subscribed %s on %s (%s)",
-                 " + ".join((STATE_SUBJECT, BELL_SUBJECT, PLACE_SUBJECT, ROSTER_SUBJECT)),
+                 " + ".join((STATE_SUBJECT, BELL_SUBJECT, PLACE_SUBJECT, HEALTH_SUBJECT,
+                             ROSTER_SUBJECT)),
                  host, site.name)
         self._ok_status()
 
@@ -623,6 +661,9 @@ class BabaAdapter:
                 if quiet > SILENCE_S:
                     await self._cameras_unreachable(
                         site.roster, f"{site.name}: no state from BABA for {int(quiet)} s")
+                if site.health_heard is not None and now - site.health_heard > SILENCE_S:
+                    await self._site_unreachable(
+                        site, f"no health report from BABA for {int(now - site.health_heard)} s")
 
     async def _cameras_of(self, site_name: str) -> list[str]:
         """The cameras a location reported before, from their descriptors — all
@@ -675,6 +716,10 @@ class BabaAdapter:
         for cap in _CAM_CAPS:
             if cap in st:
                 self._pub(dev, cap, st[cap], name=self._camera_names.get(cid), device=dev)
+        lens = st.get("lens_obstructed")
+        if isinstance(lens, bool):
+            self._announce_lens(cid)
+            self._pub(f"{dev}{_LENS_SUFFIX}", "binary", lens, name=_LENS_NAME, device=dev)
 
         self._mirror_zones(st, cid, dev)
         self._mirror_scenes(st, cid, dev)
@@ -1004,7 +1049,10 @@ class BabaAdapter:
         live_subs: set[str] = set().union(*(s.live_subs for s in self._sites.values()))
         keys = {dk for r in await self.broker.call("entities", own=True)
                 if (dk := r["device_key"]) and dk.startswith("baba:")}
-        stale = sorted(dk for dk in keys if dk.removeprefix("baba:") not in live)
+        # An install device is not a camera: it leaves with its location
+        # (Settings → Adapters), never because a roster does not list it.
+        stale = sorted(dk for dk in keys
+                       if dk.removeprefix("baba:") not in live and not dk.startswith(_SITE_PREFIX))
         for dk in stale:
             # A PLACED entity outlives the prune. Its floor-plan spot and its room
             # are the operator's work, and BABA cannot give either back — so a
@@ -1026,6 +1074,7 @@ class BabaAdapter:
             self._known_scenes = {s for s in self._known_scenes if not s.startswith(f"{dk}:")}
             self._known_bells = {b for b in self._known_bells if not b.startswith(dk)}
             self._known_lights = {lt for lt in self._known_lights if not lt.startswith(f"{dk}:")}
+            self._known_lenses = {ln for ln in self._known_lenses if not ln.startswith(f"{dk}:")}
             self._light_state.pop(cid, None)
             self._has_light.pop(cid, None)
             self._lamp_recheck.pop(cid, None)
@@ -1051,6 +1100,8 @@ class BabaAdapter:
                 continue  # its camera is gone entirely — already dropped above
             if any(f":{kind}:" in eid for kind in _INLINE_KINDS):
                 continue  # inline sub-entities are NOT roster catalog — see _INLINE_KINDS
+            if eid.endswith(_LENS_SUFFIX):
+                continue  # announced from the snapshot, not the roster — like the inline kinds
             if eid.endswith(_LIGHT_SUFFIX):
                 # Nor is the floodlight: the ROSTER cannot say which camera has a
                 # lamp — the device answers that, and DIDA learns it by asking. Left
@@ -1326,6 +1377,115 @@ class BabaAdapter:
             name=_LIGHT_NAME, device=dev,
             device_name=self._camera_names.get(camera_id),
         )), log=log, name=f"announce {lamp}")
+
+    def _announce_lens(self, camera_id: str) -> None:
+        dev = self._cam_dev(camera_id)
+        lens = f"{dev}{_LENS_SUFFIX}"
+        if lens in self._known_lenses or self._bus is None:
+            return
+        self._known_lenses.add(lens)
+        spawn(self._bus.publish_entity(EntityInfo(
+            entity_id=lens, adapter=NAMESPACE, capabilities=["binary"],
+            name=_LENS_NAME, device=dev,
+            device_name=self._camera_names.get(camera_id),
+        )), log=log, name=f"announce {lens}")
+
+    # ------------------------------------------------------------ health plane
+    @staticmethod
+    def _site_dev(site: _Site) -> str:
+        return f"{_SITE_PREFIX}{site.key}"
+
+    async def _rebuild_health_state(self) -> None:
+        if self.broker is None:
+            return
+        try:
+            rows = await self.broker.call("state", prefix=_SITE_PREFIX, capabilities=["text"])
+        except Exception:
+            log.exception("baba: could not reload install health from DB")
+            return
+        for r in rows:
+            key, _, part = r["entity_id"].removeprefix(_SITE_PREFIX).rpartition(":")
+            if part in _HEALTH_PARTS and key:
+                with contextlib.suppress(json.JSONDecodeError, TypeError):
+                    self._health_state[(key, part)] = str(json.loads(r["value"]))
+
+    async def _on_health(self, site: _Site, msg) -> None:
+        """One install's watchdog + backup snapshot, mirrored as two `text` entities
+        on the install's device; a change into or out of a fault goes to the
+        journal, which is the record a live state cannot be."""
+        try:
+            snap = json.loads(msg.data)
+        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+            self._dropped(f"health:{site.key}", "baba: undecodable health snapshot from %s", site.name)
+            return
+        if not isinstance(snap, dict):
+            self._dropped(f"health:{site.key}", "baba: health snapshot from %s is not an object", site.name)
+            return
+        site.health_heard = time.monotonic()
+        dev = self._site_dev(site)
+        for part, label in _HEALTH_PARTS.items():
+            body = snap.get(part)
+            state = body.get("state") if isinstance(body, dict) else None
+            if not isinstance(state, str) or not state:
+                self._dropped(f"health:{site.key}:{part}",
+                              "baba: health snapshot from %s carries no %s state", site.name, part)
+                continue
+            eid = f"{dev}:{part}"
+            self._announce_site_health(site, eid, label)
+            self._pub(eid, "text", state, name=label, device=dev)
+            await self._journal_health(site, part, state, body)
+        # After the announce, so the verdict meets a device row.
+        if self._reach.get(dev) is not True:
+            self._reach[dev] = True
+            await set_reachable(self._bus, dev, NAMESPACE, True)
+
+    def _announce_site_health(self, site: _Site, eid: str, label: str) -> None:
+        if eid in self._known_site_health or self._bus is None:
+            return
+        self._known_site_health.add(eid)
+        spawn(self._bus.publish_entity(EntityInfo(
+            entity_id=eid, adapter=NAMESPACE, capabilities=["text"],
+            name=label, device=self._site_dev(site), device_name=f"BABA {site.name}",
+        )), log=log, name=f"announce {eid}")
+
+    async def _journal_health(self, site: _Site, part: str, state: str, body: dict) -> None:
+        k = (site.key, part)
+        was = self._health_state.get(k)
+        self._health_state[k] = state
+        if was == state:
+            return
+        failed, failing = state in _HEALTH_FAULTS[part], was in _HEALTH_FAULTS[part]
+        if failed == failing:
+            return  # ok ↔ restarting, or one fault into another: the state says it
+        dev = self._site_dev(site)
+        if failed:
+            message = f"{site.name}: {_HEALTH_PARTS[part].lower()} {state}"
+            if part == "watchdog":
+                gave_up = [c.get("name") for c in body.get("containers") or []
+                           if isinstance(c, dict) and c.get("gave_up")]
+                if gave_up:
+                    message += f" ({', '.join(str(n) for n in gave_up)})"
+            elif body.get("error"):
+                message += f" — {body['error']}"
+        else:
+            message = f"{site.name}: {_HEALTH_PARTS[part].lower()} {state} again"
+        await emit_journal(
+            self._bus, "health_failed" if failed else "health_recovered",
+            entity_id=f"{dev}:{part}", device_key=dev, source=f"adapter:{NAMESPACE}",
+            severity="error" if failed else "notice", message=message,
+            data={"part": part, "state": state, "was": was, **{
+                f: body.get(f) for f in ("at", "last_ok_at", "next_at", "error") if f in body}},
+        )
+
+    async def _site_unreachable(self, site: _Site, detail: str) -> None:
+        """The install stopped reporting its health. Only once it ever has: an older
+        BABA without `baba.health` has no install device to declare dead."""
+        dev = self._site_dev(site)
+        if site.health_heard is None or self._reach.get(dev) is False:
+            return
+        self._reach[dev] = False
+        log.warning("baba: %s — %s", site.name, detail)
+        await set_reachable(self._bus, dev, NAMESPACE, False, detail=f"{site.name}: {detail}")
 
     def _site_of(self, camera_id: str) -> _Site | None:
         """The install this camera belongs to. Its peer key is the one that opens

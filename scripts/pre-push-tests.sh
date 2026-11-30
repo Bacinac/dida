@@ -4,12 +4,10 @@
 # the machine, and blocks the push (non-zero exit) on any failure. Replaces the GitHub Actions workflow: same
 # checks, on this (fast) box, no external dependency.
 #
-# FAST by design: it does NOT rebuild images — it reuses the locally-built images
-# only for their DEPENDENCIES. Both ruff AND the tests run against the WORKING-TREE
-# source (ruff lints the mount; the tests put the source on PYTHONPATH ahead of
-# the baked packages), so a Python change is gated the moment you push — no rebuild
-# needed. (A change to running CONTAINERS still needs a rebuild+restart to go live;
-# a new dependency needs a rebuild so the image carries it.) Escape hatches:
+# Both ruff AND the tests run against the WORKING-TREE source (ruff lints the mount;
+# the tests put the source on PYTHONPATH ahead of the baked packages). The images
+# are rebuilt first and the running dev stack recreated on them
+# (tests/dev-current.sh), so what passes here is also what dev runs. Escape hatches:
 #   DIDA_SKIP_TESTS=1 git push      # skip this gate once
 #   git push --no-verify            # skip ALL pre-push hooks
 set -eu

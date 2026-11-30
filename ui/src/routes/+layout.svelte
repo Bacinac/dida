@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
-  import { Button, Dialogs, Frame, NewVersion, Toasts, i18n, theme, type Section } from "#lib/kit/index.js";
+  import { Button, Dialogs, Frame, Toasts, i18n, theme, type Section } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import { devices } from "#lib/store.svelte.js";
@@ -186,6 +186,27 @@
 
   const pathname = $derived(page.url.pathname);
 
+  // A page is named by the word of the link that leads to it, so the two cannot
+  // drift apart; the pages no link names are named here. Longest first, so a
+  // tab is not taken for the section it sits under.
+  type PageWord = { href: string; key: MessageKey };
+  const PAGE_WORDS = ([
+    ...SETTINGS_GROUPS.flatMap((g) => g.tabs),
+    ...CONSUMER_PAGES.flatMap((p) => (p.href ? [{ href: p.href, key: p.nav }] : [])),
+    { href: "/automations", key: "nav.automations" },
+    { href: "/automations/schedules", key: "nav.schedules" },
+    { href: "/account", key: "frame.account" },
+    { href: "/about", key: "about.title" },
+    { href: "/help", key: "help.title" },
+    { href: "/login", key: "login.title" },
+    { href: "/onboard", key: "onboard.title" },
+    { href: "/panel", key: "nav.panel" },
+  ] satisfies PageWord[]).sort((a, b) => b.href.length - a.href.length);
+  // an article names itself, in its own heading
+  const article = $derived(pathname.startsWith("/help/") ? help.bySlug(pathname.slice("/help/".length)) : undefined);
+  const pageWord = $derived(PAGE_WORDS.find((w) => pathname === w.href || pathname.startsWith(w.href + "/")));
+  const pageName = $derived(article ? article.title[i18n.locale] : pageWord ? t(pageWord.key) : null);
+
   // What the frame draws: the visible groups with their words, and each consumer
   // page's icon for the phone's bottom bar. The bar takes the highest-priority
   // home pages (PHONE_TAB_ORDER) that survived into the visible groups; the
@@ -214,6 +235,8 @@
   );
 </script>
 
+<svelte:head><title>{pageName ? `${pageName} · DIDA` : "DIDA"}</title></svelte:head>
+
 {#if !auth.checked}
   <div class="grid h-full place-items-center text-dida-text-faint">…</div>
 {:else if !showChrome}
@@ -230,6 +253,7 @@
       onlogout: logout,
     }}
     {help}
+    title={article ? undefined : (pageName ?? undefined)}
     version={version.label}
     focus={ui.focusMode}
   >
@@ -270,6 +294,5 @@
   {/if}
 {/if}
 
-<NewVersion watch={version} />
 <Toasts />
 <Dialogs />

@@ -35,8 +35,6 @@
   }
 </script>
 
-<svelte:head><title>{t("login.title")}</title></svelte:head>
-
 <div class="flex min-h-full items-center justify-center px-4">
   <form onsubmit={submit} class="w-full max-w-sm rounded-xl border border-dida-border bg-dida-panel p-6">
     <div class="mb-5 flex justify-center">

@@ -53,7 +53,20 @@ proxy.on("error", (err, _req, res) => {
 // (vite.config.ts does the same rewrite). Bare /api → / .
 const stripApi = (url) => url.replace(/^\/api(?=\/|$)/, "") || "/";
 
+// On every response, the API's included. The CSP itself is Kit's (vite.config.ts
+// kit.csp): it carries a per-request nonce, so only the page renderer can write it.
+// Referrer-Policy keeps the origin on cross-origin requests because the OSM tile
+// servers refuse tiles to a page that sends no Referer.
+const SECURITY_HEADERS = {
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(self), payment=(), usb=(), serial=(), bluetooth=()",
+};
+
 const server = http.createServer((req, res) => {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
   if (req.url === "/api" || req.url.startsWith("/api/")) {
     req.url = stripApi(req.url);
     proxy.web(req, res);

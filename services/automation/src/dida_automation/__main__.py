@@ -35,6 +35,7 @@ from dida_core import (
     validate_definition,
     validate_state,
 )
+from dida_core.liveness import serve_liveness
 from home_core.health import HealthMarker
 from home_core.tasks import spawn
 
@@ -1217,6 +1218,7 @@ async def main() -> None:
     log.info("automation up — %d rule(s) loaded, consuming dida.events", len(engine._rules))
 
     health = HealthMarker("dida", "automation")
+    await serve_liveness(bus, "automation", health)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):

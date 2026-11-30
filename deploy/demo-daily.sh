@@ -19,6 +19,25 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+# A failure here once went unseen for 56 days: the log is read by no one. So every
+# run ends with a push to the Uptime Kuma monitor "Dev-DIDA-Demo" on mlaka, `up` or
+# `down` with the exit code; a run that never happens at all trips its 30 h window.
+# The push URL carries the monitor's token, so it lives in a gitignored file.
+KUMA_URL_FILE="${DIDA_DEMO_KUMA_URL_FILE:-$ROOT/.kuma-demo-url}"
+report() {
+    local rc=$?
+    local q="status=up&msg=OK"
+    [[ "$rc" == 0 ]] || q="status=down&msg=demo-daily+exit+$rc"
+    if [[ -s "$KUMA_URL_FILE" ]]; then
+        curl -fsS -m 10 --retry 5 -o /dev/null "$(tr -d ' \t\n\r' < "$KUMA_URL_FILE")?$q" \
+            || echo "Uptime Kuma push failed" >&2
+    else
+        echo "no Uptime Kuma push URL at $KUMA_URL_FILE: this run reports to no one" >&2
+    fi
+    exit "$rc"
+}
+trap report EXIT
+
 echo "=== demo refresh $(date -Is) ==="
 python3 scripts/refresh-demo-data.py
 ./deploy/demo.sh

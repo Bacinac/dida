@@ -85,8 +85,6 @@
   const idleMin = $derived(cfg ? Math.round(cfg.idle_s / 30) / 2 : 0);
 </script>
 
-<svelte:head><title>{t("nav.panel")}</title></svelte:head>
-
 {#if !auth.isAdmin}
   <p class="text-m text-dida-text-muted">{t("settings.adminOnly")}</p>
 {:else if cfg}

@@ -171,8 +171,6 @@
   onMount(loadUsers);
 </script>
 
-<svelte:head><title>{t("users.title")}</title></svelte:head>
-
 {#if !auth.isAdmin}
   <p class="text-m text-dida-text-muted">{t("settings.adminOnly")}</p>
 {:else}

@@ -269,8 +269,6 @@
   }
 </script>
 
-<svelte:head><title>{t("nav.devices")}</title></svelte:head>
-
 {#if devices.error}
   <Notice tone="err">{t("devices.loadError")}: {devices.error}</Notice>
 {/if}

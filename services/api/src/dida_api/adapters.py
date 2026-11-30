@@ -159,7 +159,8 @@ async def _runner_ctl(request: Request, payload: dict, timeout_s: float = 20) ->
             _RUNNER_CTL, json.dumps(payload).encode(), timeout=timeout_s
         )
     except Exception as exc:
-        raise HTTPException(503, f"Runner ne odgovara: {exc}") from exc
+        log.warning("runner did not answer: %s", exc)
+        raise HTTPException(503, "The runner is not answering.") from exc
     result = json.loads(resp.data)
     if result.get("error") and not result.get("profiles"):
         raise HTTPException(400, result["error"])
@@ -218,14 +219,15 @@ async def discover_adapter(adapter: str, request: Request, _admin: AuthUser = De
     adapter — which is on the right network — replies with a list of found devices
     describing how a click fills the config form."""
     if adapter not in DISCOVERABLE:
-        raise HTTPException(404, "adapter ne podržava skeniranje")
+        raise HTTPException(404, "This adapter cannot scan the network.")
     subnets = await _scan_subnets(request)
     try:
         resp = await request.app.state.bus.nc.request(
             f"dida.discover.{adapter}", json.dumps({"subnets": subnets}).encode(), timeout=20
         )
     except Exception as exc:
-        raise HTTPException(503, f"adapter ne odgovara: {exc}") from exc
+        log.warning("adapter %s did not answer the scan: %s", adapter, exc)
+        raise HTTPException(503, "The adapter is not answering.") from exc
     return json.loads(resp.data)
 
 
@@ -458,13 +460,13 @@ async def esphome_edit_node(
          if _esphome_key(str(d.get("name", "") or d.get("host", ""))) == key), None
     )
     if target is None:
-        raise HTTPException(404, "Nod ne postoji.")
+        raise HTTPException(404, "No such node.")
     fields = body.model_dump(exclude_unset=True)
     for f in ("name", "host", "noise_psk", "password"):
         if f in fields:
             target[f] = (fields[f] or "").strip()
     if not str(target.get("host", "")).strip():
-        raise HTTPException(400, "Host je obavezan.")
+        raise HTTPException(400, "Host is required.")
     new_key = _esphome_key(str(target.get("name", "") or target.get("host", "")))
     val = encrypt_secret(_adapter_secret(), json.dumps(nodes, indent=2))
     await pool.execute(
@@ -581,7 +583,7 @@ async def frigate_save_site(
     an existing key edits in place. The adapter's refresh loop picks it up live."""
     url = body.url.strip()
     if not url:
-        raise HTTPException(400, "URL je obavezan.")
+        raise HTTPException(400, "URL is required.")
     name = body.name.strip() or url
     sites = await _sites_raw(request, "frigate", "url")
     target = next((d for d in sites if _site_key(str(d.get("name", "") or d.get("url", ""))) == key), None)
@@ -664,11 +666,11 @@ async def baba_save_site(
     and reconnects ONLY this location."""
     nats_url = body.nats_url.strip()
     if not nats_url:
-        raise HTTPException(400, "NATS adresa je obavezna.")
+        raise HTTPException(400, "The NATS address is required.")
     # A password inside the URL is shown back in the form and can become the
     # location's name; it has its own masked field.
     if urlsplit(nats_url).username is not None:
-        raise HTTPException(400, "Korisnik i lozinka NATS-a upisuju se u zasebna polja, ne u adresu.")
+        raise HTTPException(400, "The NATS user and password go in their own fields, not in the address.")
     name = body.name.strip() or urlsplit(nats_url).hostname or "BABA"
     sites = await _sites_raw(request, "baba", "nats_url")
     target = next(
@@ -752,7 +754,8 @@ async def _tuya_ctl(request: Request, payload: dict, wait_s: float) -> dict:
     try:
         resp = await request.app.state.bus.nc.request(_TUYA_CTL, json.dumps(payload).encode(), timeout=wait_s)
     except Exception as exc:
-        raise HTTPException(503, f"Tuya adapter ne odgovara: {exc}") from exc
+        log.warning("tuya adapter did not answer: %s", exc)
+        raise HTTPException(503, "The Tuya adapter is not answering.") from exc
     return json.loads(resp.data)
 
 
@@ -769,7 +772,7 @@ async def tuya_cloud_devices(request: Request, _admin: AuthUser = Depends(requir
     subnets = await _scan_subnets(request)
     result = await _tuya_ctl(request, {"action": "cloud_devices", "subnets": subnets}, 100)
     if result.get("error") == "no_creds":
-        raise HTTPException(400, "Unesi Tuya cloud Access ID + Secret (i regiju) pa spremi.")
+        raise HTTPException(400, "Enter the Tuya cloud Access ID and Secret (and the region), then save.")
     return _tuya_ok(result, "Tuya cloud")
 
 
@@ -822,7 +825,8 @@ async def homekit_discovered(request: Request, _admin: AuthUser = Depends(requir
             _HOMEKIT_CTL, json.dumps({"action": "discover"}).encode(), timeout=15
         )
     except Exception as exc:
-        raise HTTPException(503, f"HomeKit adapter ne odgovara: {exc}") from exc
+        log.warning("homekit adapter did not answer: %s", exc)
+        raise HTTPException(503, "The HomeKit adapter is not answering.") from exc
     return json.loads(resp.data)
 
 
@@ -846,7 +850,8 @@ async def homekit_pair(body: HomekitPairIn, request: Request, _admin: AuthUser =
             timeout=45,
         )
     except Exception as exc:
-        raise HTTPException(503, f"HomeKit adapter ne odgovara: {exc}") from exc
+        log.warning("homekit adapter did not answer: %s", exc)
+        raise HTTPException(503, "The HomeKit adapter is not answering.") from exc
     result = json.loads(resp.data)
     if result.get("error"):
         raise HTTPException(400, result["error"])
@@ -868,7 +873,8 @@ async def _androidtv_ctl(request: Request, payload: dict, timeout_s: float) -> d
             _ANDROIDTV_CTL, json.dumps(payload).encode(), timeout=timeout_s
         )
     except Exception as exc:
-        raise HTTPException(503, f"Android TV adapter ne odgovara: {exc}") from exc
+        log.warning("androidtv adapter did not answer: %s", exc)
+        raise HTTPException(503, "The Android TV adapter is not answering.") from exc
     result = json.loads(resp.data)
     if result.get("error"):
         raise HTTPException(400, result["error"])
@@ -904,7 +910,8 @@ async def _cloudflare_ctl(request: Request, payload: dict, timeout_s: float = 35
             _CLOUDFLARE_CTL, json.dumps(payload).encode(), timeout=timeout_s
         )
     except Exception as exc:
-        raise HTTPException(503, f"Cloudflare adapter ne odgovara: {exc}") from exc
+        log.warning("cloudflare adapter did not answer: %s", exc)
+        raise HTTPException(503, "The Cloudflare adapter is not answering.") from exc
     result = json.loads(resp.data)
     if result.get("error"):
         raise HTTPException(400, result["error"])
@@ -1000,7 +1007,8 @@ async def _mqtt_ctl(request: Request, payload: dict, timeout_s: float) -> dict:
             _MQTT_CTL, json.dumps(payload).encode(), timeout=timeout_s
         )
     except Exception as exc:
-        raise HTTPException(503, f"MQTT adapter ne odgovara: {exc}") from exc
+        log.warning("mqtt adapter did not answer: %s", exc)
+        raise HTTPException(503, "The MQTT adapter is not answering.") from exc
     return json.loads(resp.data)
 
 

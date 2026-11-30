@@ -107,26 +107,7 @@ PP_AUTO="$CORE:/w/services/automation/src"
 PP_ENGINE="$CORE:/w/services/engine/src"
 PP_JOURNAL="$CORE:/w/services/journal/src"
 
-# Core lives INSIDE dida/base (every service image is FROM it), so a service built
-# against an older base runs old core — and this gate can't see it: the suites load
-# our packages from the working tree via PYTHONPATH, so they pass while the running
-# containers still import yesterday's dida_core (measured: a new core symbol gave
-# every service an ImportError at boot, with a green gate behind it). Rebuild the
-# base whenever core/, the migrations or the pinned versions moved. It is cached, so the no-op case costs
-# about a second.
-base_built=$(docker image inspect dida/base:latest --format '{{.Created}}' 2>/dev/null || echo "")
-if [ -z "$base_built" ] || [ -n "$(find "$ROOT/core" "$ROOT/db/migrations" "$ROOT/ch/migrations" "$ROOT/docker/base.Dockerfile" "$ROOT/docker/constraints.txt" -type f -newermt "$base_built" -print -quit 2>/dev/null)" ]; then
-  echo "== core changed since dida/base was built — rebuilding it =="
-  (cd "$ROOT" && docker compose --profile bases build base) || {
-    echo "FAILED: dida/base rebuild failed — services would run stale core" >&2
-    exit 1
-  }
-  echo "== rebuilding the service images on top of it =="
-  (cd "$ROOT" && docker compose --profile "*" build) || {
-    echo "FAILED: service rebuild on the new base failed" >&2
-    exit 1
-  }
-fi
+sh "$ROOT/tests/dev-current.sh"
 
 # Preflight: FAIL LOUD if any image a suite needs is missing — a silently-skipped
 # suite lets a green gate hide untested code. (The fresh-clone whole-skip lives in
@@ -333,7 +314,7 @@ docker run --rm --network "$NET" $APPENV $CHENV -e UV_CACHE_DIR=/uvcache -v dida
   -c "$INSTALL; export PYTHONPATH=$PP_ENGINE:/w/services/api/src COVERAGE_FILE=/w/$COVN/.coverage.eng; \
       python -m pytest -q --no-header --cov=dida_engine --cov-report= \
         tests/test_engine_service.py tests/test_engine_projection.py tests/test_engine_lifecycle.py tests/test_history_writer.py tests/test_history_schema_fault.py tests/test_history_retry.py \
-        tests/test_device_rename.py tests/test_engine_reachability.py tests/test_day_rollup.py tests/test_demo_history.py tests/test_history_maintenance.py tests/test_demo_visual.py"
+        tests/test_device_rename.py tests/test_engine_reachability.py tests/test_day_rollup.py tests/test_demo_history.py tests/test_history_maintenance.py tests/test_demo_visual.py tests/test_demo_recorder.py"
 docker run --rm --network "$NET" $APPENV -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
   -e DIDA_SECRET_KEY="$SECRET" \
   -v "$ROOT:/w" -w /w --entrypoint sh dida/api:latest \
@@ -522,10 +503,11 @@ docker run --rm --pull=never --user 0 -v /var/run/docker.sock:/var/run/docker.so
 # store's optimistic-revert and replay paths stop being untested, not the %.
 # As the invoking user: node_modules is in the working tree, and root-owned files
 # there made the next `npm install` on the host fail. Re-installed whenever the
-# lockfile is newer than the tree npm last wrote, so a dependency bump is tested
-# against what it bumped to, not against the tree left from before it.
-NODE_AS_ME="--user $(id -u):$(id -g) -e HOME=/tmp"
-NPM_FRESH='[ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --no-audit --no-fund >/dev/null 2>&1'
+# tree holds another version than the lockfile pins (tests/npm-tree.mjs reads every
+# package; npm's own .package-lock.json said 3.2.0 over a kit 3.1.0 for two weeks),
+# so a dependency bump is tested against what it bumped to.
+NODE_AS_ME="--user $(id -u):$(id -g) -e HOME=/tmp -v $ROOT/tests/npm-tree.mjs:/npm-tree.mjs:ro"
+NPM_FRESH='{ node /npm-tree.mjs . >/dev/null 2>&1 || npm ci --no-audit --no-fund --no-update-notifier >/dev/null; } && node /npm-tree.mjs .'
 # --- matter-bridge (vitest) — the DIDA<->Matter conversions. A bug here moves a
 # real device the wrong way on a voice command with no DIDA-side symptom, so the
 # mapping is split out of index.ts (which opens PG/NATS/Matter at import) and
@@ -535,13 +517,13 @@ NPM_FRESH='[ node_modules/.package-lock.json -nt package-lock.json ] || npm ci -
 echo ""
 echo "== matter-bridge (vitest + tsc) =="
 docker run --rm $NODE_AS_ME -v "$ROOT/services/matter-bridge:/w" -w /w node:24-slim sh -c \
-  "$NPM_FRESH; npx vitest run && npx tsc -p tsconfig.json" \
+  "$NPM_FRESH && npx vitest run && npx tsc -p tsconfig.json" \
   || { echo "FAILED: matter-bridge suite" >&2; exit 1; }
 
 echo ""
 echo "== ui (vitest) =="
 docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:24-slim sh -c \
-  "$NPM_FRESH; npx svelte-kit sync && npx vitest run" \
+  "$NPM_FRESH && npx svelte-kit sync && npx vitest run" \
   || { echo "FAILED: ui suite" >&2; exit 1; }
 
 # --- UI (svelte-check) — the types the vitest suite cannot see. A call to an API
@@ -552,7 +534,7 @@ docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:24-slim sh -c \
 echo ""
 echo "== ui (svelte-check) =="
 docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:24-slim sh -c \
-  "$NPM_FRESH; npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --output human && npx tsc -p src/service-worker" \
+  "$NPM_FRESH && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --output human && npx tsc -p src/service-worker" \
   || { echo "FAILED: ui types" >&2; exit 1; }
 
 # --- UI (words) — a key built at runtime compiles whatever it names. Six kinds of

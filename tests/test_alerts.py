@@ -394,3 +394,146 @@ async def test_an_unsilenced_alert_pushes_as_before(monkeypatch):
     await ev.tick()
     assert len(bus.commands) == 1
     assert ev.active_list()[0]["silenced"] is False
+
+
+class _LiveBus(StubBus):
+    """Answers `dida.alive.<svc>` from `ages` (None = no answer)."""
+
+    def __init__(self, ages):
+        super().__init__()
+        self.ages = ages
+
+    async def request(self, subject, data, timeout):
+        svc = subject.removeprefix("dida.alive.")
+        if svc not in self.ages or self.ages[svc] == "silent":
+            raise TimeoutError
+        return type("Msg", (), {"data": json.dumps({"service": svc, "loop_age_s": self.ages[svc]}).encode()})()
+
+
+async def test_a_core_service_that_does_not_answer_or_stands_still_is_down(monkeypatch):
+    # Docker leaves an `unhealthy` container running, so nothing but this says it.
+    _patch_gather(monkeypatch, _snapshot())
+    ev = Evaluator(StubApp(bus=_LiveBus({"engine": 3.0, "automation": 95.0, "journal": "silent"})))
+    conds = {s: (active, msg) for k, s, active, _v, msg in
+             await ev._conditions({"service_down": {"severity": "critical", "threshold": None, "hold_s": 0}})}
+    assert conds["engine"][0] is False, "a fresh marker is a live service"
+    assert conds["automation"][0] is True and "95 s" in conds["automation"][1], "a stopped loop is down"
+    assert conds["journal"][0] is True and "ne odgovara" in conds["journal"][1], "no answer is down"
+
+
+async def test_a_service_that_never_marked_itself_healthy_is_down(monkeypatch):
+    _patch_gather(monkeypatch, _snapshot())
+    ev = Evaluator(StubApp(bus=_LiveBus({"engine": None, "automation": 1.0, "journal": 1.0})))
+    conds = {s: active for k, s, active, _v, _m in
+             await ev._conditions({"service_down": {"severity": "critical", "threshold": None, "hold_s": 0}})}
+    assert conds == {"engine": True, "automation": False, "journal": False}
+
+
+class _HousePool(StubPool):
+    """current_state as the heating controller and the BABA mirror leave it."""
+
+    def __init__(self, *, heating=None, rooms=(), boiler=None, baba=(), lenses=()):
+        super().__init__()
+        self.heating = heating
+        self.rooms = list(rooms)      # (entity_id, status, name)
+        self.boiler = boiler          # None = no row; else (reported, reachable)
+        self.baba = list(baba)        # (entity_id, part, state, site, reachable)
+        self.lenses = list(lenses)    # (entity_id, on, name)
+
+    async def fetchval(self, q, *a):
+        if "app_settings" in q and a and a[0] == "heating":
+            return self.heating
+        return await super().fetchval(q, *a)
+
+    async def fetch(self, q, *a):
+        if "heating:room:" in q:
+            return [{"entity_id": e, "status": st, "nm": nm} for e, st, nm in self.rooms]
+        if "baba:site:" in q:
+            return [{"entity_id": e, "part": p, "state": st, "site": s, "reachable": r}
+                    for e, p, st, s, r in self.baba]
+        if ":lens" in q:
+            return [{"entity_id": e, "on": on, "nm": nm} for e, on, nm in self.lenses]
+        return await super().fetch(q, *a)
+
+    async def fetchrow(self, q, *a):
+        if self.boiler is None:
+            return {"reported": False, "reachable": None}
+        return {"reported": self.boiler[0], "reachable": self.boiler[1]}
+
+
+_HEATING_ON = json.dumps({"enabled": True, "boiler": "shelly:boiler"})
+_FAULT_RULE = {"heating_fault": {"severity": "critical", "threshold": None, "hold_s": 900}}
+
+
+async def _heating(monkeypatch, pool):
+    _patch_gather(monkeypatch, _snapshot())
+    monkeypatch.setattr(alerts, "app_setting", lambda p, key: _async(
+        pool.heating if key == "heating" else json.dumps(pool.recipients)))
+    ev = Evaluator(StubApp(pool=pool))
+    return {s: (active, msg) for k, s, active, _v, msg in await ev._conditions(_FAULT_RULE)}
+
+
+async def test_a_heated_room_the_controller_cannot_drive_is_a_heating_fault(monkeypatch):
+    # 22. 11.: a room in valve_error for days, 120 ERROR lines, no alert.
+    conds = await _heating(monkeypatch, _HousePool(heating=_HEATING_ON, boiler=(True, True), rooms=[
+        ("heating:room:3", "valve_error", "Ured"),
+        ("heating:room:4", "stale", "Spavaća"),
+        ("heating:room:5", "no_sensor", "Kupaonica"),
+        ("heating:room:6", "heating", "Dnevni"),
+        ("heating:room:7", "window", "Kuhinja"),
+    ]))
+    assert conds["heating:room:3"][0] and "Ured" in conds["heating:room:3"][1]
+    assert conds["heating:room:4"][0] and conds["heating:room:5"][0]
+    assert not conds["heating:room:6"][0] and not conds["heating:room:7"][0]
+    assert conds["boiler"][0] is False and conds["settings"][0] is False
+
+
+async def test_a_boiler_that_reports_no_state_is_a_heating_fault(monkeypatch):
+    for boiler in (None, (False, True), (True, False)):
+        conds = await _heating(monkeypatch, _HousePool(heating=_HEATING_ON, boiler=boiler))
+        assert conds["boiler"][0] is True, f"{boiler}: no row, no on_off, or an unreachable relay"
+
+
+async def test_heating_switched_off_is_never_a_fault(monkeypatch):
+    conds = await _heating(monkeypatch, _HousePool(
+        heating=json.dumps({"enabled": False, "boiler": "shelly:boiler"}),
+        rooms=[("heating:room:3", "valve_error", "Ured")]))
+    assert conds["heating:room:3"][0] is False and conds["boiler"][0] is False, \
+        "with the master off nothing is driven, so nothing can be failing"
+
+
+async def test_heating_settings_that_do_not_decode_are_a_heating_fault(monkeypatch):
+    conds = await _heating(monkeypatch, _HousePool(heating="{not json"))
+    assert conds["settings"][0] is True, "the controller idles on it: a house without heating"
+
+
+async def test_baba_safety_nets_and_silence_are_baba_health(monkeypatch):
+    _patch_gather(monkeypatch, _snapshot())
+    pool = _HousePool(baba=[
+        ("baba:site:kuca:watchdog", "watchdog", "gave_up", "BABA Kuća", True),
+        ("baba:site:kuca:backup", "backup", "ok", "BABA Kuća", True),
+        ("baba:site:vikendica:watchdog", "watchdog", "restarting", "BABA Vikendica", True),
+        ("baba:site:vikendica:backup", "backup", "overdue", "BABA Vikendica", True),
+        ("baba:site:brod:watchdog", "watchdog", "ok", "BABA Brod", False),
+        ("baba:site:brod:backup", "backup", "none", "BABA Brod", True),
+    ])
+    ev = Evaluator(StubApp(pool=pool))
+    conds = {s: (active, msg) for k, s, active, _v, msg in
+             await ev._conditions({"baba_health": {"severity": "critical", "threshold": None, "hold_s": 60}})}
+    assert conds["baba:site:kuca:watchdog"][0] and conds["baba:site:kuca:watchdog"][1].startswith("BABA Kuća:")
+    assert not conds["baba:site:kuca:backup"][0]
+    assert not conds["baba:site:vikendica:watchdog"][0], "restarting is the watchdog working"
+    assert conds["baba:site:vikendica:backup"][0] and "kasni" in conds["baba:site:vikendica:backup"][1]
+    assert conds["baba:site:brod:watchdog"][0] and "ne javlja" in conds["baba:site:brod:watchdog"][1], \
+        "an install that stopped reporting is BABA's api gone"
+    assert not conds["baba:site:brod:backup"][0], "no backup installed is a fact, not a fault"
+
+
+async def test_a_lens_with_something_on_it_asks_for_cleaning(monkeypatch):
+    _patch_gather(monkeypatch, _snapshot())
+    pool = _HousePool(lenses=[("baba:cf97:lens", True, "Patio"), ("baba:b0b0:lens", False, "Gate")])
+    ev = Evaluator(StubApp(pool=pool))
+    conds = {s: (active, msg) for k, s, active, _v, msg in
+             await ev._conditions({"lens_obstructed": {"severity": "critical", "threshold": None, "hold_s": 60}})}
+    assert conds["baba:cf97:lens"][0] and "Patio" in conds["baba:cf97:lens"][1]
+    assert conds["baba:b0b0:lens"][0] is False

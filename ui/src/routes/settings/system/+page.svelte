@@ -98,8 +98,6 @@
   };
 </script>
 
-<svelte:head><title>{t("system.title")} · DIDA</title></svelte:head>
-
 <Page wide>
 
   {#if alerts.length}

@@ -82,3 +82,42 @@ def test_the_keys_service_writes_every_login(tmp_path, monkeypatch):
         assert path.read_text() == bus_password(ROOT, name)
         assert path.stat().st_mode & 0o777 == 0o400
     assert (tmp_path / "nats-server" / "users.conf").read_text() == identity.nats_users(ROOT)
+
+
+def test_only_core_answers_or_asks_a_services_liveness():
+    """`dida.alive.<service>` is how the api learns a core service stopped. An
+    adapter that could answer it would vouch for a dead engine; one that could ask
+    it would learn nothing it needs."""
+    from dida_core.liveness import LIVENESS_SERVICES, liveness_subject
+
+    def reaches(allowed, subject):
+        for pattern in allowed:
+            p, s = pattern.split("."), subject.split(".")
+            if p[-1] == ">" and len(s) >= len(p) - 1 and all(a in ("*", b) for a, b in zip(p[:-1], s, strict=False)):
+                return True
+            if len(p) == len(s) and all(a in ("*", b) for a, b in zip(p, s, strict=True)):
+                return True
+        return False
+
+    for name in identity.BUS_CLIENTS:
+        perms = identity.permissions(name)
+        for svc in LIVENESS_SERVICES:
+            subject = liveness_subject(svc)
+            assert not reaches(perms["publish"]["allow"], subject), f"{name} may ask {subject}"
+            assert not reaches(perms["subscribe"]["allow"], subject), f"{name} may answer {subject}"
+
+
+def test_no_stream_swallows_a_liveness_request():
+    """A JetStream stream answers whatever lands on its subjects with a PubAck. On
+    `dida.journal.alive` the journal stream did exactly that: the api read the
+    PubAck as the journal's reply and the request was stored as a journal event."""
+    from dida_core.bus import _STREAMS
+    from dida_core.liveness import LIVENESS_SERVICES, liveness_subject
+
+    for svc in LIVENESS_SERVICES:
+        subject = liveness_subject(svc)
+        for stream, subjects in _STREAMS:
+            for pattern in subjects:
+                head = pattern.removesuffix(".>")
+                assert not (subject == pattern or (pattern.endswith(".>") and subject.startswith(head + "."))), \
+                    f"{subject} lands in stream {stream} ({pattern})"

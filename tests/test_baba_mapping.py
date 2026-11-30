@@ -800,3 +800,133 @@ async def test_a_baba_is_found_by_what_it_says_it_is(monkeypatch):
     assert await a._identify("198.51.100.11") == {"ip": "198.51.100.11", "version": "0.1.560", "nats_url": ""}
     assert await a._identify("198.51.100.12") is None
     assert await a._identify("198.51.100.13") is None
+
+
+@pytest.mark.asyncio
+async def test_a_lens_obstruction_is_its_own_entity_beside_the_camera():
+    """BABA's tracker confirms something hanging on the lens (patio, 21.–23. 11.: a
+    spider on its thread read as a person for two days). DIDA mirrors it as a
+    `binary` beside the camera, announced only once BABA sends the field."""
+    a = _adapter()
+    await _feed(a, SNAP)
+    assert "baba:cf97:lens" not in a._bus.entities, "no field, no dead row"
+    await _feed(a, {**SNAP, "lens_obstructed": True})
+    await _feed(a, {**SNAP, "lens_obstructed": False})
+    assert "baba:cf97:lens" in a._bus.entities
+    lens = [(c, v, n) for e, c, v, n in _states(a) if e == "baba:cf97:lens"]
+    assert lens == [("binary", True, "Lens obstructed"), ("binary", False, "Lens obstructed")]
+    assert all(e != "baba:cf97" or c != "lens_obstructed" for e, c, _v, _n in _states(a)), \
+        "never a capability on the camera entity"
+
+
+@pytest.mark.asyncio
+async def test_the_lens_and_the_install_device_survive_the_roster_prune():
+    """Neither is roster catalog: the lens is announced from the snapshot, the
+    install device from `baba.health`. Left to the prune, both would be deleted on
+    every roster refresh and come back a minute later without their room."""
+    a = BabaAdapter()
+    a.broker = _catalog(["baba:west", "baba:site:kuca"],
+                        subs=[("baba:west:lens", "baba:west"),
+                              ("baba:site:kuca:watchdog", "baba:site:kuca")])
+    _site(a, "home", ["west"])
+    await a._prune_stale()
+    assert _forgotten(a.broker) == ([], [])
+
+
+_K = site_key("Kuća")  # slug of the location name: what the install device is keyed by
+
+
+def _health(watchdog="ok", backup="ok", **extra):
+    return {"at": "2026-11-30T20:00:00+00:00", "ok": watchdog in ("ok", "restarting") and backup == "ok",
+            "watchdog": {"state": watchdog, "containers": extra.get("containers", [])},
+            "backup": {"state": backup, "error": extra.get("error")}}
+
+
+async def _feed_health(a, snap):
+    await a._on_health(a._sites[site_key("Kuća")], _Msg(json.dumps(snap)))
+    for _ in range(4):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_the_install_health_is_mirrored_on_its_own_device(monkeypatch):
+    sent = []
+
+    async def _emit(_bus, kind, **kw):
+        sent.append((kind, kw["entity_id"], kw["severity"], kw["message"]))
+
+    monkeypatch.setattr("dida_adapter_baba.adapter.emit_journal", _emit)
+    a = _adapter()
+    await _feed_health(a, _health())
+    assert {f"baba:site:{_K}:watchdog", f"baba:site:{_K}:backup"} <= set(a._bus.entities)
+    assert (f"baba:site:{_K}:watchdog", "text", "ok", "Service watchdog") in _states(a)
+    assert (f"baba:site:{_K}:backup", "text", "ok", "Backup") in _states(a)
+    assert a._bus.reach[-1] == (f"baba:site:{_K}", True, "")
+    assert sent == [], "a healthy first snapshot writes no journal row"
+
+    await _feed_health(a, _health(watchdog="restarting"))
+    assert sent == [], "restarting is BABA's watchdog doing its job, not a fault"
+
+    await _feed_health(a, _health(watchdog="gave_up", containers=[
+        {"name": "baba-recorder", "restarts": 5, "first_restart": "x", "last_restart": "y", "gave_up": True}]))
+    assert sent[-1][:3] == ("health_failed", f"baba:site:{_K}:watchdog", "error")
+    assert "baba-recorder" in sent[-1][3], "the journal names what it gave up on"
+
+    await _feed_health(a, _health(watchdog="stale"))
+    assert len(sent) == 1, "one fault into another is not a second failure"
+
+    await _feed_health(a, _health(backup="failed", error="nfs not mounted"))
+    assert sent[-2][0] == "health_recovered" and sent[-2][1] == f"baba:site:{_K}:watchdog"
+    assert sent[-1][:2] == ("health_failed", f"baba:site:{_K}:backup")
+    assert "nfs not mounted" in sent[-1][3]
+
+
+@pytest.mark.asyncio
+async def test_a_restart_neither_repeats_a_fault_nor_misses_one(monkeypatch):
+    sent = []
+
+    async def _emit(_bus, kind, **kw):
+        sent.append((kind, kw["entity_id"]))
+
+    monkeypatch.setattr("dida_adapter_baba.adapter.emit_journal", _emit)
+    a = _adapter()
+    a.broker = FakeBroker(state=lambda **_: [
+        {"entity_id": f"baba:site:{_K}:backup", "capability": "text", "value": '"overdue"', "age": 30.0},
+        {"entity_id": f"baba:site:{_K}:watchdog", "capability": "text", "value": '"ok"', "age": 30.0}])
+    await a._rebuild_health_state()
+    await _feed_health(a, _health(watchdog="gave_up", backup="overdue"))
+    assert sent == [("health_failed", f"baba:site:{_K}:watchdog")], \
+        "the backup was already overdue before the restart; the watchdog began failing while down"
+
+
+@pytest.mark.asyncio
+async def test_an_install_that_stops_reporting_health_goes_unreachable(monkeypatch):
+    import dida_adapter_baba.adapter as mod
+
+    a = _adapter()
+    site = a._sites[site_key("Kuća")]
+
+    async def one_tick(_s):
+        if one_tick.n:
+            raise asyncio.CancelledError
+        one_tick.n += 1
+
+    one_tick.n = 0
+    monkeypatch.setattr(mod.asyncio, "sleep", one_tick)
+    with pytest.raises(asyncio.CancelledError):
+        await a._silence_loop()
+    assert all(r[0] != f"baba:site:{_K}" for r in a._bus.reach), \
+        "a BABA that never sent baba.health has no install device to declare dead"
+
+    monkeypatch.undo()
+    await _feed_health(a, _health())
+    site.health_heard -= SILENCE_S + 1
+    one_tick.n = 0
+    monkeypatch.setattr(mod.asyncio, "sleep", one_tick)
+    with pytest.raises(asyncio.CancelledError):
+        await a._silence_loop()
+    monkeypatch.undo()
+    assert a._bus.reach[-1][:2] == (f"baba:site:{_K}", False)
+    assert "no health report" in a._bus.reach[-1][2]
+    await _feed_health(a, _health())
+    assert a._bus.reach[-1] == (f"baba:site:{_K}", True, "")

@@ -34,6 +34,7 @@ from dida_core.db import DELETE_DEVICE_ENTITIES
 from dida_core.entity_identity import rewrite_entity_references
 from dida_core.events import HEARTBEAT_S, DeviceRestored, reannounce_subject
 from dida_core.journal import JournalKind
+from dida_core.liveness import serve_liveness
 from home_core.health import HealthMarker
 from home_core.tasks import spawn
 
@@ -828,6 +829,7 @@ async def _supervise(bus: Bus, engine: Engine, relay: OutboxRelay, history: Hist
                      stop: asyncio.Event) -> None:
     loop = asyncio.get_running_loop()
     gate = _HealthGate()
+    await serve_liveness(bus, "engine", gate.health)
     last_log = 0.0
     last_removed_reload = loop.time()
     while not stop.is_set():

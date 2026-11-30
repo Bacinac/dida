@@ -49,6 +49,8 @@ _backups/
 
 # dev admin password used by the demo recorder (never committed)
 .demo-pass
+# Uptime Kuma push URL for deploy/demo-daily.sh (carries the monitor token)
+.kuma-demo-url
 
 # curated camera stills for the public demo (own property, no people) — not in git
 demo-snapshots/

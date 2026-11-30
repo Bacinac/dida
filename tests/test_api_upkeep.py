@@ -7,10 +7,13 @@ name goes back into given and family. Every one of those, got wrong, changes a
 real person's card in a real address book.
 """
 from dida_api.upkeep import (
+    ApplyItem,
     _duplicate_findings,
     _empty_proposals,
     _has_diacritics,
     _label_proposals,
+    _Plan,
+    _plan_item,
 )
 
 LABELS = {"Work": "contactGroups/work", "Private": "contactGroups/private"}
@@ -66,10 +69,6 @@ def test_only_a_card_with_nothing_on_it_is_empty():
     ]
     found = _empty_proposals(book)
     assert [p.name for p in found] == ["Prazan Kontakt"]
-    # The row has to say what is missing: this one asks for a deletion, and a
-    # deletion nobody can see the grounds for is one nobody should tick.
-    assert all(word in found[0].detail.lower()
-               for word in ("broja", "maila", "rođendana", "tvrtke"))
     assert found[0].after == "—"
 
 
@@ -85,6 +84,10 @@ def test_the_same_person_is_reported_once_per_pair_and_never_applied():
     assert all(not p.applicable for p in found), "a merge is Google's, not ours"
     assert {tuple(sorted(p.id.removeprefix("duplicate:").split("+"))) for p in found} == {
         ("people/a", "people/b"), ("people/b", "people/c"),
+    }
+    # The page words the reason, so the API names only what is shared.
+    assert {(p.payload["shared"], p.payload["value"]) for p in found} == {
+        ("name", "ivan ivic"), ("phone", "15556677"),
     }
 
 
@@ -236,3 +239,18 @@ def test_clearing_a_birthday_is_told_apart_from_not_touching_one():
     assert _write_body(p, "Ima", "Rodjendan", [])["birthdays"] == []
     assert _write_body(p, "Ima", "Rodjendan", None)["birthdays"] == [
         {"date": {"year": 1980, "month": 1, "day": 1}}]
+
+
+def test_a_refused_row_says_why_as_a_code_the_page_words():
+    book = {"people/a": person("Ana Anic", rid="people/a")}
+    plan = _Plan(by_id=book, labels=LABELS)
+    _plan_item(plan, ApplyItem(id="people/gone"))
+    _plan_item(plan, ApplyItem(id="people/a", given="", family=""))
+    _plan_item(plan, ApplyItem(id="people/a", given="Ana", family="Anic", born="1990-13"))
+    _plan_item(plan, ApplyItem(id="people/a", given="Ana", family="Anic", target="Family"))
+    assert [(f["who"], f["code"], f["detail"]) for f in plan.failed] == [
+        ("people/gone", "contact_gone", ""),
+        ("Ana Anic", "name_empty", ""),
+        ("Ana Anic", "not_full_date", "1990-13"),
+        ("Ana Anic", "label_gone", "Family"),
+    ]

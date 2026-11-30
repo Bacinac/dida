@@ -179,6 +179,7 @@ SETTING_REFERENCES: dict[str, tuple[str, ...]] = {
     "entry_controls": (".car", ".pedestrian", ".door", ".state_car", ".state_pedestrian",
                        ".state_door", ".state_door_fallback"),
     "fcm_service_account": (),
+    "harmony_hook_token": (),
     "heating": (".boiler", ".outdoor", ".away_helper"),
     "lan_ip": (),
     "lan_status": (),

@@ -343,7 +343,7 @@ docker run --rm --network "$NET" $APPENV -e UV_CACHE_DIR=/uvcache -v dida-uv-cac
         tests/test_api_zones.py tests/test_api_areas.py tests/test_api_floors.py \
         tests/test_api_devices.py tests/test_api_settings.py tests/test_api_scenes.py \
         tests/test_api_automations.py tests/test_api_retention.py tests/test_api_adapters.py \
-        tests/test_api_owntracks.py tests/test_presence_order.py tests/test_api_virtual.py tests/test_api_computed.py \
+        tests/test_api_owntracks.py tests/test_api_harmony.py tests/test_presence_order.py tests/test_api_virtual.py tests/test_api_computed.py \
         tests/test_api_entry.py tests/test_api_system.py tests/test_api_entities.py \
         tests/test_api_backup.py tests/test_api_floors_more.py tests/test_api_energy_more.py \
         tests/test_api_owntracks_more.py tests/test_api_users_more.py tests/test_api_alerts.py \

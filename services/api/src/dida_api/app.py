@@ -96,6 +96,8 @@ from dida_api.broker import serve_broker
 from dida_api.commands import dispatch_command
 from dida_api.common import assistant_failure, get_setting
 from dida_api.contacts import router as contacts_router
+from dida_api.harmony import ensure_hook_token
+from dida_api.harmony import router as harmony_router
 from dida_api.hub import Hub
 from dida_api.opus_media import router as opus_router
 from dida_api.pipeline import router as pipeline_router
@@ -150,6 +152,7 @@ async def lifespan(app: FastAPI):
     await bootstrap_admin_if_empty(app.state.pool, state_dir, env_prefix="DIDA")
     await ensure_wallpanel(app.state.pool)  # living-room display auto-login user + token
     await push.ensure_vapid(app.state.pool)  # web-push keypair on first boot
+    await ensure_hook_token(app.state.pool)  # Harmony custom-button webhook token
     app.state.ch = None
     ch_task = asyncio.create_task(connect_clickhouse(app))
     # The assistant's client is built lazily from the stored key, so the key can be
@@ -233,6 +236,7 @@ app.include_router(adapters.router)  # Settings → Adapters (config, discovery,
 app.include_router(retention_router)  # history retention matrix (admin)
 app.include_router(push.router)  # web-push subscriptions + notify-target directory
 app.include_router(owntracks.router)  # OwnTracks HTTP-mode GPS receiver (Basic auth)
+app.include_router(harmony_router)  # Harmony Elite custom-button webhook (hub HTTP-transport → button event)
 app.include_router(mobile.router)  # Android companion app: provisioning + APK sideload
 app.include_router(translations.router)  # display-name translations (descriptors → localised)
 app.include_router(backup_router)  # Settings → Backup: pg_dump download + restore (admin)

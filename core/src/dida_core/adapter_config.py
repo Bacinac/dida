@@ -116,7 +116,9 @@ ADAPTER_CONFIG: dict[str, list[ConfigField]] = {
     ],
     "harmony": [
         ConfigField("host", "Hub IP", placeholder="192.0.2.90",
-                    help="Logitech Harmony Hub on the LAN."),
+                    help="Harmony Hub running HarmonyNG, on the LAN."),
+        ConfigField("port", "Hub port", type="number", default="8089",
+                    help="HarmonyNG REST API port (hub_daemon)."),
         ConfigField("poll_seconds", "Poll interval (s)", type="number", default="15"),
     ],
     # Govee — no clean all-device local protocol, so DIDA runs Wez Furlong's

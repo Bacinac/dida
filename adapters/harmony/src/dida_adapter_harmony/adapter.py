@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import time
 
+import httpx
 from dida_core import (
     AdapterConfig,
     Bus,
@@ -34,55 +34,58 @@ _UNSET = object()  # sentinel: forces a button-map rebuild on the first sync
 
 
 class HarmonyAdapter:
-    """Drives a Harmony Hub via its local API, modelled as ONE `remote` device:
+    """Drives a HarmonyNG hub (`hub_daemon`'s REST API on :8089), modelled as ONE
+    `remote` device:
 
       * a `source` capability whose value is the current activity and whose
         options are the hub's activities (set_source starts an activity / powers
         off) — the single real, readable state;
       * a fixed cluster of momentary `press` buttons (D-pad / transport / volume)
         as sibling entities. Harmony is a blind remote: a key has no readable
-        state, so it is write-only. A press is routed, through the CURRENT
-        activity's control group, to whichever device owns that key.
+        state, so it is write-only. A press is routed, through the RUNNING
+        activity's key map (`GET /api/rf-mapping`), to whichever device owns
+        that key.
 
-    Implements `dida_core.Adapter`."""
+    REST is stateless, so there is no persistent link: every poll reads the
+    hub, and a failed read is the reachability verdict. Implements
+    `dida_core.Adapter`."""
 
     name = NAMESPACE
 
     def __init__(self) -> None:
         self._host = ""
+        self._port = 8089
         self._cfg: AdapterConfig | None = None
         self._bus: Bus | None = None
-        self._client = None
-        self._connected = False  # tracks the live hub link (disconnect callback flips it)
+        self._client: httpx.AsyncClient | None = None
         self._reach: bool | None = None  # last reachability we published (edge-trigger)
-        self._by_label: dict[str, int] = {}
-        self._options: list[str] = []
         self._name = "Harmony Hub"
-        self._buttons: dict[str, tuple[str, str]] = {}  # suffix -> (deviceId, fn)
+        self._by_name: dict[str, str] = {}      # activity name -> id
+        self._id_to_name: dict[str, str] = {}   # activity id -> name
+        self._options: list[str] = []
+        self._rf_activities: dict = {}          # the rf-mapping `activities` object
+        self._buttons: dict[str, tuple[str, str]] = {}  # suffix -> (deviceId, command)
         self._cur_activity_id: object = _UNSET
         self._last: dict[str, object] = {}
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
         self._cfg = AdapterConfig("harmony", self.broker)
-        # Supervise: config is re-read EVERY tick so setting the host in the UI
-        # takes effect without a container restart, and an unconfigured adapter
+        # Supervise: config is re-read EVERY tick so setting the host/port in the
+        # UI takes effect without a container restart, and an unconfigured adapter
         # doesn't park itself forever.
         while True:
             try:
                 await self._cfg.load()
                 host = (self._cfg.get("host") or "").strip()
-                if host != self._host:
-                    # Host changed (set, edited, or cleared) — drop the old client.
-                    if self._client is not None:
-                        await self._close_client()
-                    self._host = host
+                port = self._cfg.int("port", 8089)
+                if host != self._host or port != self._port:
+                    # Target changed (set, edited, or cleared) — drop the old client.
+                    await self._close_client()
+                    self._host, self._port = host, port
                 if not self._host:
                     self.status.idle("no hub configured")
                 else:
-                    if self._client is not None and not self._connected:
-                        # disconnect callback fired since last tick — drop the dead link
-                        await self._close_client()
                     if self._client is None:
                         await self._connect()
                     await self._sync()
@@ -91,76 +94,67 @@ class HarmonyAdapter:
                 raise
             except Exception as exc:
                 self.status.error(str(exc) or "poll failed")
+                await self._publish_reach(False, str(exc) or "poll failed")
                 log.warning("harmony: poll failed: %s (reconnecting)", exc, exc_info=True)
-                await self._reconnect()
+                await self._close_client()
             await asyncio.sleep(self._cfg.int("poll_seconds", 15) if self._cfg else 15)
 
     async def _close_client(self) -> None:
-        try:
-            if self._client is not None:
-                await self._client.close()
-        except Exception:
-            log.debug("harmony: client close failed", exc_info=True)
-            pass
+        if self._client is not None:
+            try:
+                await self._client.aclose()
+            except Exception:
+                log.debug("harmony: client close failed", exc_info=True)
         self._client = None
-        self._connected = False
         self._buttons = {}
         self._cur_activity_id = _UNSET
         self._last.clear()
 
     async def _connect(self) -> None:
-        from aioharmony.const import ClientCallbackType
-        from aioharmony.harmonyapi import HarmonyAPI
-
-        self.status.connecting(self._host)
-        client = HarmonyAPI(ip_address=self._host)
-        # Assign self._client only AFTER connect() succeeds: a failed connect used
-        # to leave a half-open non-None client, so the next tick skipped _connect
-        # and polled an unconnected object. connect() returns False (not raises) on
-        # a refused hub — treat that as a hard failure so we never claim ok() green
-        # over a dead link.
-        if not await client.connect():
-            raise RuntimeError(f"hub at {self._host} refused the connection")
-        # Wire the disconnect callback: aioharmony holds a persistent XMPP/websocket
-        # link and _sync only reads its CACHED current_activity (no I/O), so a silent
-        # hub death would otherwise never surface. On disconnect we flip _connected
-        # and the next poll tick rebuilds the client, failing loud if it's really gone.
-        client.callbacks = ClientCallbackType(
-            connect=None, disconnect=self._on_disconnect,
-            new_activity_starting=None, new_activity=None, config_updated=None,
-        )
-        self._connected = True
-        await self._publish_reach(True)
+        self.status.connecting(f"{self._host}:{self._port}")
+        client = httpx.AsyncClient(base_url=f"http://{self._host}:{self._port}", timeout=10.0)
+        # Assign self._client only AFTER the hub answers: a failed probe leaves no
+        # half-open client, so we never claim ok() green over a dead hub.
+        try:
+            acts = await self._get(client, "/api/activities")
+            rf = await self._get(client, "/api/rf-mapping?slot=1")
+        except Exception:
+            await client.aclose()
+            raise
         self._client = client
-        self._name = self._client.name or "Harmony Hub"
-        self._by_label, self._options = activity_options(self._client.config or {})
+        self._by_name, self._id_to_name, self._options = activity_options(acts)
+        self._rf_activities = (rf or {}).get("activities", {}) or {}
+        self._name = await self._hub_name(client)
         self._cur_activity_id = _UNSET  # first _sync rebuilds the button map
+        await self._publish_reach(True)
         await self._announce()
-        self.status.ok(f"{self._name} · {len(self._options)} activities")
         log.info("harmony adapter up — %s, %d activities", self._name, len(self._options))
 
-    async def _on_disconnect(self, _msg: object = None) -> None:
-        """aioharmony fires this when the persistent hub link drops. Mark the adapter
-        unhealthy and force the next tick to rebuild, rather than serving a stale
-        activity behind a green badge."""
-        self._connected = False
-        self.status.error("hub disconnected")
-        await self._publish_reach(False, "hub disconnected")
-        log.warning("harmony: hub disconnected — will reconnect")
-
-    async def _reconnect(self) -> None:
-        await self._close_client()
-        if not self._host:
-            return
+    async def _hub_name(self, client: httpx.AsyncClient) -> str:
         try:
-            await self._connect()
-        except Exception as exc:
-            self.status.error(str(exc) or "reconnect failed")
-            await self._publish_reach(False, str(exc) or "reconnect failed")
-            log.warning("harmony reconnect failed: %s", exc, exc_info=True)
+            st = await self._get(client, "/api/status")
+            for k in ("name", "hub_name", "hostname"):
+                v = st.get(k)
+                if isinstance(v, str) and v.strip():
+                    return v.strip()
+        except Exception:
+            log.debug("harmony: hub name read failed", exc_info=True)
+        return "Harmony Hub"
+
+    async def _get(self, client: httpx.AsyncClient, path: str) -> dict:
+        r = await client.get(path)
+        r.raise_for_status()
+        return r.json()
+
+    async def _post(self, path: str, body: dict) -> dict:
+        if self._client is None:
+            raise CommandRejected("hub not connected")
+        r = await self._client.post(path, json=body)
+        r.raise_for_status()
+        return r.json()
 
     async def _publish_reach(self, ok: bool, detail: str = "") -> None:
-        """The persistent hub link's verdict, published on a CHANGE only."""
+        """The hub's reachability, published on a CHANGE only."""
         if self._bus is None or self._reach == ok:
             return
         self._reach = ok
@@ -181,22 +175,18 @@ class HarmonyAdapter:
                 device=HUB_ENTITY, device_name=self._name, capabilities=["press"],
             ))
 
-    def _current(self) -> tuple[object, str]:
-        """(activity id, label) of the running activity — PowerOff when idle."""
-        ca = self._client.current_activity if self._client is not None else None
-        if isinstance(ca, (tuple, list)) and len(ca) >= 2:
-            return ca[0], str(ca[1])
-        return -1, POWER_OFF
-
     async def _sync(self) -> None:
         """Publish the current activity as `source`; rebuild the key→device map
-        when the activity changes (each activity has its own control group)."""
+        when the activity changes (each activity has its own key map)."""
         if self._client is None or self._bus is None:
             return
-        act_id, label = self._current()
+        cur = await self._get(self._client, "/api/activity")
+        act_id = str(cur.get("activity", "-1"))
+        label = POWER_OFF if act_id == "-1" else self._id_to_name.get(act_id, act_id)
         if act_id != self._cur_activity_id:
             self._cur_activity_id = act_id
-            self._buttons = build_button_map(self._client.config or {}, act_id)
+            self._buttons = build_button_map(self._rf_activities, act_id)
+        await self._publish_reach(True)
         await self._publish("source", label)
         await self._publish("source_options", json.dumps(self._options, ensure_ascii=False))
 
@@ -231,12 +221,12 @@ class HarmonyAdapter:
     async def _set_source(self, value: str) -> None:
         try:
             if value == POWER_OFF:
-                await self._client.power_off()
+                await self._post("/api/poweroff", {})
             else:
-                act_id = self._by_label.get(value)
+                act_id = self._by_name.get(value)
                 if act_id is None:
                     raise CommandRejected(f"unknown activity {value!r}")
-                await self._client.start_activity(act_id)
+                await self._post("/api/activity", {"activity": act_id})
             await asyncio.sleep(2)
             await self._sync()
         except CommandRejected:
@@ -247,20 +237,15 @@ class HarmonyAdapter:
     async def _press(self, suffix: str) -> None:
         target = self._buttons.get(suffix)
         if target is None:
-            # A key not mapped in the current activity (or PowerOff) — a universal
+            # A key the running activity (or PowerOff) does not bind — a universal
             # remote key that just does nothing here. Not an error.
-            log.info("harmony: key %r not available in the current activity", suffix)
+            log.info("harmony: key %r not bound in the current activity", suffix)
             return
         dev_id, fn = target
-        from aioharmony.const import SendCommandDevice
-
         try:
-            await self._client.send_commands(SendCommandDevice(device=dev_id, command=fn, delay=0))
+            await self._post("/api/ir-send", {"deviceId": dev_id, "command": fn})
         except Exception as exc:
             raise CommandRejected(f"press {suffix} failed: {exc}") from exc
 
     async def stop(self) -> None:
-        if self._client is not None:
-            with contextlib.suppress(Exception):
-                await self._client.close()
-            self._client = None
+        await self._close_client()

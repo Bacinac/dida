@@ -2246,9 +2246,10 @@ services:
       start_period: 30s
 
   adapter-harmony:
-    # Logitech Harmony Hub over its LOCAL API (aioharmony) — no cloud. The hub
-    # is one entity with an `enum` activity selector (Watch TV / PowerOff / …).
-    # Hub IP in DIDA_HARMONY_HOST. Needs network reachability (VLAN20 here).
+    # Harmony Hub running HarmonyNG over its local REST API (:8089) — no cloud,
+    # no Logitech. The hub is one `remote` device: a source picker over the
+    # activities (Watch TV / PowerOff / …) plus D-pad / transport / volume press
+    # buttons. Hub IP in DIDA_HARMONY_HOST. Needs reachability (VLAN20 here).
     build:
       context: .
       dockerfile: adapters/harmony/Dockerfile

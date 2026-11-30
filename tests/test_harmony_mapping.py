@@ -1,18 +1,17 @@
-"""Regression tests for the Harmony hub <-> canonical mapping.
+"""Regression tests for the Harmony hub <-> canonical mapping (HarmonyNG REST).
 
 Run inside the harmony adapter image (dida_adapter_harmony installed):
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/adapter-harmony:latest \
       -c "python -m pytest tests/test_harmony_mapping.py"
 
-Covers activity_options (PowerOff-leads-the-list ordering), _function_devices (the
-raw per-activity function->deviceId scrape: malformed action JSON, non-string
-action, missing deviceId/name, and the setdefault dedup across control groups),
-and build_button_map (the REMOTE_KEYS priority-candidate resolution, the
-str(activity_id) comparison quirk, and the empty-map cases for PowerOff / unknown
-activities).
+Covers activity_options (the `GET /api/activities` parse: Display-Order sorting,
+PowerOff-leads-the-list, the name/id maps) and build_button_map (the per-activity
+`GET /api/rf-mapping` resolution: REMOTE_KEYS priority candidates, the "-1" then
+"default" fallback the hub itself applies, str(activity_id) matching, and that
+only plain device_cmd bindings count).
 """
 from dida_adapter_harmony.mapping import (
-    _function_devices,
+    POWER_OFF,
     activity_options,
     build_button_map,
     button_entity,
@@ -25,89 +24,77 @@ def test_button_entity():
     assert button_entity("vol_up") == "harmony:hub_vol_up", "suffix appended to the hub entity id"
 
 
-# --- activity_options: hub activities -> (label->id map, ordered options) ----
+# --- activity_options: GET /api/activities -> (name->id, id->name, options) --
 def test_activity_options():
-    config = {
-        "activity": [
-            {"id": -1, "label": "PowerOff"},
-            {"id": 1, "label": "Watch TV"},
-            {"id": 2, "label": "Listen to Music"},
+    activities = {
+        "activities": [
+            {"id": "5", "name": "Listen to Music", "order": 2},
+            {"id": "3", "name": "Watch TV", "order": 0},
+            {"id": "4", "name": "Watch a Movie", "order": 1},
         ]
     }
-    by_label, options = activity_options(config)
-    assert by_label == {"PowerOff": -1, "Watch TV": 1, "Listen to Music": 2}, "label -> id map"
-    assert options == ["PowerOff", "Watch TV", "Listen to Music"], "PowerOff leads, rest in hub order"
-
-    # a hub that doesn't define a PowerOff activity gets no synthetic "off" entry
-    by_label, options = activity_options({"activity": [{"id": 1, "label": "Watch TV"}]})
-    assert options == ["Watch TV"], "PowerOff omitted entirely when the hub doesn't define it"
-
-    assert activity_options(None) == ({}, []), "missing config -> empty map and options"
-    assert activity_options({}) == ({}, []), "config without an 'activity' key -> empty map and options"
-
-
-# --- _function_devices: raw per-activity function -> deviceId scrape --------
-def test_function_devices():
-    activity = {
-        "controlGroup": [
-            {
-                "function": [
-                    {"name": "DirectionUp", "action": '{"deviceId": "dev-tv"}'},
-                    {"name": "BadJson", "action": "not-json"},
-                    {"name": "NonStringAction", "action": {"deviceId": "dev-x"}},
-                    {"name": "NoDeviceId", "action": "{}"},
-                    {"action": '{"deviceId": "dev-noname"}'},
-                ]
-            },
-            {
-                "function": [
-                    # same function name as the first control group -> first device wins
-                    {"name": "DirectionUp", "action": '{"deviceId": "dev-other"}'},
-                ]
-            },
-        ]
-    }
-    fn_dev = _function_devices(activity)
-    assert fn_dev == {"DirectionUp": "dev-tv"}, (
-        "malformed JSON / non-string action / missing deviceId / missing name are all "
-        "ignored; a duplicate function name across control groups keeps the FIRST device"
+    by_name, id_to_name, options = activity_options(activities)
+    assert by_name == {"Watch TV": "3", "Watch a Movie": "4", "Listen to Music": "5"}, "name -> id"
+    assert id_to_name == {"3": "Watch TV", "4": "Watch a Movie", "5": "Listen to Music"}, "id -> name"
+    assert options == [POWER_OFF, "Watch TV", "Watch a Movie", "Listen to Music"], (
+        "PowerOff leads, the activities follow in Display Order (`order`, lowest first)"
     )
-    assert _function_devices({}) == {}, "activity without a controlGroup -> empty map"
+
+    # ids and names are always strings, even when the hub sends ints.
+    by_name, id_to_name, _ = activity_options({"activities": [{"id": 7, "name": "Game"}]})
+    assert by_name == {"Game": "7"} and id_to_name == {"7": "Game"}, "ids coerced to str"
+
+    # a nameless activity falls back to its id as the label.
+    _, _, options = activity_options({"activities": [{"id": 9}]})
+    assert options == [POWER_OFF, "9"], "id stands in for a missing name"
+
+    assert activity_options(None) == ({}, {}, [POWER_OFF]), "missing payload -> just PowerOff"
+    assert activity_options({}) == ({}, {}, [POWER_OFF]), "no 'activities' key -> just PowerOff"
 
 
-# --- build_button_map: REMOTE_KEYS candidate resolution ----------------------
+# --- build_button_map: GET /api/rf-mapping candidate resolution --------------
+def _cmd(device_id, command):
+    return {"action": "device_cmd", "deviceId": device_id, "command": command}
+
+
 def test_build_button_map():
-    activity = {
-        "id": 1,
-        "controlGroup": [
-            {
-                "function": [
-                    {"name": "DirectionUp", "action": '{"deviceId": "dev-tv"}'},
-                    {"name": "OK", "action": '{"deviceId": "dev-tv"}'},
-                    {"name": "Select", "action": '{"deviceId": "dev-avr"}'},
-                    {"name": "VolumeUp", "action": '{"deviceId": "dev-avr"}'},
-                ]
-            },
-        ],
+    rf_activities = {
+        "3": {
+            "DirectionUp": _cmd("dev-tv", "DirectionUp"),
+            "Select": _cmd("dev-avr", "Select"),
+            "OK": _cmd("dev-tv", "OK"),
+            "VolumeUp": _cmd("dev-avr", "VolumeUp"),
+            "Exit": _cmd("dev-tv", "Exit"),
+            # not a device_cmd — an activity-start / layer binding is NOT a press.
+            "Activity": {"action": "start_activity", "activityId": "4"},
+        },
+        "-1": {"VolumeMute": _cmd("dev-avr", "Mute")},
+        "default": {"Menu": _cmd("dev-tv", "Menu")},
     }
-    config = {"activity": [{"id": -1, "label": "PowerOff"}, activity]}
 
-    m = build_button_map(config, 1)
+    m = build_button_map(rf_activities, "3")
     assert m["up"] == ("dev-tv", "DirectionUp"), "single-candidate key resolves directly"
-    # both "Select" and "OK" are present for the "ok" suffix — Select is the
-    # higher-priority candidate (listed first) and wins even though OK also matches.
-    assert m["ok"] == ("dev-avr", "Select"), "first matching candidate in priority order wins"
+    assert m["ok"] == ("dev-avr", "Select"), "REMOTE_KEYS['ok'] is ('Select',) — OK is not a candidate"
     assert m["vol_up"] == ("dev-avr", "VolumeUp"), "vol_up maps through"
-    assert "down" not in m, "a key absent from this activity's functions is simply not in the map"
+    # back = ("Back", "Exit"): Back is absent, so the second candidate wins.
+    assert m["back"] == ("dev-tv", "Exit"), "first PRESENT candidate in priority order wins"
+    assert "down" not in m, "a key the activity does not bind is simply absent from the map"
+    assert "mute" not in m, "a binding only in the '-1' entry is not taken when the activity itself matched"
 
-    # activity_id is compared via str(), so an int id and a string id both match.
-    assert build_button_map(config, "1") == build_button_map(config, 1), "activity_id matched by str()"
+    # activity_id is matched via str(), so an int id finds the string-keyed entry.
+    assert build_button_map(rf_activities, 3) == m, "activity_id matched by str()"
 
-    # PowerOff activity has no controlGroup at all -> empty map, not an error
-    assert build_button_map(config, -1) == {}, "PowerOff activity has no functions -> empty map"
-    # unknown activity id -> no active activity -> empty map
-    assert build_button_map(config, 999) == {}, "unknown activity_id -> empty map"
-    assert build_button_map(None, 1) == {}, "missing config -> empty map"
+    # unknown activity -> hub falls back to '-1', then 'default'.
+    fb = build_button_map(rf_activities, 999)
+    assert fb == {"mute": ("dev-avr", "Mute")}, "unknown activity falls back to the '-1' entry"
+
+    # no '-1' entry either -> 'default'.
+    assert build_button_map({"default": {"Menu": _cmd("dev-tv", "Menu")}}, 999) == {
+        "menu": ("dev-tv", "Menu")
+    }, "with no activity and no '-1', the 'default' entry applies"
+
+    assert build_button_map({}, "3") == {}, "no entries at all -> empty map"
+    assert build_button_map(None, "3") == {}, "missing rf-mapping -> empty map"
 
 
 # --- reachability: the verdict from the source, edge-triggered --------------------

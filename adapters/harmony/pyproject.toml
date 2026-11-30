@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "dida-core",
     "httpx",
+    "aiohttp",
     "asyncpg",
 ]
 

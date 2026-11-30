@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
 
+import aiohttp
 import httpx
 from dida_core import (
     AdapterConfig,
@@ -17,6 +19,7 @@ from dida_core import (
     set_reachable,
     validate_command,
 )
+from home_core.tasks import spawn
 
 from dida_adapter_harmony.mapping import (
     HUB_ENTITY,
@@ -67,6 +70,11 @@ class HarmonyAdapter:
         self._buttons: dict[str, tuple[str, str]] = {}  # suffix -> (deviceId, command)
         self._cur_activity_id: object = _UNSET
         self._last: dict[str, object] = {}
+        self._session: aiohttp.ClientSession | None = None
+        self._ws_task: asyncio.Task | None = None
+        self._cfg_version: object = None       # last hub_config_version seen on /ws
+        self._catalog_dirty = False            # a live config change asks the REST loop to re-read
+        self._btn_announced: set[str] = set()  # remote-slot button entities already declared
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
@@ -88,7 +96,10 @@ class HarmonyAdapter:
                 else:
                     if self._client is None:
                         await self._connect()
+                    if self._catalog_dirty:
+                        await self._refresh_catalog()
                     await self._sync()
+                    self._ensure_ws()
                     self.status.ok(f"{self._name} · {len(self._options)} activities")
             except asyncio.CancelledError:
                 raise
@@ -100,6 +111,15 @@ class HarmonyAdapter:
             await asyncio.sleep(self._cfg.int("poll_seconds", 15) if self._cfg else 15)
 
     async def _close_client(self) -> None:
+        if self._ws_task is not None:
+            self._ws_task.cancel()
+            with contextlib.suppress(Exception):
+                await asyncio.gather(self._ws_task, return_exceptions=True)
+            self._ws_task = None
+        if self._session is not None:
+            with contextlib.suppress(Exception):
+                await self._session.close()
+            self._session = None
         if self._client is not None:
             try:
                 await self._client.aclose()
@@ -109,6 +129,9 @@ class HarmonyAdapter:
         self._buttons = {}
         self._cur_activity_id = _UNSET
         self._last.clear()
+        self._cfg_version = None
+        self._catalog_dirty = False
+        self._btn_announced.clear()
 
     async def _connect(self) -> None:
         self.status.connecting(f"{self._host}:{self._port}")
@@ -189,6 +212,136 @@ class HarmonyAdapter:
         await self._publish_reach(True)
         await self._publish("source", label)
         await self._publish("source_options", json.dumps(self._options, ensure_ascii=False))
+
+    # --- live /ws event ingest -------------------------------------------------
+    # The REST poll is the reachability + catalog authority; the hub's /ws stream
+    # is a live overlay on top of it: it pushes activity changes the instant they
+    # happen (no poll latency), reports the paired remote's PHYSICAL key presses
+    # as a `button` event source (so automations can bind a remote key to Big
+    # Screen / the gate / anything), and flags a `hub_config_version` bump so the
+    # catalog is re-read without waiting for a reconnect. A /ws drop is harmless:
+    # the poll keeps running and `_ensure_ws` respawns the consumer.
+
+    def _ensure_ws(self) -> None:
+        """Keep exactly one /ws consumer alive; the poll loop calls this every
+        tick and a consumer that dropped (hub restart, blip) is respawned."""
+        if self._ws_task is not None and not self._ws_task.done():
+            return
+        self._ws_task = spawn(self._ws_consume(), log=log, name="harmony ws")
+
+    async def _ws_consume(self) -> None:
+        """One pass over one /ws connection: the opening snapshot, then live
+        `activity_state` / `button` / `rf_status` pushes. Never raises into the
+        poll loop — that loop owns reachability."""
+        host, port = self._host, self._port
+        if not host:
+            return
+        try:
+            if self._session is None:
+                self._session = aiohttp.ClientSession()
+            async with self._session.ws_connect(
+                f"http://{host}:{port}/ws", heartbeat=30.0
+            ) as ws:
+                log.info("harmony: /ws connected")
+                async for msg in ws:
+                    if msg.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                        try:
+                            await self._on_ws(json.loads(msg.data))
+                        except Exception:
+                            log.debug("harmony: bad /ws frame", exc_info=True)
+                    elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                        break
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("harmony: /ws ended: %s", exc, exc_info=True)
+
+    async def _on_ws(self, frame: object) -> None:
+        if not isinstance(frame, dict):
+            return
+        kind = frame.get("type")
+        if kind == "snapshot":
+            rf = frame.get("rf_status")
+            if isinstance(rf, dict):
+                self._note_cfg_version(rf.get("hub_config_version"))
+            act = frame.get("activity_state")
+            if isinstance(act, dict):
+                await self._on_activity_state(act)
+        elif kind == "activity_state":
+            await self._on_activity_state(frame)
+        elif kind == "button":
+            await self._emit_button(frame)
+        elif kind == "rf_status":
+            self._note_cfg_version(frame.get("hub_config_version"))
+
+    async def _on_activity_state(self, frame: dict) -> None:
+        """A live activity change pushed by the hub — publish `source` at once
+        instead of waiting for the next poll. The id→name map is the poll's."""
+        if self._bus is None:
+            return
+        act_id = str(frame.get("activity", "-1"))
+        label = POWER_OFF if act_id == "-1" else self._id_to_name.get(act_id, act_id)
+        if act_id != self._cur_activity_id:
+            self._cur_activity_id = act_id
+            self._buttons = build_button_map(self._rf_activities, act_id)
+        await self._publish("source", label)
+
+    def _note_cfg_version(self, version: object) -> None:
+        """Remember the hub's config version; a change queues a catalog re-read
+        for the poll loop (the first value seen just seeds the baseline)."""
+        if version is None:
+            return
+        if self._cfg_version is None:
+            self._cfg_version = version
+            return
+        if version != self._cfg_version:
+            self._cfg_version = version
+            self._catalog_dirty = True
+            log.info("harmony: hub config changed (v=%s) — catalog refresh queued", version)
+
+    async def _refresh_catalog(self) -> None:
+        """Re-read activities + the key map after a live config change, so the
+        picker and press routing follow the hub without a reconnect. The dirty
+        flag clears only on a clean re-read."""
+        if self._client is None:
+            return
+        acts = await self._get(self._client, "/api/activities")
+        rf = await self._get(self._client, "/api/rf-mapping?slot=1")
+        self._by_name, self._id_to_name, self._options = activity_options(acts)
+        self._rf_activities = (rf or {}).get("activities", {}) or {}
+        self._cur_activity_id = _UNSET  # force a button-map rebuild on the next _sync
+        self._catalog_dirty = False
+        await self._announce()
+        await self._publish("source_options", json.dumps(self._options, ensure_ascii=False))
+        log.info("harmony: catalog refreshed — %d activities", len(self._options))
+
+    async def _emit_button(self, frame: dict) -> None:
+        """A physical key on the paired remote, reported by the hub over /ws.
+        Modelled as a momentary `button` event source, one entity per remote
+        slot: its value is the key name (`btn`, or `btn:hold`/`btn:release` for
+        the non-press phases). Write-nothing — automations react to it. No dedup:
+        every press is an event."""
+        if self._bus is None:
+            return
+        btn = frame.get("button")
+        if not btn:
+            return
+        slot = frame.get("slot", 1)
+        action = frame.get("action", "press")
+        eid = f"{HUB_ENTITY}_remote{slot}"
+        name = f"{self._name} — remote {slot}"
+        if eid not in self._btn_announced:
+            self._btn_announced.add(eid)
+            await self._bus.publish_entity(EntityInfo(
+                entity_id=eid, adapter=NAMESPACE, name=name, device_type="button",
+                device=HUB_ENTITY, device_name=self._name, capabilities=["button"],
+            ))
+        value = str(btn) if action == "press" else f"{btn}:{action}"
+        await self._bus.publish_state(StateUpdate(
+            entity_id=eid, capability="button", value=value,
+            adapter=NAMESPACE, ts_ns=time.time_ns(), name=name,
+            device=HUB_ENTITY, device_name=self._name,
+        ))
 
     async def _publish(self, cap: str, value: object) -> None:
         if self._last.get(cap) == value:

@@ -1188,6 +1188,7 @@ name = "dida-adapter-harmony"
 version = "0.1.0"
 source = { editable = "adapters/harmony" }
 dependencies = [
+    { name = "aiohttp" },
     { name = "asyncpg" },
     { name = "dida-core" },
     { name = "httpx" },
@@ -1195,6 +1196,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp" },
     { name = "asyncpg" },
     { name = "dida-core", editable = "core" },
     { name = "httpx" },

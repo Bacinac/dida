@@ -126,3 +126,89 @@ async def test_reachability_lands_on_the_hub_device():
     await a._publish_reach(False, "hub disconnected")
     await a._publish_reach(False, "hub disconnected")
     assert _rkeys(a._bus) == [(HUB_ENTITY, False)]
+
+
+# --- live /ws event ingest ----------------------------------------------------
+
+
+class _CaptureBus:
+    """A bus that keeps every entity, state and reachability event published."""
+
+    def __init__(self) -> None:
+        self.states: list = []
+        self.entities: list = []
+        self.reach: list = []
+
+    async def publish_reachability(self, event) -> None:
+        self.reach.append(event)
+
+    async def publish_state(self, update) -> None:
+        self.states.append(update)
+
+    async def publish_entity(self, info) -> None:
+        self.entities.append(info)
+
+
+async def test_emit_button_is_a_momentary_event_source():
+    from dida_adapter_harmony.adapter import HUB_ENTITY, HarmonyAdapter
+
+    a = HarmonyAdapter()
+    a._bus = _CaptureBus()
+    a._name = "Harmony Hub"
+
+    await a._emit_button({"type": "button", "slot": 1, "button": "BigScreen", "action": "press"})
+    await a._emit_button({"type": "button", "slot": 1, "button": "BigScreen", "action": "press"})
+
+    eid = f"{HUB_ENTITY}_remote1"
+    ents = [e for e in a._bus.entities if e.entity_id == eid]
+    assert len(ents) == 1, "the remote-slot button entity is announced exactly once"
+    assert ents[0].capabilities == ["button"], "it is a BUTTON event source"
+    assert ents[0].device == HUB_ENTITY and ents[0].device_type == "button", "grouped under the hub"
+
+    vals = [(s.entity_id, s.capability, s.value) for s in a._bus.states]
+    assert vals == [(eid, "button", "BigScreen"), (eid, "button", "BigScreen")], (
+        "each press fires; a button is a momentary event, never deduped"
+    )
+
+    # hold / release carry the phase in the value, and the slot addresses the entity.
+    a._bus = _CaptureBus()
+    await a._emit_button({"button": "Gate", "slot": 2, "action": "hold"})
+    assert a._bus.states[-1].value == "Gate:hold", "a non-press phase is suffixed onto the value"
+    assert a._bus.states[-1].entity_id == f"{HUB_ENTITY}_remote2", "the slot addresses the entity"
+
+    # a frame without a button is dropped — no entity, no state.
+    a._bus = _CaptureBus()
+    await a._emit_button({"slot": 1, "action": "press"})
+    assert a._bus.states == [] and a._bus.entities == [], "a buttonless frame is ignored"
+
+
+async def test_on_activity_state_publishes_source_live():
+    from dida_adapter_harmony.adapter import HarmonyAdapter
+
+    a = HarmonyAdapter()
+    a._bus = _CaptureBus()
+    a._name = "Harmony Hub"
+    a._id_to_name = {"3": "Watch TV"}
+    a._rf_activities = {}
+
+    await a._on_activity_state({"activity": "3"})
+    src = [s for s in a._bus.states if s.capability == "source"]
+    assert src and src[-1].value == "Watch TV", "a live activity id resolves through the poll's name map"
+
+    await a._on_activity_state({"activity": "-1"})
+    src = [s for s in a._bus.states if s.capability == "source"]
+    assert src[-1].value == POWER_OFF, "-1 is PowerOff"
+
+
+def test_note_cfg_version_flags_catalog_dirty():
+    from dida_adapter_harmony.adapter import HarmonyAdapter
+
+    a = HarmonyAdapter()
+    a._note_cfg_version(7)      # the first value only seeds the baseline
+    assert a._cfg_version == 7 and a._catalog_dirty is False, "first version seen does not refresh"
+    a._note_cfg_version(7)      # unchanged
+    assert a._catalog_dirty is False, "the same version does not refresh"
+    a._note_cfg_version(8)      # a bump queues a catalog re-read
+    assert a._cfg_version == 8 and a._catalog_dirty is True, "a changed version queues a refresh"
+    a._note_cfg_version(None)   # a missing version is ignored
+    assert a._cfg_version == 8, "a None version is ignored"

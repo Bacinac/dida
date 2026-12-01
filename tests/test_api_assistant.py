@@ -703,9 +703,9 @@ class _RejectedKey:
 
     def __init__(self):
         import anthropic
-        import httpx
+        import httpx2
 
-        response = httpx.Response(401, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+        response = httpx2.Response(401, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
 
         async def create(**_kwargs):
             raise anthropic.AuthenticationError("invalid x-api-key", response=response, body=None)

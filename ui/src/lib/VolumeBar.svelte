@@ -39,7 +39,7 @@
     <button
       type="button" onclick={() => run(mediaCmd.toggleMute(device.entityId))} disabled={readOnly}
       aria-label={muted ? t("media.unmute") : t("media.mute")} title={muted ? t("media.unmute") : t("media.mute")}
-      class="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-s font-semibold transition disabled:opacity-50
+      class="tap flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-s font-semibold transition disabled:opacity-50
              {muted ? 'border-dida-accent bg-dida-accent/10 text-dida-accent' : 'border-dida-border text-dida-text-muted hover:border-dida-accent hover:text-dida-text'}"
     >
       <svg viewBox="0 0 24 24" fill={muted ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-4"><path d={muted ? SPK_MUTE : SPK_ON} /></svg>
@@ -55,7 +55,7 @@
         style={on
           ? `background-color:${volumeColor(p.value)};border-color:${volumeColor(p.value)}`
           : `border-color:${volumeColor(p.value, { alpha: 0.45 })};color:${volumeColor(p.value, { light: 62 })}`}
-        class="min-w-0 flex-1 truncate rounded-md border px-2 py-1.5 text-s font-semibold transition disabled:opacity-50 {on ? 'text-white' : 'hover:brightness-125'}"
+        class="tap min-w-0 flex-1 truncate rounded-md border px-2 py-1.5 text-s font-semibold transition disabled:opacity-50 {on ? 'text-white' : 'hover:brightness-125'}"
       >{tr(p.label)}{#if on} · {Math.round(vol)}%{/if}</button>
     {/each}
   </div>

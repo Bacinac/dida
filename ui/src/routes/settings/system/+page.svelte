@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import { alertText } from "#lib/alerts.js";
   import { api, type ActiveAlert, type OrphansData, type SystemStats } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
   import { errMsg } from "#lib/errors.js";
@@ -106,7 +107,7 @@
         <div class="text-m {a.silenced ? 'opacity-70' : ''}"><Notice tone={a.severity === "critical" ? "err" : "warn"}>
           <div class="flex flex-wrap items-center gap-3">
             <span class="shrink-0">{a.severity === "critical" ? "⚠️" : "⚡"}</span>
-            <span class="min-w-0 flex-1">{a.message}</span>
+            <span class="min-w-0 flex-1">{alertText(a)}</span>
             <span class="shrink-0 text-s uppercase tracking-wide opacity-70">{ruleLabel(a.key)}</span>
             {#if a.silenced}
               <span class="shrink-0 text-s opacity-80">{silencedLabel(a)}</span>

@@ -10,7 +10,7 @@ RUN apt-sources && apt-get update && apt-get install -y --no-install-recommends 
 
 # Pinned to the same uv as docker/base.Dockerfile — `uv:latest` here meant this one
 # image silently re-resolved its toolchain on every rebuild.
-COPY --from=ghcr.io/astral-sh/uv:0.11.28 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /uvx /bin/
 ENV OPENCV_IO_MAX_IMAGE_PIXELS=8388608 \
     UV_LINK_MODE=copy \
     # Its own base inherits nothing from docker/base.Dockerfile — including the

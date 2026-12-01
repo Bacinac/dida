@@ -7,10 +7,17 @@ bus/ClickHouse). No Postgres, no bus: pure logic. Runs in the api image.
 """
 import asyncio
 import json
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import dida_api.alerts as alerts
-from dida_api.alerts import Evaluator, _disk_free_pct
+from dida_api.alerts import Evaluator, Msg, _disk_free_pct
+
+_SQL = Path("db/migrations/0106_alert_messages_hr.sql").read_text()
+# The Croatian the migration seeds, as the translations table will hold it.
+HR = {k.replace("''", "'"): v.replace("''", "'") for k, v in
+      re.findall(r"\('((?:[^']|'')*)',\s*'hr',\s*'((?:[^']|'')*)'\)", _SQL)}
 
 
 class StubBus:
@@ -38,8 +45,10 @@ class StubCH:
 
 
 class StubPool:
-    def __init__(self, breaker=0, recipients=("notify:admin",), unreachable=(), silences=None):
+    def __init__(self, breaker=0, recipients=("notify:admin",), unreachable=(), silences=None,
+                 users=(("admin", None),)):
         self.breaker = breaker
+        self.users = list(users)  # [(username, locale)]
         self.recipients = list(recipients)
         # [(device_key, name)] the adapters have declared unreachable.
         self.unreachable = list(unreachable)
@@ -57,6 +66,11 @@ class StubPool:
             return [{"key": k, "scope": s, "until": u} for (k, s), u in self.silences.items()]
         if "reachable = false" in q:
             return [{"device_key": k, "nm": nm} for k, nm in self.unreachable]
+        if "FROM users" in q:
+            return [{"username": u, "locale": loc} for u, loc in self.users]
+        if "FROM translations" in q:
+            lang, keys = a
+            return [{"key": k, "value": HR[k]} for k in keys if lang == "hr" and k in HR]
         return []
 
     async def execute(self, q, *a):
@@ -132,7 +146,7 @@ async def test_adapter_in_error_fires_like_an_offline_one(monkeypatch):
         adapters=[{"name": "landroid", "state": "error", "detail": "control unavailable — Worx MQTT down 900 s"}],
     ))
     ev = Evaluator(StubApp())
-    conds = {(k, s): (active, msg) for k, s, active, _v, msg in await ev._conditions(ALL_RULES)}
+    conds = {(k, s): (active, msg.render()) for k, s, active, _v, msg in await ev._conditions(ALL_RULES)}
 
     active, msg = conds[("adapter_offline", "landroid")]
     assert active is True, "an erroring adapter fires the alert"
@@ -247,7 +261,7 @@ async def test_device_unreachable_fires_per_device_from_the_adapter_verdict(monk
     _patch_gather(monkeypatch, _snapshot())
     pool = StubPool(unreachable=[("kuhinja", "Kuhinja"), ("192_168_20_35", "Ema room")])
     ev = Evaluator(StubApp(pool=pool))
-    conds = {(k, s): (active, msg) for k, s, active, _v, msg
+    conds = {(k, s): (active, msg.render()) for k, s, active, _v, msg
              in await ev._conditions({"device_unreachable": ALL_RULES["device_unreachable"]})}
     assert conds[("device_unreachable", "kuhinja")][0] is True
     assert "Kuhinja" in conds[("device_unreachable", "kuhinja")][1]
@@ -320,7 +334,7 @@ async def _unrouted(monkeypatch, recipients, routes):
     _patch_gather(monkeypatch, _snapshot())
     ev = Evaluator(StubApp(pool=StubPool(recipients=recipients), bus=StubBus(routes=routes)))
     [(_key, _scope, active, _v, msg)] = await ev._conditions(UNROUTED)
-    return active, msg
+    return active, msg.render()
 
 
 async def test_recipients_with_no_device_behind_them_are_an_alert(monkeypatch):
@@ -335,12 +349,12 @@ async def test_one_reachable_recipient_is_enough(monkeypatch):
 
 async def test_no_recipient_chosen_is_an_alert(monkeypatch):
     active, msg = await _unrouted(monkeypatch, [], ["notify:marko"])
-    assert active is True and "primatelja" in msg
+    assert active is True and "no recipient" in msg
 
 
 async def test_a_silent_notify_adapter_means_nothing_gets_out(monkeypatch):
     active, msg = await _unrouted(monkeypatch, ["notify:marko"], None)
-    assert active is True and "ne odgovara" in msg
+    assert active is True and "not answering" in msg
 
 
 async def _lagging(monkeypatch, silences):
@@ -383,7 +397,7 @@ async def test_an_expired_silence_on_a_live_alert_says_it_is_still_going(monkeyp
     assert bus.commands == []
     pool.silences[("consumer_lag", "")] = datetime.now(UTC) - timedelta(seconds=1)
     await ev.tick()
-    assert [c.args["message"] for c in bus.commands] == ["⚠️ Još traje: JetStream zaostatak: 5000 poruka u redu"]
+    assert [c.args["message"] for c in bus.commands] == ["⚠️ Još traje: JetStream zaostatak: 5.000 poruka u redu"]
     assert pool.silences == {}
     await ev.tick()
     assert len(bus.commands) == 1, "said once, not every tick"
@@ -414,11 +428,11 @@ async def test_a_core_service_that_does_not_answer_or_stands_still_is_down(monke
     # Docker leaves an `unhealthy` container running, so nothing but this says it.
     _patch_gather(monkeypatch, _snapshot())
     ev = Evaluator(StubApp(bus=_LiveBus({"engine": 3.0, "automation": 95.0, "journal": "silent"})))
-    conds = {s: (active, msg) for k, s, active, _v, msg in
+    conds = {s: (active, msg.render()) for k, s, active, _v, msg in
              await ev._conditions({"service_down": {"severity": "critical", "threshold": None, "hold_s": 0}})}
     assert conds["engine"][0] is False, "a fresh marker is a live service"
     assert conds["automation"][0] is True and "95 s" in conds["automation"][1], "a stopped loop is down"
-    assert conds["journal"][0] is True and "ne odgovara" in conds["journal"][1], "no answer is down"
+    assert conds["journal"][0] is True and "not answering" in conds["journal"][1], "no answer is down"
 
 
 async def test_a_service_that_never_marked_itself_healthy_is_down(monkeypatch):
@@ -470,7 +484,7 @@ async def _heating(monkeypatch, pool):
     monkeypatch.setattr(alerts, "app_setting", lambda p, key: _async(
         pool.heating if key == "heating" else json.dumps(pool.recipients)))
     ev = Evaluator(StubApp(pool=pool))
-    return {s: (active, msg) for k, s, active, _v, msg in await ev._conditions(_FAULT_RULE)}
+    return {s: (active, msg.render()) for k, s, active, _v, msg in await ev._conditions(_FAULT_RULE)}
 
 
 async def test_a_heated_room_the_controller_cannot_drive_is_a_heating_fault(monkeypatch):
@@ -518,13 +532,13 @@ async def test_baba_safety_nets_and_silence_are_baba_health(monkeypatch):
         ("baba:site:brod:backup", "backup", "none", "BABA Brod", True),
     ])
     ev = Evaluator(StubApp(pool=pool))
-    conds = {s: (active, msg) for k, s, active, _v, msg in
+    conds = {s: (active, msg.render()) for k, s, active, _v, msg in
              await ev._conditions({"baba_health": {"severity": "critical", "threshold": None, "hold_s": 60}})}
     assert conds["baba:site:kuca:watchdog"][0] and conds["baba:site:kuca:watchdog"][1].startswith("BABA Kuća:")
     assert not conds["baba:site:kuca:backup"][0]
     assert not conds["baba:site:vikendica:watchdog"][0], "restarting is the watchdog working"
-    assert conds["baba:site:vikendica:backup"][0] and "kasni" in conds["baba:site:vikendica:backup"][1]
-    assert conds["baba:site:brod:watchdog"][0] and "ne javlja" in conds["baba:site:brod:watchdog"][1], \
+    assert conds["baba:site:vikendica:backup"][0] and "overdue" in conds["baba:site:vikendica:backup"][1]
+    assert conds["baba:site:brod:watchdog"][0] and "does not report" in conds["baba:site:brod:watchdog"][1], \
         "an install that stopped reporting is BABA's api gone"
     assert not conds["baba:site:brod:backup"][0], "no backup installed is a fact, not a fault"
 
@@ -533,7 +547,70 @@ async def test_a_lens_with_something_on_it_asks_for_cleaning(monkeypatch):
     _patch_gather(monkeypatch, _snapshot())
     pool = _HousePool(lenses=[("baba:cf97:lens", True, "Patio"), ("baba:b0b0:lens", False, "Gate")])
     ev = Evaluator(StubApp(pool=pool))
-    conds = {s: (active, msg) for k, s, active, _v, msg in
+    conds = {s: (active, msg.render()) for k, s, active, _v, msg in
              await ev._conditions({"lens_obstructed": {"severity": "critical", "threshold": None, "hold_s": 60}})}
     assert conds["baba:cf97:lens"][0] and "Patio" in conds["baba:cf97:lens"][1]
     assert conds["baba:b0b0:lens"][0] is False
+
+
+def _templates() -> set[str]:
+    """Every English template the alert code can say: Msg(...) texts, the fault
+    tables, the BABA `why`, and the frames _notify wraps a message in."""
+    import ast
+
+    found: set[str] = set()
+    for path in ("services/api/src/dida_api/alerts.py", "services/api/src/dida_api/push.py"):
+        for node in ast.walk(ast.parse(Path(path).read_text())):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "Msg" and node.args:
+                keys = {id(n.slice) for n in ast.walk(node.args[0]) if isinstance(n, ast.Subscript)}
+                found |= {n.value for n in ast.walk(node.args[0])
+                          if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in keys}
+            elif isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "_notify" and len(node.args) == 3:
+                found.add(node.args[2].value)
+            elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+                if name in ("_HEATING_FAULTS", "_BABA_FAULTS", "_BABA_OK"):
+                    found |= {v.value for v in node.value.values}
+                elif name == "why" and isinstance(node.value, ast.Constant):
+                    found.add(node.value.value)
+    return found
+
+
+def test_every_alert_message_has_its_croatian_with_the_same_placeholders():
+    templates = _templates()
+    assert len(templates) > 30, "the walk found the templates"
+    missing = sorted(templates - HR.keys())
+    assert not missing, f"0106 has no Croatian for: {missing}"
+    stale = sorted(HR.keys() - templates)
+    assert not stale, f"0106 translates what the code no longer says: {stale}"
+    for en, hr in HR.items():
+        assert set(re.findall(r"\{\w+\}", en)) == set(re.findall(r"\{\w+\}", hr)), en
+
+
+async def test_each_recipient_gets_the_push_in_their_own_language():
+    pool = StubPool(recipients=["notify:admin", "notify:marko"], users=[("admin", "en"), ("Marko", None)])
+    bus = StubBus()
+    ev = Evaluator(StubApp(pool=pool, bus=bus))
+    msg = Msg("Device “{name}” is unreachable", {"name": "Kuhinja"})
+    await ev._notify("⚠️ ", msg)
+    await ev._notify("✅ ", msg, "Resolved: {message}")
+    said = [(c.entity_id, c.args["message"]) for c in bus.commands]
+    assert said == [
+        ("notify:admin", "⚠️ Device “Kuhinja” is unreachable"),
+        ("notify:marko", "⚠️ Uređaj „Kuhinja” nedostupan"),
+        ("notify:admin", "✅ Resolved: Device “Kuhinja” is unreachable"),
+        ("notify:marko", "✅ Riješeno: Uređaj „Kuhinja” nedostupan"),
+    ], "a user who never picked a language reads the UI's default, Croatian"
+
+
+async def test_the_page_gets_the_template_and_its_values(monkeypatch):
+    _patch_gather(monkeypatch, _snapshot())
+    pool, ch = StubPool(unreachable=[("kuhinja", "Kuhinja")]), StubCH()
+    ev = Evaluator(StubApp(pool=pool, ch=ch))
+    monkeypatch.setattr(ev, "_rules", lambda: _async({"device_unreachable": {**ALL_RULES["device_unreachable"], "hold_s": 0}}))
+    await ev.tick()
+    [active] = ev.active_list()
+    assert (active["message"], active["params"]) == ("Device “{name}” is unreachable", {"name": "Kuhinja"})
+    [(_table, [row], cols)] = ch.inserts
+    record = dict(zip(cols, row, strict=True))
+    assert (record["message"], json.loads(record["params"])) == ("Device “{name}” is unreachable", {"name": "Kuhinja"})

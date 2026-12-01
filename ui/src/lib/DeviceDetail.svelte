@@ -288,7 +288,7 @@
         <ul class="space-y-1">
           {#each detail.automations as a (a.id)}
             <li class="flex items-center justify-between gap-3 rounded-lg border border-dida-border bg-dida-panel-2 px-3 py-2">
-              <a class="min-w-0 flex-1 truncate text-m text-dida-accent hover:underline"
+              <a class="tap min-w-0 flex-1 truncate text-m text-dida-accent hover:underline"
                 href="/automations?id={a.id}">{a.name}</a>
               <span class="shrink-0 text-xs {a.enabled ? 'text-dida-text-faint' : 'text-dida-warn'}">
                 {#if !a.enabled}{t("detail.disabled")}

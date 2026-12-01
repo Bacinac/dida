@@ -245,7 +245,7 @@
         {t("heating.orphanValves", {
           names: view.orphan_valves.map((v) => devices.byId[v]?.name ?? v).join(", "),
         })}
-        {#if auth.isAdmin}<a class="underline" href="/settings/areas">{t("nav.rooms")}</a>{/if}
+        {#if auth.isAdmin}<a class="tap underline" href="/settings/areas">{t("nav.rooms")}</a>{/if}
       </p>
     {/if}
   </Section>

@@ -123,7 +123,7 @@
 <div class="space-y-4">
   <!-- header: which space + Save/Done — ALWAYS pinned at the top of the editor -->
   <div class="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-dida-border bg-dida-bg py-2">
-    <label class="flex items-center gap-2 text-m">
+    <label class="tap flex items-center gap-2 text-m">
       <span class="text-dida-text-muted">{t("media.space")}</span>
       <select
         value={areaId ?? ""} onchange={(e) => (areaId = Number((e.currentTarget as HTMLSelectElement).value))}

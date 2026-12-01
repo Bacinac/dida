@@ -274,10 +274,10 @@ docker run -d --name "$PGC" --network "$NET" \
   pgvector/pgvector:pg18 >/dev/null
 # JetStream: the engine's state/entity/command consumers are durable, so a plain
 # core-NATS server would fail at `ensure_streams` and the service would never boot.
-docker run -d --name "$NATSC" --network "$NET" nats:2.14-alpine -js >/dev/null
+docker run -d --name "$NATSC" --network "$NET" nats:2.15-alpine -js >/dev/null
 docker run -d --name "$CHC" --network "$NET" \
   -e CLICKHOUSE_USER=dida -e CLICKHOUSE_PASSWORD=test -e CLICKHOUSE_DB=dida -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
-  clickhouse/clickhouse-server:25.8 >/dev/null
+  clickhouse/clickhouse-server:26.3 >/dev/null
 ready=0
 # `pg_isready` answers YES during initdb, when the bootstrap server is up but the
 # application database does not exist yet — a race that surfaces as a flaky
@@ -349,7 +349,7 @@ echo "== bus boundary: every identity against docker/nats.conf =="
 docker run -d --name "$ACLC" --network "$NET" \
   -v "$ROOT/docker/nats.conf:/etc/nats/nats.conf:ro" -v "$ROOT/docker/nats-run.sh:/etc/nats/nats-run.sh:ro" \
   --mount "type=volume,src=$KEYS,dst=/etc/nats/auth,volume-subpath=nats-server,readonly" \
-  nats:2.14-alpine sh /etc/nats/nats-run.sh >/dev/null
+  nats:2.15-alpine sh /etc/nats/nats-run.sh >/dev/null
 acl_ready=0
 for _ in $(seq 1 60); do
   if docker logs "$ACLC" 2>&1 | grep -q "Server is ready"; then acl_ready=1; break; fi
@@ -516,13 +516,13 @@ NPM_FRESH='{ node /npm-tree.mjs . >/dev/null 2>&1 || npm ci --no-audit --no-fund
 # call shows before a controller trips over it.
 echo ""
 echo "== matter-bridge (vitest + tsc) =="
-docker run --rm $NODE_AS_ME -v "$ROOT/services/matter-bridge:/w" -w /w node:24-slim sh -c \
+docker run --rm $NODE_AS_ME -v "$ROOT/services/matter-bridge:/w" -w /w node:26-slim sh -c \
   "$NPM_FRESH && npx vitest run && npx tsc -p tsconfig.json" \
   || { echo "FAILED: matter-bridge suite" >&2; exit 1; }
 
 echo ""
 echo "== ui (vitest) =="
-docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:24-slim sh -c \
+docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:26-slim sh -c \
   "$NPM_FRESH && npx svelte-kit sync && npx vitest run" \
   || { echo "FAILED: ui suite" >&2; exit 1; }
 
@@ -533,7 +533,7 @@ docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:24-slim sh -c \
 # clean, so this is a floor to hold rather than a backlog to burn down.
 echo ""
 echo "== ui (svelte-check) =="
-docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:24-slim sh -c \
+docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:26-slim sh -c \
   "$NPM_FRESH && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --output human && npx tsc -p src/service-worker" \
   || { echo "FAILED: ui types" >&2; exit 1; }
 
@@ -542,14 +542,14 @@ docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:24-slim sh -c \
 # journal's vocabulary to the catalogue; this reads the backend's vocabularies too.
 echo ""
 echo "== ui (words) =="
-docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:24-slim node ui/src/lib/i18n/words.mjs \
+docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/i18n/words.mjs \
   || { echo "FAILED: ui words" >&2; exit 1; }
 
 # --- UI (names) — the kit's rule for every product on it: a button, link or clicked
 # element has a name a screen reader can say, and a sign on its face (✕ ↻ −) is not one.
 echo ""
 echo "== ui (names) =="
-docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:24-slim node ui/src/lib/kit/names.mjs ui/src \
+docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/kit/names.mjs ui/src \
   || { echo "FAILED: ui names" >&2; exit 1; }
 
 # --- UI (type) — the kit's seven steps are Tailwind's text scale (app.css). A size
@@ -557,20 +557,20 @@ docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:24-slim node ui/sr
 # invites the next; above the top step is a glyph fitted to its box, not text.
 echo ""
 echo "== ui (type) =="
-docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:24-slim node ui/src/lib/kit/type.mjs ui/src \
+docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/kit/type.mjs ui/src \
   || { echo "FAILED: ui type" >&2; exit 1; }
 
 # --- UI (help) — the /help articles, which the assistant's explain_dida reads too:
 # every one whole in both languages, every link, Hint and page it names real.
 echo ""
 echo "== ui (help) =="
-docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:24-slim node ui/src/lib/kit/articles.mjs ui/src/lib/help ui/src \
+docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/kit/articles.mjs ui/src/lib/help ui/src \
   || { echo "FAILED: ui help" >&2; exit 1; }
 
 # --- UI (kit) — the kit's own checks, tested where they run: in this product's gate.
 echo ""
 echo "== ui (kit checks) =="
-docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w:ro" -w /w node:24-slim sh -c 'node --test --test-reporter=dot src/lib/kit/*.test.mjs' \
+docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w:ro" -w /w node:26-slim sh -c 'node --test --test-reporter=dot src/lib/kit/*.test.mjs' \
   || { echo "FAILED: ui kit checks" >&2; exit 1; }
 
 echo ""

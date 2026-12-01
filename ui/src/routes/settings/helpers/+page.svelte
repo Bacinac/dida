@@ -278,7 +278,7 @@
               <label class="space-y-1"><span class={LABEL_CLASS}>{t("helpers.rangeStep")}</span>
                 <input type="number" bind:value={mStep} class="w-20" /></label>
             {/if}
-            <label class="flex items-center gap-1.5 pb-2 text-m text-dida-text-muted">
+            <label class="tap flex items-center gap-1.5 pb-2 text-m text-dida-text-muted">
               <input type="checkbox" bind:checked={mSetting} />
               {t("helpers.config")}
             </label>
@@ -413,7 +413,7 @@
             <div class="flex shrink-0 items-center gap-1 pt-0.5">
               {#if autoCount(rowId(r)) > 0}
                 <a href="/automations?q={encodeURIComponent(rowName(r))}"
-                   class="rounded px-2 py-1 text-s text-dida-accent hover:underline"
+                   class="tap rounded px-2 py-1 text-s text-dida-accent hover:underline"
                    title={t("nav.automations")}>{t("nav.automations")} ({autoCount(rowId(r))})</a>
               {/if}
               {#if r.kind === "computed"}

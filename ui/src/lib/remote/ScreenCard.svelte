@@ -121,7 +121,7 @@
         </select>
       </label>
       {#each TOGGLES as tg (tg.f)}
-        <label class="flex items-center gap-2">
+        <label class="tap flex items-center gap-2">
           <input type="checkbox" class="size-4 accent-dida-accent" checked={!!cfg[tg.f]} onchange={(e) => (cfg[tg.f] = e.currentTarget.checked)} />
           {t(tg.k)}
         </label>

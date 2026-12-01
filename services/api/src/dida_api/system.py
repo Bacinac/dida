@@ -31,6 +31,39 @@ router = APIRouter(tags=["system"])
 _STATES = ("ok", "connecting", "idle", "error", "offline")  # offline = adapter not answering
 
 
+async def _enabled_by(app) -> dict[str, bool]:
+    """Whether each adapter is SUPPOSED to run, from the runner's profile state.
+
+    An installation only enables a subset (Cabin runs no tuya/unifi/volumio); a
+    deliberately switched-off adapter is silent by choice, not broken — the
+    distinction that keeps adapter_offline from crying wolf on every install.
+
+    While the runner is silent the last map it gave stands. A deploy recreates the
+    runner, and for that minute every switched-off adapter used to count as enabled
+    and offline: on 1.12 Cabin raised 22 critical alerts for adapters it never runs,
+    all resolved a minute later. Only a runner that has not answered once since
+    this api started leaves the map empty, so every adapter defaults to enabled
+    (fail loud)."""
+    try:
+        resp = await app.state.bus.nc.request(
+            "dida.runner.ctl", b'{"action": "state"}', timeout=1.5)
+        profiles = json.loads(resp.data).get("profiles") or {}
+    except Exception:
+        if not getattr(app.state, "runner_silent", False):
+            app.state.runner_silent = True
+            known = getattr(app.state, "runner_enabled", None)
+            log.warning("system: runner not answering — %s", "keeping its last profile state"
+                        if known is not None else "every adapter counts as enabled",
+                        exc_info=True)
+        return dict(getattr(app.state, "runner_enabled", None) or {})
+    enabled = {n: bool(p.get("enabled")) for n, p in profiles.items() if isinstance(p, dict)}
+    app.state.runner_enabled = enabled
+    if getattr(app.state, "runner_silent", False):
+        app.state.runner_silent = False
+        log.info("system: runner answering again")
+    return enabled
+
+
 async def _gather(app) -> dict:
     """The live health snapshot behind /system/stats — engine throughput + JetStream
     backlog + history buffer, every adapter's badge, and datastore reachability.
@@ -48,19 +81,7 @@ async def _gather(app) -> dict:
         log.debug("system: engine stats not answered", exc_info=True)
         engine = None
 
-    # Whether each adapter is SUPPOSED to run, from the runner's profile state.
-    # An installation only enables a subset (Cabin runs no tuya/unifi/volumio);
-    # a deliberately switched-off adapter is silent by choice, not broken — the
-    # distinction that keeps adapter_offline from crying wolf on every install.
-    # Runner silent → empty map → every adapter defaults to enabled (fail loud).
-    enabled_by: dict = {}
-    try:
-        resp = await bus.nc.request("dida.runner.ctl", b'{"action": "state"}', timeout=1.5)
-        profiles = json.loads(resp.data).get("profiles") or {}
-        enabled_by = {n: bool(p.get("enabled")) for n, p in profiles.items() if isinstance(p, dict)}
-    except Exception:
-        log.debug("system: runner state not answered", exc_info=True)
-        enabled_by = {}
+    enabled_by = await _enabled_by(app)
 
     # Every adapter's live badge, concurrently (short timeout, fail-loud).
     names = sorted(ADAPTER_CONFIG)

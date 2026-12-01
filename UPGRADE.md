@@ -69,6 +69,10 @@ docker compose exec -T postgres pg_restore -U dida -d dida -c < path/to/dida-TIM
 
 History (ClickHouse) is backed up separately — it is a firehose of tens of millions
 of rows, not config, and it survives a rollback untouched. See Settings -> Backup.
+The exception is an upgrade that raises the ClickHouse release itself (25.8 → 26.3 on
+1. 12. 2026): the newer server rewrites its data directory on first start and the older
+one is not guaranteed to read it back, so an image rollback cannot undo it — the way
+back is the history backup.
 
 ## Downgrading
 

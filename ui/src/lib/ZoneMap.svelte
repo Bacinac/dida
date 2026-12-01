@@ -145,7 +145,7 @@
   {#if onCreate}
     <button
       onclick={() => (addMode = !addMode)}
-      class="absolute right-2 top-2 z-[400] rounded border px-2 py-1 text-s font-medium shadow {addMode
+      class="tap absolute right-2 top-2 z-[400] rounded border px-2 py-1 text-s font-medium shadow {addMode
         ? 'border-dida-accent bg-dida-accent-strong text-dida-on-accent'
         : 'border-dida-border bg-dida-panel text-dida-text hover:border-dida-accent'}"
     >
@@ -158,3 +158,11 @@
     </p>
   {/if}
 </div>
+
+<style>
+  .relative :global(.leaflet-touch .leaflet-bar a) {
+    width: max(30px, var(--tap));
+    height: max(30px, var(--tap));
+    line-height: max(30px, var(--tap));
+  }
+</style>

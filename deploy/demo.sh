@@ -140,11 +140,11 @@ done
 
 echo "== building demo =="
 docker run --rm --user "$AS_ME" -e HOME=/tmp \
-    -v "$ROOT/ui":/app -v "$WORK":/w -v "$ROOT/demo-snapshots":/snaps:ro -w /app node:24 \
+    -v "$ROOT/ui":/app -v "$WORK":/w -v "$ROOT/demo-snapshots":/snaps:ro -w /app node:26 \
     sh -lc "./build-demo.sh /w/api-fixtures.json /w/demo-dist /w/plans /snaps" | tail -1
 
 echo "== link card =="
-docker run --rm --user "$AS_ME" -v "$ROOT:$ROOT:ro" -v "$WORK:$WORK" node:24 \
+docker run --rm --user "$AS_ME" -v "$ROOT:$ROOT:ro" -v "$WORK:$WORK" node:26 \
     node "$ROOT/ui/src/lib/kit/linkcard.mjs" "$WORK/demo-dist" https://demo-dida.boskovic.biz \
     "$ROOT/docs/screenshots/social-preview.png" "DIDA — live demo" \
     "Home automation on industrial foundations: every protocol isolated in its own process, a validated capability model at the core, control from the floor plan. A public demo over a recorded, anonymised house."
@@ -156,5 +156,5 @@ docker run --rm --pull=never -v "$ROOT:/w:ro" -v "$WORK/demo-dist:/site:ro" \
 echo "== deploying to $PROJECT =="
 docker run --rm --user "$AS_ME" -e HOME=/tmp -v "$WORK/demo-dist":/site -w /site \
     -e CLOUDFLARE_API_TOKEN="$(tr -d ' \n' < "$CF_TOKEN_FILE")" \
-    -e CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT" node:24 \
+    -e CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT" node:26 \
     sh -lc "npx -y wrangler@latest pages deploy /site --project-name $PROJECT 2>&1 | grep -E 'Deployment complete|error'"

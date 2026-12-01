@@ -18,7 +18,7 @@
   {#each TABS as tab (tab.href)}
     <a
       href={tab.href}
-      class="-mb-px border-b-2 px-3 py-2 text-m transition-colors {isActive(tab)
+      class="tap -mb-px border-b-2 px-3 py-2 text-m transition-colors {isActive(tab)
         ? 'border-dida-accent font-medium text-dida-accent'
         : 'border-transparent text-dida-text-muted hover:text-dida-text'}"
     >{t(tab.key)}</a>

@@ -190,3 +190,101 @@ async def test_a_mirrored_device_is_announced_as_standing_at_its_location():
                                                      "device_key": "iammeter:meter",
                                                      "capabilities": ["power"]})
     assert [i.site for i in announced] == ["Cabin"]
+
+
+WATCH = '[{"name": "Home", "api_url": "https://example.net/api/", "watch": true}]'
+
+
+def test_a_watched_location_needs_no_user():
+    """Health-only: the far end's /healthz is unauthenticated, so a watch entry is
+    complete with a name and an address and mirrors nothing."""
+    [site] = parse_sites(WATCH)
+    assert site == {"name": "Home", "api_url": "https://example.net/api", "watch": True}
+    assert _Site(site).patterns == [] and _Site(site).watch
+
+
+def test_only_a_literal_true_makes_a_watch():
+    """`"watch": "no"` must not quietly turn a half-typed mirror into a health probe;
+    without a user it stays an incomplete location the badge names."""
+    assert parse_sites('[{"name": "X", "api_url": "https://e/api", "watch": "no"}]') == []
+    [mirror] = parse_sites(CABIN)
+    assert mirror["watch"] is False
+
+
+class _Resp:
+    def __init__(self, status, body):
+        self.status, self._body = status, body
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+    async def json(self, content_type=None):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+class _Session:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.urls = []
+
+    def get(self, url, **_):
+        self.urls.append(url)
+        a = self.answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+
+def _watcher(*answers):
+    a = PeerAdapter()
+    a.status = _Status()
+    [cfg] = parse_sites(WATCH)
+    site = _Site(cfg)
+    a._sites = {site.key: site}
+    a._session = _Session(*answers)
+    return a, site
+
+
+async def test_a_watched_api_goes_red_after_two_misses_and_clears_on_one_answer():
+    """One miss is a blip (a deploy restarting the api); two in a row put the badge
+    in error, which is what raises this installation's adapter_offline alert. The
+    first good answer clears it, and that resolves the alert."""
+    a, site = _watcher(_Resp(502, None), _Resp(502, None), _Resp(200, {"ok": True}))
+    await a._watch_once(site)
+    assert a.status.state == "ok" and site.fails == 1, "one miss stays green"
+    await a._watch_once(site)
+    assert a.status.state == "error"
+    assert a.status.detail == "Home: API not answering (HTTP 502)"
+    await a._watch_once(site)
+    assert a.status.state == "ok" and a.status.detail == "Home: API answering"
+    assert a._session.urls == ["https://example.net/api/healthz"] * 3
+
+
+async def test_a_page_in_front_of_the_api_is_not_the_api():
+    """A tunnel or proxy can answer 200 with its own page while the api behind it is
+    dead; only the api's own {"ok": true} counts."""
+    a, site = _watcher(_Resp(200, ValueError("html")), _Resp(200, {"ok": False}))
+    await a._watch_once(site)
+    await a._watch_once(site)
+    assert a.status.detail == "Home: API not answering (not the DIDA api)"
+
+
+async def test_a_timeout_names_itself():
+    a, site = _watcher(TimeoutError(), TimeoutError())
+    await a._watch_once(site)
+    await a._watch_once(site)
+    assert a.status.detail == "Home: API not answering (timed out)"
+
+
+def test_a_watch_beside_a_mirror_reports_both():
+    a, _ = _adapter_with_cabin()
+    home = _Site(parse_sites(WATCH)[0])
+    a._sites[home.key] = home
+    a._report()
+    assert a.status.state == "ok"
+    assert a.status.detail == "Cabin: 1/55 · Home: API answering"

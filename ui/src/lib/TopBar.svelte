@@ -61,7 +61,7 @@
     aria-label={t("nav.assistant")}
     title={t("nav.assistant")}
     aria-pressed={ui.assistantOpen}
-    class="rounded p-1.5 text-dida-text-muted hover:bg-dida-panel-2 hover:text-dida-text"
+    class="tap grid place-items-center rounded p-1.5 text-dida-text-muted hover:bg-dida-panel-2 hover:text-dida-text"
     class:text-dida-accent={ui.assistantOpen}
   >
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"

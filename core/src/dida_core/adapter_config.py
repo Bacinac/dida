@@ -108,9 +108,12 @@ ADAPTER_CONFIG: dict[str, list[ConfigField]] = {
         ConfigField("sites", "Locations (JSON)", type="textarea", secret=True,
                     placeholder='[{"name": "Cabin", "api_url": "https://example.org/api", '
                                 '"username": "peer", "password": "…", '
-                                '"entities": ["iammeter:*", "panasonic:*"]}]',
+                                '"entities": ["iammeter:*", "panasonic:*"]}, '
+                                '{"name": "Home", "api_url": "https://example.net/api", "watch": true}]',
                     help="One entry per remote DIDA. Create a non-admin user there for this link; "
-                         "disabling it at the far end stops the mirror."),
+                         "disabling it at the far end stops the mirror. An entry with \"watch\": true "
+                         "needs no user: it only checks once a minute that the remote API answers, "
+                         "and raises the adapter alert when it does not."),
         ConfigField("resync_seconds", "Resync interval (s)", type="number", default="300",
                     help="How often the full catalog is re-read. Values arrive live in between."),
     ],

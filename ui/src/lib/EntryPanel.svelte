@@ -268,7 +268,7 @@
             {@render prow(t("entry.cfg.statusFallback"), fStateDoorFb, (id) => (fStateDoorFb = id), stateItems, t("entry.cfg.statusFallbackHint"))}
           </div>
 
-          <label class="flex items-center gap-2 border-t border-dida-border/60 pt-4 text-m">
+          <label class="tap flex items-center gap-2 border-t border-dida-border/60 pt-4 text-m">
             <input type="checkbox" bind:checked={fNotify} class="accent-dida-accent" />
             {t("entry.cfg.notify")}
           </label>

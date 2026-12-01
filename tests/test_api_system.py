@@ -153,3 +153,54 @@ async def test_metrics_endpoint(monkeypatch):
         assert r.status_code == 200, "a Bearer token is accepted"
 
     await pool.close()
+
+
+class _Runner:
+    """A runner that answers with `profiles` until it is switched off."""
+
+    def __init__(self, profiles):
+        self.profiles, self.up = profiles, True
+
+    async def request(self, subject, _data, timeout=None):
+        assert subject == "dida.runner.ctl"
+        if not self.up:
+            raise TimeoutError
+        return _StubMsg(json.dumps({"profiles": self.profiles}).encode())
+
+
+def _app_with(nc):
+    from types import SimpleNamespace
+    return SimpleNamespace(state=SimpleNamespace(bus=SimpleNamespace(nc=nc)))
+
+
+async def test_a_silent_runner_keeps_the_profile_state_it_last_gave(caplog):
+    """A deploy recreates the runner. Without its last answer every switched-off
+    adapter counted as enabled and offline for that minute, and Cabin paged 22
+    critical alerts for adapters it never runs."""
+    from dida_api.system import _enabled_by
+
+    runner = _Runner({"tuya": {"enabled": False}, "mqtt": {"enabled": True}})
+    app = _app_with(runner)
+    assert await _enabled_by(app) == {"tuya": False, "mqtt": True}
+    runner.up = False
+    with caplog.at_level("WARNING", logger="dida.api.system"):
+        assert await _enabled_by(app) == {"tuya": False, "mqtt": True}
+        assert await _enabled_by(app) == {"tuya": False, "mqtt": True}
+    assert [r.levelname for r in caplog.records] == ["WARNING"], "said once, not every tick"
+    runner.up, runner.profiles = True, {"tuya": {"enabled": True}}
+    assert await _enabled_by(app) == {"tuya": True}, "a fresh answer replaces the kept one"
+
+
+async def test_a_runner_never_heard_from_leaves_every_adapter_enabled(caplog):
+    """No answer since this api started: nothing is known to be switched off, so
+    every adapter counts as enabled and an offline one alerts (fail loud)."""
+    from dida_api.system import _enabled_by
+
+    runner = _Runner({})
+    runner.up = False
+    app = _app_with(runner)
+    with caplog.at_level("WARNING", logger="dida.api.system"):
+        assert await _enabled_by(app) == {}
+        assert await _enabled_by(app) == {}
+    assert len(caplog.records) == 1
+    assert "every adapter counts as enabled" in caplog.records[0].getMessage()

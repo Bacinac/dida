@@ -93,7 +93,7 @@
         class="w-32 font-mono" />
       <input bind:value={nzRadius} inputmode="numeric" placeholder={t("zones.radius")}
         class="w-24 font-mono" />
-      <label class="flex items-center gap-1.5 text-m text-dida-text-muted">
+      <label class="tap flex items-center gap-1.5 text-m text-dida-text-muted">
         <input type="checkbox" bind:checked={nzHome} class="accent-dida-accent" />{t("zones.home")}
       </label>
       <Button tone="primary" onclick={addZone}>{t("zones.add")}</Button>
@@ -113,7 +113,7 @@
         {#each zones as z (z.id)}
           <tr class="border-t border-dida-border/60">
             <td class="py-1.5 font-medium">
-              <button type="button" onclick={() => focusOn(z)} class="text-left hover:text-dida-accent" title={t("zones.zoomTo")}>{z.name}</button>
+              <button type="button" onclick={() => focusOn(z)} class="tap text-left hover:text-dida-accent" title={t("zones.zoomTo")}>{z.name}</button>
               {#if z.is_home}<Tag tone="busy">{t("zones.home")}</Tag>{/if}
             </td>
             {#if editZoneId === z.id}

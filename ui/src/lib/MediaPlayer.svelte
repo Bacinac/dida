@@ -250,7 +250,7 @@
   <button
     type="button" onclick={() => run(mediaCmd.toggleMute(volDev.entityId))} disabled={readOnly}
     aria-label={muted ? t("media.unmute") : t("media.mute")} title={muted ? t("media.unmute") : t("media.mute")}
-    class="shrink-0 text-dida-text-muted hover:text-dida-text disabled:opacity-50 {muted ? 'opacity-60' : ''}"
+    class="tap grid shrink-0 place-items-center text-dida-text-muted hover:text-dida-text disabled:opacity-50 {muted ? 'opacity-60' : ''}"
   >
     <svg viewBox="0 0 24 24" fill={muted ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2"
          stroke-linecap="round" stroke-linejoin="round" class="size-5"><path d={SPK} /></svg>
@@ -267,15 +267,15 @@
   {@const PLAY = "M8 5v14l11-7z"}
   {@const PAUSE = "M6 5h4v14H6zM14 5h4v14h-4z"}
   <button type="button" onclick={() => run(prevTrack(device))} disabled={readOnly} aria-label={t("media.previous")} title={t("media.previous")}
-          class="grid size-8 place-items-center rounded-full text-dida-text-muted transition hover:bg-dida-panel-2 hover:text-dida-text disabled:opacity-50 disabled:hover:bg-transparent">
+          class="tap grid size-8 place-items-center rounded-full text-dida-text-muted transition hover:bg-dida-panel-2 hover:text-dida-text disabled:opacity-50 disabled:hover:bg-transparent">
     <svg viewBox="0 0 24 24" fill="currentColor" class="size-5"><path d="M18 6l-8.5 6 8.5 6V6zM8 6H6v12h2V6z" /></svg>
   </button>
   <button type="button" onclick={() => run(mediaCmd.playPause(device))} disabled={readOnly} aria-label={playing ? t("media.pause") : t("media.play")} title={playing ? t("media.pause") : t("media.play")}
-          class="grid size-10 place-items-center rounded-full bg-dida-accent-strong text-dida-on-accent shadow transition hover:brightness-110 disabled:opacity-50">
+          class="tap grid size-10 place-items-center rounded-full bg-dida-accent-strong text-dida-on-accent shadow transition hover:brightness-110 disabled:opacity-50">
     <svg viewBox="0 0 24 24" fill="currentColor" class="size-5"><path d={playing ? PAUSE : PLAY} /></svg>
   </button>
   <button type="button" onclick={() => run(nextTrack(device))} disabled={readOnly} aria-label={t("media.next")} title={t("media.next")}
-          class="grid size-8 place-items-center rounded-full text-dida-text-muted transition hover:bg-dida-panel-2 hover:text-dida-text disabled:opacity-50 disabled:hover:bg-transparent">
+          class="tap grid size-8 place-items-center rounded-full text-dida-text-muted transition hover:bg-dida-panel-2 hover:text-dida-text disabled:opacity-50 disabled:hover:bg-transparent">
     <svg viewBox="0 0 24 24" fill="currentColor" class="size-5"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg>
   </button>
 {/snippet}
@@ -364,7 +364,7 @@
             {#each queueData.items as tr, i (i)}
               <li>
                 <button type="button" onclick={() => playFrom(i)}
-                        class="flex w-full items-center gap-3 px-3 py-2 text-left transition hover:bg-dida-panel-2/50 {i === queueData.current ? 'bg-dida-accent/10' : ''}">
+                        class="tap flex w-full items-center gap-3 px-3 py-2 text-left transition hover:bg-dida-panel-2/50 {i === queueData.current ? 'bg-dida-accent/10' : ''}">
                   <span class="grid w-5 shrink-0 place-items-center">
                     {#if i === queueData.current}<svg viewBox="0 0 24 24" fill="currentColor" class="size-3.5 text-dida-accent"><path d="M8 5v14l11-7z" /></svg>
                     {:else}<span class="font-mono text-s text-dida-text-faint">{i + 1}</span>{/if}

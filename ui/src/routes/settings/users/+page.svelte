@@ -211,7 +211,7 @@
               <p class="mb-1.5 text-s font-medium text-dida-text-muted">{t("users.pages")}</p>
               <div class="flex flex-wrap gap-x-4 gap-y-1.5">
                 {#each CONSUMER_PAGES as pg (pg.key)}
-                  <label class="inline-flex items-center gap-1.5 text-m text-dida-text-muted">
+                  <label class="tap inline-flex items-center gap-1.5 text-m text-dida-text-muted">
                     <input type="checkbox" checked={pagesFor(u).has(pg.key)} class="accent-dida-accent"
                       onchange={(e) => togglePage(u, pg.key, e.currentTarget.checked)} />
                     {t(pg.nav)}
@@ -248,12 +248,12 @@
               <!-- control baseline -->
               <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-m">
                 <span class="font-medium">{t("users.control")}</span>
-                <label class="inline-flex items-center gap-1.5">
+                <label class="tap inline-flex items-center gap-1.5">
                   <input type="radio" name="ctl-{u.id}" checked={u.can_control} class="accent-dida-accent"
                     onchange={() => saveControl(u, { can_control: true })} />
                   {t("users.controlAll")}
                 </label>
-                <label class="inline-flex items-center gap-1.5">
+                <label class="tap inline-flex items-center gap-1.5">
                   <input type="radio" name="ctl-{u.id}" checked={!u.can_control} class="accent-dida-accent"
                     onchange={() => saveControl(u, { can_control: false })} />
                   {t("users.controlNone")}

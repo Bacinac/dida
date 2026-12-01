@@ -252,7 +252,7 @@
       {#each scenes as s (s.id)}
         <Card>
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <button class="min-w-0 text-left" onclick={() => openEdit(s)}>
+            <button class="tap min-w-0 text-left" onclick={() => openEdit(s)}>
               <div class="truncate font-semibold">
                 {editId === s.id ? "▾" : "▸"}
                 {s.name}

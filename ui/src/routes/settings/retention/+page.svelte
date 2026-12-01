@@ -188,7 +188,7 @@
               <button
                 type="button"
                 onclick={() => (openGroup = open ? null : grp.key)}
-                class="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-dida-accent"
+                class="tap flex min-w-0 flex-1 items-center gap-2 text-left hover:text-dida-accent"
               >
                 <span class="truncate text-m font-semibold">{t(grp.key)}</span>
                 <span class="shrink-0 rounded bg-dida-panel-2 px-1.5 text-xs text-dida-text-faint">{grp.caps.length}</span>
@@ -202,7 +202,7 @@
                 type="button"
                 onclick={() => (openGroup = open ? null : grp.key)}
                 aria-label={t(grp.key)}
-                class="shrink-0 text-s text-dida-text-faint hover:text-dida-accent"
+                class="tap shrink-0 text-s text-dida-text-faint hover:text-dida-accent"
               >{open ? "▾" : "▸"}</button>
             </div>
             {#if open}

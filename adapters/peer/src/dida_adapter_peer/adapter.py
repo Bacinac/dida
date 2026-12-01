@@ -15,12 +15,16 @@ log = logging.getLogger("dida.adapter.peer")
 NAMESPACE = "peer"
 RESYNC_DEFAULT = 300
 FAIL_THRESHOLD = 2  # consecutive failures before a location goes red (no blip flap)
+WATCH_INTERVAL = 60  # s between health probes of a watched location
 
 
 def parse_sites(raw: str | None) -> list[dict]:
-    """Config → the locations to mirror. A malformed entry is dropped rather than
-    killing the adapter; `_incomplete_sites` names what was dropped, so a half-typed
-    location shows on the badge instead of silently doing nothing."""
+    """Config → the locations to mirror or watch. A malformed entry is dropped rather
+    than killing the adapter; `_incomplete_sites` names what was dropped, so a
+    half-typed location shows on the badge instead of silently doing nothing.
+
+    `"watch": true` makes a location health-only: its unauthenticated `/healthz` is
+    probed and nothing is mirrored, so it needs no user at the far end."""
     if not raw:
         return []
     try:
@@ -35,12 +39,19 @@ def parse_sites(raw: str | None) -> list[dict]:
             continue
         api_url = str(d.get("api_url", "")).strip().rstrip("/")
         name = str(d.get("name", "")).strip()
-        if not api_url or not name or not str(d.get("username", "")).strip():
+        watch = d.get("watch") is True
+        if not api_url or not name:
+            continue
+        if watch:
+            out.append({"name": name, "api_url": api_url, "watch": True})
+            continue
+        if not str(d.get("username", "")).strip():
             continue
         patterns = d.get("entities")
         out.append({
             "name": name,
             "api_url": api_url,
+            "watch": False,
             "username": str(d.get("username", "")).strip(),
             "password": str(d.get("password", "")),
             "entities": [str(p).strip() for p in patterns if str(p).strip()]
@@ -75,6 +86,12 @@ def selected(remote_id: str, patterns: list[str]) -> bool:
     copy of the other house: the admin lists what crosses over, and an unset list
     reads as "not configured yet" (the badge says so) rather than "send everything"."""
     return any(fnmatch.fnmatchcase(remote_id, p) for p in patterns)
+
+
+def _reason(exc: BaseException) -> str:
+    if isinstance(exc, TimeoutError):
+        return "timed out"
+    return str(exc) or type(exc).__name__
 
 
 def _ts_ns(updated_at: object) -> int:
@@ -119,7 +136,11 @@ class _Site:
 
     @property
     def patterns(self) -> list[str]:
-        return list(self.cfg["entities"])
+        return list(self.cfg.get("entities", []))
+
+    @property
+    def watch(self) -> bool:
+        return bool(self.cfg.get("watch"))
 
 
 class PeerAdapter:
@@ -196,12 +217,13 @@ class PeerAdapter:
         if broken:
             self.status.error(" · ".join(broken))
             return
-        unselected = [s.name for s in self._sites.values() if not s.patterns]
+        unselected = [s.name for s in self._sites.values() if not s.watch and not s.patterns]
         if unselected:
             self.status.idle(" · ".join(f"{n}: no entities selected" for n in unselected))
             return
         self.status.ok(" · ".join(
-            f"{s.name}: {s.mirrored}/{s.available}" for s in self._sites.values()))
+            f"{s.name}: API answering" if s.watch else f"{s.name}: {s.mirrored}/{s.available}"
+            for s in self._sites.values()))
 
     # ------------------------------------------------------------- supervision
 
@@ -246,6 +268,9 @@ class PeerAdapter:
     # ----------------------------------------------------------------- one site
 
     async def _run_site(self, site: _Site) -> None:
+        if site.watch:
+            await self._watch_site(site)
+            return
         backoff = 1
         while True:
             if not site.patterns:
@@ -267,6 +292,55 @@ class PeerAdapter:
                 log.warning("peer %s: %s (retry in %ds)", site.name, exc, backoff, exc_info=True)
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 60)
+
+    async def _watch_site(self, site: _Site) -> None:
+        """Probe a watched location's `/healthz` once a minute, forever.
+
+        The verdict lands on the adapter badge, so a location that stops answering
+        raises this installation's `adapter_offline` alert and its recovery resolves
+        it. That is how a second house reports the first one going dark when nothing
+        at the first one is left to say so."""
+        while True:
+            await self._watch_once(site)
+            await asyncio.sleep(WATCH_INTERVAL)
+
+    async def _watch_once(self, site: _Site) -> None:
+        import aiohttp
+
+        try:
+            await self._probe(site)
+        except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError) as exc:
+            site.fails += 1
+            if site.fails >= FAIL_THRESHOLD:
+                if not site.error:
+                    log.warning("peer %s: API not answering", site.name)
+                site.error = f"API not answering ({_reason(exc)})"
+            log.info("peer %s: health probe failed (%d in a row): %s",
+                     site.name, site.fails, _reason(exc))
+        else:
+            if site.error:
+                log.warning("peer %s: API answering again", site.name)
+            site.error = ""
+            site.fails = 0
+        self._report()
+
+    async def _probe(self, site: _Site) -> None:
+        """A healthy answer is the api's own `{"ok": true}`. A tunnel or proxy in front
+        of it can answer 200 with an error page of its own, and that is not the api."""
+        import aiohttp
+
+        async with self._session.get(  # type: ignore[union-attr]
+            f"{site.api_url}/healthz", timeout=aiohttp.ClientTimeout(total=20),
+            allow_redirects=False,
+        ) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status}")
+            try:
+                body = await resp.json(content_type=None)
+            except ValueError as exc:
+                raise RuntimeError("not the DIDA api") from exc
+        if not isinstance(body, dict) or body.get("ok") is not True:
+            raise RuntimeError("not the DIDA api")
 
     async def _cycle(self, site: _Site) -> None:
         """Log in, take a snapshot, then tail the event stream until the resync is due."""

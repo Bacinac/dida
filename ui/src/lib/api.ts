@@ -27,11 +27,13 @@ export interface SystemStats {
 
 // System-health alerts. `active` = currently firing (from the API's live evaluator);
 // `history` = recent fired/resolved transitions (ClickHouse).
+export type AlertParams = Record<string, string | number>;
 export interface ActiveAlert {
   key: string;
   scope: string;
   severity: "critical" | "warning";
-  message: string;
+  message: string; // English template, the key in `translations`
+  params: AlertParams;
   value: number;
   since: number; // epoch seconds
   silenced: boolean;
@@ -53,6 +55,15 @@ export interface OrphansData {
   count: number;
   missing: string[];  // distinct ids, for "one rename broke six rules"
 }
+// `reason` words the failure in the editor; `error` is the same in English for
+// the assistant's author model.
+export interface ScriptCheck {
+  ok: boolean;
+  reason?: "request" | "syntax" | "timeout" | "run" | "invalid";
+  details?: string[];
+  error?: string;
+  commands?: string[];
+}
 export interface AlertHistoryRow {
   ts: string;
   key: string;
@@ -60,6 +71,7 @@ export interface AlertHistoryRow {
   severity: string;
   event: "fired" | "resolved";
   message: string;
+  params: AlertParams;
   value: number;
 }
 export interface AlertsData {
@@ -759,7 +771,7 @@ export const api = {
     request(`/automations/${id}/explain`, { method: "POST", deadlineMs: MODEL_MS }).then(jsonOrThrow),
 
   // Compile + dry-run a Starlark script before saving: {ok, error?, commands?}.
-  checkScript: (script: string, trigger?: { entity_id: string; capability: string }): Promise<{ ok: boolean; error?: string; commands?: string[] }> =>
+  checkScript: (script: string, trigger?: { entity_id: string; capability: string }): Promise<ScriptCheck> =>
     request(`/automations/check-script`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1758,7 +1770,7 @@ export const api = {
   backup: (): Promise<Response> =>
     request(`/system/backup`, { deadlineMs: TRANSFER_MS }).then(ok),
   // Restore posts the archive as the raw request body (no multipart).
-  restore: (file: File): Promise<{ ok: boolean; bytes: number; message: string }> =>
+  restore: (file: File): Promise<{ ok: boolean; bytes: number }> =>
     request(`/system/restore`, {
       method: "POST", deadlineMs: TRANSFER_MS,
       headers: { "content-type": "application/octet-stream" },
@@ -1813,7 +1825,7 @@ export const api = {
     request(`/system/history/info`).then(jsonOrThrow),
   backupHistory: (): Promise<Response> =>
     request(`/system/backup/history`, { deadlineMs: TRANSFER_MS }).then(ok),
-  restoreHistory: (file: File): Promise<{ ok: boolean; bytes: number; message: string }> =>
+  restoreHistory: (file: File): Promise<{ ok: boolean; bytes: number }> =>
     request(`/system/restore/history`, {
       method: "POST", deadlineMs: TRANSFER_MS,
       headers: { "content-type": "application/octet-stream" },

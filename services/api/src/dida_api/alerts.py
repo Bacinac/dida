@@ -35,10 +35,11 @@ import json
 import logging
 import os
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import asyncpg
-from dida_core import app_setting, prepare_command, set_app_setting
+from dida_core import app_setting, prepare_command, set_app_setting, slug
 from dida_core.heating import validate_settings
 from dida_core.liveness import LIVENESS_SERVICES, STALE_AFTER_S, liveness_subject
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -56,9 +57,51 @@ router = APIRouter(tags=["alerts"])
 POLL_S = 30  # evaluation cadence; hold_s thresholds are wall-clock, independent of this
 STATE_PATH = os.environ.get("DIDA_STATE_PATH", "/state")  # its filesystem = the pg/ch/nats disk
 
-_ROW = ["ts", "key", "scope", "severity", "event", "message", "value"]
+_ROW = ["ts", "key", "scope", "severity", "event", "message", "params", "value"]
 RECIPIENTS_KEY = "alert_recipients"
 NOTIFY_CTL = "dida.notify.ctl"
+DEFAULT_LOCALE = "hr"  # the UI's default too, for a user who never picked one
+
+
+@dataclass(frozen=True)
+class Msg:
+    """An alert's words as data: an English template (the key in `translations`)
+    and the values for its `{name}` placeholders. The page and the push each say
+    it in their reader's language; the log and alert_history keep the template."""
+    text: str
+    params: dict = field(default_factory=dict)
+
+    def render(self, catalog: dict[str, str] | None = None, lang: str = "en") -> str:
+        out = (catalog or {}).get(self.text, self.text)
+        for name, value in self.params.items():
+            out = out.replace("{" + name + "}", _fmt(value, lang))
+        return out
+
+
+def _fmt(value, lang: str) -> str:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return str(value)
+    return f"{value:,}".replace(",", "." if lang == "hr" else ",")
+
+
+async def catalog(pool, lang: str, keys: list[str]) -> dict[str, str]:
+    if lang == "en" or not keys:
+        return {}
+    rows = await pool.fetch(
+        "SELECT key, value FROM translations WHERE lang = $1 AND key = ANY($2::text[])", lang, keys)
+    return {r["key"]: r["value"] for r in rows}
+
+
+async def say(pool, lang: str, *msgs: Msg) -> list[str]:
+    """Each message in `lang`, through the `translations` table."""
+    words = await catalog(pool, lang, [m.text for m in msgs])
+    return [m.render(words, lang) for m in msgs]
+
+
+async def target_locales(pool) -> dict[str, str]:
+    """notify target → the language of the user behind it."""
+    rows = await pool.fetch("SELECT username, locale FROM users")
+    return {f"notify:{slug(r['username'])}": r["locale"] or DEFAULT_LOCALE for r in rows}
 
 
 async def alert_recipients(pool) -> list[str]:
@@ -114,9 +157,9 @@ def _disk_free_pct(path: str) -> float | None:
 # Room statuses that mean the controller cannot do its job there (heating.py's
 # vocabulary), each with what to tell the person who has to go and look.
 _HEATING_FAULTS = {
-    "valve_error": "glava ne prima postavku ili javlja kvar",
-    "stale": "nema svježeg očitanja temperature, soba se ne grije",
-    "no_sensor": "nema senzora temperature, soba se ne grije",
+    "valve_error": "Heating, {room}: the valve head does not take its setpoint or reports a fault",
+    "stale": "Heating, {room}: no fresh temperature reading, the room is not heated",
+    "no_sensor": "Heating, {room}: no temperature sensor, the room is not heated",
 }
 
 _HEATING_ROOMS_SQL = (
@@ -142,11 +185,12 @@ _BOILER_SQL = (
 # `backup` text entities under the install's device, which goes unreachable when
 # the install stops sending its health snapshot.
 _BABA_FAULTS = {
-    ("watchdog", "gave_up"): "nadzor je odustao od servisa koji se ne oporavlja",
-    ("watchdog", "stale"): "nadzor servisa ne radi",
-    ("backup", "failed"): "sigurnosna kopija nije uspjela",
-    ("backup", "overdue"): "sigurnosna kopija kasni",
+    ("watchdog", "gave_up"): "{site}: the watchdog gave up on a service that does not recover",
+    ("watchdog", "stale"): "{site}: the service watchdog is not running",
+    ("backup", "failed"): "{site}: the backup failed",
+    ("backup", "overdue"): "{site}: the backup is overdue",
 }
+_BABA_OK = {"watchdog": "{site}: the service watchdog is fine", "backup": "{site}: the backup is fine"}
 
 _BABA_HEALTH_SQL = (
     "SELECT cs.entity_id, cs.value #>> '{}' AS state, "
@@ -174,6 +218,16 @@ _LENS_SQL = (
 )
 
 
+def _adapter_msg(name: str, state: str | None, broken: bool, detail: str) -> Msg:
+    if not broken:
+        return Msg("Adapter “{name}” is fine", {"name": name})
+    if state == "offline":
+        return Msg("Adapter “{name}” is not answering", {"name": name})
+    if detail:
+        return Msg("Adapter “{name}” has failed — {detail}", {"name": name, "detail": detail})
+    return Msg("Adapter “{name}” has failed", {"name": name})
+
+
 class Evaluator:
     """Holds the anti-flap hold timers, the active-alert set, and the buffer-drop
     edge baseline across ticks. One instance per API process, on app.state."""
@@ -191,10 +245,10 @@ class Evaluator:
         )
         return {r["key"]: dict(r) for r in rows}
 
-    async def _conditions(self, rules: dict[str, dict]) -> list[tuple[str, str, bool, float, str]]:
+    async def _conditions(self, rules: dict[str, dict]) -> list[tuple[str, str, bool, float, Msg]]:
         """Evaluate every enabled rule against a fresh health snapshot. Returns one
         (key, scope, active, value, message) per evaluable (rule, scope) pair."""
-        out: list[tuple[str, str, bool, float, str]] = []
+        out: list[tuple[str, str, bool, float, Msg]] = []
         health = await _gather(self.app)
         eng = health.get("engine") or {}
 
@@ -205,7 +259,7 @@ class Evaluator:
             # alert on top of it would page twice for one fault.
             active = backlog >= 0 and backlog > thr
             out.append(("consumer_lag", "", active, float(max(backlog, 0)),
-                        f"JetStream zaostatak: {max(backlog, 0)} poruka u redu"))
+                        Msg("JetStream backlog: {n} messages queued", {"n": max(int(backlog), 0)})))
 
         if "buffer_drop" in rules:
             hist = eng.get("history")
@@ -216,14 +270,15 @@ class Evaluator:
                 # false-critical bug lived here without it). Report inactive, hold the
                 # baseline so the next real reading compares against the true prior count.
                 out.append(("buffer_drop", "", False, float(self._last_dropped or 0),
-                            "History buffer u redu"))
+                            Msg("The history buffer is fine")))
             else:
                 dropped = int(hist.get("dropped", 0))
                 # First observation just sets the baseline — never fire on startup.
                 active = False if self._last_dropped is None else dropped > self._last_dropped
                 self._last_dropped = dropped
                 out.append(("buffer_drop", "", active, float(dropped),
-                            f"History buffer ispušta zapise (ukupno {dropped}) — ClickHouse nedostupan ili pun"))
+                            Msg("The history buffer is dropping records ({n} in total) — ClickHouse is "
+                                "unreachable or full", {"n": dropped})))
 
         if "adapter_offline" in rules:
             # `error` counts as much as `offline`: an adapter that answers while
@@ -236,9 +291,7 @@ class Evaluator:
                 # for each adapter it simply doesn't use. Emitted with broken=False
                 # (not skipped) so a prior alert resolves the moment it's disabled.
                 broken = state in ("offline", "error") and a.get("enabled", True)
-                detail = a.get("detail") or ""
-                msg = (f"Adapter „{a['name']}” ne odgovara" if state == "offline"
-                       else f"Adapter „{a['name']}” u kvaru{f' — {detail}' if detail else ''}")
+                msg = _adapter_msg(a["name"], state, broken, a.get("detail") or "")
                 out.append(("adapter_offline", a["name"], broken, 1.0 if broken else 0.0, msg))
 
         if "breaker_open" in rules:
@@ -246,7 +299,7 @@ class Evaluator:
                 "SELECT count(*) FROM automations WHERE enabled = false AND last_error IS NOT NULL"
             ))
             out.append(("breaker_open", "", n > 0, float(n),
-                        f"{n} automatizacija zaustavljeno breakerom (ponovljene greške)"))
+                        Msg("Automations stopped by the breaker after repeated errors: {n}", {"n": n})))
 
         if "device_unreachable" in rules:
             out += await self._device_unreachable()
@@ -263,16 +316,16 @@ class Evaluator:
             active = hours is None or hours > thr
             out.append(("backup_stale", "", active,
                         float(hours if hours is not None else -1),
-                        "Nema nijednog backupa" if hours is None
-                        else f"Zadnji backup star {hours:.0f} h"))
+                        Msg("There is no backup") if hours is None
+                        else Msg("The newest backup is {hours} h old", {"hours": round(hours)})))
 
         if "disk_low" in rules:
             free = _disk_free_pct(STATE_PATH)
             thr = rules["disk_low"]["threshold"] or 15
             active = free is not None and free < thr
             out.append(("disk_low", "", active, float(free if free is not None else 0.0),
-                        f"Malo prostora na disku stanja: {free:.0f}% slobodno" if free is not None
-                        else "Disk stanja nedostupan"))
+                        Msg("Low space on the state disk: {pct}% free", {"pct": round(free)})
+                        if free is not None else Msg("The state disk is unavailable")))
 
         if "alert_unrouted" in rules:
             out.append(await self._alert_unrouted())
@@ -288,37 +341,41 @@ class Evaluator:
 
         return out
 
-    async def _device_unreachable(self) -> list[tuple[str, str, bool, float, str]]:
+    async def _device_unreachable(self) -> list[tuple[str, str, bool, float, Msg]]:
         """One alert per device the adapter has declared unreachable. Scoped by
         device_key so several down devices are several alerts, each clearing on its
         own recovery. The verdict comes from the adapter (esphome connection, z2m
         availability, …), never from a stale timestamp — a switch quiet for hours is
         not unreachable, and this must not say so."""
-        return [("device_unreachable", d["device_key"], True, 1.0, f"Uređaj „{d['nm']}” nedostupan")
+        return [("device_unreachable", d["device_key"], True, 1.0,
+                 Msg("Device “{name}” is unreachable", {"name": d["nm"]}))
                 for d in await self.app.state.pool.fetch(
                     "SELECT device_key, COALESCE(label, name, device_key) AS nm "
                     "FROM devices WHERE reachable = false ORDER BY device_key")]
 
-    async def _alert_unrouted(self) -> tuple[str, str, bool, float, str]:
+    async def _alert_unrouted(self) -> tuple[str, str, bool, float, Msg]:
         wanted = await alert_recipients(self.app.state.pool)
         routes = await notify_routes(self.app)
         reached = [r for r in wanted if routes is not None and r in routes]
         if routes is None:
-            msg = "Notify adapter ne odgovara — kritične uzbune ne mogu izaći"
+            msg = Msg("The notify adapter is not answering — critical alerts cannot go out")
         elif not wanted:
-            msg = "Kritične uzbune nemaju odabranog primatelja"
+            msg = Msg("Critical alerts have no recipient chosen")
+        elif reached:
+            msg = Msg("Critical alerts reach their recipients")
         else:
             names = ", ".join(w.split(":", 1)[-1] for w in wanted)
-            msg = f"Nijedan primatelj kritičnih uzbuna nema uređaj za obavijesti ({names})"
+            msg = Msg("No recipient of critical alerts has a device for notifications ({names})",
+                      {"names": names})
         return ("alert_unrouted", "", not reached, float(len(reached)), msg)
 
-    async def _lens_obstructed(self) -> list[tuple[str, str, bool, float, str]]:
+    async def _lens_obstructed(self) -> list[tuple[str, str, bool, float, Msg]]:
         return [("lens_obstructed", r["entity_id"], r["on"], 1.0 if r["on"] else 0.0,
-                 f"Na leći kamere „{r['nm']}” nešto visi — treba je očistiti"
-                 if r["on"] else f"Leća kamere „{r['nm']}” je čista")
+                 Msg("Something is hanging on the lens of camera “{name}” — it needs cleaning"
+                     if r["on"] else "The lens of camera “{name}” is clean", {"name": r["nm"]}))
                 for r in await self.app.state.pool.fetch(_LENS_SQL)]
 
-    async def _service_down(self) -> list[tuple[str, str, bool, float, str]]:
+    async def _service_down(self) -> list[tuple[str, str, bool, float, Msg]]:
         """One condition per core service: down when it does not answer, or answers
         with a marker older than the compose healthcheck allows (a main loop that
         stopped, or an engine that withholds its own health)."""
@@ -337,16 +394,21 @@ class Evaluator:
         out = []
         for svc, age in zip(LIVENESS_SERVICES, ages, strict=True):
             if age is None:
-                out.append(("service_down", svc, True, -1.0, f"Servis „{svc}” ne odgovara"))
+                out.append(("service_down", svc, True, -1.0,
+                            Msg("Service “{name}” is not answering", {"name": svc})))
+            elif age == float("inf"):
+                out.append(("service_down", svc, True, -1.0,
+                            Msg("Service “{name}” is not working — its main loop never reported running",
+                                {"name": svc})))
             elif age > STALE_AFTER_S:
-                stuck = "nikad nije javila da radi" if age == float("inf") else f"stoji {age:.0f} s"
-                out.append(("service_down", svc, True, age if age != float("inf") else -1.0,
-                            f"Servis „{svc}” ne radi — glavna petlja {stuck}"))
+                out.append(("service_down", svc, True, age,
+                            Msg("Service “{name}” is not working — its main loop has stood still for {s} s",
+                                {"name": svc, "s": round(age)})))
             else:
-                out.append(("service_down", svc, False, age, f"Servis „{svc}” radi"))
+                out.append(("service_down", svc, False, age, Msg("Service “{name}” is running", {"name": svc})))
         return out
 
-    async def _heating_fault(self) -> list[tuple[str, str, bool, float, str]]:
+    async def _heating_fault(self) -> list[tuple[str, str, bool, float, Msg]]:
         """A heated room the controller cannot drive, and a boiler it cannot judge.
         The controller says so once in its log and in the room's status; this is
         what makes it reach a person. Read only while heating is commissioned: with
@@ -363,36 +425,34 @@ class Evaluator:
         # The controller idles on a config it cannot decode, so a broken one is a
         # house without heating — the fault, not a reason to judge nothing.
         out.append(("heating_fault", "settings", broken, 1.0 if broken else 0.0,
-                    "Grijanje: spremljene postavke su neispravne, kontroler ne grije"
-                    if broken else "Grijanje: postavke u redu"))
+                    Msg("Heating: the stored settings are invalid, the controller is not heating"
+                        if broken else "Heating: the settings are fine")))
         enabled = settings is not None and settings.enabled
         for r in await pool.fetch(_HEATING_ROOMS_SQL):
             status = r["status"]
             why = _HEATING_FAULTS.get(status) if enabled else None
             out.append(("heating_fault", r["entity_id"], why is not None, 1.0 if why else 0.0,
-                        f"Grijanje, {r['nm']}: {why}" if why
-                        else f"Grijanje, {r['nm']}: u redu"))
+                        Msg(why or "Heating, {room}: fine", {"room": r["nm"]})))
         if settings is not None and settings.boiler:
             row = await pool.fetchrow(_BOILER_SQL, settings.boiler)
             known = row is not None and row["reported"] and row["reachable"] is not False
             out.append(("heating_fault", "boiler", enabled and not known, 0.0 if known else 1.0,
-                        "Grijanje: kotao ne javlja stanje — nema odluke o paljenju"
-                        if not known else "Grijanje: kotao javlja stanje"))
+                        Msg("Heating: the boiler does not report its state — no decision on firing it"
+                            if not known else "Heating: the boiler reports its state")))
         return out
 
-    async def _baba_health(self) -> list[tuple[str, str, bool, float, str]]:
+    async def _baba_health(self) -> list[tuple[str, str, bool, float, Msg]]:
         """Each BABA install's own safety nets, as its mirror reports them: the
         container watchdog, the DR backup, and whether the install reports at all."""
         out = []
         for r in await self.app.state.pool.fetch(_BABA_HEALTH_SQL):
             part, state, site = r["part"], r["state"], r["site"]
             if r["reachable"] is False:
-                why = "BABA ne javlja stanje — api ne radi ili veza ne prolazi"
+                why = "{site}: BABA does not report its state — its api is down or the link does not get through"
             else:
                 why = _BABA_FAULTS.get((part, state))
-            name = "nadzor servisa" if part == "watchdog" else "sigurnosna kopija"
             out.append(("baba_health", r["entity_id"], why is not None, 1.0 if why else 0.0,
-                        f"{site}: {why}" if why else f"{site}: {name} u redu"))
+                        Msg(why or _BABA_OK[part], {"site": site})))
         return out
 
     async def _load_silences(self) -> None:
@@ -407,7 +467,7 @@ class Evaluator:
         for k in expired:
             rec = self._active.get(k)
             if rec is not None and rec["severity"] == "critical":
-                await self._notify(f"⚠️ Još traje: {rec['message']}")
+                await self._notify("⚠️ ", rec["msg"], "Still ongoing: {message}")
 
     def silence(self, k: tuple[str, str], until: datetime | None) -> None:
         self._silences[k] = until
@@ -422,26 +482,26 @@ class Evaluator:
         now = asyncio.get_running_loop().time()
         seen: set[tuple[str, str]] = set()
 
-        for key, scope, active, value, message in conditions:
+        for key, scope, active, value, msg in conditions:
             k = (key, scope)
             seen.add(k)
             if active:
                 self._pending.setdefault(k, now)
                 if now - self._pending[k] >= rules[key]["hold_s"] and k not in self._active:
-                    await self._fire(key, scope, rules[key]["severity"], value, message)
+                    await self._fire(key, scope, rules[key]["severity"], value, msg)
                 elif k in self._active:
-                    self._active[k]["message"] = message  # refresh live text/value while it stays active
+                    self._active[k]["msg"] = msg  # refresh live text/value while it stays active
                     self._active[k]["value"] = value
             else:
                 self._pending.pop(k, None)
                 if k in self._active:
-                    await self._resolve(k, message)
+                    await self._resolve(k, msg)
 
         # A rule that became disabled, or a scope (adapter) that vanished from the
         # snapshot, leaves a stale active alert with no condition to clear it — resolve it.
         for k in list(self._active):
             if k not in seen:
-                await self._resolve(k, "Uvjet više nije prisutan")
+                await self._resolve(k, Msg("The condition is no longer present"))
 
         # Same for armed-but-not-yet-fired hold timers: a scope that vanished before
         # its hold elapsed would otherwise leak a _pending entry forever.
@@ -449,23 +509,23 @@ class Evaluator:
             if k not in seen:
                 self._pending.pop(k, None)
 
-    async def _fire(self, key: str, scope: str, severity: str, value: float, message: str) -> None:
+    async def _fire(self, key: str, scope: str, severity: str, value: float, msg: Msg) -> None:
         self._active[(key, scope)] = {
             "key": key, "scope": scope, "severity": severity,
-            "message": message, "value": value, "since": time.time(),
+            "msg": msg, "value": value, "since": time.time(),
         }
-        log.warning("ALERT fired %s%s [%s]: %s", key, f"/{scope}" if scope else "", severity, message)
-        await self._record(key, scope, severity, "fired", message, value)
+        log.warning("ALERT fired %s%s [%s]: %s", key, f"/{scope}" if scope else "", severity, msg.render())
+        await self._record(key, scope, severity, "fired", msg, value)
         if severity == "critical" and (key, scope) not in self._silences:
-            await self._notify(f"⚠️ {message}")
+            await self._notify("⚠️ ", msg)
 
-    async def _resolve(self, k: tuple[str, str], message: str) -> None:
+    async def _resolve(self, k: tuple[str, str], msg: Msg) -> None:
         rec = self._active.pop(k, None)
         if rec is None:
             return
         self._pending.pop(k, None)
         log.info("ALERT resolved %s%s", k[0], f"/{k[1]}" if k[1] else "")
-        await self._record(k[0], k[1], rec["severity"], "resolved", message, rec.get("value", 0.0))
+        await self._record(k[0], k[1], rec["severity"], "resolved", msg, rec.get("value", 0.0))
         if k in self._silences:
             if self._silences[k] is None:
                 self._silences.pop(k)
@@ -473,28 +533,39 @@ class Evaluator:
                     "DELETE FROM alert_silences WHERE key = $1 AND scope = $2 AND until IS NULL", *k
                 )
         elif rec["severity"] == "critical":
-            await self._notify(f"✅ Riješeno: {message}")
+            await self._notify("✅ ", msg, "Resolved: {message}")
 
-    async def _record(self, key: str, scope: str, severity: str, event: str, message: str, value: float) -> None:
+    async def _record(self, key: str, scope: str, severity: str, event: str, msg: Msg, value: float) -> None:
         ch = getattr(self.app.state, "ch", None)
         if ch is None:
             return  # best-effort audit; a down ClickHouse is itself the buffer_drop alert
         try:
             await ch.insert(
                 "alert_history",
-                [[datetime.now(UTC), key, scope, severity, event, message[:500], float(value)]],
+                [[datetime.now(UTC), key, scope, severity, event, msg.text,
+                  json.dumps(msg.params, ensure_ascii=False)[:2000], float(value)]],
                 column_names=_ROW,
             )
         except Exception:
             log.warning("alert_history insert failed", exc_info=True)
 
-    async def _notify(self, message: str) -> None:
-        """The chosen recipients, via the one notify path (bus → notify adapter)."""
+    async def _notify(self, mark: str, msg: Msg, frame: str | None = None) -> None:
+        """The chosen recipients, via the one notify path (bus → notify adapter),
+        each in their own language. `frame` wraps the alert's words ("Resolved: …")."""
+        pool = self.app.state.pool
         try:
-            for target in await alert_recipients(self.app.state.pool):
+            locales = await target_locales(pool)
+            said: dict[str, str] = {}
+            for target in await alert_recipients(pool):
+                lang = locales.get(target, DEFAULT_LOCALE)
+                if lang not in said:
+                    [text] = await say(pool, lang, msg)
+                    if frame is not None:
+                        [text] = await say(pool, lang, Msg(frame, {"message": text}))
+                    said[lang] = mark + text
                 await self.app.state.bus.publish_command(await prepare_command(
-                    self.app.state.pool, target, "notify", "notify",
-                    {"title": "DIDA", "message": message}, source="system:alerts"))
+                    pool, target, "notify", "notify",
+                    {"title": "DIDA", "message": said[lang]}, source="system:alerts"))
         except Exception:
             log.warning("alert notify failed", exc_info=True)
 
@@ -503,7 +574,9 @@ class Evaluator:
         for k, rec in self._active.items():
             silenced = k in self._silences
             until = self._silences.get(k)
-            out.append({**rec, "silenced": silenced,
+            rec = {**rec}
+            msg = rec.pop("msg")
+            out.append({**rec, "message": msg.text, "params": msg.params, "silenced": silenced,
                         "silenced_until": until.isoformat() if until is not None else None})
         return sorted(out, key=lambda a: (a["severity"] != "critical", a["since"]))
 
@@ -521,6 +594,14 @@ async def alert_loop(app) -> None:
 
 
 # ── HTTP surface ─────────────────────────────────────────────────────────────
+
+def _params(raw) -> dict:
+    try:
+        out = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    return out if isinstance(out, dict) else {}
+
 
 def _utc_iso(value):
     """ClickHouse hands back a NAIVE datetime that is UTC. Shipped as it comes, the
@@ -542,7 +623,7 @@ async def list_alerts(request: Request, _user: AuthUser = Depends(current_user))
     if ch is not None:
         try:
             res = await ch.query(
-                "SELECT ts, key, scope, severity, event, message, value "
+                "SELECT ts, key, scope, severity, event, message, params, value "
                 "FROM alert_history ORDER BY ts DESC LIMIT 100"
             )
             cols = res.column_names
@@ -550,6 +631,8 @@ async def list_alerts(request: Request, _user: AuthUser = Depends(current_user))
                 {c: (_utc_iso(v) if hasattr(v, "isoformat") else v) for c, v in zip(cols, row, strict=True)}
                 for row in res.result_rows
             ]
+            for h in history:
+                h["params"] = _params(h.get("params"))
         except Exception:
             log.warning("alert_history query failed", exc_info=True)
     return {"active": active, "history": history}

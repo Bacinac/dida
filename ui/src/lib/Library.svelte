@@ -146,7 +146,7 @@
         <li>
           <button
             type="button" onclick={() => playFrom(i)} disabled={!player}
-            class="flex w-full items-center gap-3 py-1.5 text-left hover:text-dida-accent disabled:opacity-40 {tr.id === nowId ? 'text-dida-accent' : ''}"
+            class="tap flex w-full items-center gap-3 py-1.5 text-left hover:text-dida-accent disabled:opacity-40 {tr.id === nowId ? 'text-dida-accent' : ''}"
           >
             <span class="w-6 shrink-0 text-right font-mono text-s text-dida-text-faint">{tr.position ?? "·"}</span>
             <span class="min-w-0 flex-1 truncate text-m">{tr.title}</span>

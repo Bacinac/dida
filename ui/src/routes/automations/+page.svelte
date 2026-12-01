@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, type Automation, type AutomationDef, type AutomationRun, type Condition, type Scalar, type Trigger } from "#lib/api.js";
+  import { api, type Automation, type AutomationDef, type AutomationRun, type Condition, type Scalar, type ScriptCheck, type Trigger } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { devices } from "#lib/store.svelte.js";
   import { capBadge, capLabel, capMeta, capRank, cmdLabel, commandsFor, entityType, isActuator, typeLabel, valueKind, optionLabel } from "#lib/capabilities.js";
@@ -77,7 +77,7 @@
   const formDirty = $derived(form !== null && (formSaved === null || JSON.stringify(form) !== formSaved));
   // Starlark pre-flight check (compile + dry-run) result.
   let checking = $state(false);
-  let checkResult = $state<{ ok: boolean; error?: string; commands?: string[] } | null>(null);
+  let checkResult = $state<ScriptCheck | null>(null);
   // Notification targets (notify:* entities) — write-only, never in /state, so
   // the builder gets their directory from the API instead of the device store.
   let notifyTargets = $state<{ entity_id: string; label: string }[]>([]);
@@ -571,6 +571,7 @@
             <span class="min-w-0 flex-1">
               <span class="font-medium">{r.name}</span>
               {#if r.outcome === "stale"}<span class="text-dida-text-faint"> — {t("auto.runStaleDetail", { n: formatNumber(Number(r.detail), { maximumFractionDigits: 1 }) })}</span>
+              {:else if r.detail === "manual"}<span class="text-dida-text-faint"> — {t("auto.runManual")}</span>
               {:else if r.detail}<span class="whitespace-pre-wrap {r.outcome === 'error' ? 'text-dida-danger' : 'text-dida-text-faint'}"> — {r.detail}</span>{/if}
             </span>
           </div>
@@ -831,7 +832,9 @@
         {#if checkResult?.ok}<span class="text-s text-dida-ok">✓ {t("auto.checkOk")}</span>{/if}
       </div>
       {#if checkResult && !checkResult.ok}
-        <Notice tone="err"><span class="whitespace-pre-wrap font-mono text-s">{checkResult.error}</span></Notice>
+        <Notice tone="err"><span class="whitespace-pre-wrap font-mono text-s">{checkResult.reason
+          ? [t(`auto.check.${checkResult.reason}` as MessageKey), ...(checkResult.details ?? [])].join("\n")
+          : checkResult.error}</span></Notice>
       {:else if checkResult?.ok && checkResult.commands?.length}
         <Notice>
           <div class="text-s text-dida-text-faint">{t("auto.checkWouldDrive")}</div>
@@ -852,7 +855,7 @@
     <div class="flex items-center gap-2">
       <SaveButton size="small" dirty={formDirty} saving={busy} onclick={save} />
       <Button onclick={() => (form = null)}>{t("common.cancel")}</Button>
-      <label class="ml-auto flex items-center gap-1.5 text-s text-dida-text-muted">
+      <label class="tap ml-auto flex items-center gap-1.5 text-s text-dida-text-muted">
         <input type="checkbox" bind:checked={form.enabled} /> {t("auto.enabled")}
       </label>
     </div>
@@ -900,7 +903,7 @@
             title={a.enabled ? t("auto.enabledTitle") : t("auto.disabledTitle")}
           /></div>
           <!-- header: click to expand this rule (auto-collapses the others) -->
-          <button type="button" onclick={() => (selectedId = open ? null : a.id)} class="min-w-0 flex-1 text-left">
+          <button type="button" onclick={() => (selectedId = open ? null : a.id)} class="tap min-w-0 flex-1 text-left">
             <div class="font-semibold leading-tight">{a.name}</div>
             <div class="font-mono text-s text-dida-text-faint {open ? '' : 'truncate'}">{summary(a)}</div>
             {#if open}

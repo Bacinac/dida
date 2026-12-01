@@ -11,7 +11,7 @@ RUN apt-sources
 
 # uv for fast, reproducible installs (same toolchain as BABA). Pinned so a
 # rebuild never silently pulls a new uv; bump deliberately.
-COPY --from=ghcr.io/astral-sh/uv:0.11.28 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /uvx /bin/
 
 ENV UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \

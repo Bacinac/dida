@@ -38,7 +38,7 @@ x-dida-logging: &dida-logging
       max-file: "5"
 
 x-docker-proxy: &docker-proxy
-  image: wollomatic/socket-proxy:1.13.1
+  image: wollomatic/socket-proxy:1.14.0
   network_mode: none
   read_only: true
   cap_drop: [ALL]
@@ -65,7 +65,7 @@ services:
     command: ["true"]
 
   nats:
-    image: nats:2.14-alpine
+    image: nats:2.15-alpine
     container_name: dida-nats
     security_opt:
       - "no-new-privileges:true"
@@ -157,7 +157,7 @@ services:
   clickhouse:
     # History / event firehose. Running from Phase 0 so the engine's history
     # append (Phase 1) lands without infra churn. LTS tag; bump deliberately.
-    image: clickhouse/clickhouse-server:25.8
+    image: clickhouse/clickhouse-server:26.3
     container_name: dida-clickhouse
     security_opt:
       - "no-new-privileges:true"
@@ -184,10 +184,9 @@ services:
   mosquitto:
     # Local MQTT broker. In real deployments zigbee2mqtt / zwave-js publish
     # here; the mqtt adapter bridges it onto the DIDA bus.
-    # Pinned by DIGEST because upstream publishes no exact tag for what `:2`
-    # currently is: the binary reports 2.1.2 and no 2.1.2 tag exists, so the only
-    # exact tag (2.0.20) would be a downgrade. The digest is what is running.
-    image: eclipse-mosquitto:2@sha256:6f8d8a947c506f8a2290ec65cd4bd2bc7cb4d43fb5f6271f861cb013e2ef9797
+    # The 2.1 line is published only as `-alpine` tags; the plain `2.0.x` tags
+    # are the older line, so `2.1.4` without the suffix does not exist.
+    image: eclipse-mosquitto:2.1.4-alpine
     container_name: dida-mosquitto
     security_opt:
       - "no-new-privileges:true"
@@ -225,7 +224,7 @@ services:
   #   3) docker compose --profile zigbee up -d zigbee2mqtt
   zigbee2mqtt:
     profiles: ["zigbee"]
-    image: ghcr.io/koenkk/zigbee2mqtt:2.14.2
+    image: ghcr.io/koenkk/zigbee2mqtt:2.14.3
     container_name: dida-zigbee2mqtt
     security_opt:
       - "no-new-privileges:true"
@@ -267,7 +266,7 @@ services:
   # The first flash of a virgin board is USB, from a laptop next to it.
   esphome:
     profiles: ["esphome-dashboard"]
-    image: esphome/esphome:2026.7.3
+    image: esphome/esphome:2026.11.1
     container_name: dida-esphome
     security_opt:
       - "no-new-privileges:true"
@@ -1827,7 +1826,7 @@ services:
   # the uid that writes that dir (adapter-cloudflare), because the credentials a
   # created tunnel gets are 0600.
   cloudflared:
-    image: cloudflare/cloudflared:2026.7.3
+    image: cloudflare/cloudflared:2026.11.2
     container_name: dida-cloudflared
     user: "1000:1000"
     security_opt:
@@ -1850,7 +1849,7 @@ services:
   # adapter can rolling-restart them (one at a time) to apply a config change with
   # no user-visible outage (the other keeps serving during each restart).
   cloudflared-2:
-    image: cloudflare/cloudflared:2026.7.3
+    image: cloudflare/cloudflared:2026.11.2
     container_name: dida-cloudflared-2
     user: "1000:1000"
     security_opt:

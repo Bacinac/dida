@@ -425,16 +425,16 @@
         <div class="ml-auto flex items-center gap-2">
           {#if c.hasEvents}
             <button type="button" onclick={() => openEvents(c)}
-              class="rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">{t("cameras.events")}</button>
+              class="tap rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">{t("cameras.events")}</button>
           {/if}
           {#if c.id.startsWith("baba:") && auth.isAdmin}
             {#if BABA_URL}
               <a href={BABA_URL} target="_blank" rel="noopener"
-                 class="rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">{t("cameras.openInBaba")} ↗</a>
+                 class="tap rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">{t("cameras.openInBaba")} ↗</a>
             {/if}
           {/if}
           <button type="button" onclick={() => (solo = null)} aria-label={t("common.close")}
-            class="rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">✕</button>
+            class="tap rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">✕</button>
         </div>
       </div>
       <div class="flex min-h-0 flex-1 items-center justify-center">
@@ -458,7 +458,7 @@
         {/if}
         <span class="text-s text-white/60">{t("cameras.recordedEvents")}</span>
         <button type="button" onclick={closeEvents} aria-label={t("common.close")}
-          class="ml-auto rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">✕</button>
+          class="tap ml-auto rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">✕</button>
       </div>
 
       {#if evLoading}

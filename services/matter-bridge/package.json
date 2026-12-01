@@ -8,15 +8,15 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "@matter/main": "^0.17.9",
+    "@matter/main": "^0.18.1",
     "@msgpack/msgpack": "^3.0.0",
-    "@nats-io/transport-node": "^3.4.0"
+    "@nats-io/transport-node": "^3.5.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.2",
+    "@types/node": "^26.6.11",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.1"
+    "vitest": "^5.1.2"
   },
   "allowScripts": {
     "esbuild@0.28.1": true

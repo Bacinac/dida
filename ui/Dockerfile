@@ -4,7 +4,7 @@
 #            proxies /api → the API (WebSocket + camera streams included). Used in
 #            production; nothing is bind-mounted, the build is baked in.
 # compose selects the stage via the DIDA_UI_TARGET build arg (default: dev).
-FROM node:24-bookworm-slim AS deps
+FROM node:26-bookworm-slim AS deps
 WORKDIR /app
 # The LOCK is the input, not a suggestion: `npm ci` installs exactly what CI
 # type-checked and what we last built, so a transitive release can't quietly ship a
@@ -14,7 +14,7 @@ COPY ui/package.json ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 # --- dev: Vite dev server, source comes from the compose bind mount ------------
-FROM node:24-bookworm-slim AS dev
+FROM node:26-bookworm-slim AS dev
 ENV NODE_ENV=development
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
@@ -26,7 +26,7 @@ EXPOSE 5173
 CMD ["npm", "run", "dev"]
 
 # --- build: produce the production bundle (adapter-node → /app/build) ----------
-FROM node:24-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 ENV NODE_ENV=production
 # Address of the sister NVR, if this house runs one. Deployment-specific, so it
 # is a build arg rather than a constant in the source: unset simply hides the
@@ -41,7 +41,7 @@ RUN npm run build
 # --- prod: thin runtime serving the baked build + /api proxy (server.js) -------
 # Reuses the same node_modules that built it (guaranteed runtime parity; the
 # adapter-node output externalises `dependencies`, and server.js needs http-proxy-3).
-FROM node:24-bookworm-slim AS prod
+FROM node:26-bookworm-slim AS prod
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules

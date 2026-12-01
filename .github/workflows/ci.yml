@@ -69,11 +69,11 @@ jobs:
       # `vite build` inside deploy — and that catches syntax and imports, never types:
       # a renamed field or a dead import would have shipped green. Measured at ZERO
       # errors, so it gates at zero — no baseline, no ratchet to hide behind.
-      # Node pinned to the SAME major the UI image ships (node:24), so the gate and
+      # Node pinned to the SAME major the UI image ships, so the gate and
       # the artifact can't drift into different type behaviour.
       - name: UI gate (svelte-check — 0 errors, pinned node)
         run: |
-          docker run --rm -v "$PWD/ui:/app" -w /app node:24-bookworm-slim \
+          docker run --rm -v "$PWD/ui:/app" -w /app node:26-bookworm-slim \
             sh -c "npm ci --no-audit --no-fund >/dev/null 2>&1 && npm run check"
 
       # And prove the shipping shape actually builds from a clean checkout — the real

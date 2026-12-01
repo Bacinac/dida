@@ -175,8 +175,7 @@ async def restore_backup(request: Request, _admin: AuthUser = Depends(require_ad
         _cleanup(path)
 
     log.warning("database restored from an uploaded backup by an admin — restart recommended")
-    return {"ok": True, "bytes": total,
-            "message": "Vraćanje uspješno. Preporučuje se ponovno pokretanje sustava."}
+    return {"ok": True, "bytes": total}
 
 
 def _cleanup(path: str) -> None:
@@ -356,8 +355,7 @@ async def restore_history_backup(request: Request, _admin: AuthUser = Depends(re
         await asyncio.to_thread(shutil.rmtree, tmpdir, ignore_errors=True)
 
     log.warning("clickhouse history restored from an uploaded backup by an admin")
-    return {"ok": True, "bytes": total,
-            "message": "Povijest vraćena iz kopije."}
+    return {"ok": True, "bytes": total}
 
 
 def _restore_transport(client: httpx.AsyncClient, base: str, headers: dict, database: str):

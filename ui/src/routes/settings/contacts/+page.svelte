@@ -190,7 +190,7 @@
   <p class="text-m text-dida-text-muted">{t("upkeep.inPonistra")}</p>
   {#if ponistra}
     <a href={ponistra} target="_blank" rel="noreferrer"
-      class="mt-2 inline-block text-s text-dida-accent hover:underline">{t("upkeep.openPonistra")}</a>
+      class="tap mt-2 text-s text-dida-accent hover:underline">{t("upkeep.openPonistra")}</a>
   {/if}
 </Card>
 {:else}
@@ -317,7 +317,7 @@
               <p class="mt-0.5 text-s text-dida-text-faint">{SHARED[d.shared](d.value)}</p>
             </div>
             <a href="https://contacts.google.com" target="_blank" rel="noreferrer"
-              class="shrink-0 text-s text-dida-accent hover:underline">{t("upkeep.openGoogle")}</a>
+              class="tap shrink-0 text-s text-dida-accent hover:underline">{t("upkeep.openGoogle")}</a>
           </div>
         {/each}
       </div>

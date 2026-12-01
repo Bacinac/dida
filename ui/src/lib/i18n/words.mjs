@@ -48,6 +48,12 @@ const families = {
 		where: 'JournalKind in core/src/dida_core/journal.py',
 		members: () => quotedIn(ROOT, 'core/src/dida_core/journal.py', /JournalKind = Literal\[([^\]]*)\]/)
 	},
+	'auto.check': {
+		where: '_CHECK_FAILURES in services/automation/src/dida_automation/__main__.py',
+		members: () => [
+			...block('services/automation/src/dida_automation/__main__.py', /_CHECK_FAILURES = \{([\s\S]*?)\n\}/).matchAll(/^ {4}"(\w+)":/gm)
+		].map((m) => m[1])
+	},
 	'alerts.rule': {
 		where: 'the rules services/api/src/dida_api/alerts.py evaluates',
 		members: () => all('services/api/src/dida_api/alerts.py', /"(\w+)" in rules/g)

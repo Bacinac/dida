@@ -192,7 +192,7 @@
     <div class="flex min-w-0 items-center gap-2">
       {#if oncollapse && !renaming}
         <button type="button" aria-expanded="true" title={t("common.collapse")} onclick={oncollapse}
-          class="flex min-w-0 items-center gap-2 text-left">
+          class="tap flex min-w-0 items-center gap-2 text-left">
           <span class="rotate-90 text-xl leading-none text-dida-text-muted">›</span>
           <DeviceIcon {type} class="size-4 shrink-0 text-dida-text-muted" />
           <h3 class="line-clamp-2 min-w-0 break-words font-semibold leading-tight">{name}</h3>
@@ -294,7 +294,7 @@
   {#if settings.length}
     <button
       onclick={() => (showSettings = !showSettings)}
-      class="mt-2 flex items-center gap-1 border-t border-dida-border/60 pt-2 text-left text-s font-medium text-dida-text-muted hover:text-dida-text"
+      class="tap mt-2 flex items-center gap-1 border-t border-dida-border/60 pt-2 text-left text-s font-medium text-dida-text-muted hover:text-dida-text"
     >
       <span class="inline-block w-3">{showSettings ? "▾" : "▸"}</span>
       {t("devices.settings")} <span class="text-dida-text-faint">· {settings.length}</span>
@@ -319,7 +319,7 @@
   {#if diagnostics.length}
     <button
       onclick={() => (showDiag = !showDiag)}
-      class="mt-2 flex items-center gap-1 border-t border-dida-border/60 pt-2 text-left text-s font-medium text-dida-text-muted hover:text-dida-text"
+      class="tap mt-2 flex items-center gap-1 border-t border-dida-border/60 pt-2 text-left text-s font-medium text-dida-text-muted hover:text-dida-text"
     >
       <span class="inline-block w-3">{showDiag ? "▾" : "▸"}</span>
       {t("devices.diagnostics")} <span class="text-dida-text-faint">· {diagnostics.length}</span>

@@ -55,7 +55,7 @@
       {@const learned = hub.learned.filter((l) => String(l.deviceId) === id)}
       {@const ir = d.type === "IR"}
       <div class="border-t border-dida-border py-2 first:border-0">
-        <button class="flex w-full flex-wrap items-center gap-2 text-left" aria-expanded={open === id} onclick={() => (open = open === id ? null : id)}>
+        <button class="tap flex w-full flex-wrap items-center gap-2 text-left" aria-expanded={open === id} onclick={() => (open = open === id ? null : id)}>
           <span class="font-semibold">{d.name}</span>
           {#if d.manufacturer || d.model}<span class="text-s text-dida-text-faint">{[d.manufacturer, d.model].filter(Boolean).join(" ")}</span>{/if}
           {#if d.type}<Tag>{d.type}</Tag>{/if}

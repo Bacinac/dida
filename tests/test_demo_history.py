@@ -9,6 +9,7 @@ import re
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import clickhouse_connect
 import pytest
@@ -46,11 +47,15 @@ async def history():
                    "avgState(assumeNotNull(value_num)), minState(assumeNotNull(value_num)), maxState(assumeNotNull(value_num)), "
                    "argMinState(assumeNotNull(value_num), ts), argMaxState(assumeNotNull(value_num), ts), countState() "
                    "FROM demo_source_raw GROUP BY entity_id, capability, bucket")
+    # Every test seeds the same block. The rollups keep a deduplication window, and
+    # from ClickHouse 26.3 a block one of them has seen drops the whole insert,
+    # state_history included, whatever insert_deduplicate says; a token of its own
+    # makes each seed a new insert.
     client.insert("state_history", [
         [cutoff - timedelta(days=100), "obsolete", "energy", "demo", 1000.0, None],
         [cutoff - timedelta(days=100), "thermometer", "temperature", "demo", 22.0, None],
     ], column_names=["ts", "entity_id", "capability", "adapter", "value_num", "value_str"],
-                  settings={"insert_deduplicate": 0})
+                  settings={"insert_deduplication_token": uuid4().hex})
     yield client, cutoff
     client.close()
 

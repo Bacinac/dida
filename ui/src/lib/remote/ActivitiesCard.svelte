@@ -126,7 +126,7 @@
               <div class="grid content-start gap-1">
                 <span class="text-s text-dida-text-faint">{g.title}</span>
                 {#each g.list as r (r.id)}
-                  <a class="truncate text-dida-accent hover:underline {r.enabled ? '' : 'opacity-60'}" href={ruleHref(r)}>{r.name}</a>
+                  <a class="tap truncate text-dida-accent hover:underline {r.enabled ? '' : 'opacity-60'}" href={ruleHref(r)}>{r.name}</a>
                 {:else}
                   <span class="text-s text-dida-text-faint">{t("remote.acts.noRules")}</span>
                 {/each}
@@ -142,7 +142,7 @@
               <div class="grid content-start gap-1">
                 <span class="text-s text-dida-text-faint">{g.title}</span>
                 {#each g.list as r (r.id)}
-                  <a class="truncate text-dida-accent hover:underline {r.enabled ? '' : 'opacity-60'}" href={ruleHref(r)}>{r.name}</a>
+                  <a class="tap truncate text-dida-accent hover:underline {r.enabled ? '' : 'opacity-60'}" href={ruleHref(r)}>{r.name}</a>
                 {:else}
                   <span class="text-s text-dida-text-faint">{t("remote.acts.noRules")}</span>
                 {/each}

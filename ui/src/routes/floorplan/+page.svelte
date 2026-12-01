@@ -1238,7 +1238,7 @@
         <span class="min-w-0 flex-1 truncate text-s text-dida-text-muted">{capLabel(rc.cap)}</span>
         {#if rc.mean != null}
           <button type="button" onclick={() => openRoomHistory(rl, rc)}
-            class="shrink-0 font-semibold tabular-nums {stateColor(rc.cap, rc.mean)} hover:underline">
+            class="tap shrink-0 font-semibold tabular-nums {stateColor(rc.cap, rc.mean)} hover:underline">
             {formatValue(rc.cap, rc.mean)}<span class="opacity-60">{unit(rc.cap)}</span></button>
         {:else}
           <span class="shrink-0 text-s text-dida-text-faint">—</span>
@@ -1249,7 +1249,7 @@
              (AC/TRV, ⚙) is off by default — include it if its reading is good ambient. -->
         <div class="mb-1 ml-5 flex flex-col gap-0.5 border-l border-dida-border pl-2">
           {#each rc.readings as r (r.entityId)}
-            <label class="flex items-center gap-2 text-xs text-dida-text-muted">
+            <label class="tap flex items-center gap-2 text-xs text-dida-text-muted">
               <input type="checkbox" checked={r.included} onchange={() => toggleSensor(rc, rl.area, r.entityId)} class="shrink-0 accent-dida-accent" />
               <span class="min-w-0 flex-1 truncate">{#if r.secondary}<span class="text-dida-text-faint" title={t("fp.thermostat")}>⚙ </span>{/if}{r.name}</span>
               <span class="shrink-0 tabular-nums {stateColor(rc.cap, r.value)}">{formatValue(rc.cap, r.value)}{unit(rc.cap)}</span>
@@ -1272,12 +1272,12 @@
   <p class="mb-2 truncate text-m font-semibold">{ci.name}</p>
 
   <p class="mb-1 text-xs font-medium uppercase tracking-wide text-dida-text-muted">{t("fp.icon")}</p>
-  <div class="grid max-h-36 grid-cols-6 gap-1 overflow-auto pr-1">
+  <div class="grid max-h-36 grid-cols-[repeat(auto-fill,minmax(max(2rem,var(--tap)),1fr))] gap-1 overflow-auto pr-1">
     <button type="button" onclick={() => setIcon(ci, null)} title={t("fp.iconAuto")}
-      class="grid aspect-square place-items-center rounded border text-2xs {ci.styleId && !live?.icon ? 'border-dida-accent text-dida-accent' : 'border-dida-border text-dida-text-muted hover:border-dida-accent'}">A</button>
+      class="tap grid aspect-square place-items-center rounded border text-2xs {ci.styleId && !live?.icon ? 'border-dida-accent text-dida-accent' : 'border-dida-border text-dida-text-muted hover:border-dida-accent'}">A</button>
     {#each ICON_LIST as ic (ic)}
       <button type="button" onclick={() => setIcon(ci, ic)} title={ic}
-        class="grid aspect-square place-items-center rounded border {(live?.icon ?? ci.icon) === ic ? 'border-dida-accent text-dida-accent' : 'border-dida-border text-dida-text-muted hover:border-dida-accent'}">
+        class="tap grid aspect-square place-items-center rounded border {(live?.icon ?? ci.icon) === ic ? 'border-dida-accent text-dida-accent' : 'border-dida-border text-dida-text-muted hover:border-dida-accent'}">
         <DeviceIcon type={ic} class="size-4" />
       </button>
     {/each}
@@ -1590,7 +1590,7 @@
     {#if nextFloor}
       <!-- svelte-ignore a11y_no_static_element_interactions -- floor-switch marker, dragged to position in edit mode -->
       <div style="left:{switchPos.x}%; top:{switchPos.y}%"
-        class="absolute z-[26] -translate-x-1/2 -translate-y-1/2 {edit ? 'cursor-grab' : 'cursor-pointer'}"
+        class="tap absolute z-[26] -translate-x-1/2 -translate-y-1/2 {edit ? 'cursor-grab' : 'cursor-pointer'}"
         onpointerdown={onSwitchDown} onpointermove={onSwitchMove} onpointerup={onSwitchUp}
         onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); switchFloor(); } }}
         role="button" tabindex="0" aria-label={t("fp.switchFloor")}>
@@ -1612,7 +1612,7 @@
          the card's top-right (the invisible backdrop still closes on tap too). -->
     {#snippet closeX(onClose: () => void)}
       <button type="button" onclick={onClose} aria-label={t("fp.close")}
-        class="absolute right-1 top-1 z-[2] flex size-6 items-center justify-center rounded-full bg-dida-panel-2/90 text-m leading-none text-dida-text-muted shadow ring-1 ring-dida-border/60 hover:text-dida-text">✕</button>
+        class="tap absolute right-1 top-1 z-[2] flex size-6 items-center justify-center rounded-full bg-dida-panel-2/90 text-m leading-none text-dida-text-muted shadow ring-1 ring-dida-border/60 hover:text-dida-text">✕</button>
     {/snippet}
     {#if roomSel}
       <button type="button" onclick={() => (roomSel = null)} aria-label={t("fp.close")} class="absolute inset-0 z-[22]"></button>
@@ -1719,7 +1719,7 @@
           <p class="mb-1 text-xs font-medium uppercase tracking-wide text-dida-text-muted">{t("fp.roomLabels")}</p>
           <div class="mb-3 flex flex-col gap-0.5">
             {#each roomLabelAreas as rl (rl.area.id)}
-              <label class="flex items-center gap-2 rounded px-1 py-0.5 text-s text-dida-text-muted hover:bg-dida-panel-2">
+              <label class="tap flex items-center gap-2 rounded px-1 py-0.5 text-s text-dida-text-muted hover:bg-dida-panel-2">
                 <input type="checkbox" checked={!rl.off} onchange={() => toggleRoomLabel(rl.area, !rl.off)} class="shrink-0 accent-dida-accent" />
                 <span class="truncate">{devices.roomLabel(rl.area)}</span>
               </label>
@@ -1735,7 +1735,7 @@
               <p class="mb-1 px-0.5 text-xs font-semibold uppercase tracking-wide text-dida-text-faint">{g.name}</p>
               <div class="flex flex-col gap-1">
                 {#each g.items as it (it.key)}
-                  <button onclick={() => (picking = it.key)} class="flex items-center gap-2 rounded border px-2 py-1.5 text-left text-s {picking === it.key ? 'border-dida-accent bg-dida-accent/10 text-dida-accent' : 'border-dida-border bg-dida-panel-2 text-dida-text hover:border-dida-accent'}">
+                  <button onclick={() => (picking = it.key)} class="tap flex items-center gap-2 rounded border px-2 py-1.5 text-left text-s {picking === it.key ? 'border-dida-accent bg-dida-accent/10 text-dida-accent' : 'border-dida-border bg-dida-panel-2 text-dida-text hover:border-dida-accent'}">
                     <DeviceIcon type={it.icon} class="size-3.5 shrink-0 text-dida-text-muted" />
                     <span class="truncate">{it.name}</span>
                   </button>

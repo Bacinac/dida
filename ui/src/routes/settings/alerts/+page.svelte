@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { alertText } from "#lib/alerts.js";
   import { api, type AlertHistoryRow, type AlertRecipients, type AlertRule } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { Card, Notice, SaveButton, Tag, formatNumber } from "#lib/kit/index.js";
@@ -138,7 +139,7 @@
         class="w-20 text-right tabular-nums"
         bind:value={rule.hold_s}
       />
-      <label class="flex w-16 justify-end">
+      <label class="tap flex w-16 justify-end">
         <input type="checkbox" class="size-4 accent-dida-accent" bind:checked={rule.enabled} />
       </label>
     </div>
@@ -156,7 +157,7 @@
     <p class="text-s text-dida-danger">{t("alerts.notifyDown")}</p>
   {/if}
   {#each sortedTargets as target (target.entity_id)}
-    <label class="flex items-center gap-3 text-m">
+    <label class="tap flex items-center gap-3 text-m">
       <input
         type="checkbox"
         class="size-4 accent-dida-accent"
@@ -186,7 +187,7 @@
           <Tag tone={h.event === "resolved" ? "ok" : h.severity === "critical" ? "err" : "warn"}>
             {h.event === "resolved" ? t("alerts.resolved") : t("alerts.fired")}
           </Tag>
-          <span class="min-w-0 flex-1 truncate">{h.message}</span>
+          <span class="min-w-0 flex-1 truncate">{alertText(h)}</span>
           <span class="shrink-0 text-s tabular-nums text-dida-text-muted">{fmtTs(h.ts)}</span>
         </div>
       {/each}

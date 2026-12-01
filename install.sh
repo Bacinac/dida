@@ -117,7 +117,7 @@ MQTT_PW=$(env_read DIDA_MQTT_PASSWORD)
 if [ -n "$MQTT_PW" ]; then
   # `mosquitto_passwd -c` refuses to write to an existing path (incl. /dev/stdout on
   # modern builds), so hash into a fresh temp file inside the container, then cat it.
-  docker run --rm eclipse-mosquitto:2 sh -c \
+  docker run --rm eclipse-mosquitto:2.1.4-alpine sh -c \
     'mosquitto_passwd -b -c /tmp/p "$1" "$2" >/dev/null 2>&1 && cat /tmp/p' _ "$MQTT_USER" "$MQTT_PW" \
     > docker/mosquitto.passwd
   echo "wrote docker/mosquitto.passwd"

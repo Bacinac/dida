@@ -165,8 +165,8 @@
     err = null;
     restoring = true;
     try {
-      const res = await api.restore(file);
-      toasts.success(res.message);
+      await api.restore(file);
+      toasts.success(t("backup.restore.done"));
       file = null;
       if (fileInput) fileInput.value = "";
     } catch (e) {
@@ -200,8 +200,8 @@
     err = null;
     histRestoring = true;
     try {
-      const res = await api.restoreHistory(histFile);
-      toasts.success(res.message);
+      await api.restoreHistory(histFile);
+      toasts.success(t("backup.history.restored"));
       histFile = null;
       if (histInput) histInput.value = "";
       hist = await api.historyInfo();
@@ -239,7 +239,7 @@
   }
 
   const FILE_CLASS =
-    "text-m text-dida-text-muted file:mr-3 file:rounded-md file:border-0 " +
+    "tap text-m text-dida-text-muted file:mr-3 file:rounded-md file:border-0 " +
     "file:bg-dida-panel-2 file:px-3 file:py-1.5 file:text-m file:text-dida-text hover:file:bg-dida-panel";
 
 </script>

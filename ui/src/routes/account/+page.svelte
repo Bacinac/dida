@@ -156,7 +156,7 @@
   {#if inApp}
     <p class="text-m text-dida-ok">{t("presence.share.byApp")}</p>
   {:else}
-    <label class="flex items-center gap-2 text-m">
+    <label class="tap flex items-center gap-2 text-m">
       <input
         type="checkbox"
         checked={geo.enabled}
@@ -195,7 +195,7 @@
       <p class="mt-2 text-s text-dida-danger">{t("push.testErr")}</p>
     {/if}
   {:else}
-    <label class="flex items-center gap-2 text-m">
+    <label class="tap flex items-center gap-2 text-m">
       <input
         type="checkbox"
         checked={push.status === "active" || push.status === "pending"}
@@ -236,7 +236,7 @@
         <p class="mb-2 text-s text-dida-text-muted">{t("car.autoHint")}</p>
         <a
           href={`/api/app/dida-auto.apk?v=${encodeURIComponent(carAuto.versionName)}`}
-          class="inline-block rounded-lg border border-dida-border px-3 py-1.5 text-m hover:border-dida-accent"
+          class="tap rounded-lg border border-dida-border px-3 py-1.5 text-m hover:border-dida-accent"
           >{t("car.download")}</a
         >
       </div>

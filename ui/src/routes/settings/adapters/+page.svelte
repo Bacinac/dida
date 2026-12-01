@@ -1208,7 +1208,7 @@
           <button type="button" aria-pressed={f.voiceEffective} aria-label={t("fields.voice")}
             title={f.voiceExposed === null ? t("fields.voice") : t("fields.voiceOverride")}
             onclick={() => devices.setVoiceExposed(f.entityId, !f.voiceEffective)}
-            class="relative shrink-0 text-m leading-none {f.voiceEffective ? 'text-dida-accent' : 'text-dida-text-faint hover:text-dida-text-muted'}">
+            class="tap relative shrink-0 text-m leading-none {f.voiceEffective ? 'text-dida-accent' : 'text-dida-text-faint hover:text-dida-text-muted'}">
             🎙{#if f.voiceExposed !== null}<span class="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-current"></span>{/if}
           </button>
         {/if}
@@ -1270,7 +1270,7 @@
       <span class="flex min-w-0 items-center gap-2">
         {#if expandable}
           <button type="button" onclick={() => (expandedKey = expandedKey === name ? null : name)}
-            class="flex min-w-0 items-center gap-2 text-left hover:text-dida-accent">
+            class="tap flex min-w-0 items-center gap-2 text-left hover:text-dida-accent">
             <span class="truncate text-m font-semibold">{svcLabel(name)}</span>
             <span class="shrink-0 font-mono text-s font-normal text-dida-text-faint">{name}</span>
           </button>
@@ -1291,7 +1291,7 @@
             : (p.enabled ? t("runtime.stop") : t("runtime.start"))}</Button>
         {#if expandable}
           <button type="button" onclick={() => (expandedKey = expandedKey === name ? null : name)}
-            aria-label={svcLabel(name)} class="text-s text-dida-text-faint hover:text-dida-accent">{expandedKey === name ? "▾" : "▸"}</button>
+            aria-label={svcLabel(name)} class="tap text-s text-dida-text-faint hover:text-dida-accent">{expandedKey === name ? "▾" : "▸"}</button>
         {/if}
       </span>
     </div>
@@ -1325,7 +1325,7 @@
           onblur={() => saveEdit(grp.key)} class="w-48 shrink-0" />
       {:else}
         <button type="button" onclick={() => (openDevice = openDevice === grp.key ? null : grp.key)}
-          class="flex min-w-0 items-center gap-1.5 text-left hover:text-dida-accent">
+          class="tap flex min-w-0 items-center gap-1.5 text-left hover:text-dida-accent">
           <span class="shrink-0 text-s text-dida-text-faint">{openDevice === grp.key ? "▾" : "▸"}</span>
           <span class="truncate font-medium">{grp.name}</span>
         </button>
@@ -1529,7 +1529,7 @@
             onblur={() => saveAdapterName(c.adapter)} class="w-48 shrink-0" />
         {:else}
           <button type="button" onclick={() => (expandedKey = expandedKey === c.adapter ? null : c.adapter)}
-            class="flex min-w-0 items-center gap-2 text-left hover:text-dida-accent">
+            class="tap flex min-w-0 items-center gap-2 text-left hover:text-dida-accent">
             <span class="truncate text-m font-semibold">{adapterLabel(c)}</span>
             <span class="shrink-0 font-mono text-s font-normal text-dida-text-faint">{c.adapter}</span>
           </button>
@@ -1543,7 +1543,7 @@
         {/if}
       </span>
       <button type="button" onclick={() => (expandedKey = expandedKey === c.adapter ? null : c.adapter)}
-        aria-label={adapterLabel(c)} class="shrink-0 text-s text-dida-text-faint hover:text-dida-accent">{expandedKey === c.adapter ? "▾" : "▸"}</button>
+        aria-label={adapterLabel(c)} class="tap shrink-0 text-s text-dida-text-faint hover:text-dida-accent">{expandedKey === c.adapter ? "▾" : "▸"}</button>
     </div>
     {#if expandedKey === c.adapter}
     <div class="@container px-4 pb-4 [&>*:first-child]:mt-0">
@@ -1578,7 +1578,7 @@
             <Button tone="danger" size="small" onclick={stDisconnect} disabled={stBusy}>{t("smartthings.disconnect")}</Button>
           {:else}
             <a href={ST_SETUP_GUIDE} target="_blank" rel="noreferrer"
-              class="mr-auto text-s text-dida-accent hover:underline">{t("smartthings.setupGuide")}</a>
+              class="tap mr-auto text-s text-dida-accent hover:underline">{t("smartthings.setupGuide")}</a>
             <Button size="small" onclick={stConnect} disabled={stBusy || !stStatus?.configured}
               title={stStatus?.configured ? "" : t("smartthings.fillFirst")}
             >{t("smartthings.connect")}</Button>
@@ -1664,7 +1664,7 @@
                       onblur={() => saveEdit(node.key)} class="w-48 shrink-0" />
                   {:else}
                     <button onclick={() => (openDevice = openDevice === node.key ? null : node.key)}
-                      class="flex items-center gap-1.5 text-left sm:shrink-0">
+                      class="tap flex items-center gap-1.5 text-left sm:shrink-0">
                       <span class="text-s text-dida-text-faint">{openDevice === node.key ? "▾" : "▸"}</span>
                       <span class="font-medium sm:whitespace-nowrap">{nodeLabel(node)}</span>
                     </button>
@@ -1841,7 +1841,7 @@
         {#if ctShown.length}
           <div class="mt-2 flex max-h-96 flex-col gap-1 overflow-y-auto">
             {#each ctShown as p (p.id)}
-              <label class="flex cursor-pointer items-center gap-3 rounded border border-dida-border bg-dida-panel-2 px-3 py-1.5">
+              <label class="tap flex cursor-pointer items-center gap-3 rounded border border-dida-border bg-dida-panel-2 px-3 py-1.5">
                 <input type="checkbox" checked={p.announce} onchange={() => ctToggle(p)}
                   class="h-4 w-4 accent-dida-accent" />
                 <span class="min-w-40 flex-1 text-m">{p.name}</span>
@@ -1931,7 +1931,7 @@
                   <input value={app.link} oninput={(e) => atvEditApp(i, "link", e.currentTarget.value)}
                     placeholder="com.netflix.ninja" autocomplete="off" spellcheck="false"
                     class="min-w-0 flex-1 font-mono text-s" />
-                  <label class="flex shrink-0 items-center gap-1.5 text-s text-dida-text-muted" title={t("androidtv.showInUi")}>
+                  <label class="tap flex shrink-0 items-center gap-1.5 text-s text-dida-text-muted" title={t("androidtv.showInUi")}>
                     <input type="checkbox" checked={!app.hidden}
                       onchange={(e) => atvToggleApp(i, e.currentTarget.checked)} class="h-4 w-4 accent-dida-accent" />
                     {t("androidtv.show")}

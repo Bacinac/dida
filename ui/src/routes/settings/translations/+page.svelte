@@ -98,7 +98,7 @@
     <Card>
       <div class="mb-3 flex flex-wrap items-center gap-3">
         <input class="w-full" placeholder={t("translations.search")} bind:value={q} />
-        <label class="flex items-center gap-2 text-m text-dida-text-muted">
+        <label class="tap flex items-center gap-2 text-m text-dida-text-muted">
           <input type="checkbox" bind:checked={missingOnly} />
           {t("translations.missingOnly")} ({missingCount})
         </label>

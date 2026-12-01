@@ -140,7 +140,7 @@
             </td>
             <td class="py-1.5 pr-2">
               <select value={a.kind ?? ""} onchange={(e) => setKind(a, e.currentTarget.value)}
-               >
+                class="max-md:w-full">
                 <option value="">{t("rooms.noKind")}</option>
                 {#each kindOptions as k (k)}
                   <option value={k}>{t(`room.kind.${k}` as MessageKey)}</option>

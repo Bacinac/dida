@@ -17,6 +17,8 @@ anyone notices is that a notification did not arrive months later.
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 from dida_api import push as mod
 from dida_api.auth import AuthUser
@@ -39,6 +41,11 @@ class _Pool:
     async def fetchval(self, sql, *a):
         self.calls.append((sql, a))
         return self.count
+
+    async def fetch(self, sql, *a):
+        self.calls.append((sql, a))
+        hr = {"Test notification": "Probna obavijest"}
+        return [{"key": k, "value": hr[k]} for k in a[1] if k in hr] if a[0] == "hr" else []
 
 
 class _Bus:
@@ -203,8 +210,10 @@ async def test_a_user_with_no_subscription_is_told_so():
 
 async def test_an_empty_message_still_sends_something_readable():
     req = _Request()
-    await mod.push_test(mod.PushTestIn(message="   "), req, user=MARKO)
-    assert req.bus.commands[0].args["message"].strip()
+    await mod.push_test(mod.PushTestIn(message="   "), req, user=dataclasses.replace(MARKO, locale="hr"))
+    assert req.bus.commands[0].args["message"] == "Probna obavijest", "in the reader's language"
+    await mod.push_test(mod.PushTestIn(message=""), req, user=dataclasses.replace(MARKO, locale="en"))
+    assert req.bus.commands[1].args["message"] == "Test notification"
 
 
 async def test_the_test_goes_through_the_same_path_an_automation_uses():

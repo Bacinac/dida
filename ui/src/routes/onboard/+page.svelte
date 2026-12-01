@@ -189,7 +189,7 @@
           <p class="mb-3 text-m text-dida-text-muted">{t("onboard.locHint")}</p>
           {#if importUrl && locReachable}
             <a href={APPSTORE} target="_blank" rel="noopener"
-              class="mb-2 block rounded-lg border border-dida-border px-3 py-2 text-center text-m text-dida-text-muted hover:bg-dida-panel-2">OwnTracks (App Store)</a>
+              class="tap mb-2 block rounded-lg border border-dida-border px-3 py-2 text-center text-m text-dida-text-muted hover:bg-dida-panel-2">OwnTracks (App Store)</a>
             <div class="grid"><Button onclick={() => { if (importUrl) window.location.href = importUrl; }}>
               {t("onboard.locImport")}
             </Button></div>

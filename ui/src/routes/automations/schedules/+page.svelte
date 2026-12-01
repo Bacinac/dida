@@ -244,10 +244,10 @@
                 onpick={(k) => toggleWd(Number(k))}
               />
             {:else}
-              <label class="flex cursor-pointer items-center gap-2 rounded border px-2 py-1 text-s {monthlyMode === 'day' ? 'border-dida-accent bg-dida-accent/10' : 'border-dida-border bg-dida-panel-2'}">
+              <label class="tap flex cursor-pointer items-center gap-2 rounded border px-2 py-1 text-s {monthlyMode === 'day' ? 'border-dida-accent bg-dida-accent/10' : 'border-dida-border bg-dida-panel-2'}">
                 <input type="radio" value="day" bind:group={monthlyMode} /> {monthlyDayLabel}
               </label>
-              <label class="flex cursor-pointer items-center gap-2 rounded border px-2 py-1 text-s {monthlyMode === 'weekday' ? 'border-dida-accent bg-dida-accent/10' : 'border-dida-border bg-dida-panel-2'}">
+              <label class="tap flex cursor-pointer items-center gap-2 rounded border px-2 py-1 text-s {monthlyMode === 'weekday' ? 'border-dida-accent bg-dida-accent/10' : 'border-dida-border bg-dida-panel-2'}">
                 <input type="radio" value="weekday" bind:group={monthlyMode} /> {monthlyWeekdayLabel}
               </label>
               {#if monthlyMode === "weekday"}

@@ -1,7 +1,7 @@
 # DIDA Matter bridge — Node/TS service on matter.js. Not on dida/base (that's
 # Python); Matter device-side tooling is JS, so this is our one Node service
 # besides the UI.
-FROM node:24-slim
+FROM node:26-slim
 
 # Drop root: the node:slim image ships a uid-1000 `node` user. mDNS + 5540 are
 # non-privileged ports, and the bridge keeps no /state. The tree is installed as

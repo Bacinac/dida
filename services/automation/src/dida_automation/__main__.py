@@ -865,7 +865,7 @@ class AutomationEngine:
                     "UPDATE automations SET last_triggered_at = now(), last_error = NULL WHERE id = $1",
                     rule.id,
                 )
-                await self._record_run(rule, "fired", "▶ ručno")
+                await self._record_run(rule, "fired", "manual")
                 await emit_journal(
                     self._bus, "automation_fired", source="automation", severity="info",
                     message=rule.name, data={"automation_id": rule.id, "manual": True},
@@ -1035,7 +1035,7 @@ class AutomationEngine:
 _PROBE_VALUES = (True, False, 0, 1)
 
 
-async def _dry_run(engine: AutomationEngine, script: str, trig: dict) -> tuple[list, str | None]:
+async def _dry_run(engine: AutomationEngine, script: str, trig: dict) -> tuple[list, dict | None]:
     """Every command the script would emit across the probe values, or the error."""
     rows = await engine._pool.fetch("SELECT entity_id, capability, value FROM current_state")
     snapshot = {(r["entity_id"], r["capability"]): r["value"] for r in rows
@@ -1065,12 +1065,12 @@ async def _dry_run(engine: AutomationEngine, script: str, trig: dict) -> tuple[l
         except StarlarkTimeout:
             # A runaway script — no point probing the other three values (each
             # would burn the full cap and blow the caller's request timeout).
-            return [], "Skripta prekoračuje vremenski limit (moguća beskonačna petlja)."
+            return [], _failed("timeout")
         except Exception as exc:
             log.debug("script check failed", exc_info=True)
             run_errs.append(f"event={val}: {exc}")
     if len(run_errs) == len(_PROBE_VALUES):  # errored on every input → genuinely broken
-        return [], "Izvršavanje:\n" + "\n".join(run_errs[:2])
+        return [], _failed("run", run_errs[:2])
     # both dry-runs (event True/False) usually emit the same command — dedupe once
     unique = {(t[0], t[1], t[2], json.dumps(t[3], sort_keys=True)): t for t in emitted}
     return list(unique.values()), None
@@ -1097,6 +1097,23 @@ async def _invalid_commands(engine: AutomationEngine, emitted: list) -> list[str
     return bad
 
 
+# Why a script fails its check, as the reason code the editor words and the
+# English heading the assistant's author model reads in `error`.
+_CHECK_FAILURES = {
+    "request": "Invalid request",
+    "syntax": "Syntax error",
+    "timeout": "The script exceeds its time limit (a possible endless loop)",
+    "run": "The script fails to run",
+    "invalid": "Invalid commands",
+}
+
+
+def _failed(reason: str, details: list[str] | None = None) -> dict:
+    details = details or []
+    return {"ok": False, "reason": reason, "details": details,
+            "error": "\n".join([_CHECK_FAILURES[reason], *details])}
+
+
 async def _check_script(engine: AutomationEngine, data: bytes) -> dict:
     """Compile + dry-run a Starlark script and return the verdict — the editor's
     "Check" button and AI-Starlark drafting call this. run() COLLECTS the commands
@@ -1107,21 +1124,21 @@ async def _check_script(engine: AutomationEngine, data: bytes) -> dict:
         req = json.loads(data)
         script = str(req["script"])
     except (ValueError, KeyError, TypeError, json.JSONDecodeError):
-        return {"ok": False, "error": "invalid request"}
+        return _failed("request")
     # 1) compile — syntax only (in-process parse is safe; it never executes).
     #    The sandboxed dry-run below recompiles + RUNS the script in a worker.
     try:
         await asyncio.to_thread(compile_script, script)
     except StarlarkError as exc:
-        return {"ok": False, "error": f"Sintaksa: {exc}"}
+        return _failed("syntax", [str(exc)])
     # 2) dry-run against the live snapshot (run() never publishes)
-    emitted, error = await _dry_run(engine, script, req.get("trigger") or {})
-    if error:
-        return {"ok": False, "error": error}
+    emitted, failure = await _dry_run(engine, script, req.get("trigger") or {})
+    if failure:
+        return failure
     # 3) validate every would-be command
     bad = await _invalid_commands(engine, emitted)
     if bad:
-        return {"ok": False, "error": "Nevažeće komande:\n" + "\n".join(bad)}
+        return _failed("invalid", bad)
     return {"ok": True, "commands": list(dict.fromkeys(f"{eid} · {cmd}" for (eid, _c, cmd, _a) in emitted))}
 
 

@@ -29,7 +29,7 @@
 
 <div class="flex min-h-12 items-center gap-2 rounded-lg border bg-dida-panel px-3 py-1
             {unreachable ? 'border-dida-warn/40' : 'border-dida-border hover:border-dida-accent'}">
-  <button type="button" aria-expanded="false" onclick={onopen} class="flex min-w-0 flex-1 items-center gap-2 text-left">
+  <button type="button" aria-expanded="false" onclick={onopen} class="tap flex min-w-0 flex-1 items-center gap-2 text-left">
     <span class="text-xl leading-none text-dida-text-muted">›</span>
     <DeviceIcon {type} class="size-4 shrink-0 {lit ? 'text-dida-accent' : 'text-dida-text-muted'}" />
     <span class="line-clamp-2 min-w-0 flex-1 break-words font-semibold leading-tight">{name}</span>

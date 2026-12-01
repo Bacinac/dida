@@ -87,7 +87,7 @@
           {@const isHidden = hidden.has(p.entityId)}
           <button type="button"
             onclick={() => (editing ? toggleHidden(p.entityId) : (mapPerson = p))}
-            class="relative flex min-w-0 flex-col gap-0.5 rounded-lg border bg-dida-panel px-1.5 py-1 leading-tight
+            class="tap relative flex min-w-0 flex-col gap-0.5 rounded-lg border bg-dida-panel px-1.5 py-1 leading-tight
                    {editing ? 'border-dashed border-dida-border' : 'border-dida-border hover:border-dida-accent'}
                    {editing && isHidden ? 'opacity-40' : ''}"
             title={editing ? t(isHidden ? "presence.hiddenTag" : "presence.shown") : `${p.name} · ${st.text}`}

@@ -222,7 +222,7 @@
         </Field>
       </div>
       <div class="mt-3 flex flex-wrap items-center gap-4">
-        <label class="flex items-center gap-2 text-m text-dida-text-muted">
+        <label class="tap flex items-center gap-2 text-m text-dida-text-muted">
           <Toggle size="small" checked={hasOpt(add, "nochunk")} onclick={() => toggleOpt(add, "nochunk")} label={t("cf.chunked")} />
           {t("cf.chunked")}
         </label>
@@ -255,7 +255,7 @@
                   </select>
                 </div>
                 <div class="flex flex-wrap items-center gap-4">
-                  <label class="flex items-center gap-2 text-m text-dida-text-muted">
+                  <label class="tap flex items-center gap-2 text-m text-dida-text-muted">
                     <Toggle size="small" checked={hasOpt(draft, "nochunk")} onclick={() => toggleOpt(draft, "nochunk")} label={t("cf.chunked")} />
                     {t("cf.chunked")}
                   </label>

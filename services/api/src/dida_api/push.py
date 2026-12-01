@@ -27,6 +27,7 @@ from dida_core import encrypt_secret, ensure_app_setting, prepare_command, slug
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
+from dida_api.alerts import DEFAULT_LOCALE, Msg, say
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.common import get_setting
 
@@ -158,9 +159,10 @@ async def push_test(
     )
     if not n:
         raise HTTPException(400, "no push subscription or app on this account yet")
+    [text] = await say(request.app.state.pool, user.locale or DEFAULT_LOCALE, Msg("Test notification"))
     await request.app.state.bus.publish_command(await prepare_command(
         request.app.state.pool, f"notify:{slug(user.username)}", "notify", "notify",
-        {"title": "DIDA", "message": (body.message or "").strip() or "Probna obavijest"},
+        {"title": "DIDA", "message": (body.message or "").strip() or text},
         source=f"user:{user.username}"))
     return {"ok": True, "subscriptions": int(n)}
 

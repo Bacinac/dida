@@ -71,6 +71,11 @@ demo/anon.json
 /BABA_IDENTITY_TODO.md
 /AGENTS.md
 /CLAUDE.md
+/CLAUDE.local.md
+/AGENTS.override.md
+/.agents/rules/memory.md
+/.claude/skills/memory-*
+/.agents/skills/memory-*
 /PROPOSAL.md
 /PROPOSAL-CAMERA-CONTROL.md
 /PROPOSAL-HOME-UX.md

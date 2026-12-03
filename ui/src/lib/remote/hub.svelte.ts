@@ -186,6 +186,14 @@ export class HubPage {
   }
   async saveIcon(name: string, imageBase64: string): Promise<void> {
     await api.putHubIcon(name, imageBase64);
+    await this.reloadIcons();
+  }
+  /** An uploaded icon that waits for Send is dropped, the page's other edits kept. */
+  async discardIcon(name: string): Promise<void> {
+    await api.discardHubDraft("icon", name);
+    await this.reloadIcons();
+  }
+  private async reloadIcons(): Promise<void> {
     const icons = await api.hubIcons();
     this.icons = icons.hub;
     this.iconDrafts = icons.drafts;

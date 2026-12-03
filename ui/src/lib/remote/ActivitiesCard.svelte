@@ -2,22 +2,39 @@
   // The hub's activities: their names and icons as the remote shows them, and the
   // DIDA rules that start when one goes on or off, or that switch it on.
   import type { HubActivityRules, HubRule } from "#lib/api.js";
-  import { Button, Card, SaveButton, Tag, dialog, formatNumber, toasts } from "#lib/kit/index.js";
+  import { Button, Card, SaveButton, Tag, dialog, toasts } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
   import { activityIcon, isNewActivity, type HubPage } from "./hub.svelte.js";
   import { activityRuleLink } from "./links.js";
-
-  const ICON_MAX = 16 * 1024;
+  import IconDialog from "./IconDialog.svelte";
+  import { loadRenderer } from "./renderer.js";
 
   let { hub }: { hub: HubPage } = $props();
 
   let busy = $state(false);
-  let uploading = $state<string | null>(null);
-  let picked = $state<Record<string, string>>({});
-  let fileInput = $state<HTMLInputElement>();
-  let iconFor = "";
+  let iconFor = $state<{ id: string; name: string } | null>(null);
   let newName = $state("");
+  let keywords = $state<string[]>([]);
+  let images = $state<Record<string, string>>({});
+
+  const theme = $derived(hub.screenEdit?.theme || "classic");
+  $effect(() => {
+    const th = theme;
+    loadRenderer().then(async (r) => {
+      const kws = r.keywords();
+      const urls = await Promise.all(kws.map((k) => r.keywordIcon(k, th)));
+      keywords = kws;
+      images = Object.fromEntries(kws.map((k, i) => [k, urls[i]]));
+    }, (e) => toasts.error(errMsg(e)));
+  });
+
+  /** The image the activity's icon is: an upload of its own (sent or waiting), or a keyword's. */
+  function thumb(id: string, icon: string | undefined): string {
+    const own = hub.iconImages[activityIcon(id)];
+    if (own && (hub.iconDrafts.includes(activityIcon(id)) || icon === "activity_" + id)) return `data:image/png;base64,${own}`;
+    return (icon && images[icon]) || "";
+  }
 
   const ruleHref = (r: HubRule) => `/automations?q=${encodeURIComponent(r.name)}`;
 
@@ -56,32 +73,6 @@
     if (ok) await run(() => hub.deleteActivity(id));
   }
 
-  function chooseIcon(id: string) {
-    iconFor = id;
-    fileInput?.click();
-  }
-
-  async function upload(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    const id = iconFor;
-    input.value = "";
-    if (!file || !id) return;
-    if (file.type !== "image/png") return toasts.error(t("remote.acts.notPng"));
-    if (file.size > ICON_MAX) return toasts.error(t("remote.acts.tooBig", { kb: formatNumber(Math.ceil(file.size / 1024)) }));
-    uploading = id;
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      let bin = "";
-      for (const b of bytes) bin += String.fromCharCode(b);
-      await hub.saveIcon(activityIcon(id), btoa(bin));
-      picked[id] = URL.createObjectURL(file);
-    } catch (err) {
-      toasts.error(errMsg(err));
-    } finally {
-      uploading = null;
-    }
-  }
 </script>
 
 <Card title={t("remote.acts.title")}>
@@ -89,7 +80,6 @@
     <SaveButton size="small" dirty={hub.activitiesDirty} saving={busy}
       blocked={hub.activities.some((a) => !a.name.trim())} onclick={() => run(() => hub.saveActivities())} />
   {/snippet}
-  <input bind:this={fileInput} type="file" accept="image/png" class="hidden" onchange={upload} />
   <div class="grid gap-3">
     {#each hub.activities as a (a.id)}
       {@const id = String(a.id)}
@@ -97,8 +87,8 @@
       {@const gone = hub.deleted.has(id)}
       <div class="grid gap-2 border-t border-dida-border pt-3 first:border-0 first:pt-0">
         <div class="flex flex-wrap items-center gap-2">
-          {#if picked[id]}
-            <img src={picked[id]} alt="" class="size-8 rounded bg-black object-contain" />
+          {#if thumb(id, a.icon)}
+            <img src={thumb(id, a.icon)} alt="" class="size-8 rounded bg-black object-contain" />
           {/if}
           {#if gone}
             <span class="font-semibold line-through">{a.name}</span>
@@ -111,9 +101,7 @@
             />
             {#if isNewActivity(id)}<Tag tone="busy">{t("remote.acts.new")}</Tag>{/if}
             {#if hub.iconDrafts.includes(activityIcon(id))}<Tag tone="busy">{t("remote.acts.iconWaiting")}</Tag>{/if}
-            <Button size="small" disabled={uploading !== null} title={t("remote.acts.iconHint")} onclick={() => chooseIcon(id)}>
-              {uploading === id ? t("remote.acts.uploading") : t("remote.acts.icon")}
-            </Button>
+            <Button size="small" disabled={!keywords.length} onclick={() => (iconFor = { id, name: a.name })}>{t("remote.acts.icon")}</Button>
             <Button size="small" tone="danger" disabled={busy} onclick={() => remove(id, a.name)}>{t("common.delete")}</Button>
           {/if}
         </div>
@@ -160,3 +148,6 @@
     </div>
   </div>
 </Card>
+{#if iconFor}
+  <IconDialog {hub} id={iconFor.id} name={iconFor.name} {keywords} {images} onclose={() => (iconFor = null)} />
+{/if}

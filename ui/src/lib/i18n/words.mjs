@@ -124,6 +124,8 @@ const families = {
 		where: 'KINDS in ui/src/routes/settings/areas/+page.svelte',
 		members: () => quotedIn(ROOT, 'ui/src/routes/settings/areas/+page.svelte', /const KINDS = \[([^\]]*)\]/)
 	},
+	// the remote's icon keywords are its firmware's to name (rf_proto.h, read from remote_render.wasm)
+	'remote.icon': { open: true },
 	// OPUS's places and what is in them are OPUS's to name
 	'opus.place': { open: true },
 	'media.opusItem': { open: true },

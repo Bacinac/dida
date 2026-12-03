@@ -5,7 +5,7 @@
 const BASE = "/remote-render/";
 const ICON_ARCHIVE = "/api/harmony/hub/icons/archive";
 // The vendored build; also busts the browser cache when the files are replaced.
-export const RENDER_BUILD = "7911e68b";
+export const RENDER_BUILD = "ac5ff56f";
 
 /** /api/activities `activities[]` as the hub returns it. */
 export interface HubActivity {
@@ -85,12 +85,18 @@ interface PreviewApi {
   loadTheme(m: Module, name: string): Promise<boolean>;
   hitTest(m: Module, x: number, y: number): Hit;
   remoteActivityId(id: string): string;
+  iconKeywords(m: Module): string[];
+  keywordIconUrl(m: Module, keyword: string, theme: string): Promise<string>;
 }
 
 export interface Renderer {
   draw(canvas: HTMLCanvasElement, config: HubScreenConfig, state: RenderState): Promise<{ themeMissing: string | null }>;
   hit(x: number, y: number): Hit;
   remoteActivityId(id: string): string;
+  /** the icon keywords an activity's icon can name, in the remote's type order */
+  keywords(): string[];
+  /** the image the remote draws for a keyword in a theme */
+  keywordIcon(keyword: string, theme: string): Promise<string>;
 }
 
 let loading: Promise<Renderer> | null = null;
@@ -120,6 +126,11 @@ export function loadRenderer(): Promise<Renderer> {
       },
       hit: (x, y) => api.hitTest(module, x, y),
       remoteActivityId: (id) => api.remoteActivityId(id),
+      keywords: () => api.iconKeywords(module),
+      async keywordIcon(keyword, theme) {
+        const loaded = await api.loadTheme(module, theme);
+        return api.keywordIconUrl(module, keyword, loaded ? theme : "classic");
+      },
     };
   })();
   loading.catch(() => (loading = null));

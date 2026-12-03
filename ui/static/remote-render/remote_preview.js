@@ -58,9 +58,11 @@ export function writeRemoteConfig(module, { activities = [], devices = [], remot
     return customIds.get(norm);
   };
   // rf_config_push.c: the icon, then the name (each a custom icon before a stock one), then an
-  // icon uploaded under the id
+  // icon uploaded under the id; an icon that is a keyword itself stops after the icon
+  const keywords = new Set(iconKeywords(module));
   const pushedIconId = (icon, name, id) =>
-    customId(icon) || stockIconId(module, icon, '') || customId(name) || stockIconId(module, '', name) || customId(id);
+    customId(icon) || stockIconId(module, icon, '') ||
+    (keywords.has(icon) ? 0 : customId(name) || stockIconId(module, '', name) || customId(id));
   // name: as the Hub reads it; stored: as the list chunk cut it, which the remote picks the
   // icon from before the rest of the name arrives (RF_MSG_NAME_TAIL_CHUNK)
   const iconFields = (icon, name, type, stored, id) => {
@@ -234,6 +236,21 @@ export function activityIconUrl(module, activityId, theme = 'classic') {
 export function deviceIconUrl(module, deviceId, theme = 'classic') {
   module.screenDrawn = false;
   return iconUrl(module, module.ccall('er_device_icon', 'string', ['string', 'string', 'string'], [ROOT, String(deviceId).slice(0, 4), theme]), theme);
+}
+
+// The icon keywords a Hub activity or device can name in its icon field, in type order
+export function iconKeywords(module) {
+  const out = [];
+  for (let t = 1; ; t++) {
+    const kw = module.ccall('er_keyword', 'string', ['number'], [t]);
+    if (!kw) return out;
+    out.push(kw);
+  }
+}
+
+// The image the remote draws for an icon keyword in a theme, like activityIconUrl
+export function keywordIconUrl(module, keyword, theme = 'classic') {
+  return iconUrl(module, module.ccall('er_keyword_icon', 'string', ['string', 'string', 'string'], [ROOT, keyword, theme]), theme);
 }
 
 // The theme's line_art colour as [r, g, b], read as load_theme in remote/remote_theme.c reads it

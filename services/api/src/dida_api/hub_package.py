@@ -159,26 +159,39 @@ def package_file(version: str, name: str) -> FileResponse:
 
 async def _own_address(pool, hub_host: str) -> str:
     """DIDA's address as the hub reaches it: the address DIDA holds on the hub's
-    own VLAN when there is one (netmgr's `vlan_status`), else the declared LAN leg.
-    An IoT VLAN is usually not allowed to open connections into the LAN."""
+    own network when there is one, else the declared LAN leg. An IoT VLAN is
+    usually not allowed to open connections into the LAN. DIDA's addresses are the
+    ones netmgr obtained (`vlan_status`) and the host's own interfaces lanprobe
+    reports (`lan_status`), as on a host whose VLAN leg the hypervisor gives it."""
     try:
         hub_ip = ipaddress.ip_address(hub_host)
     except ValueError:
         hub_ip = None
     if hub_ip is not None:
-        raw = await get_setting(pool, "vlan_status") or "{}"
+        for addr in await _own_interfaces(pool):
+            iface = ipaddress.ip_interface(addr)
+            if hub_ip in iface.network:
+                return str(iface.ip)
+    return await local_ip(pool)
+
+
+async def _own_interfaces(pool) -> list[str]:
+    out: list[str] = []
+    for key in ("vlan_status", "lan_status"):
+        raw = await get_setting(pool, key) or "{}"
         try:
             status = json.loads(raw)
         except ValueError:
-            log.error("vlan_status is not JSON: %r", raw[:200])
-            status = {}
-        for entry in (status.values() if isinstance(status, dict) else []):
+            log.error("%s is not JSON: %r", key, raw[:200])
+            continue
+        if not isinstance(status, dict):
+            continue
+        entries = status.get("interfaces") if key == "lan_status" else list(status.values())
+        for entry in entries if isinstance(entries, list) else []:
             addr = entry.get("address") if isinstance(entry, dict) else None
             if isinstance(addr, str) and "/" in addr:
-                iface = ipaddress.ip_interface(addr)
-                if hub_ip in iface.network:
-                    return str(iface.ip)
-    return await local_ip(pool)
+                out.append(addr)
+    return out
 
 
 async def package_source(pool, version: str) -> str:

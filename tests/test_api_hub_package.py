@@ -90,7 +90,7 @@ class Hub:
 async def pool():
     p = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(p, "db/migrations")
-    saved = await p.fetch("SELECT key, value FROM app_settings WHERE key IN ('vlan_status', 'lan_ip')")
+    saved = await p.fetch("SELECT key, value FROM app_settings WHERE key IN ('vlan_status', 'lan_status', 'lan_ip')")
     await p.execute("DELETE FROM adapter_config WHERE adapter = 'harmony' AND key = 'host'")
     await p.execute("DELETE FROM users WHERE username = 'pkgadmin'")
     await p.execute("INSERT INTO users (username, password_hash, role) VALUES ('pkgadmin', $1, 'admin')",
@@ -100,7 +100,7 @@ async def pool():
     yield p
     await p.execute("DELETE FROM adapter_config WHERE adapter = 'harmony' AND key = 'host'")
     await p.execute("DELETE FROM users WHERE username = 'pkgadmin'")
-    await p.execute("DELETE FROM app_settings WHERE key IN ('vlan_status', 'lan_ip')")
+    await p.execute("DELETE FROM app_settings WHERE key IN ('vlan_status', 'lan_status', 'lan_ip')")
     for row in saved:
         await p.execute("INSERT INTO app_settings (key, value) VALUES ($1, $2)", row["key"], row["value"])
     await p.close()
@@ -203,6 +203,13 @@ async def test_update_gives_the_hub_the_url_on_its_vlan_and_follows_its_state(po
         source = f"http://192.168.20.11:5273/api/harmony/hub/package/{VERSION}"
         assert hub.applied == [{"source": source}], "exactly the field the hub takes, on the hub's VLAN"
         assert r.json() == {"update_run": "6f1c2b7e-0d4a", "version": VERSION, "source": source}
+
+        # A VLAN leg the hypervisor gives the host is found among lanprobe's interfaces.
+        await _setting(pool, "vlan_status", "{}")
+        await _setting(pool, "lan_status", json.dumps({"address": "192.168.1.100", "interfaces": [
+            {"iface": "eth1", "address": "192.168.1.100/24", "lan": True},
+            {"iface": "eth0", "address": "192.168.20.11/24", "lan": False}]}))
+        assert (await c.post("/harmony/hub/update")).json()["source"] == source
 
         # A hub on no VLAN of ours is given the declared LAN leg.
         await pool.execute("UPDATE adapter_config SET value = 'hub.test' WHERE adapter = 'harmony' AND key = 'host'")

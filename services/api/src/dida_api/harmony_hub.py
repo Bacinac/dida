@@ -55,6 +55,9 @@ ICON_MAX_BYTES = 16 * 1024
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _NEW_REF = re.compile(r"^new-[a-z0-9]{1,16}$")
 _ICON_NAME = re.compile(r"^(activity|device|custom)_[A-Za-z0-9_-]{1,48}\.png$")
+# The hub sends IR for every device type but these; a device imported from stock
+# firmware keeps its own type ("Television", "Amplifier").
+_NOT_IR = frozenset({"BT", "HTTP", "TCP", "Combined"})
 _COMMAND_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _+.-]{0,63}$")
 _REDACTED = "••••"
 CAPTURE_MAX_S = 30
@@ -418,7 +421,9 @@ def _check_action(action: object, where: str, device_ids: set[str]) -> None:
     if not isinstance(action, dict):
         raise HTTPException(422, f"{where} must be an object")
     if action.get("action") == "device_cmd":
-        if str(action.get("deviceId")) not in device_ids:
+        if not isinstance(action.get("deviceId"), str):
+            raise HTTPException(422, f"{where}: a device id is a string, not {action.get('deviceId')!r}")
+        if action["deviceId"] not in device_ids:
             raise HTTPException(422, f"{where}: the hub has no device {action.get('deviceId')!r}")
         if not isinstance(action.get("command"), str) or not action["command"]:
             raise HTTPException(422, f"{where}: a device command needs its command")
@@ -433,14 +438,20 @@ def _check_activity(body: dict, ref: str, device_ids: set[str]) -> None:
     if not isinstance(body.get("name"), str) or not body["name"].strip():
         raise HTTPException(422, "an activity needs a name")
     for did in body.get("deviceIds") or []:
-        if str(did) not in device_ids:
+        if not isinstance(did, str):
+            raise HTTPException(422, f"deviceIds: a device id is a string, not {did!r}")
+        if did not in device_ids:
             raise HTTPException(422, f"deviceIds: the hub has no device {did!r}")
     for seq in ("startSequence", "stopSequence"):
         steps = body.get(seq, [])
         if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
             raise HTTPException(422, f"{seq} must be a list of steps")
         for i, step in enumerate(steps):
-            if "deviceId" in step and str(step["deviceId"]) not in device_ids:
+            if "deviceId" not in step:
+                continue
+            if not isinstance(step["deviceId"], str):
+                raise HTTPException(422, f"{seq}[{i}]: a device id is a string, not {step['deviceId']!r}")
+            if step["deviceId"] not in device_ids:
                 raise HTTPException(422, f"{seq}[{i}]: the hub has no device {step['deviceId']!r}")
 
 
@@ -852,7 +863,7 @@ async def learn_command(did: str, body: LearnIn, request: Request,
         device = _device(await hub.devices(), did)
         if device is None:
             raise HTTPException(404, f"the hub has no device {did}")
-        if device.get("type") != "IR":
+        if device.get("type") in _NOT_IR:
             raise HTTPException(422, f"{device.get('name')} is not an IR device")
         resp = await hub_call(hub.http, "/api/capture", {"timeout": body.timeout}, wait_s=body.timeout + 5)
         data = _answer(resp)

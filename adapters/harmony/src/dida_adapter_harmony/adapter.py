@@ -570,8 +570,8 @@ class HarmonyAdapter:
             raise CommandRejected(f"notify to remote {slot}: {reply.get('error') or f'HTTP {r.status_code}'}")
         nid = reply.get("id")
         if r.status_code != 202 or not isinstance(nid, int):
-            # A hub firmware without notifications answers an /api/rf/ path it does
-            # not know with the RF status and 200 (API.md 7), never with an id.
+            # Firmware without notifications never answers 202 with an id: ours says
+            # 404 "no such route", stock v3.1.2 the RF status with 200 (API.md 7).
             raise CommandRejected(f"hub firmware has no notifications (HTTP {r.status_code}, no id)")
         await self._publish_notify(slot, "sending", "")
         state, error = await self._notify_outcome(path, nid)

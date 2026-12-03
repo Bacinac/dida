@@ -10,6 +10,8 @@
 
   const NAME = /^[A-Za-z0-9 _+.-]+$/;
   const WAITS = [5, 10, 20, 30];
+  // As harmony_hub._NOT_IR: a device imported from stock firmware keeps its own type.
+  const NOT_IR = new Set(["BT", "HTTP", "TCP", "Combined"]);
 
   let { hub }: { hub: HubPage } = $props();
 
@@ -53,7 +55,7 @@
       {@const id = String(d.id)}
       {@const cmds = commandNames(d)}
       {@const learned = hub.learned.filter((l) => String(l.deviceId) === id)}
-      {@const ir = d.type === "IR"}
+      {@const ir = !NOT_IR.has(d.type ?? "")}
       <div class="border-t border-dida-border py-2 first:border-0">
         <button class="tap flex w-full flex-wrap items-center gap-2 text-left" aria-expanded={open === id} onclick={() => (open = open === id ? null : id)}>
           <span class="font-semibold">{d.name}</span>

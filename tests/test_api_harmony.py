@@ -410,11 +410,21 @@ async def test_harmony_hub_activity_lifecycle_and_ir(monkeypatch):
                 ).status_code == 422, "the hub gives the id"
         assert (await c.put("/harmony/hub/draft/activity/new-x",
                             json={"body": {**movie, "deviceIds": ["77"]}})).status_code == 422
+        for bad in ({**movie, "deviceIds": [2]},
+                    {**movie, "startSequence": [{"deviceId": 2, "command": "PowerOn"}]}):
+            r = await c.put("/harmony/hub/draft/activity/new-x", json={"body": bad})
+            assert r.status_code == 422 and "is a string" in r.json()["detail"], \
+                "the hub refuses a numeric device id with 400 on Send, so the draft must not pass"
         assert (await c.put("/harmony/hub/draft/activity/new-x", json={"body": movie})).json()["changed"] is True
         mapping = (await c.get("/harmony/hub/mapping", params={"slot": 1})).json()
         new_map = copy.deepcopy(_MAPPING)
         new_map["activities"]["new-x"] = {
             "VolumeUp": {"type": "command", "action": "device_cmd", "deviceId": "2", "command": "VolumeUp"}}
+        bad_map = copy.deepcopy(new_map)
+        bad_map["activities"]["new-x"]["VolumeUp"]["deviceId"] = 2
+        r = await c.put("/harmony/hub/draft/mapping/1", json={"etag": mapping["etag"], "body": bad_map})
+        assert r.status_code == 422 and "is a string" in r.json()["detail"], \
+            "a mapping goes to the Elite verbatim; the hub refuses a numeric device id"
         assert (await c.put("/harmony/hub/draft/mapping/1", json={"etag": mapping["etag"], "body": new_map})
                 ).json()["changed"] is True, "a mapping may name a new activity's ref"
         await c.put("/harmony/hub/draft/icon/activity_new-x.png", json={"image_base64": _PNG})
@@ -432,6 +442,10 @@ async def test_harmony_hub_activity_lifecycle_and_ir(monkeypatch):
 
         # Learn: an IR device only, no signal is said, a signal becomes a draft.
         assert (await c.post("/harmony/hub/devices/6/learn", json={"name": "Zoom"})).status_code == 422
+        assert (await c.post("/harmony/hub/devices/4/learn", json={"name": "Zoom"})).status_code == 422
+        hub.devices["devices"].append({"id": "7", "name": "Old TV", "type": "Television", "commands": []})
+        r = await c.post("/harmony/hub/devices/7/learn", json={"name": "Zoom", "timeout": 3})
+        assert r.status_code == 408, "a device imported from stock firmware keeps its own type and is IR"
         assert (await c.post("/harmony/hub/devices/99/learn", json={"name": "Zoom"})).status_code == 404
         r = await c.post("/harmony/hub/devices/2/learn", json={"name": "Zoom", "timeout": 3})
         assert r.status_code == 408 and "No IR signal" in r.json()["detail"]

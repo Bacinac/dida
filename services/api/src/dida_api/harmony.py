@@ -110,6 +110,6 @@ async def harmony_button(body: ButtonPress, request: Request) -> dict:
         adapter=NAMESPACE, ts_ns=time.time_ns(), name=name,
         device=HUB_ENTITY, device_name=hub,
     ))
-    await state.bus.nc.flush()
+    await state.bus.flush()
     log.info("harmony: custom button %r (%s) -> %s [%s]", body.button, body.action, eid, ip)
     return {"ok": True, "entity_id": eid}

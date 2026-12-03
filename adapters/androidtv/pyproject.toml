@@ -2,7 +2,7 @@
 name = "dida-adapter-androidtv"
 version = "0.1.0"
 description = "DIDA Android TV adapter — NVIDIA Shield & any Android TV / Google TV box via the Android TV Remote v2 protocol (power, nav, app launch, media keys, volume)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg",

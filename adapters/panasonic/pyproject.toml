@@ -2,7 +2,7 @@
 name = "dida-adapter-panasonic"
 version = "0.1.0"
 description = "DIDA Panasonic adapter — air conditioners via Panasonic Comfort Cloud"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg",

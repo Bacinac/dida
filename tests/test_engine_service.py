@@ -116,7 +116,7 @@ async def test_the_engine_service_answers_the_way_an_adapter_expects():
         # like nothing at all.
         seen: asyncio.Queue = asyncio.Queue()
         await bus.subscribe_events(seen.put)
-        await bus.nc.flush()
+        await bus.flush()
         await bus.publish_state(StateUpdate(
             entity_id="test:service:2", capability="on_off", value=True,
             adapter="test", ts_ns=time.time_ns()))
@@ -169,14 +169,14 @@ async def test_the_engine_service_answers_the_way_an_adapter_expects():
         # caller must not be read as "forget everything".
         before = await pool.fetchval("SELECT count(*) FROM current_state")
         await bus.nc.publish("dida.engine.forget", b"   ")
-        await bus.nc.flush()
+        await bus.flush()
         await asyncio.sleep(1.5)
         assert await pool.fetchval("SELECT count(*) FROM current_state") == before, \
             "an empty forget deleted something"
 
         # --- a real one does remove the device.
         await bus.nc.publish("dida.engine.forget", eid.encode())
-        await bus.nc.flush()
+        await bus.flush()
         assert await _wait(lambda: pool.fetchval(
             "SELECT count(*) = 0 FROM current_state WHERE entity_id = $1", eid)), \
             "forget did not remove the rows"
@@ -190,7 +190,7 @@ async def test_the_engine_service_answers_the_way_an_adapter_expects():
         await bus.nc.subscribe("dida.reannounce.test", cb=_asked)
         await bus.nc.publish("dida.engine.restore",
                              msgspec.msgpack.encode(DeviceRestored(eid, "test")))
-        await bus.nc.flush()
+        await bus.flush()
         await asyncio.sleep(0.5)
         assert asked == [eid.encode()], "the adapter is asked to announce the device again"
         await bus.publish_state(StateUpdate(

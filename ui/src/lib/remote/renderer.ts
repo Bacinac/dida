@@ -1,10 +1,10 @@
-// The Elite's screen drawn by the remote's own firmware code: HarmonyNG's
+// The Elite's screen drawn by the remote's own firmware code: dida-remote's
 // remote_render.wasm (MIT, vendored under static/remote-render, see NOTICE.md there),
 // fed the hub's config in the hub's own format.
 
 const BASE = "/remote-render/";
 // The vendored build; also busts the browser cache when the files are replaced.
-export const RENDER_BUILD = "bd0b4b1";
+export const RENDER_BUILD = "800131d6";
 
 /** /api/activities `activities[]` as the hub returns it. */
 export interface HubActivity {

@@ -2,7 +2,7 @@
 name = "dida-adapter-shelly"
 version = "0.1.0"
 description = "DIDA Shelly adapter — Gen2+ local RPC (HTTP + WebSocket push)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "aiohttp>=3.10",

@@ -2,7 +2,7 @@
 name = "dida-adapter-dlna"
 version = "0.1.0"
 description = "DIDA DLNA/UPnP adapter — discovers MediaRenderers (DMR) and drives them as media-player entities"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     # The UPnP/DLNA stack Home Assistant itself uses: pure-Python, async,

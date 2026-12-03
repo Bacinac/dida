@@ -2,7 +2,7 @@
 name = "dida-adapter-opus"
 version = "0.1.0"
 description = "DIDA OPUS adapter — the OPUS TV screen as a media player, driven through OPUS · Player"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "aiohttp>=3.10",

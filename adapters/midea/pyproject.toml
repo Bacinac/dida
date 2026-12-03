@@ -2,7 +2,7 @@
 name = "dida-adapter-midea"
 version = "0.1.0"
 description = "DIDA Midea adapter — Midea AC over the local LAN protocol (msmart-ng)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "msmart-ng>=2024.0.0",

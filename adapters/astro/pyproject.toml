@@ -2,7 +2,7 @@
 name = "dida-adapter-astro"
 version = "0.1.0"
 description = "DIDA astro adapter — sun position (elevation) source for the home's location"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg",

@@ -2,7 +2,7 @@
 name = "dida-adapter-landroid"
 version = "0.1.0"
 description = "DIDA Landroid adapter — Worx Landroid robotic mower via the Worx cloud (pyworxcloud)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "pyworxcloud>=4.0",

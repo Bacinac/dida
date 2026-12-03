@@ -305,17 +305,6 @@ if [ -n "$STATE_HOST" ]; then
   done
 fi
 
-# ── 6. start and wait ────────────────────────────────────────────────────────
-echo "== starting =="
-# nats.conf is a bind mount, so a changed allow-list does not recreate the
-# container: without the reload the old permissions stay live and every adapter
-# publishing on a newly allowed subject is refused. Before `up`, so the adapters it
-# recreates meet the new list on their first request, not half a minute later.
-# Signalled from inside: `docker kill` of any signal marks the container manually
-# stopped, and `unless-stopped` then leaves the bus down after the next reboot.
-docker compose exec -T nats pkill -HUP -x nats-server 2>/dev/null || true
-docker compose up -d --remove-orphans
-
 health_bad() {
   # dida-keys is a one-shot: Exited (0) is it having done its job.
   docker compose ps -a --format '{{.Name}} {{.Status}}' \
@@ -323,24 +312,10 @@ health_bad() {
     | grep -E 'unhealthy|health: starting|Exited|Restarting|Created|Dead' || true
 }
 
-echo "waiting for health..."
-# `ps` WITHOUT -a lists only running containers, so the 'Exited' arm below could
-# never match: a service that died on boot simply vanished from the check and the
-# run printed OK. It only ever caught anything because every service is `restart:
-# unless-stopped` and a crash-looper shows as 'Restarting' — an unstated invariant
-# the guard silently depended on.
-bad=1
-for _ in $(seq 1 18); do
-  sleep 10
-  bad=$(health_bad)
-  [ -z "$bad" ] && break
-done
-
-if [ -n "$bad" ]; then
-  echo "NOT HEALTHY:"
-  echo "$bad"
-
-  if [ -n "$DESTRUCTIVE" ]; then
+# Put the previous stack back. `schema-untouched` says no new migration has run
+# yet, so the old images are safe even after a destructive one.
+roll_back() {
+  if [ -n "$DESTRUCTIVE" ] && [ "${1:-}" != schema-untouched ]; then
     # Refusing IS the correct action. Swapping the images back here would put code
     # that predates the migration on top of a schema it cannot read — a second,
     # harder outage on top of the first, at the worst possible moment.
@@ -381,6 +356,44 @@ if [ -n "$bad" ]; then
     echo "the pre-upgrade backup is at $DUMP"
   fi
   exit 1
+}
+
+# ── 6. a new Postgres major ──────────────────────────────────────────────────
+# Before `up`: no service may boot on the new image against an empty data dir.
+# A failed move leaves the old data directory as it was and nothing has migrated.
+if ! ./deploy/pg-major.sh "$BACKUP_DIR"; then
+  echo "NOT MOVED: the database stays on the previous Postgres"
+  roll_back schema-untouched
+fi
+
+# ── 7. start and wait ────────────────────────────────────────────────────────
+echo "== starting =="
+# nats.conf is a bind mount, so a changed allow-list does not recreate the
+# container: without the reload the old permissions stay live and every adapter
+# publishing on a newly allowed subject is refused. Before `up`, so the adapters it
+# recreates meet the new list on their first request, not half a minute later.
+# Signalled from inside: `docker kill` of any signal marks the container manually
+# stopped, and `unless-stopped` then leaves the bus down after the next reboot.
+docker compose exec -T nats pkill -HUP -x nats-server 2>/dev/null || true
+docker compose up -d --remove-orphans
+
+echo "waiting for health..."
+# `ps` WITHOUT -a lists only running containers, so the 'Exited' arm below could
+# never match: a service that died on boot simply vanished from the check and the
+# run printed OK. It only ever caught anything because every service is `restart:
+# unless-stopped` and a crash-looper shows as 'Restarting' — an unstated invariant
+# the guard silently depended on.
+bad=1
+for _ in $(seq 1 18); do
+  sleep 10
+  bad=$(health_bad)
+  [ -z "$bad" ] && break
+done
+
+if [ -n "$bad" ]; then
+  echo "NOT HEALTHY:"
+  echo "$bad"
+  roll_back
 fi
 
 docker image prune -f >/dev/null

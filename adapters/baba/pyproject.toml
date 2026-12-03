@@ -2,7 +2,7 @@
 name = "dida-adapter-baba"
 version = "0.1.0"
 description = "DIDA BABA adapter — subscribes BABA's semantic event bus (baba.events.*) and translates vision detections into DIDA capabilities; registers cameras as entities carrying a go2rtc stream descriptor."
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "nats-py",

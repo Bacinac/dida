@@ -2,7 +2,7 @@
 name = "dida-adapter-contacts"
 version = "0.1.0"
 description = "DIDA contacts adapter — the household address book (Ponistra CardDAV or Google People API) and whose birthday it is"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg",

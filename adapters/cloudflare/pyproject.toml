@@ -2,7 +2,7 @@
 name = "dida-adapter-cloudflare"
 version = "0.1.0"
 description = "DIDA ingress adapter — edit the ingress this installation carries: a host-applied services.conf, or the connectors' own config.yml"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg",

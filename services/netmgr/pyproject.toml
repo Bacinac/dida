@@ -2,7 +2,7 @@
 name = "dida-netmgr"
 version = "0.1.0"
 description = "DIDA network manager — brings up VLAN sub-interfaces (DHCP) so DIDA is present on the IoT VLAN(s)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg",

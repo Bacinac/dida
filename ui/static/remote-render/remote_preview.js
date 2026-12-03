@@ -1,6 +1,6 @@
 // Browser side of the WebAssembly remote renderer: loads files into the module's filesystem
-// and draws screens into a 240x320 canvas. The Hub's web UIs import it from their assets
-// with loadHubRenderer(), writeRemoteConfig() and render().
+// and draws screens into a 240x320 canvas. DIDA's screen preview imports it with
+// loadRenderer(), loadTheme(), writeRemoteConfig() and render().
 const ROOT = '/r';
 export const STOCK_ASSET_DIR = '/opt/luadraws/appscommon/asset';
 
@@ -182,7 +182,7 @@ export function stockIconId(module, icon, name) {
   return module.ccall('er_stock_icon_id', 'number', ['string', 'string'], [icon || '', name || '']);
 }
 
-// Loads a theme package (assets/themes/<name>.tar, built by tools/remote_render/build_theme.py)
+// Loads a theme package (themes/<name>.tar next to this module, built by tools/remote_render/build_theme.py)
 // into the module, where the remote has its themes; resolves to false when there is none.
 // Classic is built in.
 const themes = new Map();
@@ -196,7 +196,7 @@ export function loadTheme(module, name) {
   return themes.get(name);
 }
 
-// The themes built into assets/themes ([{ id, name }]), Classic first
+// The themes in themes/ next to this module ([{ id, name }]), Classic first
 export async function themeList() {
   try {
     const res = await fetch(new URL(`themes/index.json${VERSION}`, import.meta.url).href);

@@ -2,7 +2,7 @@
 name = "dida-adapter-unifi"
 version = "0.1.0"
 description = "DIDA UniFi presence adapter — controller association table → presence:*"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg",

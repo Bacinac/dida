@@ -130,6 +130,16 @@ UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
                      r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 # TEST-NET blocks (RFC 5737) — reserved for documentation, routable nowhere.
 DOC_NETS = ["192.0.2", "198.51.100", "203.0.113"]
+# Dev is the demo's working copy AND a running install: an address in its configuration is
+# one the install uses (its own LAN address, the OPUS player, a device), and a stand-in there
+# sends it nowhere. Addresses are left real in these tables, because scrub_fixtures rewrites
+# them in the recording with the same ip_map and the privacy gate refuses any that slips by;
+# UUIDs and MACs, which neither of those rewrite, are still scrubbed here.
+CONFIG_TABLES = {"app_settings", "adapter_config"}
+
+
+def _is_address(identifier: str) -> bool:
+    return bool(IP_RE.fullmatch(identifier.replace("_", ".")))
 
 
 # 02:… is the locally-administered bit: never a real vendor's block. The prefix
@@ -313,6 +323,7 @@ def _rewrite_statements(mapping: dict[str, str]) -> list[str]:
             f"AND strpos(b.{col}, '{old}') > 0 "
             f"AND a.{col} = replace(b.{col}, '{old}', '{new}'){same_key};"
             for old, new in ordered
+            if table not in CONFIG_TABLES or not _is_address(old)
         ]
     for table, col, is_json in text_columns():
         if (table, col) in cascaded:
@@ -322,6 +333,7 @@ def _rewrite_statements(mapping: dict[str, str]) -> list[str]:
             f"UPDATE {table} SET {col} = replace({col}::text, '{old}', '{new}')::{cast} "  # noqa: S608
             f"WHERE strpos({col}::text, '{old}') > 0;"
             for old, new in ordered
+            if table not in CONFIG_TABLES or not _is_address(old)
         ]
     stmts.append("COMMIT;")
     return stmts

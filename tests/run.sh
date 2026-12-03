@@ -271,7 +271,7 @@ cleanup() {
 docker network create "$NET" >/dev/null
 docker run -d --name "$PGC" --network "$NET" \
   -e POSTGRES_USER=dida -e POSTGRES_PASSWORD=test -e POSTGRES_DB=dida \
-  pgvector/pgvector:pg18 >/dev/null
+  pgvector/pgvector:pg19 >/dev/null
 # JetStream: the engine's state/entity/command consumers are durable, so a plain
 # core-NATS server would fail at `ensure_streams` and the service would never boot.
 docker run -d --name "$NATSC" --network "$NET" nats:2.15-alpine -js >/dev/null
@@ -359,7 +359,7 @@ done
 docker run --rm --network "$NET" -e DIDA_ACL_NATS="$ACLC:4222" -e DIDA_ACL_KEYS=/keys -v "$KEYS:/keys:ro" \
   -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
   -v "$ROOT:/w" -w /w --entrypoint sh dida/adapter-mqtt:latest \
-  -c "$INSTALL; python -m pytest -q --no-header -p no:cacheprovider tests/test_bus_boundary.py"
+  -c "$INSTALL; export PYTHONPATH=$CORE; python -m pytest -q --no-header -p no:cacheprovider tests/test_bus_boundary.py"
 
 # Migration integrity + the UPGRADE path, in their OWN database: this suite drops
 # and rebuilds `public` and rewrites schema_migrations, which every other suite

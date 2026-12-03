@@ -6,7 +6,7 @@ different beasts:
 1. CONFIG (Postgres) — `pg_dump -Fc` of the ENTIRE database (registry,
    current_state, automations, auth/users, zones, floors, areas, adapter config +
    secrets, app_settings, schedules, scenes, translations, access rules …). Small;
-   this is what brings the house back. pg_dump/pg_restore 18 ship in the api image.
+   this is what brings the house back. pg_dump/pg_restore 19 ship in the api image.
 
 2. HISTORY (ClickHouse) — the time-series firehose, optional and separate because
    it is bulk data bounded by retention TTLs. Backed up as a `.tar.gz` of a

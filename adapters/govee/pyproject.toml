@@ -2,7 +2,7 @@
 name = "dida-adapter-govee"
 version = "0.1.0"
 description = "DIDA govee adapter — connection form + lifecycle manager for the co-located govee2mqtt bridge"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "aiohttp>=3.10",

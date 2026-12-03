@@ -34,7 +34,6 @@ class StubBus:
     def __init__(self):
         self.entities = []
         self.states = []
-        self.nc = self
 
     async def flush(self):
         pass

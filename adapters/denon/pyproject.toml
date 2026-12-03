@@ -2,7 +2,7 @@
 name = "dida-adapter-denon"
 version = "0.1.0"
 description = "DIDA Denon/Marantz AVR adapter — Telnet control (port 23): power, volume, mute, source, per zone"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     # The Denon/Marantz Telnet protocol is a trivial line-based ASCII protocol we

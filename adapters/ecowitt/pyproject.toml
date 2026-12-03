@@ -2,7 +2,7 @@
 name = "dida-adapter-ecowitt"
 version = "0.1.0"
 description = "DIDA Ecowitt adapter — polls the gateway's local JSON API (GW2000 etc.)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "aiohttp>=3.10",

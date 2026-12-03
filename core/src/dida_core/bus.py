@@ -140,6 +140,17 @@ def _redact_url(url: str) -> str:
     return _CRED_RE.sub(r"\1***\2", url)
 
 
+async def flush(nc: NATSClient, timeout_s: float = 5.0) -> None:
+    """Return once the server has processed everything `nc` sent before the call:
+    the subscriptions are in, the publishes routed."""
+    # nats-py 2.17 writes flush's PING straight to the socket, ahead of the SUB/PUB
+    # still queued for its flusher task (nats-io/nats.py#1085), so the first PONG
+    # proves nothing. By then the flusher has written that queue behind the PING;
+    # the second PING goes after it, and its PONG does.
+    await nc.flush(timeout=timeout_s)
+    await nc.flush(timeout=timeout_s)
+
+
 _REJECTED = object()
 Settle = Callable[[Callable[[], Awaitable[None]], str, str], Awaitable[None]]
 
@@ -542,7 +553,7 @@ class Bus:
         """Block until everything published so far is actually on the wire. `publish`
         only buffers in the client, so a caller that deletes its durable copy of an
         event (the outbox relay) must flush FIRST or a crash would drop it."""
-        await self.nc.flush(timeout=timeout_s)
+        await flush(self.nc, timeout_s)
 
     # --- subscribe helpers -------------------------------------------------
 

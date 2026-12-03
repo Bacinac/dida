@@ -71,8 +71,8 @@ The system map is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Technology
 
-Python 3.14, NATS JetStream, Postgres 18 as the system of record and ClickHouse
-for history, FastAPI with WebSocket, SvelteKit 2, Svelte 5 and Tailwind 4.
+Python 3.15, NATS JetStream, Postgres 19 as the system of record and ClickHouse
+for history, FastAPI with WebSocket, SvelteKit 3, Svelte 5 and Tailwind 4.
 Everything runs in containers on a plain CPU; vision is BABA's job.
 
 ## Install

@@ -17,7 +17,6 @@ ENTITY = f"presence:{USER}"
 class Bus:
     def __init__(self):
         self.calls = []
-        self.nc = self
         self.fail = False
 
     async def publish_state(self, update):

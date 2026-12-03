@@ -2,7 +2,7 @@
 name = "dida-adapter-solar"
 version = "0.1.0"
 description = "DIDA solar-inverter adapter — polls a Solarman/iGEN datalogger's local JSON API (read-only)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "aiohttp>=3.10",

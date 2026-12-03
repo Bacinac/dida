@@ -2,7 +2,7 @@
 name = "dida-adapter-iammeter"
 version = "0.1.0"
 description = "DIDA IAMMETER grid energy-meter adapter — polls the WEM3080's local /monitorjson (read-only)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "aiohttp>=3.10",

@@ -2,7 +2,7 @@
 # event-driven, not compute-heavy) so there is ONE base image — plain CPU
 # Python. No GPU/variant matrix like BABA: vision/inference is delegated to
 # BABA over the same NATS bus, so the home core needs no accelerator.
-FROM python:3.14-slim AS base
+FROM python:3.15-slim AS base
 
 # Stated here and nowhere else: services are FROM this image, so they inherit the
 # rewritten sources and their own apt-get lines need no repetition.

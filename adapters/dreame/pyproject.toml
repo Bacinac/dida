@@ -2,7 +2,7 @@
 name = "dida-adapter-dreame"
 version = "0.1.0"
 description = "DIDA Dreame adapter — Dreamehome-registered robot vacuum over the Dreame cloud"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg",

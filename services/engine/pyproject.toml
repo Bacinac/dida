@@ -2,7 +2,7 @@
 name = "dida-engine"
 version = "0.1.0"
 description = "DIDA state engine: validate -> project -> persist"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg>=0.30",

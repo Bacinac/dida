@@ -2,7 +2,7 @@
 name = "dida-automation"
 version = "0.1.0"
 description = "DIDA automation engine (Layer 1 typed rules + Layer 2 Starlark sandbox)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg>=0.30",

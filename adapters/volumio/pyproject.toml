@@ -2,7 +2,7 @@
 name = "dida-adapter-volumio"
 version = "0.1.0"
 description = "DIDA Volumio adapter — drives the iFi Zen Stream via its native Volumio REST API (state, control, cast, config)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     # aiohttp: the async HTTP client for Volumio's REST API. Already in dida/base,

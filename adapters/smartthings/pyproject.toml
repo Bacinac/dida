@@ -2,7 +2,7 @@
 name = "dida-adapter-smartthings"
 version = "0.1.0"
 description = "DIDA SmartThings adapter — Samsung appliances/AV via the SmartThings cloud (OAuth)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "pysmartthings>=3.5",

@@ -2,7 +2,7 @@
 name = "dida-workspace"
 version = "0.0.0"
 description = "DIDA monorepo workspace (dev-only; not published)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 
 [tool.uv.workspace]
 # Every Python package in the monorepo — one lockfile resolves them together so
@@ -18,7 +18,7 @@ lint = ["ruff>=0.16"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py314"
+target-version = "py315"
 
 [tool.ruff.lint]
 # BLE: a broad `except` must log the traceback or re-raise, so a failure is

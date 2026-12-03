@@ -2,8 +2,8 @@
 FROM dida/base:latest AS base
 
 # pg_dump / pg_restore for the backup+restore endpoints. The base is Debian trixie
-# (ships PG-client 17) but the server is Postgres 18, and pg_dump refuses a server
-# newer than itself — so pull client 18 from PGDG. Only the client tools, no server.
+# (ships PG-client 17) but the server is Postgres 19, and pg_dump refuses a server
+# newer than itself — so pull client 19 from PGDG. Only the client tools, no server.
 USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates \
@@ -11,7 +11,7 @@ RUN apt-get update \
  && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
  && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
  && apt-get update \
- && apt-get install -y --no-install-recommends postgresql-client-18 \
+ && apt-get install -y --no-install-recommends postgresql-client-19 \
  && apt-get purge -y curl && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
 USER dida

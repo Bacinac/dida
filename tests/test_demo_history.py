@@ -3,9 +3,13 @@ from __future__ import annotations
 import ast
 import contextlib
 import fcntl
+import importlib.util
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,7 +17,7 @@ from uuid import uuid4
 
 import clickhouse_connect
 import pytest
-from dida_core import apply_ch_migrations, ch_client
+from dida_core import apply_ch_migrations, ch_client, pg_pool
 from dida_core.day_rollup import apply_house_day
 
 from scripts.demo_history import TABLES, HistoryRollbackError, replace_history
@@ -273,3 +277,78 @@ def test_demo_drops_named_live_logs_and_alerts_from_the_final_recording():
     assert fixtures["/logs/services"] == ["engine", "journal"]
     assert fixtures["/account"] == {"name": "Demoadult"}
     assert namespace["_drop_named_events"](fixtures) == 0
+
+
+
+def _scrub_module(tmp_path: Path, monkeypatch):
+    """refresh-demo-data.py loaded over the public example mapping, with the privacy gate
+    beside it, so the test runs the real passes without the gitignored real one."""
+    repo = Path(__file__).parents[1]
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "demo").mkdir()
+    for name in ("refresh-demo-data.py", "demo-privacy-gate.py", "demo_history.py", "history_partitions.py"):
+        shutil.copy(repo / "scripts" / name, tmp_path / "scripts" / name)
+    shutil.copy(repo / "demo/anon.example.json", tmp_path / "demo/anon.json")
+    monkeypatch.syspath_prepend(str(tmp_path / "scripts"))
+    spec = importlib.util.spec_from_file_location("refresh_demo_data", tmp_path / "scripts/refresh-demo-data.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_demo_scrub_keeps_config_addresses_real_and_the_recording_clean(tmp_path, monkeypatch):
+    scrub = _scrub_module(tmp_path, monkeypatch)
+    own, device, node = "192.168.1.210", "192.168.1.8", "192.168.1.50"
+    camera, mac = "0c1f8a52-3b7e-4d21-9a40-5e6f7a8b9c0d", "a4:cf:12:34:56:78"
+    stand_in = {own: "192.0.2.14", device: "192.0.2.77", node: "192.0.2.50"}
+    scrub._A["ip_map"] = dict(stand_in)
+    mapping = {**stand_in, node.replace(".", "_"): stand_in[node].replace(".", "_"),
+               camera: scrub.fake_uuid(camera), mac: scrub.fake_mac(mac)}
+    monkeypatch.setattr(scrub, "cascaded_columns", set)
+    monkeypatch.setattr(scrub, "unique_text_columns", lambda: [
+        ("app_settings", "key", []), ("adapter_config", "key", ["adapter"]), ("current_state", "entity_id", [])])
+    monkeypatch.setattr(scrub, "text_columns", lambda: [
+        ("app_settings", "key", False), ("app_settings", "value", False), ("adapter_config", "adapter", False),
+        ("adapter_config", "key", False), ("adapter_config", "value", False),
+        ("current_state", "entity_id", False), ("current_state", "value", True)])
+    pool = await pg_pool()
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "CREATE TEMP TABLE app_settings (key text PRIMARY KEY, value text NOT NULL);"
+                "CREATE TEMP TABLE adapter_config (adapter text, key text, value text NOT NULL, PRIMARY KEY (adapter, key));"
+                "CREATE TEMP TABLE current_state (entity_id text PRIMARY KEY, value jsonb NOT NULL)")
+            await conn.executemany("INSERT INTO app_settings VALUES ($1, $2)", [
+                ("lan_ip", own), ("opus_url", f"http://{own}:8098"),
+                ("camera_order", json.dumps([f"baba:{camera}:lens"]))])
+            await conn.executemany("INSERT INTO adapter_config VALUES ($1, $2, $3)", [
+                ("harmony", "host", device), ("esphome", "nodes", f"esphome:{node.replace('.', '_')}"),
+                ("shelly", "bridge_mac", mac)])
+            await conn.execute("INSERT INTO current_state VALUES ($1, $2)",
+                               f"esphome:{node.replace('.', '_')}", json.dumps({"ip": node, "mac": mac}))
+            await conn.execute("\n".join(scrub._rewrite_statements(mapping)))
+            settings = dict(await conn.fetch("SELECT key, value FROM app_settings"))
+            config = {f"{a}/{k}": v for a, k, v in await conn.fetch("SELECT adapter, key, value FROM adapter_config")}
+            state = dict(await conn.fetch("SELECT entity_id, value::text FROM current_state"))
+    finally:
+        await pool.close()
+
+    # the install's own addresses and its devices' addresses stay where the install uses them
+    assert settings["lan_ip"] == own and settings["opus_url"] == f"http://{own}:8098"
+    assert config["harmony/host"] == device and config["esphome/nodes"] == f"esphome:{node.replace('.', '_')}"
+    # identifiers neither the fixture scrub nor the gate rewrites are still scrubbed in them
+    assert camera not in settings["camera_order"] and scrub.fake_uuid(camera) in settings["camera_order"]
+    assert config["shelly/bridge_mac"] == scrub.fake_mac(mac) != mac
+    # every other table is scrubbed as before
+    assert list(state) == [f"esphome:{stand_in[node].replace('.', '_')}"]
+    assert node not in next(iter(state.values())) and mac not in next(iter(state.values()))
+
+    recording = tmp_path / "fixtures.json"
+    recording.write_text(json.dumps({"/settings": settings, "/adapters": config, "/state": state}))
+    gate = [sys.executable, str(tmp_path / "scripts/demo-privacy-gate.py"), str(recording)]
+    assert subprocess.run(gate, capture_output=True).returncode == 1, "the gate must refuse the raw recording"
+    scrub.scrub_fixtures(recording)
+    published = recording.read_text()
+    assert subprocess.run(gate, capture_output=True, text=True).returncode == 0
+    assert not {own, device, node, node.replace(".", "_")} & set(re.findall(r"[0-9]+[._][0-9]+[._][0-9]+[._][0-9]+", published))
+    assert stand_in[own] in published and stand_in[device] in published

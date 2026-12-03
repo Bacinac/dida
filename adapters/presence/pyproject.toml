@@ -2,7 +2,7 @@
 name = "dida-adapter-presence"
 version = "0.1.0"
 description = "DIDA presence adapter — OwnTracks GPS → zone resolution → presence:* entities"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "aiomqtt>=2.3",

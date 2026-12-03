@@ -1,6 +1,6 @@
 # planvision: raster floor plan → vector rooms (classical CV, CPU). Its OWN base,
 # NOT dida/base, because it talks HTTP only and shares no code with the rest of DIDA.
-FROM python:3.14-slim AS base
+FROM python:3.15-slim AS base
 
 # opencv-python-headless still dlopens libGL-less GLib + OpenMP at runtime on slim.
 COPY docker/apt-sources.sh /usr/local/bin/apt-sources

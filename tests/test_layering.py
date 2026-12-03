@@ -15,8 +15,6 @@ from __future__ import annotations
 import pathlib
 import re
 
-import pytest
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
@@ -118,24 +116,22 @@ def test_core_carries_no_single_consumer_FEATURE_model():
 
 # --- the inventory the document claims vs the one on disk ------------------------
 #
-# CLAUDE.md is loaded into every session working on this repository, which makes a
-# wrong sentence in it more expensive than a wrong comment anywhere else: it
-# misinforms the next person before they have read a line of code. Found stale on
-# 2026-08-08 — it claimed 31 adapters and 8 services against 33 and 9, omitted
-# panasonic/peer/unifi and the runner service, and still named `opnsense`, an
-# adapter that had been deleted.
+# docs/LAYOUT.md is the one place that names every adapter and service, and a
+# wrong sentence there misinforms the next reader before they have read a line of
+# code. Found stale on 2026-08-08 (then in CLAUDE.md) — it claimed 31 adapters and
+# 8 services against 33 and 9, omitted panasonic/peer/unifi and the runner
+# service, and still named `opnsense`, an adapter that had been deleted.
 #
 # Corrected, and then not left as a corrected list. The same day showed twice what
 # happens to a fact kept in two places by hand: the CI image list drifted under
 # exactly that arrangement, having already drifted once before under a written rule
 # telling people not to let it.
 
-CLAUDE_MD = ROOT / "CLAUDE.md"
-needs_document = pytest.mark.skipif(not CLAUDE_MD.exists(), reason="CLAUDE.md is not in this checkout")
+LAYOUT_MD = ROOT / "docs" / "LAYOUT.md"
 
 
 def _documented(section_start: str, section_end: str) -> set[str]:
-    md = CLAUDE_MD.read_text()
+    md = LAYOUT_MD.read_text()
     block = md[md.index(section_start):md.index(section_end)]
     return set(re.findall(r"\b([a-z][a-z0-9_-]{2,})/", block))
 
@@ -144,35 +140,31 @@ def _dirs(where: str) -> set[str]:
     return {p.name for p in (ROOT / where).iterdir() if p.is_dir()}
 
 
-@needs_document
 def test_every_adapter_on_disk_is_named_in_the_document():
     missing = sorted(_dirs("adapters") - _documented("├── adapters/", "├── ui/"))
-    assert not missing, f"CLAUDE.md does not mention: {missing}"
+    assert not missing, f"docs/LAYOUT.md does not mention: {missing}"
 
 
-@needs_document
 def test_the_document_does_not_name_an_adapter_that_was_deleted():
     """The failure mode that matters more than a wrong count: `opnsense` outlived
     its own removal here, so every session was told to expect it."""
     # Words that are prose in that block, not directory names.
-    prose = {"adapters", "bridge", "cloud", "helpers", "proces", "sensors", "devices",
-             "media", "presence-vision", "notify-helpers"}
+    prose = {"adapters", "bridges", "cloud", "helpers", "process", "sensors", "devices",
+             "media", "presence", "vision", "notify"}
     named = _documented("├── adapters/", "├── ui/") - prose
     gone = sorted(named - _dirs("adapters"))
-    assert not gone, f"CLAUDE.md names adapters that no longer exist: {gone}"
+    assert not gone, f"docs/LAYOUT.md names adapters that no longer exist: {gone}"
 
 
-@needs_document
 def test_every_service_on_disk_is_named_in_the_document():
     missing = sorted(_dirs("services") - _documented("├── services/", "├── adapters/"))
-    assert not missing, f"CLAUDE.md does not mention services: {missing}"
+    assert not missing, f"docs/LAYOUT.md does not mention services: {missing}"
 
 
-@needs_document
 def test_the_stated_counts_match_what_is_there():
     """A number is the part a reader trusts without checking."""
-    md = CLAUDE_MD.read_text()
-    adapters = int(re.search(r"adapters/\s+#\s*(\d+)\s+adaptera?", md).group(1))
-    services = int(re.search(r"services/\s+#\s*(\d+)\s+servisa", md).group(1))
+    md = LAYOUT_MD.read_text()
+    adapters = int(re.search(r"adapters/\s+#\s*(\d+)\s+adapters", md).group(1))
+    services = int(re.search(r"services/\s+#\s*(\d+)\s+services", md).group(1))
     assert adapters == len(_dirs("adapters")), f"document says {adapters}"
     assert services == len(_dirs("services")), f"document says {services}"

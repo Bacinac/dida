@@ -2,7 +2,7 @@
 name = "dida-api"
 version = "0.1.0"
 description = "DIDA API: REST snapshots + live WebSocket over the bus"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "fastapi>=0.115",

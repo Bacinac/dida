@@ -125,9 +125,10 @@ services:
 
   postgres:
     # The MAJOR is the load-bearing pin: Postgres refuses a data directory written
-    # by a different major, so `pg18` is what stops an upgrade from bricking the DB.
+    # by a different major, so `pg19` is what stops an upgrade from bricking the DB.
     # Minor updates within it are wanted (security fixes) and are safe in place.
-    image: pgvector/pgvector:pg18
+    # A new major is a move, not an update: deploy/pg-major.sh (run by upgrade.sh).
+    image: pgvector/pgvector:pg19
     container_name: dida-postgres
     security_opt:
       - "no-new-privileges:true"
@@ -141,11 +142,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-dida}
     volumes:
-      # pg18+ stores data in a major-version subdir, so the image expects the
-      # mount at /var/lib/postgresql (not /…/data). Fresh dir; data migrated
-      # from the old pg17 `postgres` dir via dump→restore. initdb applies the
-      # schema once on first boot.
-      - ${DIDA_STATE_HOST}/pgdata18:/var/lib/postgresql
+      # The image keeps each major in its own subdir (`19/docker`) under this
+      # mount, so the directory carries no version; the Postgres 18 data of earlier
+      # installs stays in `pgdata18`, the way back to the previous compose file.
+      - ${DIDA_STATE_HOST}/pgdata:/var/lib/postgresql
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dida} -d ${POSTGRES_DB:-dida}"]

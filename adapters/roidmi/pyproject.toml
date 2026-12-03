@@ -2,7 +2,7 @@
 name = "dida-adapter-roidmi"
 version = "0.1.0"
 description = "DIDA Roidmi adapter — Xiaomi-ecosystem robot vacuum over the local miio (MiOT) protocol"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "asyncpg",

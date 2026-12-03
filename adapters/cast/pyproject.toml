@@ -2,7 +2,7 @@
 name = "dida-adapter-cast"
 version = "0.1.0"
 description = "DIDA Google Cast adapter — Chromecast / Android TV / Nest via pychromecast (now-playing + control)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     # The Cast (CASTV2) client Home Assistant uses: mDNS discovery, media

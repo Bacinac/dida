@@ -2,7 +2,7 @@
 name = "dida-planvision"
 version = "0.1.0"
 description = "DIDA planvision: raster floor plan → vector room polygons (classical CV, CPU)"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 # Deliberately NOT on dida/base and NOT dependent on dida-core: this is a
 # stateless one-shot CV service. No torch, no ONNX in the base path — pure
 # OpenCV/NumPy (Apache/BSD).

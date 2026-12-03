@@ -2,7 +2,7 @@
 name = "dida-runner"
 version = "0.1.0"
 description = "DIDA runner — turns an installation's adapters on and off by driving compose profiles"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
 ]

@@ -66,7 +66,7 @@ async def publish_ordered(state, username: str, entity_id: str, name: str, obser
                 await state.bus.publish_state(StateUpdate(
                     entity_id=entity_id, capability=capability, value=value,
                     adapter="presence", ts_ns=projected_ns, name=name, diagnostic=False))
-            await state.bus.nc.flush()
+            await state.bus.flush()
             location = values[0][1]
         await conn.execute(
             "INSERT INTO presence_reports (user_id, observed_ns, projected_ns, reporter, sequence, location) "

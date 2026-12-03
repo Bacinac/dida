@@ -2,7 +2,7 @@
 name = "dida-adapter-homekit"
 version = "0.1.0"
 description = "DIDA HomeKit adapter — HAP-IP accessories via aiohomekit"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "aiohomekit>=4.0.1",  # IP transport is core now; the old [IP] extra is gone

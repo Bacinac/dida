@@ -2,7 +2,7 @@
 name = "dida-adapter-esphome"
 version = "0.1.0"
 description = "DIDA ESPHome adapter — native API (port 6053), direct to nodes"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     "aioesphomeapi>=30",

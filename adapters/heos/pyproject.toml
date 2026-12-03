@@ -2,7 +2,7 @@
 name = "dida-adapter-heos"
 version = "0.1.0"
 description = "DIDA HEOS adapter — Denon/Marantz players via the HEOS CLI (TCP 1255): the real control plane for volume/transport/sources"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "dida-core",
     # pyheos: the HEOS CLI client Home Assistant uses. Handles the line protocol,

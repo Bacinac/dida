@@ -20,6 +20,7 @@ from pathlib import Path
 
 import nats
 import pytest
+from dida_core.bus import flush
 from nats.js.api import StreamConfig
 
 SERVER = f"nats://{os.environ['DIDA_ACL_NATS']}"
@@ -65,13 +66,13 @@ async def _heard(c: Client, subject: str) -> Heard:
         got.arrived.set()
 
     await c.nc.subscribe(subject, cb=cb)
-    await c.nc.flush()
+    await flush(c.nc)
     return got
 
 
 async def _settle(*clients: Client) -> None:
     for c in clients:
-        await c.nc.flush()
+        await flush(c.nc)
     await asyncio.sleep(SETTLE_S)
 
 
@@ -80,7 +81,7 @@ async def _after_twin(sender: Client, twin: Heard) -> None:
     connection. The server keeps one connection's order, so once the twin is in, a
     forged message the server let through has reached this client too; the settle
     only lets its subscription's callback run."""
-    await sender.nc.flush()
+    await flush(sender.nc)
     await asyncio.wait_for(twin.arrived.wait(), 5)
     await asyncio.sleep(SETTLE_S)
 
@@ -97,6 +98,37 @@ async def login():
     yield _open
     for c in opened:
         await c.nc.close()
+
+
+async def test_a_flush_is_a_barrier_for_what_was_sent_before_it(login):
+    """Every twin below stands on this: once a flush returns, the server holds the
+    subscriptions and the publishes sent before it, so a message missing afterwards
+    was refused, not overtaken. Checked on the wire, where the order is decided."""
+    c = await login("core")
+    wire: list[bytes] = []
+    transport = c.nc._transport
+    write, writelines = transport.write, transport.writelines
+
+    def tap_write(data) -> None:
+        wire.append(bytes(data))
+        write(data)
+
+    def tap_writelines(chunks) -> None:
+        chunks = list(chunks)
+        wire.extend(bytes(chunk) for chunk in chunks)
+        writelines(chunks)
+
+    transport.write, transport.writelines = tap_write, tap_writelines
+
+    async def ignore(msg) -> None:
+        pass
+
+    await c.nc.subscribe("acl.barrier", cb=ignore)
+    await c.nc.publish("acl.barrier", b"")
+    await flush(c.nc)
+    ops = [chunk.split(b" ", 1)[0].strip() for chunk in wire]
+    last_ping = max(i for i, op in enumerate(ops) if op == b"PING")
+    assert ops.index(b"SUB") < last_ping and ops.index(b"PUB") < last_ping, ops
 
 
 @pytest.mark.parametrize("theirs, ours", [
@@ -195,7 +227,7 @@ async def test_an_adapter_asks_the_broker_and_hears_only_its_own_answer(login):
         await msg.respond(b"sealed answer")
 
     await core.nc.subscribe("dida.cfg.mqtt", cb=answer)
-    await core.nc.flush()
+    await flush(core.nc)
     snooped = await _heard(shelly, "_INBOX.mqtt.>")
     reply = await mqtt.nc.request("dida.cfg.mqtt", b"sealed ask", timeout=2)
     await _settle(shelly)
@@ -214,7 +246,7 @@ async def test_an_adapter_answers_what_it_was_asked_and_nothing_else(login):
         await shelly.nc.publish("_INBOX.core.chosen", b"unasked")
 
     await shelly.nc.subscribe("dida.discover.shelly", cb=discover)
-    await shelly.nc.flush()
+    await flush(shelly.nc)
     unasked = await _heard(core, "_INBOX.core.chosen")
     reply = await core.nc.request("dida.discover.shelly", b"", timeout=2)
     await _settle(shelly)

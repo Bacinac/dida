@@ -89,5 +89,4 @@
       aria-label={t("remote.screen.label")}
     ></canvas>
   </div>
-  <p class="text-s text-dida-text-faint">{t("remote.screen.noStock")}</p>
 </div>

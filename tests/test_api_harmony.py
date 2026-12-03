@@ -153,22 +153,33 @@ class RecordingHub:
         self.sync_pending = False
         self.writes: list[tuple[str, str, object]] = []
         self.refuse: set[str] = set()
+        self.version = "3.1.2"
+        self.archive: bytes | None = None
+        self.archive_reads = 0
+
+    def _read(self, path: str) -> httpx.Response:
+        if path == "/api/icons/archive":
+            self.archive_reads += 1
+            if self.archive is None:
+                return httpx.Response(404, json={"ok": False, "error": "no such route"})
+            return httpx.Response(200, content=self.archive, headers={"Content-Type": "application/gzip"})
+        body = {
+            "/api/status": {"ok": True, "version": self.version, "activity": "4"},
+            "/api/rf/status": {"ok": True, "sync_pending": self.sync_pending,
+                               "ota": {"in_progress": False},
+                               "slots": [{"slot": 1, "in_sync": not self.sync_pending}]},
+            "/api/activities": self.activities,
+            "/api/rf-mapping": self.mapping,
+            "/api/rf/remote-config": self.screen,
+            "/api/devices": self.devices,
+            "/api/custom-icons": self.icons,
+        }.get(path)
+        return httpx.Response(200, json=body) if body is not None else httpx.Response(404)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, query = request.url.path, request.url.query.decode()
         if request.method == "GET":
-            body = {
-                "/api/status": {"ok": True, "version": "3.1.2", "activity": "4"},
-                "/api/rf/status": {"ok": True, "sync_pending": self.sync_pending,
-                                   "ota": {"in_progress": False},
-                                   "slots": [{"slot": 1, "in_sync": not self.sync_pending}]},
-                "/api/activities": self.activities,
-                "/api/rf-mapping": self.mapping,
-                "/api/rf/remote-config": self.screen,
-                "/api/devices": self.devices,
-                "/api/custom-icons": self.icons,
-            }.get(path)
-            return httpx.Response(200, json=body) if body is not None else httpx.Response(404)
+            return self._read(path)
         body = json.loads(request.content or b"null")
         self.writes.append((path, query, body))
         if path in self.refuse:
@@ -499,6 +510,52 @@ async def test_harmony_hub_activity_lifecycle_and_ir(monkeypatch):
         left = await pool.fetch("SELECT kind, ref, body FROM harmony_drafts")
         assert [(r["kind"], r["ref"]) for r in left] == [("mapping", "1")]
         assert "new-y" not in left[0]["body"]["activities"]
+
+    await _hub_cleanup(pool)
+    await pool.close()
+
+
+async def test_harmony_hub_icon_archive(monkeypatch):
+    """The screen preview gets the hub's stock icons through the api, kept per
+    firmware version and revalidated by etag; a hub without them fails loudly."""
+    pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
+    await apply_migrations(pool, "db/migrations")
+    await _hub_cleanup(pool)
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('hubadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
+    )
+    await pool.execute("INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'host', 'hub.test')")
+    hub = RecordingHub()
+    monkeypatch.setattr(harmony_hub, "client", lambda base: httpx.AsyncClient(
+        base_url=base, transport=httpx.MockTransport(hub)))
+    monkeypatch.setattr(harmony_hub, "_archive", {})
+    appmod.app.state.pool = pool
+    appmod.app.state.secret_key = "harmony-hub-test-secret-0123456789abcdef"
+
+    async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        assert (await c.get("/harmony/hub/icons/archive")).status_code == 401, "admin only"
+        assert (await c.post("/auth/login", json={"username": "hubadmin", "password": "adminpw12"})).status_code == 200
+
+        r = await c.get("/harmony/hub/icons/archive")
+        assert r.status_code == 503 and "no icon archive" in r.json()["detail"], \
+            "a hub without the archive fails the preview instead of a preview without icons"
+
+        hub.archive = b"\x1f\x8b" + b"stock icons v1" * 64
+        r = await c.get("/harmony/hub/icons/archive")
+        assert r.status_code == 200 and r.content == hub.archive
+        assert r.headers["content-type"] == "application/gzip"
+        tag = r.headers["etag"]
+        assert len(tag) > 2
+        r = await c.get("/harmony/hub/icons/archive", headers={"If-None-Match": tag})
+        assert r.status_code == 304 and r.content == b""
+        assert hub.archive_reads == 2, "the same firmware's archive is fetched from the hub once"
+
+        hub.version = "4.0.0"
+        hub.archive = b"\x1f\x8b" + b"stock icons v2" * 64
+        r = await c.get("/harmony/hub/icons/archive", headers={"If-None-Match": tag})
+        assert r.status_code == 200 and r.content == hub.archive and r.headers["etag"] != tag, \
+            "new firmware brings its own archive"
 
     await _hub_cleanup(pool)
     await pool.close()

@@ -518,7 +518,6 @@ export const hr = {
 	'remote.screen.label': 'Pregled ekrana daljinskog',
 	'remote.screen.failed': 'Pregled ekrana nije se učitao: {error}',
 	'remote.screen.noTheme': 'Tema „{theme}” nije dostupna u pregledu, prikazana je klasična.',
-	'remote.screen.noStock': 'Ugrađene Logitechove ikone pregled ne prikazuje; Elite ih ima.',
 	'remote.loading': 'Čitam hub…',
 	'remote.unavailable': 'Hub nije dostupan: {error}',
 	'remote.retry': 'Pokušaj ponovno',

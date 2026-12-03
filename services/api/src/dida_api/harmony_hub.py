@@ -36,7 +36,7 @@ import re
 
 import httpx
 from dida_core import entity_references, starlark_calls
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, require_admin
@@ -579,6 +579,28 @@ async def send(pool, http: httpx.AsyncClient) -> dict:
     return {"sent": sent, "pushed": True, "push": result}
 
 
+# The stock icon tree changes only with the hub's firmware, so it is kept per hub
+# and firmware version: a page load costs the hub one /api/status, not 2 MB.
+_archive: dict[str, object] = {}
+
+
+async def icon_archive(http: httpx.AsyncClient) -> tuple[str, bytes]:
+    status = await hub_get(http, "/api/status")
+    version = status.get("version") if isinstance(status, dict) else None
+    key = f"{http.base_url}|{version}"
+    if not version or _archive.get("key") != key:
+        try:
+            resp = await http.get("/api/icons/archive", timeout=60.0)
+        except httpx.HTTPError as exc:
+            raise HubUnavailable(f"hub did not answer /api/icons/archive: {exc}") from exc
+        if resp.status_code != 200 or resp.content[:2] != b"\x1f\x8b":
+            raise HubUnavailable(f"hub sent no icon archive ({resp.status_code} for /api/icons/archive)")
+        tag = '"' + hashlib.sha256(resp.content).hexdigest()[:32] + '"'
+        _archive.clear()
+        _archive.update(key=key, etag=tag, body=resp.content)
+    return _archive["etag"], _archive["body"]
+
+
 # ---- routes: reads ---------------------------------------------------------
 
 async def _view(request: Request, read):
@@ -654,6 +676,16 @@ async def hub_devices(request: Request, _admin: AuthUser = Depends(require_admin
     rows = await drafts(request.app.state.pool, "command")
     return {"hub": redact_devices(hub),
             "learned": [{"ref": r["ref"], **r["body"]} for r in rows]}
+
+
+@router.get("/icons/archive")
+async def hub_icon_archive(request: Request, _admin: AuthUser = Depends(require_admin)) -> Response:
+    """The hub's stock icons (tar.gz) for the screen preview: the browser does not
+    reach the hub itself."""
+    tag, body = await _view(request, lambda h: icon_archive(h.http))
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers={"ETag": tag})
+    return Response(body, media_type="application/gzip", headers={"ETag": tag, "Cache-Control": "private, no-cache"})
 
 
 @router.get("/icons")

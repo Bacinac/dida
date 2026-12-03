@@ -518,7 +518,6 @@ export const en = {
 	'remote.screen.label': 'Remote screen preview',
 	'remote.screen.failed': 'The screen preview did not load: {error}',
 	'remote.screen.noTheme': 'Theme "{theme}" is not available in the preview; showing Classic.',
-	'remote.screen.noStock': 'The preview lacks the built-in Logitech icons; the Elite has them.',
 	'remote.loading': 'Reading the hub…',
 	'remote.unavailable': 'The hub is unavailable: {error}',
 	'remote.retry': 'Try again',

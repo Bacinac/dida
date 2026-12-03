@@ -3,6 +3,7 @@
 // fed the hub's config in the hub's own format.
 
 const BASE = "/remote-render/";
+const ICON_ARCHIVE = "/api/harmony/hub/icons/archive";
 // The vendored build; also busts the browser cache when the files are replaced.
 export const RENDER_BUILD = "800131d6";
 
@@ -74,6 +75,9 @@ type Module = { readonly __module: unique symbol };
 type Hit = { activity: string } | { device: number } | null | undefined;
 interface PreviewApi {
   loadRenderer(): Promise<Module>;
+  STOCK_ASSET_DIR: string;
+  fetchTar(url: string): Promise<Uint8Array>;
+  writeTar(m: Module, tar: Uint8Array, prefix: string, strip: number): number;
   writeRemoteConfig(m: Module, c: { activities: HubActivity[]; devices: HubDevice[]; remoteMap: HubMapping }): unknown;
   render(m: Module, canvas: HTMLCanvasElement, s: RenderState): { listTop: number; homePageSize: number };
   loadTheme(m: Module, name: string): Promise<boolean>;
@@ -89,12 +93,15 @@ export interface Renderer {
 
 let loading: Promise<Renderer> | null = null;
 
-/** One renderer per page: the WebAssembly module and its loaded themes are shared. */
+/** One renderer per page: the WebAssembly module, the hub's stock icons and the loaded
+ * themes are shared. Without the icons the preview would draw other icons than the
+ * Elite, so a missing archive fails the preview. */
 export function loadRenderer(): Promise<Renderer> {
   loading ??= (async () => {
     const url = new URL(`${BASE}remote_preview.js?v=${RENDER_BUILD}`, location.origin).href;
     const api = (await import(/* @vite-ignore */ url)) as PreviewApi;
-    const module = await api.loadRenderer();
+    const [module, icons] = await Promise.all([api.loadRenderer(), api.fetchTar(ICON_ARCHIVE)]);
+    api.writeTar(module, icons, api.STOCK_ASSET_DIR, 1); // the archive's top folder is "icons/"
     return {
       async draw(canvas, config, state) {
         const theme = config.remote.theme || "classic";

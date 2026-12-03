@@ -8,6 +8,7 @@ dependencies = [
     "httpx",
     "aiohttp",
     "asyncpg",
+    "pillow>=12.3",  # a notification's frame and icon, fitted to the remote's screen
 ]
 
 [build-system]

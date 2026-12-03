@@ -183,6 +183,26 @@ ship_apk() {
     done
 }
 
+# --- the Harmony hub's software package, built in dida-remote -------------
+# dida-remote's build writes and signs it (build/output/ota); the hub fetches it
+# from the house's DIDA. It ships as it is, after the checks the api makes before
+# it serves a byte (manifest, signature, sizes, no secret in the hub bundle), run
+# by the api's own read_manifest. Written into the folder in place: the api's bind
+# mount follows the directory, and a renamed one would leave it on the old.
+HUB_PACKAGE="${DIDA_HUB_PACKAGE_SRC:-$(cd "$REPO_ROOT/.." && pwd)/dida-remote/build/output/ota}"
+ship_hub_package() {
+    local ssh="$1" path="$2" version
+    version="$(docker run --rm --network none -v "$REPO_ROOT:/w:ro" -v "$HUB_PACKAGE:/hub-package:ro" -w /w \
+        --entrypoint sh dida/api:latest -c 'PYTHONPATH=/w/core/src:/w/services/api/src python -c "
+from dida_api.hub_package import read_manifest
+print(read_manifest()[\"version\"])"')" \
+        || die "the hub package in $HUB_PACKAGE is not whole (see above): build it in dida-remote (build.sh)"
+    say "shipping hub package v$version"
+    tar -C "$HUB_PACKAGE" -cf - . | ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" \
+        "mkdir -p '$path/hub-package' && find '$path/hub-package' -mindepth 1 -delete && tar -C '$path/hub-package' -xf -" \
+        || die "shipping the hub package to $ssh:$path/hub-package failed"
+}
+
 # --- one instance ---------------------------------------------------------
 
 deploy_one() (
@@ -193,7 +213,7 @@ deploy_one() (
 
     say "$name — $ssh${flags:+ (flags=$flags)}"
     if (( DRY_RUN )); then
-        echo "   would: ${flags:+ship the APK → }ship upgrade.sh → back up + verify the database → snapshot images → fetch origin/main → build → up → health-gate → roll back on failure"
+        echo "   would: ${flags:+ship the APK / hub package (per flags) → }ship upgrade.sh → back up + verify the database → snapshot images → fetch origin/main → build → up → health-gate → roll back on failure"
         return 0
     fi
     lock_instance "$name"
@@ -202,6 +222,7 @@ deploy_one() (
         || { printf '\033[31m✗ %s: cannot reach %s, or %s does not exist there\033[0m\n' "$name" "$ssh" "$path" >&2; return 1; }
 
     case ",$flags," in *,apk,*) ship_apk "$ssh" "$path" ;; esac
+    case ",$flags," in *,hub,*) ship_hub_package "$ssh" "$path" ;; esac
 
     # Ship the remote half as a FILE and run it DETACHED, then watch it.
     #

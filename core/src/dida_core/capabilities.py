@@ -105,6 +105,12 @@ class CapabilityKind(StrEnum):
     # of its children — a zone, the bell) makes the push carry that camera's frame.
     # No readable state.
     NOTIFY = "notify"
+    # READ, on a device with its own screen that notify delivers to (a touchscreen
+    # remote): what became of the last notification sent to it. `shown` only when
+    # the device confirmed it is on screen; NOTIFY_ERROR is the device's reason for
+    # the last `failed`, verbatim, and "" otherwise.
+    NOTIFY_STATE = "notify_state"
+    NOTIFY_ERROR = "notify_error"
     # --- announce (spoken TTS on a speaker) ---
     # RW: command `say` with args {text, language?} speaks on a speaker; the
     # readable value is the last spoken text (so the entity registers + shows).
@@ -468,6 +474,13 @@ CAPABILITIES: dict[CapabilityKind, CapabilitySpec] = {
     CapabilityKind.NOTIFY: CapabilitySpec(
         CapabilityKind.NOTIFY, ValueType.STRING, Access.WRITE,
         commands=("notify",),
+    ),
+    CapabilityKind.NOTIFY_STATE: CapabilitySpec(
+        CapabilityKind.NOTIFY_STATE, ValueType.STRING, Access.READ,
+        choices=("sending", "shown", "failed"),
+    ),
+    CapabilityKind.NOTIFY_ERROR: CapabilitySpec(
+        CapabilityKind.NOTIFY_ERROR, ValueType.STRING, Access.READ,
     ),
     CapabilityKind.ANNOUNCE: CapabilitySpec(
         CapabilityKind.ANNOUNCE, ValueType.STRING, Access.READ_WRITE,

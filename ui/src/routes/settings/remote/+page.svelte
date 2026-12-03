@@ -8,6 +8,8 @@
   import { HubPage } from "#lib/remote/hub.svelte.js";
   import type { EliteView } from "#lib/remote/renderer.js";
   import StatusCard from "#lib/remote/StatusCard.svelte";
+  import NotifyCard from "#lib/remote/NotifyCard.svelte";
+  import SoftwareCard from "#lib/remote/SoftwareCard.svelte";
   import ActivitiesCard from "#lib/remote/ActivitiesCard.svelte";
   import KeysCard from "#lib/remote/KeysCard.svelte";
   import ScreenCard from "#lib/remote/ScreenCard.svelte";
@@ -45,6 +47,8 @@
   <div class="grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,1fr)_auto]">
     <div class="grid min-w-0 content-start gap-4">
       <StatusCard {hub} />
+      <NotifyCard {hub} />
+      <SoftwareCard {hub} />
       <ActivitiesCard {hub} />
       {#if hub.mappingEdit}<KeysCard {hub} bind:target />{/if}
       {#if hub.screenEdit}<ScreenCard {hub} />{/if}

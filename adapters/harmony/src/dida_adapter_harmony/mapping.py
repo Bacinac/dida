@@ -51,6 +51,71 @@ def button_entity(suffix: str) -> str:
     return f"{HUB_ENTITY}_{suffix}"
 
 
+# The hub's remote slots (the CC2544 pipe table, API.md 7.1). A paired remote is
+# the sibling entity `remote_entity(slot)`: its physical keys are a `button` event
+# source, and a remote with a screen also takes `notify`. dida_core.identity lets
+# the notify adapter command exactly these entities, so the two must not drift.
+REMOTE_SLOTS = range(1, 7)
+
+
+def remote_entity(slot: int) -> str:
+    """Entity id of the remote in one hub slot (1 -> harmony:hub_remote1)."""
+    return f"{HUB_ENTITY}_remote{slot}"
+
+
+def remote_slot(entity_id: str) -> int | None:
+    """The slot a remote entity id names, None for every other entity."""
+    for slot in REMOTE_SLOTS:
+        if entity_id == remote_entity(slot):
+            return slot
+    return None
+
+
+def screen_slots(rf_status: dict) -> dict[int, str]:
+    """slot -> product name for each paired remote with a screen, from
+    `GET /api/rf/status`. A Companion or Smart Control has no screen and takes
+    no notification (the hub answers 400 for its slot)."""
+    out: dict[int, str] = {}
+    for s in (rf_status or {}).get("slots", []) or []:
+        slot = s.get("slot")
+        if s.get("active") and s.get("has_screen") and slot in REMOTE_SLOTS:
+            out[slot] = str(s.get("model_name") or f"Remote {slot}")
+    return out
+
+
+# Notification limits of `POST /api/rf/notify` (API.md 7.7). The hub folds title
+# and text to ASCII and counts the folded text; a body over a limit is refused
+# whole, so a long alert is cut here instead of being lost.
+NOTIFY_TITLE_MAX = 47
+NOTIFY_TEXT_MAX = 159
+NOTIFY_ICON_MAX = 8192
+NOTIFY_FRAME_MAX = 36864
+NOTIFY_FRAME_SIZE = (240, 320)
+NOTIFY_ICON_SIZE = 40
+# Characters the hub's fold widens or drops; every other one stays one character
+# (a letter loses its diacritic, an emoji becomes "?").
+_FOLD_WIDTH = {"đ": 2, "Đ": 2, "ß": 2, "€": 3, "…": 3, "°": 0}
+
+
+def folded_len(text: str) -> int:
+    return sum(_FOLD_WIDTH.get(c, 1) for c in text)
+
+
+def fit_folded(text: str, limit: int) -> str:
+    """`text` cut so that the hub's folded form stays within `limit`, ending in
+    "..." when anything was cut."""
+    if folded_len(text) <= limit:
+        return text
+    out, used = [], 3
+    for c in text:
+        w = _FOLD_WIDTH.get(c, 1)
+        if used + w > limit:
+            break
+        out.append(c)
+        used += w
+    return "".join(out).rstrip() + "..."
+
+
 def activity_options(activities: dict) -> tuple[dict[str, str], list[str]]:
     """Parse `GET /api/activities`.
 

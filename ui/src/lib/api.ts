@@ -1902,6 +1902,9 @@ export const api = {
     request(`/harmony/hub/draft`, { method: "DELETE" }).then(jsonOrThrow),
   sendToHub: (): Promise<{ sent: { kind: string; ref: string; id?: string }[]; pushed: boolean }> =>
     request(`/harmony/hub/send`, { method: "POST" }).then(jsonOrThrow),
+  hubUpdate: (): Promise<HubUpdate> => request(`/harmony/hub/update`).then(jsonOrThrow),
+  applyHubUpdate: (): Promise<{ update_run: string; version: string; source: string }> =>
+    request(`/harmony/hub/update`, { method: "POST" }).then(jsonOrThrow),
 
   // Scheduled (automatic) backups — two independent jobs (config + history).
   getSchedule: (): Promise<BackupSchedule> =>
@@ -2618,6 +2621,27 @@ export interface VacuumLive {
 }
 
 // --- Harmony hub (services/api harmony_hub.py): hub documents in the hub's format ---
+/** services/api hub_package.py: the package this host serves and the hub's update state */
+export type HubUpdateBlock =
+  | "no_package" | "updating" | "other_platform" | "unknown_version" | "other_major" | "older" | "installed";
+export interface HubUpdate {
+  package: { version: string; platform: string; files: Record<string, number> } | null;
+  package_error: string | null;
+  /** the hub's `GET /api/update-status`, as the hub says it */
+  hub: {
+    current_version?: string;
+    platform?: string;
+    updating?: boolean;
+    update_state?: "idle" | "running" | "restarting" | "failed";
+    update_run?: string;
+    update_step?: string;
+    update_target?: string;
+    update_error?: string;
+    kernel_retry?: boolean;
+    kernel_incomplete?: boolean;
+  };
+  blocked: HubUpdateBlock | null;
+}
 export interface HubSlot {
   slot: number;
   name: string;

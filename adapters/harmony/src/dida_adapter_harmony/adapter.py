@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import logging
+import os
 import time
 
 import aiohttp
@@ -21,14 +23,21 @@ from dida_core import (
 )
 from home_core.tasks import spawn
 
+from dida_adapter_harmony import notify as notify_pictures
 from dida_adapter_harmony.mapping import (
     HUB_ENTITY,
     NAMESPACE,
+    NOTIFY_TEXT_MAX,
+    NOTIFY_TITLE_MAX,
     POWER_OFF,
     REMOTE_KEYS,
     activity_options,
     build_button_map,
     button_entity,
+    fit_folded,
+    remote_entity,
+    remote_slot,
+    screen_slots,
 )
 
 log = logging.getLogger("dida.adapter.harmony")
@@ -40,6 +49,18 @@ _UNSET = object()  # sentinel: forces a button-map rebuild on the first sync
 HOLD_DELAY_S = 0.5
 HOLD_INTERVAL_S = 0.2
 HOLD_MAX_S = 8.0
+
+# Config files of the hub (API.md 10.10) that the catalog is read from: the
+# activities, the button map of the remote slots, and the devices a key routes to.
+CATALOG_FILES = frozenset({"activities", "remote_map", "devices"})
+
+# A notification is answered 202 at once; the hub needs about 10 s to reach a
+# remote in light standby and about 6 s more for the largest body (API.md 7.7).
+NOTIFY_POLL_S = 1.0
+NOTIFY_WAIT_S = 30.0
+# Only a frame the api minted for a notification is fetched (dida.camera.snap):
+# the adapter holds no camera credentials and follows no other URL.
+SNAP_PREFIX = "/api/snap/"
 
 
 class HarmonyAdapter:
@@ -81,8 +102,12 @@ class HarmonyAdapter:
         self._ws_task: asyncio.Task | None = None
         self._cfg_version: object = None       # last hub_config_version seen on /ws
         self._catalog_dirty = False            # a live config change asks the REST loop to re-read
+        self._cfg_mtimes: dict[str, object] = {}  # catalog file -> mtime from the last /ws snapshot
         self._btn_announced: set[str] = set()  # remote-slot button entities already declared
         self._repeats: dict[int, asyncio.Task] = {}  # remote slot -> the held key's repeat ticks
+        self._screens: dict[int, str] = {}     # slot -> product name, remotes with a screen
+        self._icon: bytes | None = None        # the notification tile, encoded once
+        self._api_url = os.environ.get("DIDA_API_URL", "").rstrip("/")
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
@@ -139,6 +164,7 @@ class HarmonyAdapter:
         self._last.clear()
         self._cfg_version = None
         self._catalog_dirty = False
+        self._cfg_mtimes = {}
         self._btn_announced.clear()
         self._stop_repeats()
 
@@ -157,6 +183,7 @@ class HarmonyAdapter:
         self._labels, self._options = activity_options(acts)
         self._rf_activities = (rf or {}).get("activities", {}) or {}
         self._name = await self._hub_name(client)
+        self._screens = await self._read_screens(client)
         self._cur_activity_id = _UNSET  # first _sync rebuilds the button map
         await self._publish_reach(True)
         await self._announce()
@@ -172,6 +199,16 @@ class HarmonyAdapter:
         except Exception:
             log.debug("harmony: hub name read failed", exc_info=True)
         return "Harmony Hub"
+
+    async def _read_screens(self, client: httpx.AsyncClient) -> dict[int, str]:
+        """The paired remotes with a screen. RF status comes from `hub_rf`, a
+        separate daemon: when it does not answer, the hub itself is still up, so
+        the remotes known so far are kept and the failure is logged."""
+        try:
+            return screen_slots(await self._get(client, "/api/rf/status"))
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("harmony: RF status unreadable, remote screens unchanged: %s", exc)
+            return self._screens
 
     async def _get(self, client: httpx.AsyncClient, path: str) -> dict:
         r = await client.get(path)
@@ -207,6 +244,25 @@ class HarmonyAdapter:
                 name=f"{self._name} — {label}", device_type="button",
                 device=HUB_ENTITY, device_name=self._name, capabilities=["press"],
             ))
+        for slot in sorted(self._screens):
+            await self._announce_remote(slot)
+
+    def _remote_name(self, slot: int) -> str:
+        return f"{self._name} — remote {slot}"
+
+    async def _announce_remote(self, slot: int) -> None:
+        """The remote in one slot: its keys are a `button` event source; a remote
+        with a screen also reports what became of the last notification."""
+        assert self._bus is not None
+        eid = remote_entity(slot)
+        caps = ["button"]
+        if slot in self._screens:
+            caps += ["notify_state", "notify_error"]
+        self._btn_announced.add(eid)
+        await self._bus.publish_entity(EntityInfo(
+            entity_id=eid, adapter=NAMESPACE, name=self._remote_name(slot), device_type="button",
+            device=HUB_ENTITY, device_name=self._name, capabilities=caps,
+        ))
 
     async def _sync(self) -> None:
         """Publish the current activity as `source`; rebuild the key→device map
@@ -276,6 +332,9 @@ class HarmonyAdapter:
             rf = frame.get("rf_status")
             if isinstance(rf, dict):
                 self._note_cfg_version(rf.get("hub_config_version"))
+            cfg = frame.get("config")
+            if isinstance(cfg, dict):
+                self._note_cfg_mtimes(cfg.get("files"))
             act = frame.get("activity_state")
             if isinstance(act, dict):
                 await self._on_activity_state(act)
@@ -285,6 +344,8 @@ class HarmonyAdapter:
             await self._emit_button(frame)
         elif kind == "rf_status":
             self._note_cfg_version(frame.get("hub_config_version"))
+        elif kind == "config_changed":
+            self._note_cfg_files(frame.get("files"))
 
     async def _on_activity_state(self, frame: dict) -> None:
         """A live activity change pushed by the hub — publish `source` at once
@@ -310,6 +371,26 @@ class HarmonyAdapter:
             self._catalog_dirty = True
             log.info("harmony: hub config changed (v=%s) — catalog refresh queued", version)
 
+    def _note_cfg_files(self, files: object) -> None:
+        """A config file written on the hub; one the catalog comes from queues a
+        re-read. The hub's config version does not move on every such write."""
+        changed = CATALOG_FILES.intersection(files) if isinstance(files, list) else set()
+        if changed:
+            self._catalog_dirty = True
+            log.info("harmony: hub config files %s changed — catalog refresh queued", ", ".join(sorted(changed)))
+
+    def _note_cfg_mtimes(self, files: object) -> None:
+        """The config mtimes a /ws snapshot carries. A snapshot after a /ws drop
+        whose catalog files moved means a write happened while nobody listened;
+        the first snapshot of a connection only seeds them (connect read it all)."""
+        if not isinstance(files, dict):
+            return
+        mtimes = {k: files.get(k) for k in CATALOG_FILES}
+        if self._cfg_mtimes and mtimes != self._cfg_mtimes:
+            self._catalog_dirty = True
+            log.info("harmony: hub config files changed while /ws was down — catalog refresh queued")
+        self._cfg_mtimes = mtimes
+
     async def _refresh_catalog(self) -> None:
         """Re-read activities + the key map after a live config change, so the
         picker and press routing follow the hub without a reconnect. The dirty
@@ -320,6 +401,7 @@ class HarmonyAdapter:
         rf = await self._get(self._client, "/api/rf-mapping?slot=1")
         self._labels, self._options = activity_options(acts)
         self._rf_activities = (rf or {}).get("activities", {}) or {}
+        self._screens = await self._read_screens(self._client)
         self._cur_activity_id = _UNSET  # force a button-map rebuild on the next _sync
         self._catalog_dirty = False
         await self._announce()
@@ -350,14 +432,10 @@ class HarmonyAdapter:
         action = frame.get("action", "press")
         if action == "hold":
             return
-        eid = f"{HUB_ENTITY}_remote{slot}"
-        name = f"{self._name} — remote {slot}"
+        eid = remote_entity(slot)
+        name = self._remote_name(slot)
         if eid not in self._btn_announced:
-            self._btn_announced.add(eid)
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=eid, adapter=NAMESPACE, name=name, device_type="button",
-                device=HUB_ENTITY, device_name=self._name, capabilities=["button"],
-            ))
+            await self._announce_remote(slot)
         self._stop_repeat(slot)
         await self._publish_button(eid, name, str(btn) if action == "press" else f"{btn}:{action}")
         if action == "press":
@@ -410,6 +488,14 @@ class HarmonyAdapter:
 
     async def handle_command(self, command: Command) -> None:
         eid = command.entity_id
+        slot = remote_slot(eid)
+        if slot is not None:
+            # A remote takes nothing but a notification on its screen: its keys
+            # are events it reports, never commands.
+            if command.capability != "notify" or command.command != "notify":
+                raise CommandRejected(f"{eid} takes only notify, not {command.capability}/{command.command}")
+            await self._notify(slot, command.args)
+            return
         # The activity picker on the hub, or a remote key press on a sibling button entity.
         activity = eid == HUB_ENTITY and command.capability == "source"
         if not activity and not (eid.startswith(f"{HUB_ENTITY}_") and command.capability == "press"):
@@ -453,5 +539,105 @@ class HarmonyAdapter:
         except Exception as exc:
             raise CommandRejected(f"press {suffix} failed: {exc}") from exc
 
+    # --- notification on a remote's screen (API.md 7.7) ------------------------
+
+    async def _notify(self, slot: int, args: dict) -> None:
+        """Send one notification and wait for the remote's verdict. The hub answers
+        202 at once and keeps the outcome on GET; a remote in deep standby never
+        answers, the hub does not keep it for later, and that ends as `failed`."""
+        if self._client is None:
+            raise CommandRejected("hub not connected")
+        if slot not in self._screens:
+            raise CommandRejected(f"remote {slot} has no screen")
+        title = str(args.get("title") or "DIDA")
+        text = str(args.get("message") or args.get("value") or "")
+        body: dict[str, object] = {
+            "title": fit_folded(title, NOTIFY_TITLE_MAX),
+            "icon": base64.b64encode(await self._notify_icon()).decode(),
+        }
+        if text:
+            body["text"] = fit_folded(text, NOTIFY_TEXT_MAX)
+        frame = await self._notify_frame(str(args.get("image") or ""))
+        if frame is not None:
+            body["frame"] = base64.b64encode(frame).decode()
+        path = f"/api/rf/notify?slot={slot}"
+        try:
+            r = await self._client.post(path, json=body)
+        except httpx.HTTPError as exc:
+            raise CommandRejected(f"notify to remote {slot} failed: {exc}") from exc
+        reply = _json(r)
+        if r.status_code in (400, 409):
+            raise CommandRejected(f"notify to remote {slot}: {reply.get('error') or f'HTTP {r.status_code}'}")
+        nid = reply.get("id")
+        if r.status_code != 202 or not isinstance(nid, int):
+            # A hub firmware without notifications answers an /api/rf/ path it does
+            # not know with the RF status and 200 (API.md 7), never with an id.
+            raise CommandRejected(f"hub firmware has no notifications (HTTP {r.status_code}, no id)")
+        await self._publish_notify(slot, "sending", "")
+        state, error = await self._notify_outcome(path, nid)
+        await self._publish_notify(slot, state, error)
+        if state != "shown":
+            raise CommandRejected(f"notify to remote {slot}: {error}")
+        log.info("harmony: notification %s shown on remote %s", nid, slot)
+
+    async def _notify_outcome(self, path: str, nid: int) -> tuple[str, str]:
+        deadline = time.monotonic() + NOTIFY_WAIT_S
+        while time.monotonic() < deadline:
+            await asyncio.sleep(NOTIFY_POLL_S)
+            if self._client is None:
+                return "failed", "hub disconnected while the notification was sent"
+            try:
+                cur = await self._get(self._client, path)
+            except (httpx.HTTPError, ValueError) as exc:
+                log.warning("harmony: notify state unreadable, asking again: %s", exc)
+                continue
+            if cur.get("id") != nid:
+                return "failed", "the hub lost track of the notification"
+            state = cur.get("state")
+            if state == "shown":
+                return "shown", ""
+            if state == "failed":
+                return "failed", str(cur.get("error") or "the remote did not take it")
+        return "failed", f"no verdict from the hub within {NOTIFY_WAIT_S:.0f} s"
+
+    async def _notify_icon(self) -> bytes:
+        if self._icon is None:
+            self._icon = await asyncio.to_thread(notify_pictures.icon_png)
+        return self._icon
+
+    async def _notify_frame(self, image: str) -> bytes | None:
+        """The camera frame the api minted for this notification, fitted to the
+        remote. A notification that loses its picture still goes out."""
+        if not image:
+            return None
+        if not image.startswith(SNAP_PREFIX) or not self._api_url:
+            log.warning("harmony: notification frame %r not fetched (api %r)", image, self._api_url)
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as api:
+                r = await api.get(f"{self._api_url}{image}")
+                r.raise_for_status()
+            return await asyncio.to_thread(notify_pictures.frame_jpeg, r.content)
+        except Exception as exc:
+            log.warning("harmony: notification frame dropped: %s", exc, exc_info=True)
+            return None
+
+    async def _publish_notify(self, slot: int, state: str, error: str) -> None:
+        assert self._bus is not None
+        for cap, value in (("notify_state", state), ("notify_error", error)):
+            await self._bus.publish_state(StateUpdate(
+                entity_id=remote_entity(slot), capability=cap, value=value,
+                adapter=NAMESPACE, ts_ns=time.time_ns(), name=self._remote_name(slot),
+                device=HUB_ENTITY, device_name=self._name,
+            ))
+
     async def stop(self) -> None:
         await self._close_client()
+
+
+def _json(r: httpx.Response) -> dict:
+    try:
+        out = r.json()
+    except ValueError:
+        return {}
+    return out if isinstance(out, dict) else {}

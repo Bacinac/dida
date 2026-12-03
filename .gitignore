@@ -87,3 +87,6 @@ demo/anon.json
 
 # Deployment inventory of the live installations; deploy/hosts.conf.example is the template.
 /deploy/hosts.conf
+
+# Harmony hub package shipped by deploy/prod.sh (dev mounts dida-remote build/output/ota directly)
+/hub-package/

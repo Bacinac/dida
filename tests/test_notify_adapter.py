@@ -410,3 +410,99 @@ def test_a_phone_token_without_the_sending_key_is_not_a_route():
     a = _adapter(fcm={"notify:marko": ["tok"]})
     a._fcm_sender = None
     assert a.routes() == []
+
+
+# --- a device screen as a target (a Harmony remote) -------------------------
+
+SCREEN = "harmony:hub_remote1"
+SCREEN_TARGET = "notify:harmony_hub_remote1"
+
+
+class _CommandBus:
+    def __init__(self):
+        self.commands = []
+
+    async def publish_command(self, command):
+        self.commands.append(command)
+
+
+def _screens_broker(state=()):
+    return FakeBroker(
+        entities=lambda **_: [{"entity_id": SCREEN, "name": "Hub — remote 1", "friendly": "Elite"}],
+        state=lambda **_: list(state),
+    )
+
+
+async def test_a_device_reporting_notify_state_becomes_a_target_named_by_its_id():
+    a = _adapter()
+    a.broker = _screens_broker()
+    await a._load_screens()
+    assert a._screens == {SCREEN_TARGET: (SCREEN, "Elite")}
+    assert a.broker.asked("entities") == [{"capability": "notify_state"}]
+    assert a.routes() == [SCREEN_TARGET]
+
+
+async def test_a_notification_to_a_screen_is_handed_to_its_device():
+    a = _adapter()
+    a.broker = _screens_broker()
+    a._bus = _CommandBus()
+    await a._load_screens()
+    await a.handle_command(Command(entity_id=SCREEN_TARGET, capability="notify", command="notify",
+                                   ts_ns=1, args={"message": "Zvono", "title": "Ulaz"},
+                                   source="automation:7:bell"))
+    [sent] = a._bus.commands
+    assert (sent.entity_id, sent.capability, sent.command) == (SCREEN, "notify", "notify")
+    assert sent.args == {"message": "Zvono", "title": "Ulaz"}
+    assert sent.source == "automation:7:bell", "the trail keeps who asked"
+
+
+async def test_the_screen_gets_the_minted_frame_path_not_a_camera():
+    a = _adapter()
+    a.broker = _screens_broker()
+    a._bus = _CommandBus()
+    await a._load_screens()
+
+    async def snap(camera):
+        return "/api/snap/abcdefghijklmnop.jpg"
+
+    a._snapshot_url = snap
+    await a.handle_command(cmd(SCREEN_TARGET, message="Zvono", camera="baba:door"))
+    assert a._bus.commands[0].args["image"] == "/api/snap/abcdefghijklmnop.jpg"
+
+
+async def test_notify_all_reaches_the_screen_too():
+    a = _adapter(topics={"notify:alex": "t-alex"})
+    a.broker = _screens_broker()
+    a._bus = _CommandBus()
+    await a._load_screens()
+    await a.handle_command(cmd(ALL_ENTITY, message="Alarm"))
+    assert len(a.sent_ntfy) == 1
+    assert [c.entity_id for c in a._bus.commands] == [SCREEN]
+
+
+async def test_a_screens_own_namespace_is_never_a_screen():
+    a = _adapter()
+    a.broker = FakeBroker(entities=lambda **_: [{"entity_id": "notify:x", "name": "x", "friendly": "x"}],
+                          state=lambda **_: [])
+    await a._load_screens()
+    assert a._screens == {}
+
+
+async def test_a_failed_notification_on_a_screen_is_shown_with_its_reason():
+    a = _adapter()
+    a.broker = _screens_broker(state=[
+        {"entity_id": SCREEN, "capability": "notify_state", "value": "failed", "age": 3.0},
+        {"entity_id": SCREEN, "capability": "notify_error", "value": "the remote did not answer", "age": 3.0},
+    ])
+    await a._load_screens()
+    assert a._screen_failures() == [("Elite", "the remote did not answer")]
+
+
+async def test_a_shown_notification_leaves_no_failure():
+    a = _adapter()
+    a.broker = _screens_broker(state=[
+        {"entity_id": SCREEN, "capability": "notify_state", "value": "shown", "age": 3.0},
+        {"entity_id": SCREEN, "capability": "notify_error", "value": "", "age": 3.0},
+    ])
+    await a._load_screens()
+    assert a._screen_failures() == []

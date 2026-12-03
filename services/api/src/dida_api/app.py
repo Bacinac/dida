@@ -100,6 +100,7 @@ from dida_api.harmony import ensure_hook_token
 from dida_api.harmony import router as harmony_router
 from dida_api.harmony_hub import router as harmony_hub_router
 from dida_api.hub import Hub
+from dida_api.hub_package import router as hub_package_router
 from dida_api.opus_media import router as opus_router
 from dida_api.pipeline import router as pipeline_router
 from dida_api.rate_limit import LOGIN, enforce_assistant_limit
@@ -239,6 +240,7 @@ app.include_router(push.router)  # web-push subscriptions + notify-target direct
 app.include_router(owntracks.router)  # OwnTracks HTTP-mode GPS receiver (Basic auth)
 app.include_router(harmony_router)  # Harmony Elite custom-button webhook (hub HTTP-transport → button event)
 app.include_router(harmony_hub_router)  # Harmony hub config: live reads, drafts, diff, send
+app.include_router(hub_package_router)  # Harmony hub software: the signed package (public) + its install
 app.include_router(mobile.router)  # Android companion app: provisioning + APK sideload
 app.include_router(translations.router)  # display-name translations (descriptors → localised)
 app.include_router(backup_router)  # Settings → Backup: pg_dump download + restore (admin)

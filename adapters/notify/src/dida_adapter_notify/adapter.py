@@ -57,9 +57,12 @@ def _app_build(user_agent: str | None) -> int:
 
 
 class NotifyAdapter:
-    """Delivers `notify` commands over two channels: ntfy topics (configured in
-    Settings → Adapters) and Web Push to the DIDA PWA (subscriptions the API
-    stores per user in push_subscriptions). Both converge on the same
+    """Delivers `notify` commands over ntfy topics (configured in Settings →
+    Adapters), Web Push to the DIDA PWA and FCM to the DIDA app (subscriptions and
+    tokens the API stores per user), and to device screens: every device in reach
+    that reports `notify_state` (a Harmony remote) is a target of its own,
+    `notify:<device id slug>`, whose command this adapter hands to the device's
+    adapter. The phone channels converge on the same
     `notify:<who>` entities — an automation doesn't know or care which channel
     reaches the phone — and `notify:all` broadcasts to everyone. WRITE-only:
     there is no device state. Implements `dida_core.Adapter`."""
@@ -86,6 +89,8 @@ class NotifyAdapter:
         self._webpush: dict[str, list[dict]] = {}  # entity_id -> subscription_info list
         self._fcm: dict[str, list[str]] = {}  # entity_id -> FCM token list
         self._fcm_rows: list[dict] = []  # username, token, user_agent
+        self._screens: dict[str, tuple[str, str]] = {}  # notify target -> (device entity, name)
+        self._screen_errors: dict[str, str] = {}  # device entity -> its last failure
         self._fcm_key: str | None = None
         self._fcm_sender = None  # fcm.FcmSender | None
         self._vapid_priv: str | None = None
@@ -112,19 +117,22 @@ class NotifyAdapter:
                 self._server = (self._cfg.get("server") or "https://ntfy.sh").rstrip("/")
                 self._topics = _parse_targets(self._cfg.get("targets"))
                 await self._load_routes()
+                await self._load_screens()
                 await self._announce_targets()
                 summary = (
                     f"{self._server}|{','.join(sorted(self._topics))}"
                     f"|{','.join(f'{k}:{len(v)}' for k, v in sorted(self._webpush.items()))}"
                     f"|{','.join(f'{k}:{len(v)}' for k, v in sorted(self._fcm.items()))}"
+                    f"|{','.join(sorted(self._screens))}"
                 )
                 if summary != prev:
                     log.info(
-                        "notify adapter — server=%s, ntfy: %s, web push: %s, fcm: %s",
+                        "notify adapter — server=%s, ntfy: %s, web push: %s, fcm: %s, screens: %s",
                         self._server,
                         ", ".join(sorted(self._topics)) or "(none)",
                         ", ".join(f"{k} ({len(v)})" for k, v in sorted(self._webpush.items())) or "(none)",
                         ", ".join(f"{k} ({len(v)})" for k, v in sorted(self._fcm.items())) or "(none)",
+                        ", ".join(sorted(self._screens)) or "(none)",
                     )
                     prev = summary
                 n_push = sum(len(v) for v in self._webpush.values())
@@ -138,10 +146,13 @@ class NotifyAdapter:
                     # Same failure shape for the third channel: registered phones but
                     # no usable service-account key means every FCM send is dropped.
                     self.status.error(f"{n_fcm} fcm tokens but service-account key missing")
-                elif self._topics or n_push or n_fcm:
-                    detail = f"{len(self._topics)} ntfy · {n_push} web push · {n_fcm} fcm"
+                elif self._topics or n_push or n_fcm or self._screens:
+                    detail = (f"{len(self._topics)} ntfy · {n_push} web push · {n_fcm} fcm"
+                              f" · {len(self._screens)} screen")
                     if self._last_error:
                         detail += f" · last send: {self._last_error}"
+                    for name, error in self._screen_failures():
+                        detail += f" · {name}: {error}"
                     self.status.ok(detail)
                 else:
                     self.status.idle("no targets")
@@ -160,7 +171,38 @@ class NotifyAdapter:
             ids |= {eid for eid, subs in self._webpush.items() if subs}
         if self._fcm_sender is not None:
             ids |= {eid for eid, tokens in self._fcm.items() if tokens}
-        return sorted(ids)
+        return sorted(ids | set(self._screens))
+
+    async def _load_screens(self) -> None:
+        """The device screens in reach and what became of the last notification on
+        each. A screen's adapter announces it with `notify_state`; the target id
+        follows the device id, never its name, so renaming the remote keeps every
+        alert recipient and rule that names it."""
+        rows = await self.broker.call("entities", capability="notify_state")
+        screens: dict[str, tuple[str, str]] = {}
+        for r in rows:
+            device = r["entity_id"]
+            if device.startswith(f"{NAMESPACE}:"):
+                continue
+            screens[f"{NAMESPACE}:{slug(device)}"] = (device, r["friendly"] or r["name"] or device)
+        self._screens = screens
+        errors: dict[str, str] = {}
+        if screens:
+            devices = [d for d, _ in screens.values()]
+            state: dict[str, dict[str, object]] = {}
+            for r in await self.broker.call("state", entity_ids=devices,
+                                            capabilities=["notify_state", "notify_error"]):
+                state.setdefault(r["entity_id"], {})[r["capability"]] = r["value"]
+            for device, caps in state.items():
+                if caps.get("notify_state") == "failed":
+                    errors[device] = str(caps.get("notify_error") or "failed")
+        self._screen_errors = errors
+
+    def _screen_failures(self) -> list[tuple[str, str]]:
+        """(screen name, reason) for each screen whose last notification failed."""
+        return [(name, self._screen_errors[device])
+                for device, name in sorted(self._screens.values())
+                if device in self._screen_errors]
 
     async def _on_ctl(self, msg) -> None:
         try:
@@ -246,12 +288,15 @@ class NotifyAdapter:
         least one target to fan out to."""
         if self._bus is None:
             return
-        ids = set(self._topics) | set(self._webpush) | set(self._fcm)
+        ids = set(self._topics) | set(self._webpush) | set(self._fcm) | set(self._screens)
         if ids:
             ids.add(ALL_ENTITY)
         for eid in ids:
             who = eid.split(":", 1)[1]
-            name = "Svi" if eid == ALL_ENTITY else who.replace("_", " ").title()
+            if eid in self._screens:
+                name = self._screens[eid][1]
+            else:
+                name = "Svi" if eid == ALL_ENTITY else who.replace("_", " ").title()
             await self._bus.publish_entity(EntityInfo(
                 entity_id=eid, adapter=NAMESPACE, capabilities=["notify"], name=name,
             ))
@@ -309,17 +354,20 @@ class NotifyAdapter:
             topics = list(dict.fromkeys(self._topics.values()))
             subs = [s for eid in self._webpush for s in webpush_subs(eid)]
             fcm_tokens = list({t for v in self._fcm.values() for t in v})
+            screens = [device for device, _ in self._screens.values()]
         else:
             topic = self._topics.get(command.entity_id)
             topics = [topic] if topic else []
             subs = webpush_subs(command.entity_id)
             fcm_tokens = self._fcm.get(command.entity_id, [])
+            screen = self._screens.get(command.entity_id)
+            screens = [screen[0]] if screen else []
         # A camera named on the command turns the notification into a picture: the
         # api mints one frame behind an expiring link (it owns the descriptors and
         # the credentials; we only ever learn a path). Never fatal — a notification
         # that loses its picture still has to arrive.
         image = await self._snapshot_url(str(command.args.get("camera") or ""))
-        if not topics and not subs and not (fcm_tokens and self._fcm_sender):
+        if not topics and not subs and not (fcm_tokens and self._fcm_sender) and not screens:
             # Ours but unroutable (renamed/removed target, typo in an automation) —
             # a silently vanished NOTIFICATION is the worst possible artifact here.
             raise CommandRejected(f"no target, dropping {message[:60]!r}")
@@ -332,6 +380,7 @@ class NotifyAdapter:
             *(self._send_ntfy(t, message, title, image) for t in topics),
             *(self._send_webpush(sub, message, title, image) for sub in subs),
             *(self._send_fcm(tok, message, title, image) for tok in fcm_tokens),
+            *(self._send_screen(dev, message, title, image, command.source) for dev in screens),
             return_exceptions=True,
         )
         if not any(r is True for r in sent):
@@ -365,6 +414,30 @@ class NotifyAdapter:
             return False
         log.info("notify -> fcm %s…: %r", token[:12], message[:60])
         self._last_error = None
+        return True
+
+    async def _send_screen(self, device: str, message: str, title: object,
+                           image: str | None, source: str) -> bool:
+        """Hand the notification to the adapter that owns the screen. Whether it
+        reached the screen is that device's `notify_state`: a remote in deep
+        standby answers only later with `failed`, which the device, its command
+        journal and this adapter's status all show."""
+        if self._bus is None:
+            return False
+        args: dict[str, str] = {"message": message}
+        if title:
+            args["title"] = str(title)
+        if image:
+            args["image"] = image
+        try:
+            await self._bus.publish_command(Command(
+                entity_id=device, capability="notify", command="notify",
+                ts_ns=time.time_ns(), args=args, source=source))
+        except Exception as exc:
+            self._last_error = f"{device}: {exc}"
+            log.warning("notify: hand-off to %s failed: %s", device, exc, exc_info=True)
+            return False
+        log.info("notify -> %s: %r", device, message[:60])
         return True
 
     async def _app_url(self) -> str:

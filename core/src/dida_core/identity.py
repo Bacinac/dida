@@ -10,7 +10,8 @@ Matter bridge is a client like an adapter, not one of them.
 
 On the bus each adapter logs in as itself, and the server lets it publish only
 under its own name (`dida.state.<name>.…`, `dida.journal.<name>` — see
-dida_core.events) and command only the devices `COMMANDS` names. The core services
+dida_core.events) and command only the devices `COMMANDS` and
+`COMMAND_ENTITIES` name. The core services
 log in as CORE and may do anything. A compromised adapter can then lie only about
 its own devices.
 
@@ -36,6 +37,7 @@ from dida_core.db_roles import ROLES, provision
 from dida_core.events import (
     CORE,
     ENGINE_EVENTS_SUBJECT,
+    command_subject,
     entity_subject,
     heartbeat_subject,
     journal_subject,
@@ -71,6 +73,13 @@ COMMANDS: dict[str, frozenset[str]] = {
     "denon": frozenset({"broadlink", "harmony"}),
     "matter-bridge": frozenset({"*"}),
 }
+# Single devices a client may command, where its whole namespace would be too
+# much: notify puts a notification on the screen of a Harmony remote (one per hub
+# slot, dida_adapter_harmony.mapping.remote_entity) and may not touch the hub's
+# activities or keys.
+COMMAND_ENTITIES: dict[str, frozenset[str]] = {
+    "notify": frozenset(f"harmony:hub_remote{slot}" for slot in range(1, 7)),
+}
 # What a client asks of the core services beyond its broker.
 ASKS: dict[str, tuple[str, ...]] = {
     "cloudflare": ("dida.runner.tunnel",),
@@ -85,10 +94,11 @@ HEARS: dict[str, tuple[str, ...]] = {
 }
 # Whose records a client reads through its broker beyond its own namespace and the
 # devices it commands: solar follows the sun astro reports, calendar cuts its
-# schedules by astro's configured place, notify and unifi place people.
+# schedules by astro's configured place, notify and unifi place people, and notify
+# finds the remote screens it delivers to.
 READS: dict[str, frozenset[str]] = {
     "calendar": frozenset({"astro"}),
-    "notify": frozenset({"presence"}),
+    "notify": frozenset({"harmony", "presence"}),
     "solar": frozenset({"astro"}),
     "unifi": frozenset({"presence"}),
 }
@@ -122,6 +132,7 @@ def permissions(name: str) -> dict:
         journal_subject(f"adapter:{name}"), logs_subject(f"adapter:{name}"),
         *([broker_subject(name)] if name in CLIENTS else []),
         *(namespace_commands(ns) for ns in sorted(COMMANDS.get(name, ()))),
+        *(command_subject(e) for e in sorted(COMMAND_ENTITIES.get(name, ()))),
         *ASKS.get(name, ()),
     ]
     subscribe = [

@@ -55,8 +55,12 @@ def test_a_client_publishes_under_its_own_name_only():
         own = [s for s in allowed if s.split(".")[1] in
                {"state", "entity", "reachability", "heartbeat", "journal", "logs", "cfg"}]
         assert all(s.split(".")[2] == name for s in own), f"{name} speaks in another's name: {own}"
-        commands = {s.split(".")[2] for s in allowed if s.startswith("dida.command.")}
+        commands = {s.split(".")[2] for s in allowed
+                    if s.startswith("dida.command.") and s.endswith(".>")}
         assert commands == set(identity.COMMANDS.get(name, ())), f"{name} commands {commands}"
+        devices = {s.split(".", 3)[3] for s in allowed
+                   if s.startswith("dida.command.") and not s.endswith(".>")}
+        assert devices == set(identity.COMMAND_ENTITIES.get(name, ())), f"{name} commands {devices}"
         assert not any(s in (">", "dida.>") for s in allowed)
 
 
@@ -121,3 +125,13 @@ def test_no_stream_swallows_a_liveness_request():
                 head = pattern.removesuffix(".>")
                 assert not (subject == pattern or (pattern.endswith(".>") and subject.startswith(head + "."))), \
                     f"{subject} lands in stream {stream} ({pattern})"
+
+
+def test_notify_commands_the_remote_screens_and_nothing_else_of_the_hub():
+    """notify delivers to a Harmony remote's screen; the same login must not start
+    an activity on the hub or press its keys. That the six ids are the harmony
+    adapter's own remote entities is pinned in tests/test_harmony_notify.py."""
+    allowed = set(identity.permissions("notify")["publish"]["allow"])
+    commands = {s for s in allowed if s.startswith("dida.command.")}
+    assert commands == {f"dida.command.harmony.harmony:hub_remote{n}" for n in range(1, 7)}
+    assert "dida.command.harmony.>" not in allowed

@@ -735,6 +735,9 @@ services:
       # App revision stamp (GET /version). Git-derived by the push hook, mounted
       # read-only below and read per-request so a push refreshes it live.
       DIDA_REVISION_FILE: /app/revision.json
+      # The published UI port: the hub fetches its software package through the UI
+      # server's /api proxy, so the URL DIDA gives it names this port.
+      DIDA_UI_PORT: ${DIDA_UI_PORT:-5273}
     # Loopback only — the browser reaches the API through the UI's internal vite
     # /api proxy over the Docker network (api:8090), never via this host port.
     ports:
@@ -754,6 +757,11 @@ services:
       # Android companion APK (android/build.sh on dev; deploy ships it to prod).
       # Served at /app/dida.apk + /app/apk.json — bind mount, no image rebuild.
       - ./android/dist:/apk:ro
+      # The Harmony hub's signed software package (dida-remote build/output/ota),
+      # served to the hub at /api/harmony/hub/package/<version>/. Dev points this
+      # at dida-remote's build output itself; an installation gets what the deploy
+      # ships into ./hub-package (instances with the `hub` flag in hosts.conf).
+      - ${DIDA_HUB_PACKAGE:-./hub-package}:/hub-package:ro
       # The Zigbee console's own config, READ-ONLY and one file: the admin needs its
       # auth token to open the console, and the token lives here and nowhere else.
       # Copying it into app_settings would make a second place to rotate and forget.
@@ -2261,6 +2269,8 @@ services:
     <<: *dida-logging
     environment:
       <<: *dida-env
+      # Where the frame the api minted for a notification is fetched (/api/snap/…).
+      DIDA_API_URL: http://api:${DIDA_API_PORT:-8090}
     volumes:
       - type: volume
         source: dida-keys

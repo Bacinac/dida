@@ -82,7 +82,16 @@ trap 'cleanup; rm -rf "$COV"' EXIT
 trap 'cleanup; rm -rf "$COV"; exit 143' INT TERM HUP
 PYDEPS="pytest pytest-cov pytest-asyncio coverage"
 INSTALL="uv pip install --python /opt/venv/bin/python -q $PYDEPS >/dev/null 2>&1"
-RUN="docker run --rm --pull=never -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache -v $ROOT:/w -w /w --entrypoint sh"
+# The hub's recorded answers are dida-remote's tests/fixtures/dida, one source: taken
+# from its pushed main for this run (into the per-run dir), never copied into this
+# repo. Without them the harmony suites cannot run, so the gate stops here.
+DIDA_REMOTE="${DIDA_REMOTE_REPO:-$ROOT/../dida-remote}"
+mkdir -p "$COV/dida-remote"
+git -C "$DIDA_REMOTE" archive origin/main tests/fixtures/dida 2>/dev/null | tar -x -C "$COV/dida-remote" 2>/dev/null || true
+[ -f "$COV/dida-remote/tests/fixtures/dida/status.json" ] \
+  || { echo "FAILED: dida-remote's tests/fixtures/dida is not readable from origin/main in $DIDA_REMOTE" >&2; exit 1; }
+RUN="docker run --rm --pull=never -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache -v $ROOT:/w -w /w \
+  -e DIDA_REMOTE_FIXTURES=/w/$COVN/dida-remote/tests/fixtures/dida --entrypoint sh"
 
 # Supply chain, before any test: a secret or a known-vulnerable dependency stops the
 # push instead of being found after it. Both scan what git would ship (tracked and
@@ -324,7 +333,7 @@ docker run --rm --network "$NET" $APPENV -e UV_CACHE_DIR=/uvcache -v dida-uv-cac
         tests/test_api_zones.py tests/test_api_areas.py tests/test_api_floors.py \
         tests/test_api_devices.py tests/test_api_settings.py tests/test_api_scenes.py \
         tests/test_api_automations.py tests/test_api_retention.py tests/test_api_adapters.py \
-        tests/test_api_owntracks.py tests/test_api_harmony.py tests/test_presence_order.py tests/test_api_virtual.py tests/test_api_computed.py \
+        tests/test_api_owntracks.py tests/test_api_harmony.py tests/test_api_hub_package.py tests/test_presence_order.py tests/test_api_virtual.py tests/test_api_computed.py \
         tests/test_api_entry.py tests/test_api_system.py tests/test_api_entities.py \
         tests/test_api_backup.py tests/test_api_floors_more.py tests/test_api_energy_more.py \
         tests/test_api_owntracks_more.py tests/test_api_users_more.py tests/test_api_alerts.py \
@@ -441,7 +450,7 @@ adapter_test contacts
 adapter_test androidtv tests/test_androidtv_lifecycle.py
 adapter_test cast
 adapter_test dlna tests/test_dlna_lifecycle.py
-adapter_test harmony
+adapter_test harmony tests/test_harmony_notify.py tests/test_harmony_fixtures.py tests/test_harmony_config_events.py
 adapter_test heos
 adapter_test volumio tests/test_volumio_lifecycle.py
 adapter_test roidmi

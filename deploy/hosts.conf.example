@@ -12,6 +12,9 @@
 #               apk  — ship the signed Android companion. The keystore lives
 #                 ONLY on this dev box, so the APK is built here and travels as
 #                 an artifact; only the house whose phones run it wants one.
+#               hub  — ship the Harmony hub's signed software package, built
+#                 in dida-remote (build/output/ota) on this dev box, into
+#                 <path>/hub-package; only the house with a hub wants one.
 #               demo — refresh the public demo (demo-dida.boskovic.biz) afterwards so
 #                 it shows the frontend that just shipped.
 #
@@ -27,5 +30,5 @@
 # keeps them all in the foreground.
 #
 # name    ssh                   path              flags
-home      root@192.0.2.20       /srv/dida         apk
+home      root@192.0.2.20       /srv/dida         apk,hub
 cabin     cabin-dida            /srv/dida         -

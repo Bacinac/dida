@@ -1141,6 +1141,7 @@ dependencies = [
     { name = "asyncpg" },
     { name = "dida-core" },
     { name = "httpx" },
+    { name = "pillow" },
 ]
 
 [package.metadata]
@@ -1149,6 +1150,7 @@ requires-dist = [
     { name = "asyncpg" },
     { name = "dida-core", editable = "core" },
     { name = "httpx" },
+    { name = "pillow", specifier = ">=12.3" },
 ]
 
 [[package]]

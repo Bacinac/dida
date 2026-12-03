@@ -13,7 +13,7 @@ export type CapabilityKind =
   | "on_off" | "brightness" | "color_temp" | "color_rgb" | "effect" | "open_close" | "lock"
   | "boolean" | "enum" | "number" | "press" | "fan_speed" | "mower" | "mower_error" | "vacuum"
   | "vacuum_mode"
-  | "hvac_mode" | "fan_mode" | "target_temperature" | "announce" | "notify"
+  | "hvac_mode" | "fan_mode" | "target_temperature" | "announce" | "notify" | "notify_state" | "notify_error"
   | "temperature" | "humidity" | "illuminance" | "pm25" | "voc_index" | "power" | "energy"
   | "pressure" | "wind_speed" | "wind_gust" | "wind_direction" | "dew_point"
   | "solar_radiation" | "uv_index" | "rain_rate" | "rain_daily"
@@ -61,6 +61,8 @@ export const CAP_META: Record<CapabilityKind, CapMeta> = {
   vacuum_mode: { control: "enum", cmd: "set_vacuum_mode" },  // options from vacuum_mode_options
   announce:    { control: "event" },  // command-only TTS (driven from Settings → TTS); no device-card control
   notify:      { control: "event" },  // command-only push (ntfy / web push); targets never carry state
+  notify_state: { control: "sensor" },  // a screen's last notification: sending / shown / failed
+  notify_error: { control: "sensor" },  // the device's reason for the last failed one, verbatim
   brightness:  { control: "slider", unit: "%", min: 0, max: 100, step: 1, cmd: "set_brightness" },
   color_temp:  { control: "slider", unit: "K", min: 1700, max: 6535, step: 50, cmd: "set_color_temp" },
   color_rgb:   { control: "color" },

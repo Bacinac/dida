@@ -624,6 +624,7 @@ export const hr = {
 	'remote.icon.scene': 'Scena',
 	'remote.icon.garden': 'Vrt',
 	'remote.icon.alarm': 'Alarm',
+	'remote.icon.turntable': 'Gramofon',
 	'remote.acts.iconWaiting': 'ikona čeka slanje',
 	'remote.acts.uploading': 'Učitavam…',
 	'remote.acts.notPng': 'Ikona mora biti PNG.',

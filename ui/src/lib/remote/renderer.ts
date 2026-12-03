@@ -5,7 +5,7 @@
 const BASE = "/remote-render/";
 const ICON_ARCHIVE = "/api/harmony/hub/icons/archive";
 // The vendored build; also busts the browser cache when the files are replaced.
-export const RENDER_BUILD = "ac5ff56f";
+export const RENDER_BUILD = "0742b8aa";
 
 /** /api/activities `activities[]` as the hub returns it. */
 export interface HubActivity {

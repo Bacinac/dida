@@ -624,6 +624,7 @@ export const en = {
 	'remote.icon.scene': 'Scene',
 	'remote.icon.garden': 'Garden',
 	'remote.icon.alarm': 'Alarm',
+	'remote.icon.turntable': 'Turntable',
 	'remote.acts.iconWaiting': 'icon waiting to be sent',
 	'remote.acts.uploading': 'Uploading…',
 	'remote.acts.notPng': 'The icon must be a PNG.',

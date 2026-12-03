@@ -6,7 +6,7 @@ a fork of HarmonyNG (https://github.com/iranl/harmony-ng), MIT, see `LICENSE`.
 
 | File | Origin |
 |---|---|
-| `remote_preview.js`, `remote_render.js`, `remote_render.wasm` | `tools/remote_render/build.sh --wasm`, dida-remote main `ac5ff56f`, emsdk 7.0.1 |
+| `remote_preview.js`, `remote_render.js`, `remote_render.wasm` | `tools/remote_render/build.sh --wasm`, dida-remote main `0742b8aa`, emsdk 7.0.1 |
 | `themes/<name>.tar`, `themes/index.json` | `tools/remote_render/build_theme.py --tar`, same commit; each package carries its own `LICENSES.md` (Phosphor and Tabler Icons MIT, Simple Icons CC0 1.0, Inter SIL OFL 1.1) |
 
 Inside the WebAssembly: nanosvg (zlib), stb_image / stb_image_write (public domain or MIT),

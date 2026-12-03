@@ -24,6 +24,7 @@ export class HubPage {
   learned = $state<HubLearned[]>([]);
   icons = $state<HubIcon[]>([]);
   iconDrafts = $state<string[]>([]);
+  iconImages = $state<Record<string, string>>({});
   diff = $state<HubDiff | null>(null);
   error = $state<string | null>(null);
   loading = $state(true);
@@ -63,10 +64,14 @@ export class HubPage {
   readonly screenDirty = $derived(!!this.screenEdit && !same(this.screenEdit, this.savedScreen));
   readonly dirty = $derived(this.activitiesDirty || this.mappingDirty || this.screenDirty);
 
-  /** What the preview draws: everything as edited, saved or not. */
+  /** What the preview draws: everything as edited, saved or not. An activity whose
+   * icon waits to be sent names it, as Send makes it do on the hub. */
   readonly preview = $derived.by((): HubScreenConfig | null =>
     this.mappingEdit && this.screenEdit
-      ? { activities: this.kept, devices: this.devices, mapping: this.mappingEdit, remote: this.screenEdit }
+      ? {
+          activities: this.kept.map((a) => this.iconDrafts.includes(activityIcon(String(a.id))) ? { ...a, icon: "activity_" + a.id } : a),
+          devices: this.devices, mapping: this.mappingEdit, remote: this.screenEdit, customIcons: this.iconImages,
+        }
       : null);
 
   /** Send is what the hub would get; a conflict has to be settled first. */
@@ -87,6 +92,7 @@ export class HubPage {
       this.learned = devs.learned;
       this.icons = icons.hub;
       this.iconDrafts = icons.drafts;
+      this.iconImages = icons.images;
       this.diff = diff;
       this.activityEdits = {};
       this.mappingEdit = this.savedMapping ? clone(this.savedMapping) : null;
@@ -183,6 +189,7 @@ export class HubPage {
     const icons = await api.hubIcons();
     this.icons = icons.hub;
     this.iconDrafts = icons.drafts;
+    this.iconImages = icons.images;
     await this.refreshDiff();
   }
   async discard(kind: string, ref: string): Promise<void> {

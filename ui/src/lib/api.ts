@@ -1863,7 +1863,8 @@ export const api = {
   hubMapping: (slot: number): Promise<HubSlotDoc<HubMapping>> => request(`/harmony/hub/mapping?slot=${slot}`).then(jsonOrThrow),
   hubScreen: (slot: number): Promise<HubSlotDoc<HubRemoteConfig>> => request(`/harmony/hub/screen?slot=${slot}`).then(jsonOrThrow),
   hubDevices: (): Promise<HubDevicesDoc> => request(`/harmony/hub/devices`).then(jsonOrThrow),
-  hubIcons: (): Promise<{ hub: HubIcon[]; drafts: string[] }> => request(`/harmony/hub/icons`).then(jsonOrThrow),
+  /** `images`: base64 PNG by file name, the hub's files with the drafts over them */
+  hubIcons: (): Promise<{ hub: HubIcon[]; drafts: string[]; images: Record<string, string> }> => request(`/harmony/hub/icons`).then(jsonOrThrow),
   hubDiff: (): Promise<HubDiff> => request(`/harmony/hub/diff`).then(jsonOrThrow),
   /** `etag` is null for a new activity (ref `new-<x>`), which has no hub copy yet */
   putHubDraft: (kind: "activity" | "mapping" | "screen", ref: string, etag: string | null, body: object): Promise<HubDraftResult> =>

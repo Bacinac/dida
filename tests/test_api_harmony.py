@@ -156,8 +156,12 @@ class RecordingHub:
         self.version = "3.1.2"
         self.archive: bytes | None = None
         self.archive_reads = 0
+        self.icon_files: dict[str, bytes] = {}
 
     def _read(self, path: str) -> httpx.Response:
+        if path.startswith("/assets/icons/"):
+            data = self.icon_files.get(path.removeprefix("/assets/icons/"))
+            return httpx.Response(200, content=data) if data is not None else httpx.Response(404)
         if path == "/api/icons/archive":
             self.archive_reads += 1
             if self.archive is None:
@@ -209,7 +213,9 @@ class RecordingHub:
         elif path == "/api/rf/remote-config":
             self.screen = {**body, "version": self.screen["version"] + 1}
         elif path == "/api/custom-icons":
-            self.icons.append({"filename": f"{body['type']}_{body['id']}.png"})
+            name = f"{body['type']}_{body['id']}.png"
+            self.icons.append({"filename": name, "url": f"/assets/icons/{name}"})
+            self.icon_files[name] = base64.b64decode(body["image_base64"])
         elif path == "/api/rf/push-config":
             self.sync_pending = False
             return httpx.Response(200, json={"status": "push_started"})
@@ -294,6 +300,9 @@ async def test_harmony_hub_reads_drafts_diff_and_send(monkeypatch):
                             json={"image_base64": base64.b64encode(b"GIF89a").decode()})).status_code == 422
         assert (await c.put("/harmony/hub/draft/icon/../x.png", json={"image_base64": _PNG})).status_code in (404, 422)
         assert (await c.put("/harmony/hub/draft/icon/activity_4.png", json={"image_base64": _PNG})).status_code == 200
+        icons = (await c.get("/harmony/hub/icons")).json()
+        assert icons["drafts"] == ["activity_4.png"] and icons["images"] == {"activity_4.png": _PNG}, \
+            "the preview draws an icon before it is sent"
 
         # Diff: one item per document, the changed fields named.
         d = (await c.get("/harmony/hub/diff")).json()
@@ -335,12 +344,16 @@ async def test_harmony_hub_reads_drafts_diff_and_send(monkeypatch):
             ("/api/rf-mapping-save", "slot=1"),
             ("/api/rf/remote-config", "slot=1"),
             ("/api/custom-icons", ""),
+            ("/api/activity-save", ""),
             ("/api/rf/push-config", ""),
         ]
         assert hub.writes[0][2] == new_map, "the mapping goes as the hub stores it"
         assert hub.writes[1][2]["theme"] == "dark" and hub.writes[1][2]["slot"] == 1
         assert hub.writes[2][2] == {"type": "activity", "id": "4", "image_base64": _PNG}
-        assert hub.activities["activities"][0]["icon"] == "Satellite Receiver"
+        assert hub.activities["activities"][0]["icon"] == "activity_4", \
+            "the hub pushes activity_4.png to the remotes only when the activity names it"
+        icons = (await c.get("/harmony/hub/icons")).json()
+        assert icons["drafts"] == [] and icons["images"] == {"activity_4.png": _PNG}, "the sent icon, read from the hub"
         assert await pool.fetchval("SELECT count(*) FROM harmony_drafts") == 0
 
         # Nothing to send and the remotes in sync: no write at all.
@@ -488,6 +501,7 @@ async def test_harmony_hub_activity_lifecycle_and_ir(monkeypatch):
             ("/api/command-save", ""),
             ("/api/rf-mapping-save", "slot=1"),
             ("/api/custom-icons", ""),
+            ("/api/activity-save", ""),
             ("/api/activity-delete", ""),
             ("/api/rf/push-config", ""),
         ]
@@ -495,7 +509,8 @@ async def test_harmony_hub_activity_lifecycle_and_ir(monkeypatch):
         assert hub.writes[1][2] == {"deviceId": "2", "name": "Zoom", "raw": "F9470P0156S00A9"}
         assert set(hub.writes[2][2]["activities"]) == {"4", "9"}, "the buttons moved to the hub's id"
         assert hub.writes[3][2]["id"] == "9", "the icon moved to the hub's id"
-        assert hub.writes[4][2] == {"id": "8"}
+        assert hub.writes[4][2] == {**movie, "id": "9", "icon": "activity_9"}
+        assert hub.writes[5][2] == {"id": "8"}
         assert [a["id"] for a in hub.activities["activities"]] == ["4", "9"]
         assert await pool.fetchval("SELECT count(*) FROM harmony_drafts") == 0
 

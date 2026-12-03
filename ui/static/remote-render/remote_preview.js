@@ -20,11 +20,7 @@ export function loadHubRenderer(hubBaseUrl = '') {
   if (!hubRenderer) {
     hubRenderer = (async () => {
       const module = await loadRenderer();
-      try {
-        writeTar(module, await fetchTar(`${hubBaseUrl}/api/icons/archive`), STOCK_ASSET_DIR, 1); // drop "icons/"
-      } catch (e) {
-        console.warn('Remote preview: no stock assets from the Hub', e);
-      }
+      writeTar(module, await fetchTar(`${hubBaseUrl}/api/icons/archive`), STOCK_ASSET_DIR, 1); // drop "icons/"
       return module;
     })();
   }
@@ -41,14 +37,34 @@ export function remoteActivityId(id) {
 // Writes /data/remote_rf_config.json the way the remote stores the Hub's config push
 // (payload/source/rf_config_push.c, decoded by remote_rf_sync.c), including the field
 // lengths the RF frames cut text to. activities and devices are the Hub's
-// /api/activities and /api/devices lists; remoteMap is a slot's /api/rf-mapping. Custom
-// icons (which the Hub numbers from 0x8001 and streams to the remote) aren't known here,
-// so those entries show their stock fallback.
-export function writeRemoteConfig(module, { activities = [], devices = [], remoteMap = {} }) {
+// /api/activities and /api/devices lists; remoteMap is a slot's /api/rf-mapping;
+// customIcons maps the file names of /api/custom-icons (activity_8.png, custom_x.png) to
+// their PNG bytes. A custom icon gets an id from 0x8001 and its file under
+// /data/assets/custom, as the Hub's icon transfer leaves it on the remote.
+export function writeRemoteConfig(module, { activities = [], devices = [], remoteMap = {}, customIcons = {} }) {
+  const customIds = new Map();
+  // send_as_custom_icon() for an uploaded icon (custom_icon_registry.c: the name lowercased,
+  // without its directory and .png, as <name>.png, <name>, custom_<name>.png or custom_<name>)
+  const customId = (raw) => {
+    if (!raw) return 0;
+    const norm = String(raw).split('/').pop().toLowerCase().replace(/\.png$/, '');
+    const file = [`${norm}.png`, norm, `custom_${norm}.png`, `custom_${norm}`].find((f) => customIcons[f]);
+    if (!file) return 0;
+    if (!customIds.has(norm)) {
+      const id = 0x8001 + customIds.size;
+      customIds.set(norm, id);
+      writeFile(module, `/data/assets/custom/${id}.png`, customIcons[file]);
+    }
+    return customIds.get(norm);
+  };
+  // rf_config_push.c: the icon, then the name (each a custom icon before a stock one), then an
+  // icon uploaded under the id
+  const pushedIconId = (icon, name, id) =>
+    customId(icon) || stockIconId(module, icon, '') || customId(name) || stockIconId(module, '', name) || customId(id);
   // name: as the Hub reads it; stored: as the list chunk cut it, which the remote picks the
   // icon from before the rest of the name arrives (RF_MSG_NAME_TAIL_CHUNK)
-  const iconFields = (icon, name, type, stored) => {
-    const iconId = stockIconId(module, icon, name);
+  const iconFields = (icon, name, type, stored, id) => {
+    const iconId = pushedIconId(icon, name, id);
     return { icon: iconKeyword(module, icon, name, type, stored), ...(iconId ? { icon_id: iconId } : {}) };
   };
   const pushedDevices = devices.filter((d) => d.id != null && (d.name || d.Name)).slice(0, 16);
@@ -58,7 +74,7 @@ export function writeRemoteConfig(module, { activities = [], devices = [], remot
     const stored = name.slice(0, String(a.id).length <= 2 ? 17 : 12); // short IDs leave 17 characters
     // The devices the activity uses, as indexes into the device list, as the Hub pushes them
     const devs = (a.deviceIds || []).map((id) => deviceIds.indexOf(String(id))).filter((i) => i >= 0).slice(0, 16);
-    return { id: remoteActivityId(a.id), name: name.slice(0, 39), ...iconFields(a.icon || a.Icon, name, a.type, stored), ...(devs.length ? { devs } : {}) };
+    return { id: remoteActivityId(a.id), name: name.slice(0, 39), ...iconFields(a.icon || a.Icon, name, a.type, stored, String(a.id)), ...(devs.length ? { devs } : {}) };
   });
   const devs = pushedDevices.map((d) => {
     const name = String(d.name || d.Name);
@@ -67,7 +83,7 @@ export function writeRemoteConfig(module, { activities = [], devices = [], remot
     return {
       id: String(d.id).slice(0, 4),
       name: name.slice(0, 39),
-      ...iconFields(d.icon || d.Icon, name, type, stored),
+      ...iconFields(d.icon || d.Icon, name, type, stored, String(d.id)),
       commands: (d.commands || []).slice(0, 255).map((c) => String(typeof c === 'string' ? c : c.name || '').slice(0, 22)),
     };
   });
@@ -82,9 +98,8 @@ export function writeRemoteConfig(module, { activities = [], devices = [], remot
       for (const b of screenButtons) {
         if (buttons.length >= 48) break;
         if (!b || typeof b !== 'object') continue;
-        // the stock icon the Hub sends for an on-screen button (RF_MSG_BUTTON_ICON); a custom one
-        // is not known here (see above), so that button shows its label's fallback
-        const iconId = b.icon ? stockIconId(module, String(b.icon), '') : 0;
+        // the icon the Hub sends for an on-screen button (RF_MSG_BUTTON_ICON, queue_button_icon())
+        const iconId = b.icon ? customId(String(b.icon)) || stockIconId(module, String(b.icon), '') : 0;
         buttons.push({ ctx: ctx.slice(0, 9), label: String(b.label || 'Button').slice(0, 12), ctype: 1, atype: 1, bidx: i++,
           ...(iconId ? { icon_id: iconId } : {}) });
       }

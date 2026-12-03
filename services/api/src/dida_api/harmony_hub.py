@@ -108,6 +108,16 @@ async def hub_get(http: httpx.AsyncClient, path: str, **params) -> object:
         raise HubUnavailable(f"hub sent no JSON for {path}") from exc
 
 
+async def hub_bytes(http: httpx.AsyncClient, path: str) -> bytes:
+    try:
+        resp = await http.get(path)
+    except httpx.HTTPError as exc:
+        raise HubUnavailable(f"hub did not answer {path}: {exc}") from exc
+    if resp.status_code >= 400:
+        raise HubUnavailable(f"hub answered {resp.status_code} for {path}")
+    return resp.content
+
+
 async def hub_call(http: httpx.AsyncClient, path: str, body: object, wait_s: float = _TIMEOUT,
                    **params) -> httpx.Response:
     try:
@@ -493,6 +503,20 @@ def _icon_post(ref: str, body: dict) -> dict:
     return {"type": kind, "id": rest[:-4], "image_base64": body["image_base64"]}
 
 
+async def _point_activity_at_icon(http: httpx.AsyncClient, ref: str) -> None:
+    """The hub pushes an uploaded activity icon to the remotes only when the
+    activity's icon names its file (rf_config_push.c looks up icon, name, then
+    <id>.png): activity_8.png reaches the Elite once activity 8 says "activity_8"."""
+    kind, _, rest = ref.partition("_")
+    if kind != "activity":
+        return
+    act = _activity(await hub_get(http, "/api/activities"), rest[:-4])
+    if act is None:
+        raise HubRejected(f"the hub has no activity for icon {ref}")
+    if act.get("icon") != ref[:-4]:
+        await hub_post(http, "/api/activity-save", {**act, "icon": ref[:-4]})
+
+
 def _next_activity_id(acts: dict) -> str:
     ids = [int(a["id"]) for a in acts.get("activities") or [] if str(a.get("id", "")).isdigit()]
     return str(max(ids, default=0) + 1)
@@ -540,6 +564,7 @@ async def _write(http: httpx.AsyncClient, row: dict) -> None:
         await hub_post(http, "/api/rf/remote-config", {**body, "slot": int(ref)}, slot=int(ref))
     elif kind == "icon":
         await hub_post(http, "/api/custom-icons", _icon_post(ref, body))
+        await _point_activity_at_icon(http, ref)
     else:
         await hub_post(http, "/api/activity-delete", {"id": ref})
 
@@ -690,10 +715,16 @@ async def hub_icon_archive(request: Request, _admin: AuthUser = Depends(require_
 
 @router.get("/icons")
 async def hub_icons(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
-    """Custom icons on the hub, and those waiting to be sent."""
-    hub = await _view(request, lambda h: h.get("/api/custom-icons"))
+    """Custom icons on the hub, and those waiting to be sent, with the images the
+    screen preview draws (base64 by file name; a draft replaces the hub's file)."""
+    async def read(hub: HubView):
+        listed = await hub.get("/api/custom-icons")
+        images = {i["filename"]: base64.b64encode(await hub_bytes(hub.http, i["url"])).decode() for i in listed or []}
+        return listed, images
+    hub, images = await _view(request, read)
     rows = await drafts(request.app.state.pool, "icon")
-    return {"hub": hub, "drafts": [r["ref"] for r in rows]}
+    images.update({r["ref"]: r["body"]["image_base64"] for r in rows})
+    return {"hub": hub, "drafts": [r["ref"] for r in rows], "images": images}
 
 
 @router.get("/diff")

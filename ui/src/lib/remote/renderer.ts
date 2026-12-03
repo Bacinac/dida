@@ -5,7 +5,7 @@
 const BASE = "/remote-render/";
 const ICON_ARCHIVE = "/api/harmony/hub/icons/archive";
 // The vendored build; also busts the browser cache when the files are replaced.
-export const RENDER_BUILD = "800131d6";
+export const RENDER_BUILD = "7911e68b";
 
 /** /api/activities `activities[]` as the hub returns it. */
 export interface HubActivity {
@@ -58,6 +58,8 @@ export interface HubScreenConfig {
   devices: HubDevice[];
   mapping: HubMapping;
   remote: HubRemoteConfig;
+  /** custom icons by the hub's file name (activity_8.png), base64 PNG */
+  customIcons: Record<string, string>;
 }
 
 export type EliteView = "activities" | "commands" | "devices" | "device" | "settings";
@@ -78,7 +80,7 @@ interface PreviewApi {
   STOCK_ASSET_DIR: string;
   fetchTar(url: string): Promise<Uint8Array>;
   writeTar(m: Module, tar: Uint8Array, prefix: string, strip: number): number;
-  writeRemoteConfig(m: Module, c: { activities: HubActivity[]; devices: HubDevice[]; remoteMap: HubMapping }): unknown;
+  writeRemoteConfig(m: Module, c: { activities: HubActivity[]; devices: HubDevice[]; remoteMap: HubMapping; customIcons: Record<string, Uint8Array> }): unknown;
   render(m: Module, canvas: HTMLCanvasElement, s: RenderState): { listTop: number; homePageSize: number };
   loadTheme(m: Module, name: string): Promise<boolean>;
   hitTest(m: Module, x: number, y: number): Hit;
@@ -106,7 +108,9 @@ export function loadRenderer(): Promise<Renderer> {
       async draw(canvas, config, state) {
         const theme = config.remote.theme || "classic";
         const loaded = await api.loadTheme(module, theme);
-        api.writeRemoteConfig(module, { activities: config.activities, devices: config.devices, remoteMap: config.mapping });
+        const customIcons = Object.fromEntries(Object.entries(config.customIcons).map(([name, b64]) =>
+          [name, Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]));
+        api.writeRemoteConfig(module, { activities: config.activities, devices: config.devices, remoteMap: config.mapping, customIcons });
         api.render(module, canvas, {
           ...state,
           theme: loaded ? theme : "classic",

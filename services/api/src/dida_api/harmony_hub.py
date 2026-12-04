@@ -11,7 +11,12 @@ An edit does not go to the hub. It is kept as a draft (`harmony_drafts`), one ro
 per hub document, together with the hub document it was made on: an activity
 edited, created (a `new-…` ref until Send) or marked for deletion, a learned IR
 command, a slot's mapping or screen settings, a custom icon. The difference
-between drafts and the hub is what Send would change. Send writes the drafts in
+between drafts and the hub is what Send would change.
+
+A Home item (the mapping's "house" list) is known to the hub by its key, label,
+icon and hold; what it does (`entity`, `command`) is DIDA's own and lives in
+`harmony_house`. A mapping read here carries both, a mapping written to the hub
+only the hub's fields, and Send writes the table with it. Send writes the drafts in
 the hub's order and only on an explicit request: new activities first (each gets
 its hub id, and the drafts naming its temporary ref are rewritten to it),
 activity edits, learned commands, mappings, screen settings, icons, deletions
@@ -60,6 +65,12 @@ _ICON_NAME = re.compile(r"^(activity|device|custom)_[A-Za-z0-9_-]{1,48}\.png$")
 _NOT_IR = frozenset({"BT", "HTTP", "TCP", "Combined"})
 _COMMAND_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _+.-]{0,63}$")
 _REDACTED = "••••"
+# A Home item on the Elite: the hub's fields, and what DIDA does on its press
+HOUSE_MAX = 16
+HOUSE_COMMANDS = ("turn_on", "toggle")
+_HOUSE_HUB_FIELDS = frozenset({"action", "item", "label", "icon", "hold"})
+_HOUSE_DIDA_FIELDS = frozenset({"entity", "command"})
+_HOUSE_KEY = re.compile(r"^[A-Za-z0-9_-]{1,8}$")
 CAPTURE_MAX_S = 30
 
 
@@ -221,11 +232,29 @@ def _command(device: dict | None, name: str) -> dict | None:
     return None
 
 
+def _with_house(doc: object, rows: dict[str, dict]) -> object:
+    """The hub's mapping with each Home item's entity and command from DIDA."""
+    house = doc.get("house") if isinstance(doc, dict) else None
+    if not isinstance(house, list):
+        return doc
+    return {**doc, "house": [{**it, **rows.get(it.get("item"), {})} if isinstance(it, dict) else it
+                             for it in house]}
+
+
+def _hub_mapping(body: dict) -> dict:
+    """What the hub stores of a mapping: Home items without DIDA's fields."""
+    house = body.get("house")
+    if not isinstance(house, list):
+        return body
+    return {**body, "house": [{k: v for k, v in it.items() if k in _HOUSE_HUB_FIELDS} for it in house]}
+
+
 class HubView:
     """The hub's documents read at most once per request."""
 
-    def __init__(self, http: httpx.AsyncClient):
+    def __init__(self, http: httpx.AsyncClient, pool):
         self.http = http
+        self.pool = pool
         self._cache: dict[tuple, object] = {}
 
     async def get(self, path: str, **params) -> object:
@@ -244,7 +273,12 @@ class HubView:
         return await self.get("/api/devices")
 
     async def mapping(self, slot: int) -> dict:
-        return await self.get("/api/rf-mapping", slot=slot)
+        key = ("house", slot)
+        if key not in self._cache:
+            rows = await self.pool.fetch("SELECT item, entity_id, command FROM harmony_house WHERE slot = $1", slot)
+            self._cache[key] = _with_house(await self.get("/api/rf-mapping", slot=slot),
+                                           {r["item"]: {"entity": r["entity_id"], "command": r["command"]} for r in rows})
+        return self._cache[key]
 
     async def screen(self, slot: int) -> dict:
         return await self.get("/api/rf/remote-config", slot=slot)
@@ -465,6 +499,43 @@ def _check_activity(body: dict, ref: str, device_ids: set[str]) -> None:
                 raise HTTPException(422, f"{seq}[{i}]: the hub has no device {step['deviceId']!r}")
 
 
+async def _check_house(pool, house: object) -> None:
+    if house is None:
+        return
+    if not isinstance(house, list):
+        raise HTTPException(422, "house must be a list")
+    if len(house) > HOUSE_MAX:
+        raise HTTPException(422, f"house: at most {HOUSE_MAX} items")
+    switchable = {r["entity_id"] for r in await pool.fetch(
+        "SELECT entity_id FROM entities WHERE capabilities ? 'on_off'")}
+    seen: set[str] = set()
+    for i, it in enumerate(house):
+        where = f"house[{i}]"
+        if not isinstance(it, dict):
+            raise HTTPException(422, f"{where} must be an object")
+        extra = sorted(set(it) - _HOUSE_HUB_FIELDS - _HOUSE_DIDA_FIELDS)
+        if extra:
+            raise HTTPException(422, f"{where}: {extra[0]} is not a field of a Home item")
+        if it.get("action") != "dida_event":
+            raise HTTPException(422, f"{where}: action must be dida_event")
+        key = it.get("item")
+        if not isinstance(key, str) or not _HOUSE_KEY.match(key):
+            raise HTTPException(422, f"{where}: item must be 1 to 8 letters, digits, - or _")
+        if key in seen:
+            raise HTTPException(422, f"{where}: item {key} is used twice")
+        seen.add(key)
+        if not isinstance(it.get("label"), str) or not it["label"].strip():
+            raise HTTPException(422, f"{where} needs a label")
+        if "icon" in it and not isinstance(it["icon"], str):
+            raise HTTPException(422, f"{where}: icon must be a string")
+        if "hold" in it and not isinstance(it["hold"], bool):
+            raise HTTPException(422, f"{where}: hold must be true or false")
+        if it.get("entity") not in switchable:
+            raise HTTPException(422, f"{where}: DIDA has no switchable entity {it.get('entity')!r}")
+        if it.get("command") not in HOUSE_COMMANDS:
+            raise HTTPException(422, f"{where}: command must be turn_on or toggle")
+
+
 async def validate(pool, hub: HubView, kind: str, ref: str, body: dict) -> None:
     """A draft the hub would store as-is must name what the hub has (or what a
     draft creates): a mapping is written to the Elite verbatim, so a dangling
@@ -487,6 +558,7 @@ async def validate(pool, hub: HubView, kind: str, ref: str, body: dict) -> None:
             if not isinstance(buttons, dict):
                 raise HTTPException(422, f"{section}.{key} must be an object")
             _check_actions(buttons, f"{section}.{key}", devs)
+    await _check_house(pool, body.get("house"))
 
 
 # ---- send ------------------------------------------------------------------
@@ -552,14 +624,30 @@ async def _forget_new(pool, tmp: str) -> None:
         await conn.execute("DELETE FROM harmony_drafts WHERE kind = 'icon' AND ref = $1", f"activity_{tmp}.png")
 
 
-async def _write(http: httpx.AsyncClient, row: dict) -> None:
+async def _write_mapping(pool, http: httpx.AsyncClient, slot: int, body: dict) -> None:
+    """The Home items' meaning goes in before the hub gets their keys and the items
+    the hub no longer has leave after, so a press never finds its key unknown."""
+    house = [it for it in body.get("house") or [] if isinstance(it, dict)]
+    async with pool.acquire() as conn, conn.transaction():
+        for it in house:
+            await conn.execute(
+                "INSERT INTO harmony_house (slot, item, entity_id, command) VALUES ($1, $2, $3, $4) "
+                "ON CONFLICT (slot, item) DO UPDATE SET entity_id = EXCLUDED.entity_id, command = EXCLUDED.command",
+                slot, it["item"], it["entity"], it["command"],
+            )
+    await hub_post(http, "/api/rf-mapping-save", _hub_mapping(body), slot=slot)
+    await pool.execute("DELETE FROM harmony_house WHERE slot = $1 AND NOT (item = ANY($2::text[]))",
+                       slot, [it["item"] for it in house])
+
+
+async def _write(pool, http: httpx.AsyncClient, row: dict) -> None:
     kind, ref, body = row["kind"], row["ref"], row["body"]
     if kind == "activity":
         await hub_post(http, "/api/activity-save", body)
     elif kind == "command":
         await hub_post(http, "/api/command-save", body)
     elif kind == "mapping":
-        await hub_post(http, "/api/rf-mapping-save", body, slot=int(ref))
+        await _write_mapping(pool, http, int(ref), body)
     elif kind == "screen":
         await hub_post(http, "/api/rf/remote-config", {**body, "slot": int(ref)}, slot=int(ref))
     elif kind == "icon":
@@ -574,7 +662,7 @@ async def send(pool, http: httpx.AsyncClient) -> dict:
     A draft leaves the table as soon as the hub has accepted it, so a failure
     half-way leaves exactly the unsent ones. With no drafts but a hub still
     waiting to sync (a push that failed earlier), only the push runs."""
-    hub = HubView(http)
+    hub = HubView(http, pool)
     rows = await drafts(pool)
     for row in rows:
         if _conflict(row, await hub.current(row["kind"], row["ref"])):
@@ -595,7 +683,7 @@ async def send(pool, http: httpx.AsyncClient) -> dict:
         sent.append({"kind": "activity", "ref": row["ref"], "id": aid})
         log.info("harmony: created activity %s as %s on the hub", row["ref"], aid)
     for row in sorted(await drafts(pool), key=lambda r: (_step(r), r["ref"])):
-        await _write(http, row)
+        await _write(pool, http, row)
         await pool.execute("DELETE FROM harmony_drafts WHERE kind = $1 AND ref = $2", row["kind"], row["ref"])
         sent.append({"kind": row["kind"], "ref": row["ref"]})
         log.info("harmony: sent %s %s to the hub", row["kind"], row["ref"])
@@ -631,7 +719,7 @@ async def icon_archive(http: httpx.AsyncClient) -> tuple[str, bytes]:
 async def _view(request: Request, read):
     async with await _connect(request) as http:
         try:
-            return await read(HubView(http))
+            return await read(HubView(http, request.app.state.pool))
         except HubUnavailable as exc:
             raise _hub_error(exc) from exc
 

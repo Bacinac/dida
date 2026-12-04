@@ -4,6 +4,7 @@ import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { sveltekit } from "@sveltejs/kit/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
+import { iconSets } from "./iconSets.vite.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -29,6 +30,7 @@ const templateScriptHashes = [
 export default defineConfig({
   plugins: [
     tailwindcss(),
+    iconSets(),
     sveltekit({
       preprocess: vitePreprocess(),
       adapter: demo ? staticAdapter({ fallback: "index.html", strict: false }) : nodeAdapter(),

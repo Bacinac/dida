@@ -25,6 +25,8 @@
   },
   "//typescript": "typescript is held at ^6, NOT ^7: @sveltejs/kit 3.4.1 (latest) declares peerOptional typescript ^6.0.0, and svelte-check 4.7.9 ^5.0.0 || ^6.0.0, so TS 7 (the native compiler) fails to resolve. Nothing else blocks it — raise this the moment kit widens that peer range. Verified 2026-12-01.",
   "devDependencies": {
+    "@material-symbols/svg-400": "^0.50.0",
+    "@phosphor-icons/core": "^2.1.1",
     "@sveltejs/adapter-node": "^6.0.6",
     "@sveltejs/adapter-static": "^4.0.1",
     "@sveltejs/kit": "^3.4.1",

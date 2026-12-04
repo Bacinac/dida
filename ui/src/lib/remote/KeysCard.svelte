@@ -10,6 +10,7 @@
   import { KEY_GROUPS, blankScreenButton, commandNames, deviceCommand, keyAction, keyFace } from "./keys.js";
   import type { HubButtons } from "./renderer.js";
   import ActionFields from "./ActionFields.svelte";
+  import IconField from "./IconField.svelte";
 
   let { hub, target = $bindable("") }: {
     hub: HubPage;
@@ -86,14 +87,6 @@
     }
   }
 
-  /** Icon names the remote already uses, offered when naming a new one. */
-  const knownIcons = $derived.by(() => {
-    const names = new Set<string>();
-    for (const part of [hub.mappingEdit?.activities, hub.mappingEdit?.devices])
-      for (const b of Object.values(part ?? {}))
-        for (const s of b.screen_buttons ?? []) if (s.icon) names.add(s.icon);
-    return [...names].sort((a, b) => a.localeCompare(b, "hr"));
-  });
 </script>
 
 <Card title={t("remote.keys.title")}>
@@ -178,7 +171,7 @@
               <div class="flex flex-wrap items-center gap-2">
                 <span class="cursor-grab text-dida-text-faint" aria-hidden="true">☰</span>
                 <input bind:value={s.label} class="w-28" placeholder={t("remote.keys.label")} aria-label={t("remote.keys.label")} />
-                <input bind:value={s.icon} list="remote-icons" class="w-24" placeholder={t("remote.keys.iconName")} aria-label={t("remote.keys.iconName")} />
+                <IconField {hub} bind:value={s.icon} name={s.label} />
                 {#if !s.label.trim()}<Tag tone="err">{t("remote.keys.needsLabel")}</Tag>{/if}
                 {#if s.action === "device_cmd"}
                   <ActionFields action={s} devices={hub.devices} {own} />
@@ -195,7 +188,6 @@
           {:else}
             <p class="text-s text-dida-text-faint">{t("remote.keys.noScreen")}</p>
           {/each}
-          <datalist id="remote-icons">{#each knownIcons as n (n)}<option value={n}></option>{/each}</datalist>
         </div>
       </div>
     </div>

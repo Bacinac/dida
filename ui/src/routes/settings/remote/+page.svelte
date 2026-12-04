@@ -14,6 +14,7 @@
   import KeysCard from "#lib/remote/KeysCard.svelte";
   import ScreenCard from "#lib/remote/ScreenCard.svelte";
   import DevicesCard from "#lib/remote/DevicesCard.svelte";
+  import HomeCard from "#lib/remote/HomeCard.svelte";
   import EliteScreen from "#lib/remote/EliteScreen.svelte";
 
   const hub = new HubPage();
@@ -50,7 +51,7 @@
       <NotifyCard {hub} />
       <SoftwareCard {hub} />
       <ActivitiesCard {hub} />
-      {#if hub.mappingEdit}<KeysCard {hub} bind:target />{/if}
+      {#if hub.mappingEdit}<KeysCard {hub} bind:target /><HomeCard {hub} />{/if}
       {#if hub.screenEdit}<ScreenCard {hub} />{/if}
       <DevicesCard {hub} />
     </div>

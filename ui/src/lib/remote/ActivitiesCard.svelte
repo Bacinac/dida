@@ -8,6 +8,7 @@
   import { activityIcon, isNewActivity, type HubPage } from "./hub.svelte.js";
   import { activityRuleLink } from "./links.js";
   import IconDialog from "./IconDialog.svelte";
+  import { isSetRef, setIconFile } from "./iconSets.js";
   import { loadRenderer } from "./renderer.js";
 
   let { hub }: { hub: HubPage } = $props();
@@ -29,11 +30,19 @@
     }, (e) => toasts.error(errMsg(e)));
   });
 
-  /** The image the activity's icon is: an upload of its own (sent or waiting), or a keyword's. */
-  function thumb(id: string, icon: string | undefined): string {
+  /** The image the activity's icon is: an upload of its own (sent or waiting), a set
+   * icon's black line art (`line`, drawn light as the remote recolours it), or a keyword's. */
+  function thumb(id: string, icon: string | undefined): { src: string; line?: boolean } | null {
     const own = hub.iconImages[activityIcon(id)];
-    if (own && (hub.iconDrafts.includes(activityIcon(id)) || icon === "activity_" + id)) return `data:image/png;base64,${own}`;
-    return (icon && images[icon]) || "";
+    if (own && (hub.iconDrafts.includes(activityIcon(id)) || icon === "activity_" + id)) return { src: `data:image/png;base64,${own}` };
+    const set = isSetRef(icon) ? hub.iconImages[setIconFile(icon)] : undefined;
+    if (set) return { src: `data:image/png;base64,${set}`, line: true };
+    return icon && images[icon] ? { src: images[icon] } : null;
+  }
+
+  async function pickIcon(id: string, icon: string) {
+    if (hub.iconDrafts.includes(activityIcon(id))) await hub.discardIcon(activityIcon(id));
+    hub.activityEdit(id).icon = icon;
   }
 
   const ruleHref = (r: HubRule) => `/automations?q=${encodeURIComponent(r.name)}`;
@@ -85,10 +94,11 @@
       {@const id = String(a.id)}
       {@const rules = hub.rules(id)}
       {@const gone = hub.deleted.has(id)}
+      {@const th = thumb(id, a.icon)}
       <div class="grid gap-2 border-t border-dida-border pt-3 first:border-0 first:pt-0">
         <div class="flex flex-wrap items-center gap-2">
-          {#if thumb(id, a.icon)}
-            <img src={thumb(id, a.icon)} alt="" class="size-8 rounded bg-black object-contain" />
+          {#if th}
+            <span class="rounded bg-black"><img src={th.src} alt="" class="size-8 object-contain {th.line ? 'invert' : ''}" /></span>
           {/if}
           {#if gone}
             <span class="font-semibold line-through">{a.name}</span>
@@ -101,7 +111,7 @@
             />
             {#if isNewActivity(id)}<Tag tone="busy">{t("remote.acts.new")}</Tag>{/if}
             {#if hub.iconDrafts.includes(activityIcon(id))}<Tag tone="busy">{t("remote.acts.iconWaiting")}</Tag>{/if}
-            <Button size="small" disabled={!keywords.length} onclick={() => (iconFor = { id, name: a.name })}>{t("remote.acts.icon")}</Button>
+            <Button size="small" onclick={() => (iconFor = { id, name: a.name })}>{t("remote.acts.icon")}</Button>
             <Button size="small" tone="danger" disabled={busy} onclick={() => remove(id, a.name)}>{t("common.delete")}</Button>
           {/if}
         </div>
@@ -149,5 +159,9 @@
   </div>
 </Card>
 {#if iconFor}
-  <IconDialog {hub} id={iconFor.id} name={iconFor.name} {keywords} {images} onclose={() => (iconFor = null)} />
+  {@const id = iconFor.id}
+  {@const own = hub.iconDrafts.includes(activityIcon(id))}
+  <IconDialog {hub} title={t("remote.acts.iconTitle", { name: iconFor.name })}
+    current={own ? "" : (hub.activities.find((a) => String(a.id) === id)?.icon ?? "")}
+    {keywords} {images} uploadAs={activityIcon(id)} onpick={(icon) => pickIcon(id, icon)} onclose={() => (iconFor = null)} />
 {/if}

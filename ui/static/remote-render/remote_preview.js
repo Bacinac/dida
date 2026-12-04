@@ -121,7 +121,16 @@ export function writeRemoteConfig(module, { activities = [], devices = [], remot
   }
   if (!hasPowerOff && buttons.length < 48) buttons.push({ ctx: '-1', label: 'PwrOff', ctype: 0, atype: 3, bidx: 0 });
 
-  const config = { version: 0, slot: 1, activities: acts, devices: devs, buttons, steps: [] };
+  // The Home screen's items (RF_MSG_HOUSE_ITEM_CHUNK): the icon as an on-screen button's
+  const house = (Array.isArray(remoteMap.house) ? remoteMap.house : []).slice(0, 16)
+    .filter((h) => h && typeof h === 'object' && h.item)
+    .map((h) => {
+      const iconId = h.icon ? customId(String(h.icon)) || stockIconId(module, String(h.icon), '') : 0;
+      return { key: String(h.item).slice(0, 8), name: String(h.label || '').slice(0, 39),
+        ...(iconId ? { icon_id: iconId } : {}), ...(h.hold ? { hold: true } : {}) };
+    });
+
+  const config = { version: 0, slot: 1, activities: acts, devices: devs, house, buttons, steps: [] };
   writeFile(module, '/data/remote_rf_config.json', new TextEncoder().encode(JSON.stringify(config)));
   return config;
 }
@@ -292,7 +301,7 @@ function iconUrl(module, path, theme) {
   return iconUrls.get(key);
 }
 
-// state: { view: 'activities'|'commands'|'devices'|'device'|'settings'|'sync', select (the
+// state: { view: 'activities'|'commands'|'house'|'device'|'settings'|'sync', select (the
 // row, or the device for 'device'), active (remote activity ID), theme (loaded with
 // loadTheme()), layout ('theme', 'list', 'grid' or 'carousel'), icons, battery, usb, charging, noHub, minutes }
 // Draws a screen. state.listTop scrolls the list on it that many pixels down (clamped to its

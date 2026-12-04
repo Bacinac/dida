@@ -9,6 +9,7 @@
     "src/**/*.ts",
     "src/**/*.svelte",
     "vite.config.ts",
+    "iconSets.vite.ts",
     "vitest.config.ts"
   ],
   "exclude": [

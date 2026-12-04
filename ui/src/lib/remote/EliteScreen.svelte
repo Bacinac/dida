@@ -1,7 +1,7 @@
 <script lang="ts">
   // What the Elite will show, drawn by the remote's own firmware code from the hub's
   // config, before anything is sent. A tap on the screen does what it does on the
-  // remote: an activity opens its buttons, a device its commands.
+  // remote: an activity opens its buttons, a device on its card that device's commands.
   import { Notice, Picks, type Pick } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -48,10 +48,10 @@
   const picks: Pick[] = [
     { key: "activities", label: t("remote.screen.activities") },
     { key: "commands", label: t("remote.screen.commands") },
-    { key: "devices", label: t("remote.screen.devices") },
+    { key: "house", label: t("remote.screen.house") },
     { key: "settings", label: t("remote.screen.settings") },
   ];
-  const chosen = $derived([view === "device" ? "devices" : view]);
+  const chosen = $derived([view === "device" ? "commands" : view]);
 
   function pick(key: string) {
     if (key === "commands" && !activities.some((a) => a.id === active)) active = activities[0]?.id ?? "";

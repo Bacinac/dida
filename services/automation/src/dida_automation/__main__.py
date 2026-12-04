@@ -40,6 +40,7 @@ from home_core.health import HealthMarker
 from home_core.tasks import spawn
 
 from dida_automation.heating import HeatingController
+from dida_automation.house import HouseButtons
 from dida_automation.manual import ManualOverrides
 from dida_automation.sandbox import StarlarkPool, StarlarkTimeout
 from dida_automation.starlark_runtime import StarlarkError, compile_script
@@ -248,6 +249,7 @@ class AutomationEngine:
         # people in it. So rules and helpers see these as unknown.
         self._unreachable: frozenset[str] = frozenset()
         self._manual = ManualOverrides(bus, pool)
+        self._house = HouseButtons(bus, pool, self._manual.note_command)
 
     def _snapshot(self) -> dict[tuple[str, str], object]:
         if not self._unreachable:
@@ -583,6 +585,9 @@ class AutomationEngine:
                 await self._manual.on_state(update.entity_id, update.capability, prev, update.value, fresh)
             except Exception:
                 log.exception("manual hold: could not follow %s", update.entity_id)
+        house = self._house.press(update)
+        if house is not None:
+            spawn(self._house.on_press(*house, fresh), log=log, name=f"home {house[1]}")
         for rule in self._rules:
             for tidx, trig in enumerate(rule.defn.triggers):
                 if trig.entity_id != update.entity_id or trig.capability != update.capability:
@@ -1169,6 +1174,7 @@ async def _boot(engine: AutomationEngine) -> None:
     await engine.seed_last_values()
     await engine.refresh_reachability()
     await engine._manual.refresh()
+    await engine._house.refresh()
     await engine._manual.load_held()
     await engine.reconstruct_holds()
     await engine.reconstruct_schedule_triggers()
@@ -1183,6 +1189,7 @@ async def _refresh_rules(engine: AutomationEngine) -> None:
         await engine.reload_helpers()
         await engine.refresh_reachability()
         await engine._manual.refresh()
+        await engine._house.refresh()
     except Exception:
         log.exception("rule reload failed; keeping previous set")
 

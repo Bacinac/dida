@@ -241,7 +241,7 @@ $RUN dida/automation:latest -c "$INSTALL; export PYTHONPATH=$PP_AUTO COVERAGE_FI
   python -m pytest -q --no-header --cov=dida_core --cov=dida_automation --cov-report= \
     tests/test_automation_transitions.py tests/test_sandbox.py tests/test_starlark_worker.py \
     tests/test_computed_helper.py tests/test_heating_controller.py tests/test_automation_engine.py \
-    tests/test_manual_override.py"
+    tests/test_manual_override.py tests/test_harmony_home.py"
 
 # --- integration: the engine SERVICE + engine projection + auth HTTP surface,
 #     against an EPHEMERAL Postgres and NATS the runner spins up. One throwaway pg

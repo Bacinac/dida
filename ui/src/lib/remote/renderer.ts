@@ -5,7 +5,7 @@
 const BASE = "/remote-render/";
 const ICON_ARCHIVE = "/api/harmony/hub/icons/archive";
 // The vendored build; also busts the browser cache when the files are replaced.
-export const RENDER_BUILD = "0742b8aa";
+export const RENDER_BUILD = "f6471cb4";
 
 /** /api/activities `activities[]` as the hub returns it. */
 export interface HubActivity {
@@ -32,6 +32,19 @@ export interface HubMapping {
   devices?: Record<string, HubButtons>;
   /** the remote's name */
   remote?: string;
+  /** the Home screen's items */
+  house?: HubHouseItem[];
+}
+/** A Home item: the hub knows its key, label, icon and hold; `entity` and `command`
+ * are DIDA's own and never reach the hub. */
+export interface HubHouseItem {
+  action: "dida_event";
+  item: string;
+  label: string;
+  icon?: string;
+  hold?: boolean;
+  entity?: string;
+  command?: "turn_on" | "toggle";
 }
 /** What a key or an on-screen button does. */
 export interface HubAction {
@@ -62,7 +75,7 @@ export interface HubScreenConfig {
   customIcons: Record<string, string>;
 }
 
-export type EliteView = "activities" | "commands" | "devices" | "device" | "settings";
+export type EliteView = "activities" | "commands" | "house" | "device" | "settings";
 
 export interface RenderState {
   view: EliteView;

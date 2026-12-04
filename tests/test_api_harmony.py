@@ -10,7 +10,8 @@ driven straight off the shared token — so only app.state.pool/.bus need wiring
 And the hub's configuration (dida_api.harmony_hub): live reads in the hub's own
 format with credentials hidden, drafts checked against the hub document they were
 made on, the diff, and Send in the hub's write order, stopping at a conflict or a
-refused write. The hub side is an httpx MockTransport answering from excerpts of
+refused write; a Home item's entity and command kept in DIDA (harmony_house), never
+sent to the hub. The hub side is an httpx MockTransport answering from excerpts of
 the real hub's responses and recording each write.
 Runs in the api image; the runner supplies the ephemeral Postgres (tests/run.sh).
 """
@@ -226,6 +227,8 @@ class RecordingHub:
 
 async def _hub_cleanup(pool):
     await pool.execute("DELETE FROM harmony_drafts")
+    await pool.execute("DELETE FROM harmony_house")
+    await pool.execute("DELETE FROM entities WHERE entity_id LIKE 'zzhome:%'")
     await pool.execute("DELETE FROM adapter_config WHERE adapter = 'harmony' AND key = 'host'")
     await pool.execute("DELETE FROM users WHERE username = 'hubadmin'")
     await pool.execute("DELETE FROM automations WHERE name LIKE 'zz-hub-%'")
@@ -572,5 +575,75 @@ async def test_harmony_hub_icon_archive(monkeypatch):
         assert r.status_code == 200 and r.content == hub.archive and r.headers["etag"] != tag, \
             "new firmware brings its own archive"
 
+    await _hub_cleanup(pool)
+    await pool.close()
+
+
+async def test_harmony_hub_home_items(monkeypatch):
+    """A Home item reads with its entity and command, is checked against DIDA's
+    switchable entities, and Send gives the hub only its own fields while
+    harmony_house takes the rest; an item dropped from the list leaves the table."""
+    pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
+    await apply_migrations(pool, "db/migrations")
+    await _hub_cleanup(pool)
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('hubadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
+    )
+    await pool.execute("INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'host', 'hub.test')")
+    for eid, caps in (("zzhome:gate", ["on_off"]), ("zzhome:lamp", ["on_off", "brightness"]),
+                      ("zzhome:temp", ["temperature"])):
+        await pool.execute("INSERT INTO entities (entity_id, adapter, capabilities) VALUES ($1, 'zzhome', $2)", eid, caps)
+    hub = RecordingHub()
+    monkeypatch.setattr(harmony_hub, "client", lambda base: httpx.AsyncClient(
+        base_url=base, transport=httpx.MockTransport(hub)))
+    appmod.app.state.pool = pool
+    appmod.app.state.secret_key = "harmony-hub-test-secret-0123456789abcdef"
+    gate = {"action": "dida_event", "item": "gate", "label": "Kapija", "icon": "gate.png", "hold": True,
+            "entity": "zzhome:gate", "command": "turn_on"}
+    lamp = {"action": "dida_event", "item": "lamp", "label": "Salon", "entity": "zzhome:lamp", "command": "toggle"}
+
+    async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        assert (await c.post("/auth/login", json={"username": "hubadmin", "password": "adminpw12"})).status_code == 200
+        mapping = (await c.get("/harmony/hub/mapping", params={"slot": 1})).json()
+
+        async def put(house):
+            return await c.put("/harmony/hub/draft/mapping/1",
+                               json={"etag": mapping["etag"], "body": {**_MAPPING, "house": house}})
+
+        for house, named in (
+            ([{**lamp, "entity": "zzhome:temp"}], "no switchable entity 'zzhome:temp'"),
+            ([{**lamp, "entity": "zzhome:none"}], "no switchable entity 'zzhome:none'"),
+            ([{**lamp, "command": "turn_off"}], "command must be turn_on or toggle"),
+            ([{**lamp, "action": "device_cmd"}], "action must be dida_event"),
+            ([{**lamp, "item": "toolongkey"}], "item must be 1 to 8"),
+            ([lamp, {**gate, "item": "lamp"}], "item lamp is used twice"),
+            ([{**lamp, "label": " "}], "needs a label"),
+            ([{**lamp, "deviceId": "2"}], "deviceId is not a field of a Home item"),
+            ([{**lamp, "item": f"i{n}"} for n in range(17)], "at most 16 items"),
+        ):
+            r = await put(house)
+            assert r.status_code == 422 and named in r.json()["detail"], (named, r.json())
+        assert (await put([gate, lamp])).json()["changed"] is True
+        assert (await c.get("/harmony/hub/diff")).json()["items"][0]["fields"] == ["house"]
+
+        assert (await c.post("/harmony/hub/send")).status_code == 200
+        sent = next(w[2] for w in hub.writes if w[0] == "/api/rf-mapping-save")
+        assert sent["house"] == [
+            {"action": "dida_event", "item": "gate", "label": "Kapija", "icon": "gate.png", "hold": True},
+            {"action": "dida_event", "item": "lamp", "label": "Salon"},
+        ], "the hub gets only its own fields"
+        rows = await pool.fetch("SELECT item, entity_id, command FROM harmony_house WHERE slot = 1 ORDER BY item")
+        assert [tuple(r) for r in rows] == [("gate", "zzhome:gate", "turn_on"), ("lamp", "zzhome:lamp", "toggle")]
+
+        mapping = (await c.get("/harmony/hub/mapping", params={"slot": 1})).json()
+        assert mapping["hub"]["house"] == [gate, lamp] and mapping["draft"] is None, \
+            "the mapping reads with DIDA's fields, and no change is left"
+        assert (await c.get("/harmony/hub/diff")).json()["changes"] == 0
+
+        assert (await put([lamp])).json()["changed"] is True
+        assert (await c.post("/harmony/hub/send")).status_code == 200
+        rows = await pool.fetch("SELECT item FROM harmony_house WHERE slot = 1")
+        assert [r["item"] for r in rows] == ["lamp"], "an item the hub no longer has leaves the table"
     await _hub_cleanup(pool)
     await pool.close()

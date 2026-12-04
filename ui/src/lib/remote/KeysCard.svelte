@@ -7,7 +7,7 @@
   import { t } from "#lib/i18n/index.js";
   import type { HubPage } from "./hub.svelte.js";
   import { HUB_ENTITY, ruleLink } from "./links.js";
-  import { KEY_GROUPS, blankScreenButton, commandNames, deviceCommand, keyAction, keyFace } from "./keys.js";
+  import { FIXED_KEYS, blankScreenButton, commandNames, deviceCommand, keyAction, keyFace, keyLayout } from "./keys.js";
   import type { HubButtons } from "./renderer.js";
   import ActionFields from "./ActionFields.svelte";
   import IconField from "./IconField.svelte";
@@ -32,6 +32,7 @@
   const screenButtons = $derived(buttons?.screen_buttons ?? []);
   const chosen = $derived(keyAction(buttons, key));
   const firstDevice = $derived(own[0] ?? String(hub.devices[0]?.id ?? ""));
+  const layout = $derived(keyLayout(hub.slots.find((s) => s.slot === hub.slot)?.model));
 
   $effect(() => {
     if (!target && hub.kept.length) target = `activities/${hub.kept[0].id}`;
@@ -107,20 +108,25 @@
     </select>
 
     <div class="grid gap-4 md:grid-cols-[auto_1fr]">
-      <!-- the keys laid out roughly as on the Elite, top to bottom -->
-      <div class="grid w-fit content-start gap-3 rounded-[1.5rem] border border-dida-border bg-dida-panel-2 p-4">
-        {#each KEY_GROUPS as g (g.key)}
-          <div class="grid gap-1">
-            <span class="text-s text-dida-text-faint">{t(g.key)}</span>
-            <div class="grid gap-1" style:grid-template-columns={`repeat(${g.cols}, minmax(3.5rem, 1fr))`}>
-              {#each g.keys as k, i (`${k}-${i}`)}
-                {#if k}
-                  <Button size="small" selected={key === k} title={k} onclick={() => (key = k)}>
-                    <span class={keyAction(buttons, k) ? "" : "opacity-50"}>{keyFace(k)}</span>
-                  </Button>
-                {:else}<span></span>{/if}
-              {/each}
-            </div>
+      <div class="grid w-fit content-start gap-4">
+        {#each layout as sec, si (si)}
+          <div class="grid gap-1 rounded-[1.5rem] border border-dida-border bg-dida-panel-2 p-4">
+            {#if sec.label}<span class="text-s text-dida-text-faint">{t(sec.label)}</span>{/if}
+            {#each sec.rows as row, ri (ri)}
+              <div class="grid grid-cols-12 gap-1">
+                {#each row as k, i (`${k}-${i}`)}
+                  <div class="grid min-w-[3.5rem]" style:grid-column={`span ${12 / row.length}`}>
+                    {#if FIXED_KEYS.has(k)}
+                      <Button size="small" disabled title={k}>{keyFace(k)}</Button>
+                    {:else if k}
+                      <Button size="small" selected={key === k} title={k} onclick={() => (key = k)}>
+                        <span class={keyAction(buttons, k) ? "" : "opacity-50"}>{keyFace(k)}</span>
+                      </Button>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            {/each}
           </div>
         {/each}
       </div>
@@ -142,16 +148,12 @@
             </select>
             {#if chosen?.action === "device_cmd"}
               <div class="flex flex-wrap gap-2"><ActionFields action={chosen} devices={hub.devices} {own} /></div>
-            {:else if !chosen}
-              <p class="text-s text-dida-text-faint">{t("remote.keys.toDidaHint")}</p>
             {/if}
             <div class="flex flex-wrap gap-2">
               <Button size="small" href={keyRule(key)}>{t("remote.keys.pressRule")}</Button>
               <Button size="small" href={`/automations?q=${encodeURIComponent(key)}`}>{t("remote.keys.findRules")}</Button>
             </div>
           </div>
-        {:else}
-          <p class="text-m text-dida-text-faint">{t("remote.keys.pick")}</p>
         {/if}
 
         <div class="grid gap-2">

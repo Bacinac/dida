@@ -2646,6 +2646,8 @@ export interface HubUpdate {
 export interface HubSlot {
   slot: number;
   name: string;
+  /** The hub's model id: elite, 950, ultimate, companion, ... or unknown. */
+  model: string;
   model_name: string | null;
   active: boolean;
   in_sync: boolean;

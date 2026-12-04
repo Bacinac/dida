@@ -9,7 +9,6 @@ export interface KeySection { label?: MessageKey; rows: string[][] }
 /** Keys drawn where they sit on the remote but bound by the remote itself, not per activity. */
 export const FIXED_KEYS: ReadonlySet<string> = new Set(["PowerOffActivity", "Activities", "Devices"]);
 
-// The number keys reach the hub from the number pad on the screen.
 const NUMBER_PAD: KeySection = {
   label: "remote.keys.gNumbers",
   rows: [["Number1", "Number2", "Number3"], ["Number4", "Number5", "Number6"], ["Number7", "Number8", "Number9"], ["NumberPlus", "Number0", ""]],
@@ -36,7 +35,6 @@ const ELITE: readonly KeySection[] = [
       ["Ha2", "RockerDown", "Ha4"],
     ],
   },
-  NUMBER_PAD,
 ];
 
 // A remote with no layout of its own yet: its keys grouped by what they do.
@@ -49,9 +47,10 @@ const GENERIC: readonly KeySection[] = [
   NUMBER_PAD,
 ];
 
-/** The key layout of a remote by the model id the hub reports for its slot. */
-export function keyLayout(model: string | null | undefined): readonly KeySection[] {
-  return model === "elite" || model === "950" ? ELITE : GENERIC;
+/** A remote's keys by the model id the hub reports for its slot: `body` the hard keys,
+ * `pad` the number keys the remote shows on its screen (the Elite has no number keys). */
+export function keyLayout(model: string | null | undefined): { body: readonly KeySection[]; pad?: KeySection } {
+  return model === "elite" || model === "950" ? { body: ELITE, pad: NUMBER_PAD } : { body: GENERIC };
 }
 
 // U+FE0E asks for the text glyph: without it ◀ ▶ ↩ come out as colour emoji.

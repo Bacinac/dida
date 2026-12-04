@@ -1,17 +1,16 @@
 <script lang="ts">
   // What the Elite will show, drawn by the remote's own firmware code from the hub's
-  // config, before anything is sent. A tap on the screen does what it does on the
-  // remote: an activity opens its buttons, a device on its card that device's commands.
-  import { Notice, Picks, type Pick } from "#lib/kit/index.js";
+  // config, before anything is sent: the screen of what the editor has open. A tap picks
+  // what to edit as the remote would open it: an activity its buttons, a device its commands.
+  import { Notice } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
   import { loadRenderer, type EliteView, type HubScreenConfig, type Renderer } from "./renderer.js";
 
-  let { config, view = $bindable("activities"), active = $bindable(""), battery = 100 }: {
+  let { config, target = $bindable("activities"), battery = 100 }: {
     config: HubScreenConfig;
-    view?: EliteView;
-    /** the hub's activity id whose buttons the commands view shows */
-    active?: string;
+    /** what the editor has open: "activities", "house", "activities/<id>" or "devices/<id>" */
+    target?: string;
     battery?: number;
   } = $props();
 
@@ -19,13 +18,21 @@
   let renderer = $state<Renderer | null>(null);
   let loadErr = $state<string | null>(null);
   let themeMissing = $state<string | null>(null);
-  let device = $state(0);
 
   $effect(() => {
     loadRenderer().then((r) => (renderer = r), (e) => (loadErr = errMsg(e)));
   });
 
   const activities = $derived(config.activities.filter((a) => String(a.id) !== "-1"));
+  // The devices as the hub pushes them to the remote, which the renderer indexes.
+  const pushed = $derived(config.devices.filter((d) => d.id != null && d.name).slice(0, 16));
+
+  const section = $derived(target.split("/")[0]);
+  const ref = $derived(target.split("/")[1] ?? "");
+  const view = $derived<EliteView>(
+    target === "house" ? "house" : !ref ? "activities" : section === "devices" ? "device" : "commands",
+  );
+  const device = $derived(Math.max(0, pushed.findIndex((d) => String(d.id) === ref)));
 
   $effect(() => {
     if (!renderer || !canvas) return;
@@ -34,7 +41,7 @@
     const state = {
       view,
       select: view === "device" ? device : 0,
-      active: view === "commands" && active ? r.remoteActivityId(active) : "",
+      active: view === "commands" ? r.remoteActivityId(ref) : "",
       battery,
       minutes: now.getHours() * 60 + now.getMinutes(),
     };
@@ -45,19 +52,6 @@
     );
   });
 
-  const picks: Pick[] = [
-    { key: "activities", label: t("remote.screen.activities") },
-    { key: "commands", label: t("remote.screen.commands") },
-    { key: "house", label: t("remote.screen.house") },
-    { key: "settings", label: t("remote.screen.settings") },
-  ];
-  const chosen = $derived([view === "device" ? "commands" : view]);
-
-  function pick(key: string) {
-    if (key === "commands" && !activities.some((a) => a.id === active)) active = activities[0]?.id ?? "";
-    view = key as EliteView;
-  }
-
   function tap(e: MouseEvent) {
     if (!renderer || !canvas) return;
     const box = canvas.getBoundingClientRect();
@@ -66,16 +60,14 @@
     if ("activity" in hit) {
       const r = renderer;
       const a = activities.find((x) => r.remoteActivityId(x.id) === hit.activity);
-      if (a) { active = a.id; view = "commands"; }
-    } else {
-      device = hit.device;
-      view = "device";
+      if (a) target = `activities/${a.id}`;
+    } else if (pushed[hit.device]) {
+      target = `devices/${pushed[hit.device].id}`;
     }
   }
 </script>
 
 <div class="grid justify-items-center gap-3">
-  <Picks {picks} {chosen} onpick={pick} />
   {#if loadErr}
     <Notice tone="err"><p>{t("remote.screen.failed", { error: loadErr })}</p></Notice>
   {:else if themeMissing}

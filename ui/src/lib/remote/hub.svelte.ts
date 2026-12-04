@@ -184,6 +184,12 @@ export class HubPage {
     this.resetScreen();
     await this.refreshDiff();
   }
+  /** Every edited part as drafts: what the editor's one Save does. */
+  async saveAll(): Promise<void> {
+    if (this.activitiesDirty) await this.saveActivities();
+    if (this.mappingDirty) await this.saveMapping();
+    if (this.screenDirty) await this.saveScreen();
+  }
   async saveIcon(name: string, imageBase64: string): Promise<void> {
     await api.putHubIcon(name, imageBase64);
     await this.reloadIcons();

@@ -1263,6 +1263,10 @@ async def main() -> None:
         if now - last_heating >= HEATING_INTERVAL:
             await _heating_pass(heating)
             last_heating = now
+        try:
+            await engine._house.report(engine._snapshot())
+        except Exception:
+            log.exception("Home item states not reported to the remotes")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), timeout=1.0)
 

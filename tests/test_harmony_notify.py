@@ -159,10 +159,10 @@ async def test_no_verdict_in_time_is_failed(monkeypatch):
     assert a._bus.states[-2][2] == "failed"
 
 
-async def test_a_remote_takes_nothing_but_a_notification(monkeypatch):
+async def test_a_remote_takes_nothing_but_a_notification_or_its_home_states(monkeypatch):
     hub = _Hub(_accepted())
     a = _adapter(hub, monkeypatch)
-    with pytest.raises(CommandRejected, match="takes only notify"):
+    with pytest.raises(CommandRejected, match="takes only notify or house_state"):
         await a.handle_command(_cmd(capability="press", command="press"))
     assert hub.paths == []
 
@@ -247,3 +247,21 @@ def test_notify_may_command_exactly_the_harmony_remotes():
     assert granted == {remote_entity(n) for n in REMOTE_SLOTS}
     assert HUB_ENTITY not in granted
     assert not granted & {button_entity(k) for k in REMOTE_KEYS}
+
+
+async def test_home_states_go_to_the_remotes_slot(monkeypatch):
+    hub = _Hub(httpx.Response(200, json={"ok": True, "slot": 2, "states": {}}))
+    a = _adapter(hub, monkeypatch)
+    await a.handle_command(_cmd(2, "house_state", "house_state", gate="on", lamp="unknown"))
+    assert hub.paths == [("POST", "/api/rf/house-state", "slot=2")]
+    assert hub.bodies == [{"states": {"gate": "on", "lamp": "unknown"}}]
+
+
+async def test_home_states_refused_by_the_hub_or_malformed_are_rejected(monkeypatch):
+    hub = _Hub(httpx.Response(404, json={"ok": False, "error": "no such route"}))
+    a = _adapter(hub, monkeypatch)
+    with pytest.raises(CommandRejected, match="no such route"):
+        await a.handle_command(_cmd(1, "house_state", "house_state", gate="on"))
+    with pytest.raises(CommandRejected, match="not on, off or unknown"):
+        await a.handle_command(_cmd(1, "house_state", "house_state", gate="open"))
+    assert len(hub.paths) == 1

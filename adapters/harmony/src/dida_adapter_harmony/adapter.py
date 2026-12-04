@@ -490,11 +490,14 @@ class HarmonyAdapter:
         eid = command.entity_id
         slot = remote_slot(eid)
         if slot is not None:
-            # A remote takes nothing but a notification on its screen: its keys
-            # are events it reports, never commands.
-            if command.capability != "notify" or command.command != "notify":
-                raise CommandRejected(f"{eid} takes only notify, not {command.capability}/{command.command}")
-            await self._notify(slot, command.args)
+            # A remote takes a notification on its screen and its Home items' states:
+            # its keys are events it reports, never commands.
+            if command.capability == command.command == "notify":
+                await self._notify(slot, command.args)
+            elif command.capability == command.command == "house_state":
+                await self._house_state(slot, command.args)
+            else:
+                raise CommandRejected(f"{eid} takes only notify or house_state, not {command.capability}/{command.command}")
             return
         # The activity picker on the hub, or a remote key press on a sibling button entity.
         activity = eid == HUB_ENTITY and command.capability == "source"
@@ -579,6 +582,20 @@ class HarmonyAdapter:
         if state != "shown":
             raise CommandRejected(f"notify to remote {slot}: {error}")
         log.info("harmony: notification %s shown on remote %s", nid, slot)
+
+    async def _house_state(self, slot: int, args: dict) -> None:
+        """Whether each Home item of the remote is on, by item key (API.md 7.8)."""
+        if self._client is None:
+            raise CommandRejected("hub not connected")
+        bad = [k for k, v in args.items() if v not in ("on", "off", "unknown")]
+        if bad:
+            raise CommandRejected(f"house_state for remote {slot}: {bad[0]} is not on, off or unknown")
+        try:
+            r = await self._client.post(f"/api/rf/house-state?slot={slot}", json={"states": args})
+        except httpx.HTTPError as exc:
+            raise CommandRejected(f"house_state to remote {slot} failed: {exc}") from exc
+        if r.status_code != 200:
+            raise CommandRejected(f"house_state to remote {slot}: {_json(r).get('error') or f'HTTP {r.status_code}'}")
 
     async def _notify_outcome(self, path: str, nid: int) -> tuple[str, str]:
         deadline = time.monotonic() + NOTIFY_WAIT_S

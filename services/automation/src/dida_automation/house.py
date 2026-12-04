@@ -5,12 +5,18 @@ harmony adapter only publishes it, it commands nothing outside its namespace);
 `harmony_house` says which entity gets which on_off command for that key. A
 release (`house:<key>:release`) and a held key's repeats do nothing, and neither
 does a press replayed from the stream after it went stale.
+
+The other way, each remote learns whether its items' entities are on (the
+`house_state` command the harmony adapter hands to the hub), so a lit item shows
+what it switched: on a change, and again every REPORT_EVERY_NS, which brings a
+restarted adapter or hub back up to date.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import time
 
 import asyncpg
 from dida_core import CapabilityError, Command, StateUpdate, prepare_command
@@ -19,6 +25,7 @@ log = logging.getLogger("dida.automation.house")
 
 _REMOTE = re.compile(r"^harmony:hub_remote([1-6])$")
 _PRESS = re.compile(r"^house:([A-Za-z0-9_-]{1,8})$")
+REPORT_EVERY_NS = 60 * 1_000_000_000
 
 
 class HouseButtons:
@@ -27,6 +34,8 @@ class HouseButtons:
         self._pool = pool
         self._note_command = note_command
         self._items: dict[tuple[int, str], tuple[str, str]] = {}
+        # slot -> (states last reported, when)
+        self._reported: dict[int, tuple[dict[str, str], int]] = {}
 
     async def refresh(self) -> None:
         rows = await self._pool.fetch("SELECT slot, item, entity_id, command FROM harmony_house")
@@ -57,3 +66,24 @@ class HouseButtons:
         self._note_command(cmd, by_hand=True)
         await self._bus.publish_command(cmd)
         log.info("Home item %s on remote %d: %s %s", key, slot, command, entity_id)
+
+    def states(self, snapshot: dict[tuple[str, str], object]) -> dict[int, dict[str, str]]:
+        """slot -> {key: on|off|unknown}, by the on_off of each item's entity."""
+        out: dict[int, dict[str, str]] = {}
+        for (slot, key), (entity_id, _command) in self._items.items():
+            value = snapshot.get((entity_id, "on_off"))
+            out.setdefault(slot, {})[key] = "unknown" if not isinstance(value, bool) else "on" if value else "off"
+        return out
+
+    async def report(self, snapshot: dict[tuple[str, str], object]) -> None:
+        """Hand each remote its items' states when they changed or REPORT_EVERY_NS went by."""
+        now = time.time_ns()
+        for slot, states in self.states(snapshot).items():
+            last = self._reported.get(slot)
+            if last is not None and last[0] == states and now - last[1] < REPORT_EVERY_NS:
+                continue
+            self._reported[slot] = (states, now)
+            await self._bus.publish_command(Command(
+                entity_id=f"harmony:hub_remote{slot}", capability="house_state", command="house_state",
+                ts_ns=now, args=dict(states), source="harmony-home",
+            ))

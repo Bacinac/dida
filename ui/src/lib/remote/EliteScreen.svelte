@@ -5,6 +5,7 @@
   import { Notice } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
+  import { devices } from "#lib/store.svelte.js";
   import { loadRenderer, type EliteView, type HubScreenConfig, type Renderer } from "./renderer.js";
 
   let { config, target = $bindable("activities"), battery = 100 }: {
@@ -32,6 +33,9 @@
   const view = $derived<EliteView>(
     target === "house" ? "house" : !ref ? "activities" : section === "devices" ? "device" : "commands",
   );
+  const houseOn = $derived((config.mapping.house ?? [])
+    .filter((x) => devices.list.find((d) => d.entityId === x.entity)?.caps["on_off"]?.value === true)
+    .map((x) => x.item));
   const device = $derived(Math.max(0, pushed.findIndex((d) => String(d.id) === ref)));
 
   $effect(() => {
@@ -43,6 +47,7 @@
       select: view === "device" ? device : 0,
       active: view === "commands" ? r.remoteActivityId(ref) : "",
       battery,
+      houseOn,
       minutes: now.getHours() * 60 + now.getMinutes(),
     };
     // A snapshot reads the whole config, so an edit anywhere in it redraws.

@@ -331,6 +331,7 @@ export const hr = {
 	'cap.notify': 'Obavijest',
 	'cap.notify_state': 'Stanje obavijesti',
 	'cap.notify_error': 'Greška obavijesti',
+	'cap.house_state': 'Stanja stavki ekrana Dom',
 	'cap.latitude': 'Zem. širina',
 	'cap.longitude': 'Zem. dužina',
 	'cap.battery': 'Baterija',

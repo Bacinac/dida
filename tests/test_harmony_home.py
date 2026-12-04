@@ -128,3 +128,31 @@ async def test_a_light_switched_on_from_home_is_held_against_rules():
     await asyncio.sleep(0.02)
     assert [c.command for c in eng._bus.commands] == ["toggle"]
     assert LAMP in pool.held
+
+
+async def test_each_remote_learns_its_items_states_on_a_change():
+    eng, _ = await _engine()
+    eng._last[(LAMP, "on_off")] = True
+    await eng._house.report(eng._snapshot())
+    sent = {c.entity_id: c for c in eng._bus.commands}
+    assert sent[REMOTE].capability == sent[REMOTE].command == "house_state"
+    assert sent[REMOTE].args == {"car_gate": "unknown", "lamp": "on"}
+    assert sent["harmony:hub_remote2"].args == {"lamp": "unknown"}
+    eng._bus.commands.clear()
+    await eng._house.report(eng._snapshot())
+    assert eng._bus.commands == []
+    eng._last[(GATE, "on_off")] = True
+    await eng._house.report(eng._snapshot())
+    assert [(c.entity_id, c.args) for c in eng._bus.commands] == [
+        (REMOTE, {"car_gate": "on", "lamp": "on"}), ("harmony:hub_remote2", {"lamp": "on"})]
+
+
+async def test_the_states_are_reported_again_after_a_minute(monkeypatch):
+    from dida_automation import house
+    eng, _ = await _engine()
+    await eng._house.report(eng._snapshot())
+    eng._bus.commands.clear()
+    now = time.time_ns()
+    monkeypatch.setattr(house.time, "time_ns", lambda: now + house.REPORT_EVERY_NS)
+    await eng._house.report(eng._snapshot())
+    assert len(eng._bus.commands) == 2

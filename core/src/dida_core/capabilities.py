@@ -111,6 +111,9 @@ class CapabilityKind(StrEnum):
     # the last `failed`, verbatim, and "" otherwise.
     NOTIFY_STATE = "notify_state"
     NOTIFY_ERROR = "notify_error"
+    # WRITE-only, on a Harmony remote: the automation hands it {item key: on|off|unknown}
+    # for its Home items, from each item's entity's on_off, so a lit item shows on screen.
+    HOUSE_STATE = "house_state"
     # --- announce (spoken TTS on a speaker) ---
     # RW: command `say` with args {text, language?} speaks on a speaker; the
     # readable value is the last spoken text (so the entity registers + shows).
@@ -481,6 +484,10 @@ CAPABILITIES: dict[CapabilityKind, CapabilitySpec] = {
     ),
     CapabilityKind.NOTIFY_ERROR: CapabilitySpec(
         CapabilityKind.NOTIFY_ERROR, ValueType.STRING, Access.READ,
+    ),
+    CapabilityKind.HOUSE_STATE: CapabilitySpec(
+        CapabilityKind.HOUSE_STATE, ValueType.STRING, Access.WRITE,
+        commands=("house_state",),
     ),
     CapabilityKind.ANNOUNCE: CapabilitySpec(
         CapabilityKind.ANNOUNCE, ValueType.STRING, Access.READ_WRITE,

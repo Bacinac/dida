@@ -331,6 +331,7 @@ export const en = {
 	'cap.notify': 'Notification',
 	'cap.notify_state': 'Notification state',
 	'cap.notify_error': 'Notification fault',
+	'cap.house_state': 'Home item states',
 	'cap.latitude': 'Latitude',
 	'cap.longitude': 'Longitude',
 	'cap.battery': 'Battery',

@@ -669,6 +669,7 @@ export const hr = {
 	'remote.scr.title': 'Ekran',
 	'remote.scr.theme': 'Tema',
 	'remote.scr.layout': 'Raspored',
+	'remote.scr.screenLayout': 'Gumbi na ekranu',
 	'remote.scr.grid': 'Mreža',
 	'remote.scr.list': 'Popis',
 	'remote.scr.carousel': 'Vrtuljak',

@@ -669,6 +669,7 @@ export const en = {
 	'remote.scr.title': 'Screen',
 	'remote.scr.theme': 'Theme',
 	'remote.scr.layout': 'Layout',
+	'remote.scr.screenLayout': 'Screen buttons',
 	'remote.scr.grid': 'Grid',
 	'remote.scr.list': 'List',
 	'remote.scr.carousel': 'Carousel',

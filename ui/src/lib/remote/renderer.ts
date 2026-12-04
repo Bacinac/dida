@@ -5,7 +5,7 @@
 const BASE = "/remote-render/";
 const ICON_ARCHIVE = "/api/harmony/hub/icons/archive";
 // The vendored build; also busts the browser cache when the files are replaced.
-export const RENDER_BUILD = "ed97b2de";
+export const RENDER_BUILD = "25154728";
 
 /** /api/activities `activities[]` as the hub returns it. */
 export interface HubActivity {
@@ -64,6 +64,8 @@ export type HubButtons = { screen_buttons?: HubScreenButton[] } & { [key: string
 export interface HubRemoteConfig {
   theme?: string;
   layout?: "list" | "grid" | "carousel";
+  /** the running activity's screen buttons */
+  screenLayout?: "list" | "grid";
   [k: string]: unknown;
 }
 export interface HubScreenConfig {
@@ -83,6 +85,7 @@ export interface RenderState {
   active?: string; // the remote's activity id (remoteActivityId)
   theme?: string;
   layout?: string;
+  screenLayout?: string;
   battery?: number;
   minutes?: number;
 }
@@ -134,6 +137,7 @@ export function loadRenderer(): Promise<Renderer> {
           ...state,
           theme: loaded ? theme : "classic",
           layout: config.remote.layout || "theme",
+          screenLayout: config.remote.screenLayout || "list",
         });
         return { themeMissing: loaded ? null : theme };
       },

@@ -26,6 +26,9 @@
   const LAYOUTS: { v: string; k: MessageKey }[] = [
     { v: "grid", k: "remote.scr.grid" }, { v: "list", k: "remote.scr.list" }, { v: "carousel", k: "remote.scr.carousel" },
   ];
+  const SCREEN_LAYOUTS: { v: "list" | "grid"; k: MessageKey }[] = [
+    { v: "list", k: "remote.scr.list" }, { v: "grid", k: "remote.scr.grid" },
+  ];
   const LANGUAGES = [
     { v: "de", n: "Deutsch" }, { v: "en", n: "English" }, { v: "es", n: "Español" },
     { v: "fr", n: "Français" }, { v: "it", n: "Italiano" }, { v: "nl", n: "Nederlands" },
@@ -76,6 +79,12 @@
         <span class="text-s text-dida-text-faint">{t("remote.scr.layout")}</span>
         <select bind:value={cfg.layout} class="w-full max-w-xs">
           {#each LAYOUTS as l (l.v)}<option value={l.v}>{t(l.k)}</option>{/each}
+        </select>
+      </label>
+      <label class="grid gap-1">
+        <span class="text-s text-dida-text-faint">{t("remote.scr.screenLayout")}</span>
+        <select value={cfg.screenLayout ?? "list"} onchange={(e) => (cfg.screenLayout = e.currentTarget.value as "list" | "grid")} class="w-full max-w-xs">
+          {#each SCREEN_LAYOUTS as l (l.v)}<option value={l.v}>{t(l.k)}</option>{/each}
         </select>
       </label>
       <label class="grid gap-1">

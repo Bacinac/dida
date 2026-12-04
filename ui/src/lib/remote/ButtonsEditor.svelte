@@ -2,7 +2,7 @@
   // What each key and on-screen button does in one activity (or on one device's own
   // page of the remote): the hard keys on the remote's body, the screen beside it. A key
   // the hub sends nothing for still reaches DIDA as a press, so a rule can do the work.
-  import { Button, Tag } from "#lib/kit/index.js";
+  import { Button, Tag, Toggle } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import type { HubPage } from "./hub.svelte.js";
   import { HUB_ENTITY, ruleLink } from "./links.js";
@@ -159,6 +159,10 @@
             <span class="cursor-grab text-dida-text-faint" aria-hidden="true">☰</span>
             <input bind:value={s.label} class="w-28" placeholder={t("remote.keys.label")} aria-label={t("remote.keys.label")} />
             <IconField {hub} bind:value={s.icon} name={s.label} />
+            <span class="flex items-center gap-1 text-s">
+              <Toggle size="small" checked={!!s.hold} label={t("remote.keys.hold")} onclick={() => (s.hold = s.hold ? undefined : true)} />
+              {t("remote.keys.hold")}
+            </span>
             {#if !s.label.trim()}<Tag tone="err">{t("remote.keys.needsLabel")}</Tag>{/if}
             {#if s.action === "device_cmd"}
               <ActionFields action={s} devices={hub.devices} {own} />

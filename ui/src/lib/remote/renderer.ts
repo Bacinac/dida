@@ -5,7 +5,7 @@
 const BASE = "/remote-render/";
 const ICON_ARCHIVE = "/api/harmony/hub/icons/archive";
 // The vendored build; also busts the browser cache when the files are replaced.
-export const RENDER_BUILD = "07359fe1";
+export const RENDER_BUILD = "4ee090b6";
 
 /** /api/activities `activities[]` as the hub returns it. */
 export interface HubActivity {
@@ -57,6 +57,7 @@ export interface HubAction {
 export interface HubScreenButton extends HubAction {
   label: string;
   icon?: string;
+  hold?: boolean;
 }
 /** One activity's or device's keys, by the Elite's key name, and its screen buttons. */
 export type HubButtons = { screen_buttons?: HubScreenButton[] } & { [key: string]: HubAction | HubScreenButton[] | undefined };

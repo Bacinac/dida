@@ -53,8 +53,8 @@
       <input bind:value={x.label} maxlength="39" class="w-36" placeholder={t("remote.keys.label")} aria-label={t("remote.keys.label")} />
       <IconField {hub} bind:value={x.icon} name={x.label} />
       <span class="flex items-center gap-1 text-s">
-        <Toggle size="small" checked={!!x.hold} label={t("remote.house.hold")} onclick={() => (x.hold = x.hold ? undefined : true)} />
-        {t("remote.house.hold")}
+        <Toggle size="small" checked={!!x.hold} label={t("remote.keys.hold")} onclick={() => (x.hold = x.hold ? undefined : true)} />
+        {t("remote.keys.hold")}
       </span>
       {#if !x.label.trim()}<Tag tone="err">{t("remote.keys.needsLabel")}</Tag>{/if}
       {#if !x.entity || !switchable.some((d) => d.entityId === x.entity)}<Tag tone="err">{t("remote.house.needsEntity")}</Tag>{/if}

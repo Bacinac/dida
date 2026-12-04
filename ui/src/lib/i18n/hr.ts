@@ -661,7 +661,7 @@ export const hr = {
 	'remote.keys.down': 'Pomakni dolje',
 	'remote.house.empty': 'Na ekranu Dom nema stavki.',
 	'remote.house.add': 'Dodaj stavku',
-	'remote.house.hold': 'Držanje',
+	'remote.keys.hold': 'Držanje',
 	'remote.house.needsEntity': 'treba uređaj koji se pali i gasi',
 	'remote.scr.title': 'Ekran',
 	'remote.scr.theme': 'Tema',

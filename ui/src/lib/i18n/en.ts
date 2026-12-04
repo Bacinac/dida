@@ -661,7 +661,7 @@ export const en = {
 	'remote.keys.down': 'Move down',
 	'remote.house.empty': 'Home is empty.',
 	'remote.house.add': 'Add an item',
-	'remote.house.hold': 'Hold',
+	'remote.keys.hold': 'Hold',
 	'remote.house.needsEntity': 'needs a switchable entity',
 	'remote.scr.title': 'Screen',
 	'remote.scr.theme': 'Theme',

@@ -670,7 +670,7 @@ export const en = {
 	'remote.house.needsEntity': 'needs a switchable entity',
 	'remote.scr.title': 'Screen',
 	'remote.scr.theme': 'Theme',
-	'remote.scr.layout': 'Activity layout',
+	'remote.scr.layout': 'Layout',
 	'remote.scr.grid': 'Grid',
 	'remote.scr.list': 'List',
 	'remote.scr.carousel': 'Carousel',

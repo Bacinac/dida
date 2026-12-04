@@ -670,7 +670,7 @@ export const hr = {
 	'remote.house.needsEntity': 'treba uređaj koji se pali i gasi',
 	'remote.scr.title': 'Ekran',
 	'remote.scr.theme': 'Tema',
-	'remote.scr.layout': 'Raspored aktivnosti',
+	'remote.scr.layout': 'Raspored',
 	'remote.scr.grid': 'Mreža',
 	'remote.scr.list': 'Popis',
 	'remote.scr.carousel': 'Vrtuljak',

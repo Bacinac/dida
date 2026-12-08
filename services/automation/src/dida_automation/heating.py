@@ -471,7 +471,8 @@ class HeatingController:
                         want: object, state: _State) -> None:
         """Bring one valve setting to `want` and see that it took: written on a change,
         sent again every RESEND_S while unechoed, and once VERIFY_S has passed reported
-        as a faulty valve (once) and retried at that slower pace from then on."""
+        as a faulty valve (once) and retried at that slower pace from then on, or as
+        soon as the valve is heard from again."""
         reported = state.value(entity_id, capability)
         written, since = self._written.get(entity_id, (None, 0.0))
         now = time.monotonic()
@@ -481,7 +482,7 @@ class HeatingController:
         if entity_id in self._valve_errors:
             room.status = ST_VALVE_ERROR
         if written == want and now - since < VERIFY_S:
-            if entity_id not in self._valve_errors and now - self._sent.get(entity_id, 0.0) >= RESEND_S:
+            if now - self._sent.get(entity_id, 0.0) >= self._resend_after(entity_id, capability, state, now):
                 await self._send(room, entity_id, capability, command, want)
             return
         if written == want:
@@ -494,6 +495,14 @@ class HeatingController:
             log.info("heating: %s → %s (%s, %s)", entity_id, want, room.name, room.profile)
         self._written[entity_id] = (want, now)
         await self._send(room, entity_id, capability, command, want)
+
+    def _resend_after(self, entity_id: str, capability: str, state: _State, now: float) -> float:
+        """A faulty valve is retried slowly while it stays silent. One that has reported
+        since our last write is awake, or freshly paired and on its factory settings."""
+        if entity_id not in self._valve_errors:
+            return RESEND_S
+        heard = state.age(entity_id, capability) < now - self._sent.get(entity_id, 0.0)
+        return RESEND_S if heard else VERIFY_S
 
     async def _send(self, room: Room, entity_id: str, capability: str, command: str, want: object) -> None:
         self._sent[entity_id] = time.monotonic()
@@ -573,7 +582,7 @@ class HeatingController:
         """`_converge` for a target that moves with the room: a head that stops taking
         the reading never echoes one, so every write would count as the room having
         moved. Unechoed since the first write it missed, it is resent every RESEND_S,
-        and after VERIFY_S reported once as a faulty valve and retried every VERIFY_S."""
+        and after VERIFY_S reported once as a faulty valve and retried as `_converge` does."""
         fed = state.value(feed, "number")
         now = time.monotonic()
         since_sent = now - self._sent.get(feed, 0.0)
@@ -589,7 +598,7 @@ class HeatingController:
             log.error("heating: %s did not take %s (reports %r) — check battery/pairing", feed, want, fed)
         if feed in self._valve_errors:
             room.status = ST_VALVE_ERROR
-        if since_sent >= (VERIFY_S if feed in self._valve_errors else RESEND_S):
+        if since_sent >= self._resend_after(feed, "number", state, now):
             if not missed:
                 self._written[feed] = (want, now)
             await self._send(room, feed, "number", "set_value", want)
@@ -787,6 +796,12 @@ class _State:
         if max_age is not None and time.time() - self._at.get(key, 0.0) > max_age:
             return None
         return val
+
+    def age(self, entity_id: str, capability: str) -> float:
+        """Seconds since it was last reported, changed or not; infinite when it is
+        absent or its device unreachable."""
+        at = None if entity_id in self._down else self._at.get((entity_id, capability))
+        return float("inf") if at is None else time.time() - at
 
     def readings(self, entity_id: str, capabilities) -> list[tuple[object, float]]:
         """(value, when it last changed) for each of these capabilities the entity

@@ -359,6 +359,24 @@ async def test_a_faulty_valve_that_takes_the_setting_is_healthy_again():
     assert published(bus, "heating:room:7", "text") == H.ST_WAITING
 
 
+async def test_a_faulty_valve_is_written_as_soon_as_it_reports_again():
+    """A head paired again comes back on its factory setpoint; the slow retry would
+    leave its radiator cold for up to a quarter of an hour."""
+    pool = house({(VALVE, "target_temperature"): (15.0, 3600)})
+    ctrl, bus = await run(pool)
+    ctrl._written[VALVE] = (H.OPEN_SETPOINT, time.monotonic() - H.VERIFY_S - 1)
+    await ctrl.tick()
+    ctrl._sent[VALVE] = time.monotonic() - H.RESEND_S - 1
+    bus.commands.clear()
+    await ctrl.tick()
+    assert commands(bus, VALVE) == [], "silent since the last write: the slow pace"
+    pool.state[(VALVE, "target_temperature")] = (15.0, 5)
+    await ctrl.tick()
+    assert [c.args["value"] for c in commands(bus, VALVE)] == [H.OPEN_SETPOINT]
+    await ctrl.tick()
+    assert len(commands(bus, VALVE)) == 1, "one write per report, not one per tick"
+
+
 @pytest.mark.parametrize("published_before,calling", [(True, True), (False, False), (None, False)])
 async def test_a_restart_inside_the_band_keeps_what_the_room_was_doing(published_before, calling):
     """At 21.0 against 21 a climbing room keeps calling and a cooling one does not;
@@ -718,7 +736,7 @@ async def test_a_head_that_never_takes_the_reading_is_a_valve_error_and_written_
     room moved on every tick: it must be resent like any unechoed write, then
     reported and slowed down, not written every two minutes for good."""
     feed = f"{VALVE}:external_temperature_input"
-    ctrl, bus = await run(house({**SONOFF, (feed, "number"): (17.0, 5)}))
+    ctrl, bus = await run(house({**SONOFF, (feed, "number"): (17.0, 3600)}))
     assert options(bus, "external_temperature_input") == [19.0]
     bus.commands.clear()
     await ctrl.tick()

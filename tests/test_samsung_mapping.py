@@ -1,0 +1,351 @@
+"""Samsung appliances over their own OCF interface — what the adapter reads from a
+washer and what it is willing to send it.
+
+The fixture is a real washer's `/device/0` collection at rest (controller
+DA_WM_TP2_20_COMMON), with everything that identifies the unit left out. Two things
+in it would mislead if read naively: instantaneous power is the board's fixed "no
+reading" literal, and the countdown at rest is the last programme's length.
+
+A command the appliance would silently ignore is refused before it is sent, and one
+it acknowledges without acting on is reported as failed. A certificate the
+appliance denies must stop the adapter loudly, never read as an appliance with no
+state.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import pathlib
+
+import cbor2
+import pytest
+from dida_adapter_samsung import adapter, credential
+from dida_adapter_samsung.adapter import CertificateRefused, Link, SamsungAdapter, _hosts
+from dida_adapter_samsung.mapping import (
+    Refused,
+    entity_id,
+    flatten,
+    kind,
+    readings,
+    remote_control,
+    seconds,
+    title,
+    took,
+    write_for,
+)
+from dida_core import Command, CommandRejected
+from dida_core.health import StatusReporter
+
+WASHER = flatten(json.loads(
+    (pathlib.Path(__file__).parent / "fixtures" / "samsung_washer_device0.json").read_text()))
+DEVICE_ID = "00000000-0000-4000-8000-000000000001"
+STATE = "/operational/state/vs/0"
+
+
+def _washer(**changes) -> dict:
+    res = copy.deepcopy(WASHER)
+    for href, fields in changes.items():
+        res[{"state": STATE, "remote": "/remotectrl/0", "setinfo": "/wm/setinfo/vs/0",
+             "energy": "/energy/consumption/vs/0"}[href]].update(fields)
+    return res
+
+
+def _values(res) -> dict:
+    return {r.cap: r.value for r in readings(res)}
+
+
+RUNNING = {"x.com.samsung.da.state": "Run", "x.com.samsung.da.progress": "Rinse",
+           "x.com.samsung.da.remainingTime": "00:41:30"}
+
+# --- reading ---------------------------------------------------------------------
+
+
+def test_a_washer_at_rest():
+    assert _values(WASHER) == {
+        "on_off": False, "enum": "stop", "enum_options": '["run", "pause", "stop"]',
+        "text": "", "remaining": 0, "energy": 1369.3,
+    }
+
+
+def test_the_boards_fixed_power_literal_is_not_a_reading():
+    assert WASHER["/energy/consumption/vs/0"]["x.com.samsung.da.instantaneousPower"] == "-500"
+    assert "power" not in _values(WASHER)
+    assert _values(_washer(energy={"x.com.samsung.da.instantaneousPower": "93"}))["power"] == 93.0
+
+
+def test_a_running_cycle_reports_its_phase_and_time_left():
+    values = _values(_washer(state=RUNNING))
+    assert (values["enum"], values["text"], values["remaining"]) == ("run", "Rinse", 41 * 60 + 30)
+
+
+def test_a_paused_cycle_keeps_no_countdown():
+    values = _values(_washer(state={**RUNNING, "x.com.samsung.da.state": "Pause"}))
+    assert (values["enum"], values["text"], values["remaining"]) == ("pause", "", 0)
+
+
+def test_energy_is_reported_in_kwh_whatever_unit_the_board_uses():
+    assert _values(_washer(energy={"x.com.samsung.da.cumulativePower": "12.5",
+                                   "x.com.samsung.da.cumulativeUnit": "kWh"}))["energy"] == 12.5
+
+
+def test_identity_comes_from_the_ocf_device_description():
+    assert kind(["oic.wk.d", "oic.d.washer"]) == "washer"
+    assert title("washer") == "Washer"
+    assert kind(["oic.wk.d"]) == "appliance"
+    assert entity_id(DEVICE_ID) == f"samsung:{DEVICE_ID}"
+
+
+def test_seconds_reads_only_a_clock():
+    assert seconds("02:44:00") == 9840
+    assert seconds("soon") == 0
+
+
+def test_anything_but_a_collection_is_not_an_appliance_with_no_state():
+    for answer in (None, {}, [], [{}], {"error": "unauthorized"}):
+        with pytest.raises(ValueError):
+            flatten(answer)
+
+
+# --- writing ---------------------------------------------------------------------
+
+
+def test_the_cycle_is_not_commanded_while_smart_control_is_off():
+    assert remote_control(WASHER) is False
+    with pytest.raises(Refused, match="Smart Control"):
+        write_for("enum", "set_option", {"value": "run"}, WASHER)
+
+
+def test_the_cycle_is_commanded_once_smart_control_is_on():
+    res = _washer(remote={"value": True})
+    write = write_for("enum", "set_option", {"value": "run"}, res)
+    assert write.path == ("operational", "state", "vs", "0")
+    assert write.body == {"x.com.samsung.da.state": "Run"}
+    assert write_for("enum", "set_option", {"value": "stop"}, res).body == {"x.com.samsung.da.state": "Ready"}
+    with pytest.raises(Refused):
+        write_for("enum", "set_option", {"value": "spin"}, res)
+
+
+def test_power_is_not_commanded_on_a_model_that_ignores_it():
+    with pytest.raises(Refused, match="power"):
+        write_for("on_off", "turn_on", {}, WASHER)
+
+
+def test_power_is_commanded_where_the_model_takes_it():
+    res = _washer(setinfo={"x.com.samsung.da.isModelSettingPowerOnOff": "true"})
+    assert write_for("on_off", "toggle", {}, res).body == {"value": True}
+    del res["/power/0"]
+    assert write_for("on_off", "turn_off", {}, res).body == {"x.com.samsung.da.power": "Off"}
+
+
+def test_a_write_has_taken_only_when_the_appliance_reads_back_changed():
+    write = write_for("enum", "set_option", {"value": "run"}, _washer(remote={"value": True}))
+    assert took(write, {"x.com.samsung.da.state": "Run"})
+    assert took(write, {"x.com.samsung.da.state": "Running"})
+    assert not took(write, {"x.com.samsung.da.state": "Ready"})
+    assert not took(write, None)
+
+
+# --- the certificate -------------------------------------------------------------
+
+
+def test_the_minted_certificate_carries_the_identity_the_appliance_authorises():
+    from cryptography import x509
+
+    cert_pem, key_pem = credential.mint()
+    subject = x509.load_pem_x509_certificate(cert_pem.encode()).subject.rfc4514_string()
+    assert f"uuid:{credential.SERVICE_UUID}" in subject
+    assert "PRIVATE KEY" in key_pem and len(key_pem) > 1000
+
+
+class _Session:
+    def __init__(self, code: int, payload: bytes = b"") -> None:
+        self.answer = (code, payload)
+
+    def get(self, path):
+        return self.answer
+
+    def post(self, path, body):
+        return self.answer
+
+
+def test_a_denied_certificate_is_raised_not_read_as_empty():
+    link = Link("192.0.2.25", "cert", "key", lambda *a: None)
+    link._session = _Session(129)
+    with pytest.raises(CertificateRefused):
+        link.read(("device", "0"))
+    with pytest.raises(CertificateRefused):
+        link.write(("power", "0"), {"value": True})
+    link._session = _Session(69, cbor2.dumps({"value": True}))
+    assert link.read(("power", "0")) == {"value": True}
+    link._session = _Session(132)
+    with pytest.raises(RuntimeError):
+        link.read(("device", "0"))
+
+
+# --- lifecycle -------------------------------------------------------------------
+
+
+def test_addresses_are_one_per_line():
+    assert _hosts("192.0.2.25\n\n 192.0.2.26 \n192.0.2.25") == ["192.0.2.25", "192.0.2.26"]
+    assert _hosts("") == []
+
+
+class _Cfg:
+    def get(self, key, default=""):
+        return {"hosts": "192.0.2.25"}.get(key, default)
+
+    def int(self, key, default=0):
+        return default
+
+
+class _Bus:
+    def __init__(self) -> None:
+        self.states: dict[str, object] = {}
+        self.entities: list = []
+        self.reach: list = []
+
+    async def publish_state(self, update) -> None:
+        self.states[update.capability] = update.value
+
+    async def publish_entity(self, info) -> None:
+        self.entities.append(info)
+
+    async def publish_reachability(self, event) -> None:
+        self.reach.append(event)
+
+
+class _Broker:
+    def __init__(self) -> None:
+        self.kept: dict[str, str] = {}
+
+    async def call(self, op, **args):
+        if op == "store":
+            self.kept[args["key"]] = args["value"]
+            return None
+        return self.kept.get(args["key"])
+
+
+class _Link:
+    """An appliance that answers like the captured washer."""
+
+    refuse = False
+    ignore_writes = False
+
+    def __init__(self, host, cert, key, on_push) -> None:
+        self.res = _washer(remote={"value": True})
+        self.written: list = []
+
+    def open(self) -> None:
+        pass
+
+    def read(self, path):
+        if path == ("oic", "d"):
+            return {"di": DEVICE_ID, "rt": ["oic.wk.d", "oic.d.washer"]}
+        if path == ("oic", "sec", "acl"):
+            if self.refuse:
+                raise CertificateRefused("192.0.2.25")
+            return {}
+        if path == ("device", "0"):
+            return [{}] + [{"href": h, "rep": r} for h, r in self.res.items()]
+        return self.res["/" + "/".join(path)]
+
+    def write(self, path, body) -> None:
+        self.written.append((path, body))
+        if not self.ignore_writes:
+            self.res["/" + "/".join(path)].update(body)
+
+    def observe(self, paths) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.fixture
+def rig(monkeypatch):
+    monkeypatch.setattr(adapter, "Link", _Link)
+    monkeypatch.setattr(adapter, "_RETRY_FIRST", 0.01)
+    monkeypatch.setattr(adapter, "_READ_BACK", (0, 0))
+    monkeypatch.setattr(_Link, "refuse", False)
+    monkeypatch.setattr(_Link, "ignore_writes", False)
+    a = SamsungAdapter()
+    a.status = StatusReporter("samsung")
+    a.broker = _Broker()
+    a._bus = _Bus()
+    a._cfg = _Cfg()
+    return a
+
+
+def _command(appliance, cap: str, command: str, args: dict) -> Command:
+    return Command(entity_id=appliance.entity, capability=cap, command=command, args=args, ts_ns=1)
+
+
+async def _served(a: SamsungAdapter, until) -> adapter.Appliance:
+    await a._reconcile()
+    appliance = a._appliances["192.0.2.25"]
+    for _ in range(200):
+        if until(appliance):
+            break
+        await asyncio.sleep(0.01)
+    assert until(appliance)
+    return appliance
+
+
+async def test_a_connected_washer_is_announced_and_its_state_published(rig):
+    washer = await _served(rig, lambda a: a.reachable)
+    assert rig._bus.entities[0].entity_id == f"samsung:{DEVICE_ID}"
+    assert rig._bus.entities[0].name == "Washer"
+    assert rig._bus.states["enum"] == "stop"
+    assert rig._bus.reach[-1].reachable is True
+    assert json.loads(rig.broker.kept["_devices"]) == {"192.0.2.25": {"di": DEVICE_ID, "kind": "washer"}}
+    await rig._drop(washer)
+
+
+async def test_a_refused_certificate_is_an_error_and_publishes_nothing(rig, monkeypatch):
+    monkeypatch.setattr(_Link, "refuse", True)
+    washer = await _served(rig, lambda a: a.error)
+    assert "certificate" in washer.error
+    assert rig._bus.states == {} and rig._bus.entities == []
+    rig._report()
+    assert rig.status._state == "error"
+    await rig._drop(washer)
+
+
+async def test_an_appliance_that_stops_answering_becomes_unreachable(rig, monkeypatch):
+    washer = await _served(rig, lambda a: a.reachable)
+
+    def gone(self, path):
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(_Link, "read", gone)
+    washer.wake.set()
+    await _served(rig, lambda a: a.reachable is False)
+    assert rig._bus.reach[-1].reachable is False
+    await rig._drop(washer)
+
+
+async def test_a_command_is_sent_and_read_back(rig):
+    washer = await _served(rig, lambda a: a.reachable)
+    await rig.handle_command(_command(washer, "enum", "set_option", {"value": "run"}))
+    assert washer.link.written == [(("operational", "state", "vs", "0"), {"x.com.samsung.da.state": "Run"})]
+    assert rig._bus.states["enum"] == "run"
+    await rig._drop(washer)
+
+
+async def test_a_command_the_appliance_ignores_is_reported_failed(rig, monkeypatch):
+    monkeypatch.setattr(_Link, "ignore_writes", True)
+    washer = await _served(rig, lambda a: a.reachable)
+    with pytest.raises(CommandRejected, match="did not act"):
+        await rig.handle_command(_command(washer, "enum", "set_option", {"value": "run"}))
+    assert rig._bus.states["enum"] == "stop"
+    await rig._drop(washer)
+
+
+async def test_a_command_the_model_cannot_take_never_leaves(rig):
+    washer = await _served(rig, lambda a: a.reachable)
+    with pytest.raises(CommandRejected, match="power"):
+        await rig.handle_command(_command(washer, "on_off", "turn_on", {}))
+    assert washer.link.written == []
+    await rig._drop(washer)

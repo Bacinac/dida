@@ -123,7 +123,7 @@ sh "$ROOT/tests/dev-current.sh"
 # scripts/pre-push-tests.sh, which only invokes this once dida/base is built; here
 # we REQUIRE every image, so a partial build is a loud failure, never a quiet pass.)
 REQUIRED="base api automation engine journal netmgr adapter-notify adapter-frigate adapter-broadlink adapter-homekit adapter-govee adapter-announce adapter-ecowitt adapter-mqtt adapter-shelly adapter-esphome adapter-tuya adapter-smartthings \
-  adapter-androidtv adapter-samsungtv adapter-opus adapter-cast adapter-dlna adapter-denon adapter-harmony adapter-heos adapter-volumio \
+  adapter-androidtv adapter-samsung adapter-samsungtv adapter-opus adapter-cast adapter-dlna adapter-denon adapter-harmony adapter-heos adapter-volumio \
   adapter-calendar adapter-contacts adapter-baba adapter-roidmi adapter-dreame adapter-panasonic adapter-cloudflare adapter-presence adapter-unifi planvision"
 missing=""
 for name in $REQUIRED; do
@@ -455,6 +455,7 @@ adapter_test heos
 adapter_test volumio tests/test_volumio_lifecycle.py
 adapter_test roidmi
 adapter_test dreame
+adapter_test samsung
 adapter_test samsungtv
 adapter_test opus tests/test_opus_announce.py tests/test_opus_lifecycle.py
 adapter_test baba tests/test_baba_light.py

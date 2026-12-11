@@ -1,0 +1,156 @@
+[
+ {},
+ {
+  "href": "/alarms/vs/0",
+  "rep": {}
+ },
+ {
+  "href": "/energy/consumption/vs/0",
+  "rep": {
+   "x.com.samsung.da.instantaneousPower": "-500",
+   "x.com.samsung.da.instantaneousPowerUnit": "W",
+   "x.com.samsung.da.cumulativePower": "1369300",
+   "x.com.samsung.da.cumulativeUnit": "Wh",
+   "x.com.samsung.da.cumulativeDate": "1796997600",
+   "x.com.samsung.da.cumulativeDateUTC": "1796994000",
+   "x.com.samsung.da.cumulativeSavedPower": "0"
+  }
+ },
+ {
+  "href": "/energy/consumption/0",
+  "rep": {}
+ },
+ {
+  "href": "/power/vs/0",
+  "rep": {
+   "x.com.samsung.da.power": "Off"
+  }
+ },
+ {
+  "href": "/power/0",
+  "rep": {
+   "value": false
+  }
+ },
+ {
+  "href": "/kidslock/vs/0",
+  "rep": {
+   "x.com.samsung.da.kidsLock": "Ready"
+  }
+ },
+ {
+  "href": "/kidslock/0",
+  "rep": {
+   "value": false
+  }
+ },
+ {
+  "href": "/operational/state/vs/0",
+  "rep": {
+   "x.com.samsung.da.state": "Ready",
+   "x.com.samsung.da.remainingTime": "02:44:00",
+   "x.com.samsung.da.progressPercentage": "1",
+   "x.com.samsung.da.progress": "None",
+   "x.com.samsung.da.delayEndTime": "00:00:00",
+   "x.com.samsung.da.supportedProgress": [
+    "None",
+    "Weightsensing",
+    "Wash",
+    "Rinse",
+    "Spin",
+    "Finish"
+   ]
+  }
+ },
+ {
+  "href": "/operational/state/0",
+  "rep": {
+   "currentMachineState": "idle",
+   "machineStates": [
+    "pause",
+    "active",
+    "idle"
+   ],
+   "jobStates": [
+    "None",
+    "Weightsensing",
+    "Wash",
+    "Rinse",
+    "Spin",
+    "Finish"
+   ],
+   "currentJobState": "None",
+   "remainingTime": "02:44:00",
+   "progressPercentage": "1"
+  }
+ },
+ {
+  "href": "/washer/vs/0",
+  "rep": {
+   "x.com.samsung.da.detergentLevel": "0",
+   "x.com.samsung.da.softenerLevel": "0",
+   "x.com.samsung.da.waterTemperature": "40",
+   "x.com.samsung.da.supportedWaterTemperature": [
+    "None",
+    "Cold",
+    "20",
+    "30",
+    "40",
+    "60",
+    "90"
+   ],
+   "x.com.samsung.da.spinLevel": "1400",
+   "x.com.samsung.da.supportedSpinLevel": [
+    "RinseHold",
+    "NoSpin",
+    "400",
+    "800",
+    "1000",
+    "1200",
+    "1400"
+   ],
+   "x.com.samsung.da.rinseCycles": "2",
+   "x.com.samsung.da.supportedRinseCycles": [
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5"
+   ]
+  }
+ },
+ {
+  "href": "/st/washercourse/vs/0",
+  "rep": {
+   "x.com.samsung.da.st.washerMode": "Table_02_Course_1C",
+   "x.com.samsung.da.st.courseTable": "Table_02"
+  }
+ },
+ {
+  "href": "/wm/setinfo/vs/0",
+  "rep": {
+   "x.com.samsung.da.isModelSettingWithoutSC": "true",
+   "x.com.samsung.da.aiCourse": "true_formobile",
+   "x.com.samsung.da.isModelSettingPowerOnOff": "false"
+  }
+ },
+ {
+  "href": "/wm/jobbeginingstatus/vs/0",
+  "rep": {
+   "x.com.samsung.da.currentStatus": "None"
+  }
+ },
+ {
+  "href": "/remotectrl/vs/0",
+  "rep": {
+   "x.com.samsung.da.remoteControlEnabled": "false"
+  }
+ },
+ {
+  "href": "/remotectrl/0",
+  "rep": {
+   "value": false
+  }
+ }
+]

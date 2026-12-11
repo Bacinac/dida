@@ -18,9 +18,9 @@ adapter and service is named here, none that was deleted, and the counts match.
 │   ├── planvision/       # floor-plan image → border/room polygons (classical CV, OpenCV, CPU)
 │   ├── runner/           # compose control plane: enable/disable/restart a service from the UI
 │   └── matter-bridge/    # Matter aggregator (TS/matter.js) exposing DIDA entities
-├── adapters/             # 37 adapters, one process per protocol
+├── adapters/             # 38 adapters, one process per protocol
 │   ├── mqtt/ esphome/ shelly/ tuya/ homekit/ govee/ iammeter/ cloudflare/  # bridges and devices
-│   ├── cast/ dlna/ denon/ heos/ harmony/ broadlink/ androidtv/ samsungtv/ opus/ volumio/  # AV and media
+│   ├── cast/ dlna/ denon/ heos/ harmony/ broadlink/ androidtv/ samsung/ samsungtv/ opus/ volumio/  # AV and media
 │   ├── presence/ unifi/ ecowitt/ astro/ solar/ frigate/ baba/ smartthings/  # sensors, presence, vision
 │   └── landroid/ roidmi/ dreame/ midea/ panasonic/ peer/ virtual/ notify/ announce/ calendar/ contacts/  # cloud, helpers, notify
 ├── ui/                   # SvelteKit 3 / Svelte 5 / Tailwind 4

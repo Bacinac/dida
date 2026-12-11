@@ -1264,6 +1264,45 @@ services:
       retries: 4
       start_period: 20s
 
+  adapter-samsung:
+    # Samsung appliances over their own OCF interface (CoAP over DTLS). Host net:
+    # an appliance answers the directory read from another source port, which the
+    # docker bridge's NAT drops, so NATS is reached at the published loopback port.
+    build:
+      context: .
+      dockerfile: adapters/samsung/Dockerfile
+    image: dida/adapter-samsung:latest
+    container_name: dida-adapter-samsung
+    security_opt:
+      - "no-new-privileges:true"
+    profiles: ["samsung"]
+    <<: *dida-logging
+    network_mode: host
+    environment:
+      <<: *dida-env
+      DIDA_NATS_URL: nats://127.0.0.1:4232
+    volumes:
+      - type: volume
+        source: dida-keys
+        target: /run/dida-key
+        read_only: true
+        volume:
+          subpath: samsung
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-samsung 2>/dev/null || echo 0) )) -lt 30"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
   adapter-samsungtv:
     # Samsung Tizen TV over its own LAN API (REST 8001, remote websocket 8002). Host
     # net: turning the TV on is a wake-on-LAN broadcast, which does not leave the
@@ -2215,7 +2254,8 @@ services:
 
   adapter-smartthings:
     # Samsung appliances/AV (TV, soundbar, AC, washer, fridge, robot vacuum) via
-    # the SmartThings CLOUD (OAuth 2.0) — these devices have no local API. Client
+    # the SmartThings CLOUD (OAuth 2.0); `adapter-samsung` reaches appliances with a
+    # local interface without it. Client
     # creds + the rolling refresh token live encrypted in the DB (Settings →
     # Adapters → Connect); needs outbound internet to the SmartThings cloud.
     build:

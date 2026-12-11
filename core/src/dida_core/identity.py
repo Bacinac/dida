@@ -54,7 +54,7 @@ ADAPTERS: frozenset[str] = frozenset({
     "cloudflare", "contacts", "denon", "dlna", "dreame", "ecowitt", "esphome",
     "frigate", "govee", "harmony", "heos", "homekit", "iammeter", "landroid",
     "midea", "mqtt", "notify", "opus", "panasonic", "peer", "presence", "roidmi",
-    "samsungtv", "shelly", "smartthings", "solar", "tuya", "unifi", "virtual",
+    "samsung", "samsungtv", "shelly", "smartthings", "solar", "tuya", "unifi", "virtual",
     "volumio",
 })
 SERVICES: frozenset[str] = frozenset({"matter-bridge"})

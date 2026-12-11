@@ -386,6 +386,14 @@ ADAPTER_CONFIG: dict[str, list[ConfigField]] = {
                     help="Display name; builds the samsungtv:<name> entity."),
         ConfigField("poll_seconds", "Poll interval (s)", type="number", default="5"),
     ],
+    # Samsung appliances over their own OCF interface. The client certificate the
+    # adapter mints lives in the adapter-managed `_credential` blob (encrypted),
+    # never a field.
+    "samsung": [
+        ConfigField("hosts", "Appliances — IP", type="textarea", placeholder="192.0.2.25",
+                    help="One address per line."),
+        ConfigField("poll_seconds", "Poll interval (s)", type="number", default="15"),
+    ],
     "presence": [
         ConfigField("mqtt_url", "OwnTracks MQTT URL", placeholder="mqtt://mosquitto:1883", help="The broker OwnTracks publishes locations to."),
         ConfigField("username", "MQTT user"),
@@ -456,7 +464,7 @@ ADAPTER_CONFIG: dict[str, list[ConfigField]] = {
 # Adapter-managed rows (not form fields) that hold credentials: OAuth grants, the
 # ADB keypair, a TV's pairing token, HomeKit pairings. Stored encrypted like a
 # secret field; the api seals and opens them for the adapter (dida_api.broker).
-SEALED_KEYS = frozenset({"_oauth", "_adb_key", "_token", "pairings"})
+SEALED_KEYS = frozenset({"_oauth", "_adb_key", "_credential", "_token", "pairings"})
 
 
 def _fernet(secret: str):

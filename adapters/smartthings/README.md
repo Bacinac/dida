@@ -1,7 +1,9 @@
 # SmartThings
 
-For Samsung appliances and AV equipment that talk only to the SmartThings cloud:
-washers, dryers, dishwashers, ovens, air conditioners, soundbars. The adapter
+For Samsung appliances and AV equipment reached through the SmartThings cloud:
+washers, dryers, dishwashers, ovens, air conditioners, soundbars. An appliance
+that answers on the LAN is better served by the `samsung` adapter, which needs
+no cloud and no account. The adapter
 reads and controls them through the SmartThings API and polls every 30 seconds
 (Poll interval). Zigbee devices are better served by DIDA's own Zigbee adapter
 (Zigbee2MQTT), and a Samsung TV on the LAN by the `samsungtv` adapter, which

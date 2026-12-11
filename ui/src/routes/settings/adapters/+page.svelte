@@ -717,7 +717,7 @@
   const ADAPTER_NAMES: Record<string, string> = {
     govee: "Govee", mqtt: "Zigbee / MQTT", unifi: "UniFi", homekit: "HomeKit",
     esphome: "ESPHome", dlna: "DLNA", heos: "HEOS", denon: "Denon / Marantz",
-    baba: "BABA (NVR)", androidtv: "Android TV", samsungtv: "Samsung TV", opus: "OPUS", cloudflare: "Cloudflare",
+    baba: "BABA (NVR)", androidtv: "Android TV", samsung: "Samsung appliances", samsungtv: "Samsung TV", opus: "OPUS", cloudflare: "Cloudflare",
   };
   const friendlyName = (adapter: string) =>
     ADAPTER_NAMES[adapter] || (adapter.charAt(0).toUpperCase() + adapter.slice(1));

@@ -1,0 +1,18 @@
+[project]
+name = "dida-adapter-samsung"
+version = "0.1.0"
+description = "DIDA Samsung appliances adapter — washers, dryers and their kin over the appliance's own OCF interface (CoAP over DTLS), no SmartThings cloud"
+requires-python = ">=3.15"
+dependencies = [
+    "dida-core",
+    "smartthings-local",
+    "cbor2",
+    "cryptography",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dida_adapter_samsung"]

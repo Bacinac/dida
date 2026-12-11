@@ -460,6 +460,7 @@ const ADAPTER_LABELS: Record<string, string> = {
   denon: "Denon/Marantz",
   announce: "Announce",
   androidtv: "Android TV",
+  samsung: "Samsung appliances",
   samsungtv: "Samsung TV",
   smartthings: "SmartThings",
   homekit: "HomeKit",

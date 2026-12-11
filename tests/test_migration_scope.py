@@ -38,7 +38,7 @@ _DEVICE_NAMESPACES = (
     "esphome", "shelly", "tuya", "baba", "mqtt", "govee", "broadlink", "frigate",
     "cast", "dlna", "denon", "heos", "harmony", "androidtv", "volumio", "landroid",
     "roidmi", "midea", "panasonic", "smartthings", "iammeter", "unifi", "dreame",
-    "samsungtv", "opus",
+    "samsung", "samsungtv", "opus",
 )
 _ENTITY = re.compile(rf"\b({'|'.join(_DEVICE_NAMESPACES)}):[a-z0-9_]+", re.I)
 # Row identity in a table that holds an installation's own content.

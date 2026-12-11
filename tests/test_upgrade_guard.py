@@ -334,3 +334,44 @@ flock -n "$REPO_ROOT/.deploy.lock.home" true
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
     assert "UNLOCKED" not in result.stderr
+
+
+def _health_bad(tmp_path, services: str | None, ps: str) -> str:
+    """`health_bad` from the real script, run against a stand-in `docker`."""
+    body = re.search(r"^health_bad\(\) \{\n.*?^\}\n", UPGRADE.read_text(), re.S | re.M).group(0)
+    fake = tmp_path / "docker"
+    answer = "exit 1" if services is None else f"printf '%s\\n' {services}"
+    fake.write_text(f"""#!/bin/sh
+case "$*" in
+  "compose config --services") {answer} ;;
+  "compose ps -a"*) cat <<'PS'
+{ps}
+PS
+  ;;
+esac
+""")
+    fake.chmod(0o755)
+    run = subprocess.run(["sh", "-c", f'PATH="{tmp_path}:$PATH"\n{body}\nhealth_bad'],
+                         capture_output=True, text=True, check=True)
+    return run.stdout.strip()
+
+
+_PS = """api dida-api Up 2 minutes (healthy)
+keys dida-keys Exited (0) 2 minutes ago
+cloudflared dida-cloudflared Exited (0) 3 days ago
+engine dida-engine {engine}"""
+
+
+def test_a_stopped_container_of_a_profile_switched_off_is_not_a_failure(tmp_path):
+    assert _health_bad(tmp_path, "api keys engine", _PS.format(engine="Up 2 minutes (healthy)")) == ""
+
+
+def test_a_stopped_service_the_profiles_enable_still_fails(tmp_path):
+    assert _health_bad(tmp_path, "api keys engine", _PS.format(engine="Exited (1) 5 seconds ago")) \
+        == "dida-engine Exited (1) 5 seconds ago"
+    assert _health_bad(tmp_path, "api keys engine cloudflared",
+                       _PS.format(engine="Up 2 minutes (healthy)")) == "dida-cloudflared Exited (0) 3 days ago"
+
+
+def test_an_unreadable_service_list_fails_the_gate(tmp_path):
+    assert "cannot tell which services" in _health_bad(tmp_path, None, _PS.format(engine="Up (healthy)"))

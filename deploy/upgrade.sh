@@ -306,8 +306,18 @@ if [ -n "$STATE_HOST" ]; then
 fi
 
 health_bad() {
+  # Only the services the enabled profiles start are judged. `ps -a` also lists
+  # the stopped container of a service whose profile this installation has since
+  # switched off (a connector that moved to another host); `up` no longer starts
+  # it, so its being down is the configuration, not a failure. A service list
+  # that cannot be read is itself reported, never taken for "nothing to judge".
+  enabled=$(docker compose config --services) && [ -n "$enabled" ] \
+    || { echo "docker compose config --services failed: cannot tell which services to judge"; return; }
   # dida-keys is a one-shot: Exited (0) is it having done its job.
-  docker compose ps -a --format '{{.Name}} {{.Status}}' \
+  docker compose ps -a --format '{{.Service}} {{.Name}} {{.Status}}' \
+    | awk -v enabled="$enabled" '
+        BEGIN { n = split(enabled, s, "\n"); for (i = 1; i <= n; i++) on[s[i]] = 1 }
+        ($1 in on) { sub(/^[^ ]+ /, ""); print }' \
     | grep -vE '^dida-keys Exited \(0\)' \
     | grep -E 'unhealthy|health: starting|Exited|Restarting|Created|Dead' || true
 }

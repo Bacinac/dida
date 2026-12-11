@@ -25,7 +25,8 @@ Three planes:
      watchdog and the DR backup), a snapshot on start and every 60 s. Mirrored
      onto one device per install, `baba:site:<key>`, which goes unreachable when
      the snapshots stop: that is BABA's api gone, the same signal as a silent
-     `baba.state`.
+     `baba.state`. One camera without a picture is BABA's own `online` on that
+     camera's snapshot, mirrored onto that camera alone.
   4. MEDIA — pixels never touch the bus: each camera carries a `camera` descriptor
      (go2rtc live + BABA's REST archive); the browser pulls frames through DIDA's
      own proxy, which presents the peer key server-side.
@@ -368,6 +369,10 @@ class BabaAdapter:
         self._object_names: dict[str, str] = {}  # gid -> name (last inline value)
         self._last: dict[tuple[str, str], object] = {}  # (entity, cap) -> last published
         self._reach: dict[str, bool] = {}  # camera uuid -> reachability last asserted
+        # Cameras BABA itself reported without a picture (`online: false`). Kept
+        # apart from `_reach`, which a silent install also turns false: when the
+        # install speaks again, only BABA's `online: true` brings these back.
+        self._no_picture: set[str] = set()
 
     # ------------------------------------------------------------------ config
     def _incomplete_sites(self) -> list[str]:
@@ -573,6 +578,7 @@ class BabaAdapter:
                 await site.nc.close()
         for cid in site.roster:
             self._reach.pop(cid, None)
+            self._no_picture.discard(cid)
             forget_reachable(self._cam_dev(cid), NAMESPACE)
         self._reach.pop(self._site_dev(site), None)
         forget_reachable(self._site_dev(site), NAMESPACE)
@@ -709,9 +715,7 @@ class BabaAdapter:
             self._camera_names[cid] = name
         dev = self._cam_dev(cid)
         self._register_camera(cid)
-        if self._reach.get(cid) is not True:
-            self._reach[cid] = True
-            await set_reachable(self._bus, dev, NAMESPACE, True)
+        await self._mirror_online(st, cid, dev)
 
         for cap in _CAM_CAPS:
             if cap in st:
@@ -725,6 +729,23 @@ class BabaAdapter:
         self._mirror_scenes(st, cid, dev)
         self._mirror_identities(st, cid, dev)
         self._mirror_objects(st, cid, dev)
+
+    async def _mirror_online(self, st: dict, cid: str, dev: str) -> None:
+        # `online` is BABA's verdict on whether analysed frames still arrive from
+        # this camera. Absent means BABA does not know: an event-manager in its
+        # first minutes, or a BABA older than the field. Then a camera BABA last
+        # called offline stays so, and any other is there because its install speaks.
+        online = st.get("online")
+        if isinstance(online, bool):
+            (self._no_picture.discard if online else self._no_picture.add)(cid)
+        reachable = cid not in self._no_picture
+        if self._reach.get(cid) is reachable:
+            return
+        self._reach[cid] = reachable
+        detail = "" if reachable else f"{self._camera_names.get(cid, cid)}: BABA has no picture from the camera"
+        if not reachable:
+            log.warning("baba: %s (since %s)", detail, st.get("since"))
+        await set_reachable(self._bus, dev, NAMESPACE, reachable, detail=detail)
 
     def _mirror_zones(self, st: dict, cid: str, dev: str) -> None:
         # `zones` / `scenes` are keyed by the zone/region UUID and the ROSTER is the only
@@ -1066,6 +1087,7 @@ class BabaAdapter:
             cid = dk.removeprefix("baba:")
             self._known_cameras.discard(cid)
             self._reach.pop(cid, None)
+            self._no_picture.discard(cid)
             forget_reachable(dk, NAMESPACE)
             self._camera_names.pop(cid, None)
             for s in self._sites.values():

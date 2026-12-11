@@ -13,6 +13,13 @@ exclude = ["services/matter-bridge"]  # TypeScript (matter.js), not a uv package
 [tool.uv.sources]
 dida-core = { workspace = true }
 
+[tool.uv]
+# orjson has no release without PYSEC-2026-4403…4406. aiohomekit and
+# pysmartthings import it only for loads and dumps, which core/src/orjson
+# answers on the standard library's json; the compiled package is installed
+# nowhere. docker/excludes.txt says the same to every `uv pip install`.
+exclude-dependencies = ["orjson"]
+
 [dependency-groups]
 lint = ["ruff>=0.16"]
 

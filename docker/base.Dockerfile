@@ -37,6 +37,10 @@ WORKDIR /app
 # Regenerate both after editing any pyproject dependency: docker/lock.sh.
 COPY docker/constraints.txt ./constraints.txt
 ENV UV_CONSTRAINT=/app/constraints.txt
+# The packages no image installs (the root pyproject's exclude-dependencies says why);
+# the lock leaves them out, and this keeps `uv pip install` from resolving them anyway.
+COPY docker/excludes.txt ./excludes.txt
+ENV UV_EXCLUDE=/app/excludes.txt
 
 # Core is shared by every service; install it into the base venv so each
 # service image is a thin delta on top.

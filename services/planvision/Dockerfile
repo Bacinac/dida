@@ -28,6 +28,8 @@ WORKDIR /app
 # the extracted room outlines) behind a green build.
 COPY docker/constraints.txt ./constraints.txt
 ENV UV_CONSTRAINT=/app/constraints.txt
+COPY docker/excludes.txt ./excludes.txt
+ENV UV_EXCLUDE=/app/excludes.txt
 COPY services/planvision/ ./services/planvision/
 RUN uv pip install --python /opt/venv/bin/python ./services/planvision
 

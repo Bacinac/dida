@@ -673,6 +673,63 @@ async def test_a_silent_location_takes_its_cameras_down_until_it_speaks(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_a_camera_baba_calls_offline_goes_down_alone():
+    a = _adapter()
+    a._camera_names["ab12"] = "West"
+    await _feed(a, {"camera_id": "cf97", "online": True, "since": "2026-12-11T08:15:22+00:00"})
+    await _feed(a, {"camera_id": "ab12", "online": True, "since": "2026-12-11T08:15:22+00:00"})
+    await _feed(a, {"camera_id": "cf97", "online": False, "since": "2026-12-11T09:00:00+00:00"})
+    await _feed(a, {"camera_id": "cf97", "online": False, "since": "2026-12-11T09:00:00+00:00"})
+    await _feed(a, {"camera_id": "ab12", "online": True, "since": "2026-12-11T08:15:22+00:00"})
+    assert [r[:2] for r in a._bus.reach] == [
+        ("baba:cf97", True), ("baba:ab12", True), ("baba:cf97", False)], \
+        "the other camera stays up, and the repeat each minute says nothing new"
+    assert a._bus.reach[-1][2] == "Patio: BABA has no picture from the camera"
+
+    await _feed(a, {"camera_id": "cf97", "online": True, "since": "2026-12-11T09:20:00+00:00"})
+    assert a._bus.reach[-1] == ("baba:cf97", True, "")
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_without_online_keeps_an_offline_camera_down():
+    """BABA's event-manager omits `online` until it knows, for up to five minutes
+    after it starts; a camera it last called offline is not back because of that."""
+    a = _adapter()
+    await _feed(a, {"camera_id": "cf97", "online": False, "since": None})
+    assert a._bus.reach == [("baba:cf97", False, "Patio: BABA has no picture from the camera")]
+    await _feed(a, {"camera_id": "cf97", "motion": False})
+    assert len(a._bus.reach) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_offline_camera_stays_down_when_its_silent_location_speaks_again(monkeypatch):
+    import dida_adapter_baba.adapter as mod
+
+    a = _adapter()
+    a._camera_names["ab12"] = "West"
+    a._sites[site_key("Kuća")].roster = {"cf97", "ab12"}
+    await _feed(a, {"camera_id": "cf97", "online": False, "since": None})
+    await _feed(a, {"camera_id": "ab12", "online": True, "since": None})
+    a._sites[site_key("Kuća")].heard -= SILENCE_S + 1
+    ticks = iter([None])
+
+    async def one_tick(_s):
+        if next(ticks, "stop") == "stop":
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(mod.asyncio, "sleep", one_tick)
+    with pytest.raises(asyncio.CancelledError):
+        await a._silence_loop()
+    monkeypatch.undo()
+    assert a._bus.reach[-1][:2] == ("baba:ab12", False)
+
+    await _feed(a, {"camera_id": "cf97", "motion": False})
+    await _feed(a, {"camera_id": "ab12", "motion": False})
+    assert [r[:2] for r in a._bus.reach[-1:]] == [("baba:ab12", True)]
+    assert a._reach == {"cf97": False, "ab12": True}
+
+
+@pytest.mark.asyncio
 async def test_a_reconnect_asks_for_the_roster_again(monkeypatch):
     import dida_adapter_baba.adapter as mod
 

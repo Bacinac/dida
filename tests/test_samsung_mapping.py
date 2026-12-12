@@ -20,6 +20,7 @@ import json
 import pathlib
 
 import cbor2
+import msgspec
 import pytest
 from dida_adapter_samsung import adapter, credential
 from dida_adapter_samsung.adapter import CertificateRefused, Link, SamsungAdapter, _hosts
@@ -35,7 +36,7 @@ from dida_adapter_samsung.mapping import (
     took,
     write_for,
 )
-from dida_core import Command, CommandRejected
+from dida_core import Command, CommandRejected, StateUpdate
 from dida_core.health import StatusReporter
 
 WASHER = flatten(json.loads(
@@ -67,6 +68,13 @@ def test_a_washer_at_rest():
         "on_off": False, "enum": "stop", "enum_options": '["run", "pause", "stop"]',
         "text": "", "remaining": 0, "energy": 1369.3,
     }
+
+
+def test_every_reading_survives_the_wire():
+    for r in readings(_washer(state=RUNNING)):
+        sent = StateUpdate(entity_id="samsung:x", capability=r.cap, value=r.value, adapter="samsung",
+                           ts_ns=1, unit=r.unit, category=r.category, diagnostic=r.diagnostic)
+        assert msgspec.json.decode(msgspec.json.encode(sent), type=StateUpdate) == sent, r.cap
 
 
 def test_the_boards_fixed_power_literal_is_not_a_reading():

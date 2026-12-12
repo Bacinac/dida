@@ -59,7 +59,7 @@ class Reading:
     cap: str
     value: object
     unit: str | None = None
-    category: str | None = None
+    category: str = "control"
     diagnostic: bool = False
 
 

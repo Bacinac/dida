@@ -69,7 +69,6 @@
   let configItem = $state<PlaceItem | null>(null);   // marker whose icon/size/glow panel is open
   // Expanded room label (tap a room's temperature) + a value's history popover.
   let roomOpen = $state<RoomLabel | null>(null);
-  let roomCapSel = $state<string | null>(null);   // the reading charted in the open room's details
   let hist = $state<{ readings: { entityId: string; cap: string }[]; cap: string; name: string; x: number; y: number } | null>(null);
   let detailId = $state<string | null>(null);   // device-detail panel target
   let histArm = false; // backdrop close armed by a pointerdown ON the backdrop (not a stray hold-release click)
@@ -113,6 +112,8 @@
 
   const isPlaced = isPlacedAny;
   const itemPos = (it: PlaceItem): { x: number; y: number } | null => itemPosOn(it, floor);
+  // The entrances a person opens, marked by a colour of their own, stand larger.
+  const isEntry = (it: PlaceItem): boolean => !!it.members[0]?.fpStyle?.color && it.members[0]?.fpStyle?.effect !== "media";
   const placedItems = $derived(items.map((it) => ({ it, p: itemPos(it) })).filter((x) => x.p));
   // A "now playing" media marker with nothing playing hides in view mode (still draggable
   // in edit) — its icon shows only while audio/video is on.
@@ -1366,6 +1367,7 @@
     {/if}
 
     <FloorGlow {glows} />
+    {#if !edit}<div class="absolute right-3 top-3 z-[31] max-sm:hidden"><PresencePanel class="" faces /></div>{/if}
 
     {#if edit}
       <div class="pointer-events-none absolute inset-0 z-[1] opacity-40"
@@ -1584,9 +1586,9 @@
     {#each placedItems as { it, p } (it.key)}
       {#if p}
         <!-- svelte-ignore a11y_no_static_element_interactions -- device marker: drag to place in edit mode, hold to inspect otherwise; both are pointer gestures over a plan -->
-        <div style="left:{p.x}%; top:{p.y}%; transform: translate(-50%,-50%) scale(calc({it.scale * markerScale} * var(--fp-mark, 1)))"
+        <div style="left:{p.x}%; top:{p.y}%; transform: translate(-50%,-50%) scale(calc({it.scale * markerScale} * var(--fp-mark, 1) * var(--fp-big, 1)))"
           class:hidden={!edit && mediaIdle(it)}
-          class="@max-xl:[--fp-mark:0.95] @max-md:[--fp-mark:0.85] absolute z-30 {edit && mode !== 'devices' ? 'pointer-events-none opacity-60' : ''} {edit ? (dragKey === it.key ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}"
+          class="@max-xl:[--fp-mark:0.95] @max-md:[--fp-mark:0.85] absolute z-30 {isEntry(it) ? '[--fp-big:1.35] @max-md:[--fp-big:1.15]' : ''} {edit && mode !== 'devices' ? 'pointer-events-none opacity-60' : ''} {edit ? (dragKey === it.key ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}"
           onpointerdown={(e) => onDown(e, it)} onpointermove={(e) => onMove(e, it)} onpointerup={(e) => onUp(e, it)}
           onpointercancel={clearPress} onpointerleave={clearPress}
           onkeydown={(e) => { if (!edit && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); shortTap(it); } }}
@@ -1714,14 +1716,16 @@
       </div>
     {:else if roomOpen && roomOpenLive}
       {@const vals = roomOpenLive.caps.filter((c) => !c.hidden && c.mean != null)}
-      {@const rc = vals.find((c) => c.cap === roomCapSel) ?? stripCap(vals) ?? vals[0]}
       <button type="button" onclick={() => (roomOpen = null)} aria-label={t("fp.close")} class="absolute inset-0 z-40"></button>
       <div style={aPos(roomOpenLive.x, roomOpenLive.y)} class="absolute z-[41] w-96 max-w-[calc(100%-1rem)]">
         {@render closeX(() => (roomOpen = null))}
-        <FloorHistory name={devices.roomLabel(roomOpenLive.area)} cap={rc.cap}
-          readings={rc.readings.filter((r) => r.included).map((r) => ({ entityId: r.entityId, cap: rc.cap }))}
-          values={vals.map((c) => ({ cap: c.cap, value: `${formatValue(c.cap, c.mean as number)}${c.cap === "temperature" ? "°" : (capMeta(c.cap).unit ?? "")}` }))}
-          onpick={(c) => (roomCapSel = c)}
+        <FloorHistory name={devices.roomLabel(roomOpenLive.area)}
+          rows={vals.map((c) => ({
+            cap: c.cap,
+            tone: stateColor(c.cap, c.mean as number),
+            value: `${formatValue(c.cap, c.mean as number)}${c.cap === "temperature" ? "°" : (capMeta(c.cap).unit ?? "")}`,
+            readings: c.readings.filter((r) => r.included).map((r) => ({ entityId: r.entityId, cap: c.cap })),
+          }))}
           ondetail={(entityId) => { detailId = entityId; roomOpen = null; }} />
       </div>
     {/if}
@@ -1849,12 +1853,8 @@
   {/if}
 </div>
 
-<!-- Users track: who's where, right under the plan. Same presence strip as the
-     Devices page (one chip per person: name + current zone / "Vani", stale-faded
-     once reports stop). Aligned to the plan's width; hidden while arranging. -->
-{#if !edit}
-  <PresencePanel class="mx-auto mt-3 w-full sm:w-[var(--fp-w)]" />
-{/if}
+<!-- On a narrow plan the faces would cover its markers, so they stand under it. -->
+{#if !edit}<div class="mt-3 flex justify-center sm:hidden"><PresencePanel class="" faces /></div>{/if}
 </div>
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape") menuOpen = false; onPlanKey(e); }}

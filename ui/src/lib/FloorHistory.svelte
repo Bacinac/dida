@@ -1,10 +1,11 @@
 <script lang="ts">
-  // Inline history popover for a room reading, opened by tapping a value in the
-  // expanded room label. Keeps the user on the plan — a focused chart + range
-  // picker, reusing the same TimeChart as /history. A reading can be backed by
+  // Inline history popover, on the plan. For one reading it is a chart with a range
+  // picker, the same TimeChart as /history. For a room it is the room's readings one
+  // under another, each on a line, and the chart of the one that is pressed opens
+  // under it; nothing is charted until then. A reading can be backed by
   // several sensors (a two-thermometer room): we plot the room MEAN over time,
   // bucket-aligned across those sensors (one sensor → its own series, exactly).
-  import { Button, Picks } from "#lib/kit/index.js";
+  import { Button, Picks, Row } from "#lib/kit/index.js";
   import { api, type HistorySeries, type HistoryNumPoint, type HistoryStrPoint } from "#lib/api.js";
   import {
     MOWER_STATE_ORDER, capLabel, capMeta, mowerStateLabel, parkedVehicleLane, parkedVehicleLaneLabel,
@@ -13,13 +14,19 @@
   import { t } from "#lib/i18n/index.js";
   import TimeChart from "#lib/TimeChart.svelte";
 
-  let { readings, cap, name, values = [], onpick, ondetail }: {
-    readings: { entityId: string; cap: string }[]; cap: string; name: string;
-    // a room's details: its current readings, the charted one chosen among them
-    values?: { cap: string; value: string }[];
-    onpick?: (cap: string) => void;
+  type Reading = { entityId: string; cap: string };
+  let { readings: one = [], cap: oneCap = "", name, rows = [], ondetail }: {
+    // one reading's history …
+    readings?: Reading[]; cap?: string; name: string;
+    // … or a room's readings, each with what backs it
+    rows?: { cap: string; value: string; tone?: string; readings: Reading[] }[];
     ondetail?: (entityId: string) => void;   // open the device-detail panel
   } = $props();
+
+  let open = $state<string | null>(null);   // the room reading whose chart is open
+  const row = $derived(rows.find((r) => r.cap === open) ?? null);
+  const cap = $derived(rows.length ? (row?.cap ?? "") : oneCap);
+  const readings = $derived(rows.length ? (row?.readings ?? []) : one);
 
   // Short on purpose: the ranges share the heading's row.
   const RANGES = [{ hours: 6, label: "6h" }, { hours: 24, label: "24h" }, { hours: 168, label: "7d" }, { hours: 720, label: "30d" }];
@@ -66,7 +73,10 @@
   // rendering "no data", which reads as a broken sensor.
   const remote = $derived(readings.length > 0 && readings.every((r) => r.entityId.startsWith("peer:")));
 
-  $effect(() => { if (!remote) void load($state.snapshot(readings), hours); });
+  $effect(() => {
+    if (!readings.length) { reqSeq++; series = null; return; }
+    if (!remote) void load($state.snapshot(readings), hours);
+  });
 
   async function load(rs: { entityId: string; cap: string }[], h: number) {
     const seq = ++reqSeq;
@@ -91,13 +101,11 @@
         stateKeys = lanes.order;
       } else if (got.length <= 1) {
         states = null;
-      stateKeys = null;
         stateKeys = null;
         series = got[0] ?? null;
       } else {
         // Mean across sensors, aligned by bucket timestamp.
         states = null;
-      stateKeys = null;
         stateKeys = null;
         const byTs = new Map<number, number[]>();
         for (const s of got) for (const p of s.points as HistoryNumPoint[]) {
@@ -121,24 +129,11 @@
   }
 </script>
 
-<div class="rounded-lg border border-dida-border bg-dida-panel p-3 shadow-xl">
-  <div class="mb-2 flex items-center gap-1.5 pr-7">
-    <h3 class="min-w-0 flex-1 truncate text-m font-semibold leading-tight">{name}{#if !values.length}<span
-        class="font-normal text-dida-text-muted"> · {capLabel(cap)}{#if readings.length > 1} · ⌀ {readings.length}{/if}</span>{/if}</h3>
-    {#if ondetail && readings.length}
-      <Button size="small" label={t("detail.title")} title={t("detail.title")} onclick={() => ondetail?.(readings[0].entityId)}>ⓘ</Button>
-    {/if}
-    <div class="shrink-0" class:hidden={remote}>
-      <Picks picks={RANGES.map((r) => ({ key: String(r.hours), label: r.label }))} chosen={[String(hours)]} onpick={(k) => (hours = Number(k))} />
-    </div>
-  </div>
+{#snippet ranges()}
+  <Picks small picks={RANGES.map((r) => ({ key: String(r.hours), label: r.label }))} chosen={[String(hours)]} onpick={(k) => (hours = Number(k))} />
+{/snippet}
 
-  {#if values.length}
-    <div class="mb-2">
-      <Picks wrap picks={values.map((v) => ({ key: v.cap, label: capLabel(v.cap), note: v.value }))} chosen={[cap]} onpick={(k) => onpick?.(k)} />
-    </div>
-  {/if}
-
+{#snippet chart()}
   {#if remote}
     <p class="py-6 text-center text-m text-dida-text-faint">{t("history.remote")}</p>
   {:else if err}
@@ -149,5 +144,27 @@
     <TimeChart {series} height={150} {step} states={states ?? undefined} keys={stateKeys ?? undefined} />
   {:else}
     <p class="py-6 text-center text-m text-dida-text-faint">{t("history.noData")}</p>
+  {/if}
+{/snippet}
+
+<div class="rounded-lg border border-dida-border bg-dida-panel p-3 shadow-xl">
+  <div class="mb-2 flex items-center gap-1.5 pr-7">
+    <h3 class="min-w-0 flex-1 truncate text-m font-semibold leading-tight">{name}{#if !rows.length}<span
+        class="font-normal text-dida-text-muted"> · {capLabel(cap)}{#if readings.length > 1} · ⌀ {readings.length}{/if}</span>{/if}</h3>
+    {#if ondetail && readings.length}
+      <Button size="small" label={t("detail.title")} title={t("detail.title")} onclick={() => ondetail?.(readings[0].entityId)}>ⓘ</Button>
+    {/if}
+    {#if (!rows.length || row) && !remote}<div class="shrink-0">{@render ranges()}</div>{/if}
+  </div>
+
+  {#if rows.length}
+    {#each rows as r (r.cap)}
+      <Row plain name={capLabel(r.cap)} open={open === r.cap} ontoggle={(o) => (open = o ? r.cap : null)}>
+        {#snippet value()}<span class="tabular-nums {r.tone ?? ''}">{r.value}</span>{/snippet}
+        {@render chart()}
+      </Row>
+    {/each}
+  {:else}
+    {@render chart()}
   {/if}
 </div>

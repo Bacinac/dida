@@ -10,7 +10,8 @@
 
   // Outer spacing/width is the caller's call — the Devices page keeps its bottom
   // margin (default), the floorplan aligns the track under the plan (max-w-2xl).
-  let { class: cls = "mb-4" }: { class?: string } = $props();
+  // `faces`: a ring with an initial for each person, coloured by where they are.
+  let { class: cls = "mb-4", faces = false }: { class?: string; faces?: boolean } = $props();
 
   // A tapped chip opens a focused map at that person's last-known location.
   let mapPerson = $state<Person | null>(null);
@@ -65,6 +66,18 @@
        "away": green when there now, amber when only last-known, muted when no zone
        was ever seen), then Edit. While editing everyone shows and a press takes the
        person in or out of the row instead of opening the map. -->
+  {#if faces}
+  <section class="{cls} flex items-center gap-1" aria-label={t("presence.title")}>
+    {#each people as p (p.entityId)}
+      {@const st = presenceStatus(p, lastZones[p.entityId], now)}
+      <button type="button" title="{p.name} · {st.text}" onclick={() => (mapPerson = p)}
+        class="grid size-7 place-items-center rounded-full border-2 bg-black/40 text-s font-semibold backdrop-blur
+          {st.tone === 'present' ? 'border-dida-ok text-white' : st.tone === 'lastKnown' ? 'border-dida-warn text-white/80' : 'border-white/20 text-white/50'}">
+        {p.name.slice(0, 1).toUpperCase()}
+      </button>
+    {/each}
+  </section>
+  {:else}
   <section class="{cls} flex items-center gap-1.5" aria-label={t("presence.title")}>
     <div class="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
       {#each shown as p (p.entityId)}
@@ -84,6 +97,7 @@
       <Button size="small" selected={editing} onclick={() => (editing = !editing)}>{editing ? t("presence.editDone") : t("presence.edit")}</Button>
     {/if}
   </section>
+  {/if}
 {/if}
 
 {#if mapPerson}

@@ -8,7 +8,7 @@
   // state source (the door's Zigbee contact, a gate's BABA occupancy zone).
   // Admins get an inline editor to pick the backing devices.
   import { onMount } from "svelte";
-  import { Button, Notice, SaveButton, Tag, dialog } from "#lib/kit/index.js";
+  import { Button, Notice, SaveButton, Tag, dialog, toasts } from "#lib/kit/index.js";
   import { api, type EntryConfig, type EntrySlot } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
   import { devices } from "#lib/store.svelte.js";
@@ -18,6 +18,11 @@
   import { LABEL_CLASS, SUBSECTION_TITLE_CLASS } from "#lib/ui/index.js";
   import DeviceIcon from "#lib/DeviceIcon.svelte";
   import EntityPicker, { pickerItem, type PickerItem } from "#lib/EntityPicker.svelte";
+
+  // `compact`: the slots as round marks in one row, under the floor plan on a phone.
+  let { compact = false }: { compact?: boolean } = $props();
+  // A slot's mark is the one its device wears on the plan: its colour and its icon.
+  const slotStyle = (s: EntrySlot) => devices.list.find((d) => d.entityId === s.entity_id)?.fpStyle ?? null;
 
   let cfg = $state<EntryConfig | null>(null);
   let err = $state<string | null>(null);
@@ -90,7 +95,7 @@
       flash = { ...flash, [slot]: true };
       setTimeout(() => { flash = { ...flash, [slot]: false }; }, 2000);
     } catch (e) {
-      err = errMsg(e);
+      if (compact) toasts.error(errMsg(e)); else err = errMsg(e);
     } finally {
       busy = { ...busy, [slot]: false };
     }
@@ -196,6 +201,20 @@
   </div>
 {/snippet}
 
+{#if compact}
+  <div class="flex items-center gap-2">
+    {#each cfg?.slots ?? [] as s (s.slot)}
+      {@const tint = slotStyle(s)?.color ?? null}
+      <button type="button" onclick={() => open(s.slot)} disabled={busy[s.slot]}
+        title={t(`entry.slot.${s.slot}` as Parameters<typeof t>[0])} aria-label={t(`entry.slot.${s.slot}` as Parameters<typeof t>[0])}
+        class="grid size-10 place-items-center rounded-full border-2 bg-black/30 disabled:opacity-60
+          {tint ? '' : s.slot === 'door' ? 'border-dida-warn text-dida-warn' : 'border-dida-accent text-dida-accent'}"
+        style={tint ? `border-color:${tint}; color:${tint}` : ''}>
+        {#if flash[s.slot]}✓{:else}<DeviceIcon type={slotStyle(s)?.icon || SLOT_ICON[s.slot]} class="size-5" />{/if}
+      </button>
+    {/each}
+  </div>
+{:else}
 <div class="mx-auto max-w-2xl">
   {#if err}
     <Notice tone="err">{err}</Notice>
@@ -282,3 +301,4 @@
     </div>
   {/if}
 </div>
+{/if}

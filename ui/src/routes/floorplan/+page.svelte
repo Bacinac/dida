@@ -21,6 +21,7 @@
   import FloorReplay from "#lib/FloorReplay.svelte";
   import { replay } from "#lib/replay.svelte.js";
   import PresencePanel from "#lib/PresencePanel.svelte";
+  import EntryPanel from "#lib/EntryPanel.svelte";
   import { Button, PageActions, Picks, SaveButton, formatNumber, narrow, toasts } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
@@ -112,7 +113,8 @@
 
   const isPlaced = isPlacedAny;
   const itemPos = (it: PlaceItem): { x: number; y: number } | null => itemPosOn(it, floor);
-  // The entrances a person opens, marked by a colour of their own, stand larger.
+  // The entrances a person opens, marked by a colour of their own, stand larger;
+  // on a phone they leave the plan for the row under it, with the faces.
   const isEntry = (it: PlaceItem): boolean => !!it.members[0]?.fpStyle?.color && it.members[0]?.fpStyle?.effect !== "media";
   const placedItems = $derived(items.map((it) => ({ it, p: itemPos(it) })).filter((x) => x.p));
   // A "now playing" media marker with nothing playing hides in view mode (still draggable
@@ -1588,7 +1590,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -- device marker: drag to place in edit mode, hold to inspect otherwise; both are pointer gestures over a plan -->
         <div style="left:{p.x}%; top:{p.y}%; transform: translate(-50%,-50%) scale(calc({it.scale * markerScale} * var(--fp-mark, 1) * var(--fp-big, 1)))"
           class:hidden={!edit && mediaIdle(it)}
-          class="@max-xl:[--fp-mark:0.95] @max-md:[--fp-mark:0.85] absolute z-30 {isEntry(it) ? '[--fp-big:1.35] @max-md:[--fp-big:1.15]' : ''} {edit && mode !== 'devices' ? 'pointer-events-none opacity-60' : ''} {edit ? (dragKey === it.key ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}"
+          class="@max-xl:[--fp-mark:0.95] @max-md:[--fp-mark:0.85] absolute z-30 {isEntry(it) ? '[--fp-big:1.35]' + (edit ? '' : ' max-sm:hidden') : ''} {edit && mode !== 'devices' ? 'pointer-events-none opacity-60' : ''} {edit ? (dragKey === it.key ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}"
           onpointerdown={(e) => onDown(e, it)} onpointermove={(e) => onMove(e, it)} onpointerup={(e) => onUp(e, it)}
           onpointercancel={clearPress} onpointerleave={clearPress}
           onkeydown={(e) => { if (!edit && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); shortTap(it); } }}
@@ -1854,7 +1856,12 @@
 </div>
 
 <!-- On a narrow plan the faces would cover its markers, so they stand under it. -->
-{#if !edit}<div class="mt-3 flex justify-center sm:hidden"><PresencePanel class="" faces /></div>{/if}
+{#if !edit}
+  <div class="mt-3 flex items-center justify-center gap-3 sm:hidden">
+    <EntryPanel compact />
+    <PresencePanel class="ml-2" faces />
+  </div>
+{/if}
 </div>
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape") menuOpen = false; onPlanKey(e); }}

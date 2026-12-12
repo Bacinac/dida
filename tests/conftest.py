@@ -25,12 +25,12 @@ def _reset_rate_limiters():
 
 
 @pytest.fixture(autouse=True)
-def _full_mode(tmp_path, monkeypatch):
+def _full_mode(tmp_path_factory, monkeypatch):
     """Every test starts in full mode, with a standby directory of its own. The
     mark is a file under /run that no test image mounts; a suite that wants
     standby writes it with `enter_standby`."""
-    d = tmp_path / "standby-run"
-    d.mkdir()
+    # beside the test's own tmp_path, never in it: tests count what lies there
+    d = tmp_path_factory.mktemp("standby-run")
     monkeypatch.setenv("DIDA_STANDBY_DIR", str(d))
     yield d
 

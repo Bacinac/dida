@@ -374,11 +374,13 @@ class SmartThingsAdapter:
                 else:
                     pending.pop(r.cap, None)      # grace lapsed → the command really didn't take; accept reality
             newst[r.cap] = val
+            # No per-reading category or diagnostic flag: the engine stamps the ENTITY with
+            # whatever the last update carried, so one flagged reading hides the whole device.
             if prev.get(r.cap) != val:  # publish only real changes (history-friendly)
                 await self._bus.publish_state(StateUpdate(
                     entity_id=entity_id, capability=r.cap, value=val, adapter=NAMESPACE,
                     ts_ns=time.time_ns(), unit=r.unit, name=name, device=device_key,
-                    device_name=label, category=r.category, diagnostic=r.diagnostic,
+                    device_name=label,
                 ))
         self._state[entity_id] = newst
         self._routes[entity_id] = {"device_id": device_id, "component": comp_id, "routes": routes,

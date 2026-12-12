@@ -80,8 +80,6 @@ class Reading:
     cap: str
     value: object
     unit: str | None = None
-    category: str = "control"      # control | config | diagnostic
-    diagnostic: bool = False
 
 
 @dataclass(slots=True)
@@ -179,7 +177,7 @@ def _emit_media(out: list[Reading], routes: dict[str, Route], comp: dict) -> Non
                 out.append(Reading("source", str(cur)))
                 routes["source"] = Route(src_cap, "setInputSource")
             if ids:
-                out.append(Reading("source_options", json.dumps(ids), category="config"))
+                out.append(Reading("source_options", json.dumps(ids)))
             break
 
 
@@ -253,7 +251,7 @@ def _emit_sensors(out: list[Reading], comp: dict) -> None:
     if has("battery"):
         b = _num(_val(comp, "battery", "battery"))
         if b is not None:
-            out.append(Reading("battery", b, "%", category="diagnostic", diagnostic=True))
+            out.append(Reading("battery", b, "%"))
 
 
 def map_component(comp: dict) -> tuple[list[Reading], dict[str, Route]]:
@@ -306,7 +304,7 @@ def _emit_mode(out, routes, stcap, setter, mapping, cur, supported):
     dida = mapping.get(cur, "auto")
     out.append(Reading("hvac_mode", dida))
     opts = sorted({mapping.get(m, "auto") for m in supported} or {dida})
-    out.append(Reading("hvac_mode_options", json.dumps(opts), category="config"))
+    out.append(Reading("hvac_mode_options", json.dumps(opts)))
     r = Route(stcap, setter)
     r.modes = _rev(mapping, supported)
     routes["hvac_mode"] = r
@@ -316,7 +314,7 @@ def _emit_fan(out, routes, stcap, cur, supported):
     dida = _FAN_MODE.get(cur, "auto")
     out.append(Reading("fan_mode", dida))
     opts = sorted({_FAN_MODE.get(m, m) for m in supported} or {dida})
-    out.append(Reading("fan_mode_options", json.dumps(opts), category="config"))
+    out.append(Reading("fan_mode_options", json.dumps(opts)))
     r = Route(stcap, "setFanMode")
     r.modes = _rev(_FAN_MODE, supported)
     routes["fan_mode"] = r
@@ -328,14 +326,14 @@ def _emit_power(out, comp):
         if isinstance(pc, dict):
             p = _num(pc.get("power"))
             if p is not None:
-                out.append(Reading("power", p, "W", category="diagnostic", diagnostic=True))
+                out.append(Reading("power", p, "W"))
             e = _num(pc.get("energy"))
             if e is not None:  # Wh → kWh
-                out.append(Reading("energy", round(e / 1000, 3), "kWh", category="diagnostic", diagnostic=True))
+                out.append(Reading("energy", round(e / 1000, 3), "kWh"))
     elif "powerMeter" in comp:
         p = _num(_val(comp, "powerMeter", "power"))
         if p is not None:
-            out.append(Reading("power", p, "W", category="diagnostic", diagnostic=True))
+            out.append(Reading("power", p, "W"))
 
 
 # Appliance operating-state capabilities → a settable machineState enum (run/
@@ -357,14 +355,14 @@ def _emit_appliance(out, routes, comp):
         running = str(state or "").lower() in ("run", "running")
         if state is not None:
             out.append(Reading("enum", str(state)))
-            out.append(Reading("enum_options", json.dumps(supported), category="config"))
+            out.append(Reading("enum_options", json.dumps(supported)))
             r = Route(stcap, setter)
             routes["enum"] = r
         # The job phase (wash/rinse/spin/…) is the one useful status text — but ONLY
         # while running. When the cycle ends, clear it ("") so the last phase doesn't
         # stay latched in current_state forever (the adapter publishes only changes).
         job = _val(comp, stcap, job_attr)
-        out.append(Reading("text", str(job) if (running and job is not None) else "", category="config"))
+        out.append(Reading("text", str(job) if (running and job is not None) else ""))
         # "Time left": completionTime is a raw ISO instant (UTC) → remaining SECONDS
         # (timezone-agnostic; the UI renders it as "45 min"). Emit 0 — not nothing —
         # once the job isn't running or completionTime is past, so a finished washer's
@@ -386,7 +384,7 @@ def _emit_robot(out, routes, comp):
         if cur is not None:
             out.append(Reading("enum", str(cur)))
             if supported:
-                out.append(Reading("enum_options", json.dumps(supported), category="config"))
+                out.append(Reading("enum_options", json.dumps(supported)))
             routes["enum"] = Route("robotCleanerCleaningMode", "setRobotCleanerCleaningMode")
 
 

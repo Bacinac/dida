@@ -97,3 +97,32 @@ async def test_a_device_gone_from_the_account_is_forgotten():
     st.devices = ["tv"]
     await a._poll_once()
     assert [e.reachable for e in bus.reach] == [False, False]
+
+
+async def test_no_reading_flags_its_device_as_diagnostic_or_config():
+    # The engine stamps the entity with the flags of whichever update came last, so a
+    # flagged battery or energy reading would take the whole device off the floor plan.
+    class _Recording(_Bus):
+        def __init__(self) -> None:
+            super().__init__()
+            self.states: list = []
+
+        async def publish_state(self, update) -> None:
+            self.states.append(update)
+
+    class _Appliance(_ST):
+        async def get_raw_device_status(self, device_id):
+            return {"components": {"main": {
+                "switch": {"switch": {"value": "on"}},
+                "battery": {"battery": {"value": 55}},
+                "powerConsumptionReport": {
+                    "powerConsumption": {"value": {"power": 150.0, "energy": 2500}}},
+            }}}
+
+    a = SmartThingsAdapter()
+    a._bus = bus = _Recording()
+    a._st = _Appliance({"washer": "ONLINE"}, ["washer"])
+    await a._poll_once()
+    assert {u.capability for u in bus.states} >= {"on_off", "battery", "power", "energy"}
+    assert [(u.capability, u.category, u.diagnostic) for u in bus.states
+            if u.diagnostic or u.category not in (None, "control")] == []

@@ -56,9 +56,8 @@ def test_map_component():
     r, _ = rmap({"lock": {"lock": {"value": "locked"}}})
     assert r["lock"].value is True, "lock locked -> lock True"
 
-    # battery is a diagnostic reading, not a primary tile
     r, _ = rmap({"battery": {"battery": {"value": 55}}})
-    assert r["battery"].diagnostic is True, "battery -> diagnostic"
+    assert r["battery"].value == 55
 
     r, routes = rmap({"windowShadeLevel": {"shadeLevel": {"value": 60}}})
     assert r["open_close"].value == 60, "windowShadeLevel 60 -> open_close 60"
@@ -179,7 +178,6 @@ def test_map_component_input_source():
     assert routes["source"].capability == "samsungvd.mediaInputSource"
     assert routes["source"].setter == "setInputSource"
     assert json.loads(r["source_options"].value) == ["HDMI1", "HDMI2"], "source ids extracted from maps"
-    assert r["source_options"].category == "config"
 
 
 # --- map_component: climate (AC + thermostat) ------------------------------
@@ -243,11 +241,11 @@ def test_map_component_shade_door_presence_smoke():
     assert r["smoke"].value is True, "smoke detected -> smoke True"
 
 
-# --- map_component: power reports (diagnostic) -----------------------------
+# --- map_component: power reports --------------------------------------------
 def test_map_component_power_reports():
     r, _ = rmap({"powerConsumptionReport": {
         "powerConsumption": {"value": {"power": 150.0, "energy": 2500}}}})
-    assert r["power"].value == 150.0 and r["power"].diagnostic is True
+    assert r["power"].value == 150.0
     assert r["energy"].value == 2.5, "2500 Wh -> 2.5 kWh"
 
     # the simpler powerMeter capability is the elif branch

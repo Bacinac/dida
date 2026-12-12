@@ -336,6 +336,9 @@ class SamsungAdapter:
                 native_key=a.device_id,
             ))
             a.announced = sig
+        # No per-reading category or diagnostic flag: the engine stamps the ENTITY with
+        # each update's flags, and all of an appliance's readings share one entity, so a
+        # diagnostic energy reading would hide the whole appliance from the plan.
         for r in found:
             if a.state.get(r.cap) == r.value:
                 continue
@@ -343,7 +346,7 @@ class SamsungAdapter:
             await self._bus.publish_state(StateUpdate(
                 entity_id=a.entity, capability=r.cap, value=r.value, adapter=NAMESPACE,
                 ts_ns=time.time_ns(), unit=r.unit, name=a.name, device=a.entity,
-                device_name=a.name, category=r.category, diagnostic=r.diagnostic,
+                device_name=a.name,
             ))
 
     # --- commands ----------------------------------------------------------

@@ -59,8 +59,6 @@ class Reading:
     cap: str
     value: object
     unit: str | None = None
-    category: str = "control"
-    diagnostic: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,11 +170,11 @@ def readings(res: dict[str, dict]) -> list[Reading]:
         running = state == "run"
         options = list(_MACHINE_OPTIONS) + ([state] if state not in _MACHINE_OPTIONS else [])
         out.append(Reading("enum", state))
-        out.append(Reading("enum_options", json.dumps(options), category="config"))
+        out.append(Reading("enum_options", json.dumps(options)))
         # The phase and the countdown mean something only during a cycle: at rest
         # the board parks the last programme's length there.
         phase = rep.get("x.com.samsung.da.progress")
-        out.append(Reading("text", str(phase) if running and phase not in (None, "None") else "", category="config"))
+        out.append(Reading("text", str(phase) if running and phase not in (None, "None") else ""))
         out.append(Reading("remaining", seconds(rep.get("x.com.samsung.da.remainingTime")) if running else 0))
 
     energy = res.get(_ENERGY_VS) or {}
@@ -185,12 +183,12 @@ def readings(res: dict[str, dict]) -> list[Reading]:
     if power is not None and power >= 0:
         if str(energy.get("x.com.samsung.da.instantaneousPowerUnit", "")).upper() == "KW":
             power *= 1000
-        out.append(Reading("power", power, "W", category="diagnostic", diagnostic=True))
+        out.append(Reading("power", power, "W"))
     total = _num(energy.get("x.com.samsung.da.cumulativePower"))
     if total is not None and total >= 0:
         if str(energy.get("x.com.samsung.da.cumulativeUnit", "")).upper() != "KWH":
             total /= 1000
-        out.append(Reading("energy", round(total, 3), "kWh", category="diagnostic", diagnostic=True))
+        out.append(Reading("energy", round(total, 3), "kWh"))
     return out
 
 

@@ -73,7 +73,7 @@ def test_a_washer_at_rest():
 def test_every_reading_survives_the_wire():
     for r in readings(_washer(state=RUNNING)):
         sent = StateUpdate(entity_id="samsung:x", capability=r.cap, value=r.value, adapter="samsung",
-                           ts_ns=1, unit=r.unit, category=r.category, diagnostic=r.diagnostic)
+                           ts_ns=1, unit=r.unit)
         assert msgspec.json.decode(msgspec.json.encode(sent), type=StateUpdate) == sent, r.cap
 
 

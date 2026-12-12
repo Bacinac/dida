@@ -59,3 +59,21 @@ describe("laser ray memoisation", () => {
     expect(pointInPolygon.mock.calls.length).toBeGreaterThan(500);
   });
 });
+
+describe("an actuator's card", () => {
+  const cap = (value: unknown) => ({ value, unit: null, updatedAt: 1 });
+  const ent = (entityId: string, category: string, caps: Record<string, unknown>) => ({
+    entityId, name: entityId, deviceKey: "samsung:w", category, caps, capabilities: Object.keys(caps),
+    hiddenCaps: [], areaId: null, deviceType: null, fpStyle: null,
+  }) as never;
+
+  it("carries the device's own control selectors and leaves its config ones off", async () => {
+    const { buildPlanItems } = await import("#lib/floorplanItems.js");
+    const washer = ent("samsung:w", "control", { on_off: cap(true), enum: cap("stop") });
+    const spin = ent("samsung:w:spin", "control", { enum: cap("1400"), enum_options: cap("[]") });
+    const torque = ent("samsung:w:torque", "config", { number: cap(3) });
+    const items = buildPlanItems([washer, spin, torque]);
+    expect(items).toHaveLength(1);
+    expect(items[0].members).toEqual([washer, spin]);
+  });
+});

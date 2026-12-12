@@ -43,6 +43,9 @@ from dida_adapter_samsung.mapping import (
     flatten,
     kind,
     readings,
+    remote_control,
+    setting_write,
+    settings,
     title,
     took,
     write_for,
@@ -156,6 +159,7 @@ class Appliance:
         self.name = ""
         self.announced: tuple | None = None
         self.state: dict[str, object] = {}
+        self.settings: set[str] = set()
         self.reachable: bool | None = None
         self.misses = 0
         self.error = ""
@@ -348,15 +352,40 @@ class SamsungAdapter:
                 ts_ns=time.time_ns(), unit=r.unit, name=a.name, device=a.entity,
                 device_name=a.name,
             ))
+        for s in settings(a.res):
+            entity = f"{a.entity}:{s.key}"
+            name = f"{a.name} {s.name}"
+            if entity not in a.settings:
+                await self._bus.publish_entity(EntityInfo(
+                    entity_id=entity, adapter=NAMESPACE, capabilities=["enum", "enum_options"], name=name,
+                    device=a.entity, device_name=a.name,
+                ))
+                a.settings.add(entity)
+            # With Smart Control off the appliance takes no setting, so it offers none
+            # but the one it holds: the selector shows the value and has nothing to pick.
+            options = s.options if remote_control(a.res) else (s.value,)
+            for cap, value in (("enum_options", json.dumps(list(options))), ("enum", s.value)):
+                if a.state.get(f"{s.key}/{cap}") == value:
+                    continue
+                a.state[f"{s.key}/{cap}"] = value
+                await self._bus.publish_state(StateUpdate(
+                    entity_id=entity, capability=cap, value=value, adapter=NAMESPACE,
+                    ts_ns=time.time_ns(), name=name, device=a.entity, device_name=a.name,
+                ))
 
     # --- commands ----------------------------------------------------------
 
     async def handle_command(self, command: Command) -> None:
-        a = next((x for x in self._appliances.values() if x.entity == command.entity_id), None)
+        owner, _, setting = command.entity_id.partition(":")[2].partition(":")
+        a = next((x for x in self._appliances.values() if x.entity == entity_id(owner)), None)
         if a is None or a.link is None or not a.res:
             raise CommandRejected(f"{command.entity_id} is not connected")
+        args = dict(command.args or {})
         try:
-            write = write_for(command.capability, command.command, dict(command.args or {}), a.res)
+            if setting:
+                write = setting_write(setting, command.command, args, a.res)
+            else:
+                write = write_for(command.capability, command.command, args, a.res)
         except Refused as exc:
             raise CommandRejected(str(exc)) from exc
         try:

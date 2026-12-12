@@ -33,6 +33,7 @@ _REMOTE = "/remotectrl/0"
 _REMOTE_VS = "/remotectrl/vs/0"
 _ENERGY_VS = "/energy/consumption/vs/0"
 _SETINFO = "/wm/setinfo/vs/0"
+_WASHER_VS = "/washer/vs/0"
 
 _F_POWER = "x.com.samsung.da.power"
 _F_STATE = "x.com.samsung.da.state"
@@ -50,6 +51,16 @@ _SETTLED = {"Run": ("run", "running"), "Pause": ("pause", "paused"), "Ready": ("
 _DEAD_POWER = "-500"
 
 
+# A washer's cycle settings: key → (name, field, the field listing what it takes).
+# Each is an entity of its own beside the appliance, since one entity holds one enum.
+_SETTINGS = {
+    "temperature": ("Water temperature", "x.com.samsung.da.waterTemperature",
+                    "x.com.samsung.da.supportedWaterTemperature"),
+    "spin": ("Spin", "x.com.samsung.da.spinLevel", "x.com.samsung.da.supportedSpinLevel"),
+    "rinse": ("Rinse cycles", "x.com.samsung.da.rinseCycles", "x.com.samsung.da.supportedRinseCycles"),
+}
+
+
 class Refused(ValueError):
     """A command the appliance would not take, said before anything is sent."""
 
@@ -59,6 +70,14 @@ class Reading:
     cap: str
     value: object
     unit: str | None = None
+
+
+@dataclass(frozen=True)
+class Setting:
+    key: str
+    name: str
+    value: str
+    options: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -190,6 +209,33 @@ def readings(res: dict[str, dict]) -> list[Reading]:
             total /= 1000
         out.append(Reading("energy", round(total, 3), "kWh"))
     return out
+
+
+def settings(res: dict[str, dict]) -> list[Setting]:
+    """The cycle settings the appliance reports together with what each takes."""
+    rep = res.get(_WASHER_VS) or {}
+    out: list[Setting] = []
+    for key, (name, field, supported) in _SETTINGS.items():
+        options = rep.get(supported)
+        if field in rep and isinstance(options, list) and options:
+            out.append(Setting(key, name, str(rep[field]), tuple(str(o) for o in options)))
+    return out
+
+
+def setting_write(key: str, command: str, args: dict | None, res: dict[str, dict]) -> Write:
+    """The write that sets one cycle setting. Raises `Refused` like `write_for`."""
+    found = next((s for s in settings(res) if s.key == key), None)
+    if found is None:
+        raise Refused(f"this appliance has no {key} setting")
+    if command != "set_option":
+        raise Refused(f"{key} has no {command}")
+    value = str((args or {}).get("value"))
+    if value not in found.options:
+        raise Refused(f"{key} takes {', '.join(found.options)}")
+    if not remote_control(res):
+        raise Refused("Smart Control is off on the appliance")
+    field = _SETTINGS[key][1]
+    return Write(("washer", "vs", "0"), {field: value}, _WASHER_VS, field, (value,))
 
 
 def device_type(caps: set[str]) -> str | None:

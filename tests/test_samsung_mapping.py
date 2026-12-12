@@ -32,6 +32,8 @@ from dida_adapter_samsung.mapping import (
     readings,
     remote_control,
     seconds,
+    setting_write,
+    settings,
     title,
     took,
     write_for,
@@ -155,6 +157,30 @@ def test_a_write_has_taken_only_when_the_appliance_reads_back_changed():
     assert not took(write, None)
 
 
+def test_a_washer_reports_its_cycle_settings_with_what_each_takes():
+    found = {s.key: s for s in settings(WASHER)}
+    assert found["temperature"].value == "40"
+    assert found["temperature"].options == ("None", "Cold", "20", "30", "40", "60", "90")
+    assert found["spin"].value == "1400"
+    assert found["rinse"].options == ("0", "1", "2", "3", "4", "5")
+    assert found["rinse"].name == "Rinse cycles"
+
+
+def test_a_setting_is_written_only_with_a_value_the_appliance_lists_and_smart_control_on():
+    with pytest.raises(Refused, match="Smart Control"):
+        setting_write("temperature", "set_option", {"value": "30"}, WASHER)
+    res = _washer(remote={"value": True})
+    write = setting_write("temperature", "set_option", {"value": "30"}, res)
+    assert write.path == ("washer", "vs", "0")
+    assert write.body == {"x.com.samsung.da.waterTemperature": "30"}
+    assert took(write, {"x.com.samsung.da.waterTemperature": "30"})
+    assert not took(write, {"x.com.samsung.da.waterTemperature": "40"})
+    with pytest.raises(Refused, match="takes"):
+        setting_write("temperature", "set_option", {"value": "50"}, res)
+    with pytest.raises(Refused, match="no drying"):
+        setting_write("drying", "set_option", {"value": "1"}, res)
+
+
 # --- the certificate -------------------------------------------------------------
 
 
@@ -215,7 +241,9 @@ class _Bus:
         self.reach: list = []
 
     async def publish_state(self, update) -> None:
-        self.states[update.capability] = update.value
+        # The appliance's own readings by capability, a setting's as `<setting>/<capability>`.
+        setting = update.entity_id.partition(":")[2].partition(":")[2]
+        self.states[f"{setting}/{update.capability}" if setting else update.capability] = update.value
 
     async def publish_entity(self, info) -> None:
         self.entities.append(info)
@@ -339,6 +367,33 @@ async def test_a_command_is_sent_and_read_back(rig):
     await rig.handle_command(_command(washer, "enum", "set_option", {"value": "run"}))
     assert washer.link.written == [(("operational", "state", "vs", "0"), {"x.com.samsung.da.state": "Run"})]
     assert rig._bus.states["enum"] == "run"
+    await rig._drop(washer)
+
+
+async def test_a_setting_is_its_own_entity_and_is_set_through_it(rig):
+    washer = await _served(rig, lambda a: a.reachable)
+    spin = next(e for e in rig._bus.entities if e.entity_id == f"samsung:{DEVICE_ID}:spin")
+    assert spin.name == "Washer Spin"
+    assert spin.device == f"samsung:{DEVICE_ID}"
+    assert rig._bus.states["spin/enum"] == "1400"
+    assert json.loads(rig._bus.states["spin/enum_options"])[-1] == "1400"
+    await rig.handle_command(Command(entity_id=spin.entity_id, capability="enum", command="set_option",
+                                     args={"value": "800"}, ts_ns=1))
+    assert washer.link.written == [(("washer", "vs", "0"), {"x.com.samsung.da.spinLevel": "800"})]
+    assert rig._bus.states["spin/enum"] == "800"
+    assert rig._bus.states["enum"] == "stop"
+    await rig._drop(washer)
+
+
+async def test_a_setting_offers_only_its_own_value_while_smart_control_is_off(rig):
+    washer = await _served(rig, lambda a: a.reachable)
+    washer.link.res["/remotectrl/0"]["value"] = False
+    washer.wake.set()
+    for _ in range(200):
+        if rig._bus.states["spin/enum_options"] == '["1400"]':
+            break
+        await asyncio.sleep(0.01)
+    assert rig._bus.states["spin/enum_options"] == '["1400"]'
     await rig._drop(washer)
 
 

@@ -106,14 +106,16 @@ export function buildPlanItems(candidates: Device[]): PlaceItem[] {
     }
     const acts = ents.filter(isPrimary);
     if (acts.length) {
-      // A single-actuator node folds in its grouped virtual HELPERS (a settable
-      // virtual:… entity deliberately grouped under this device_key — e.g. the mower's
-      // intensity) so they share the actuator's card. Scoped to virtual: on purpose:
-      // a device's own auto-grouped config sub-entities must not clutter the card.
-      // Multi-actuator nodes keep per-actuator markers (helper ownership is ambiguous).
+      // A single-actuator node folds in its settable siblings so they share the
+      // actuator's card: a grouped virtual HELPER (a virtual:… entity deliberately
+      // grouped under this device_key — e.g. the mower's intensity) and the device's
+      // own CONTROL selectors (a washer's temperature, a vacuum's water level). Its
+      // config sub-entities stay off the card. Multi-actuator nodes keep per-actuator
+      // markers (helper ownership is ambiguous).
       const extras = acts.length === 1
         ? ents.filter((e) => !isPrimary(e) && (
-            (e.entityId.startsWith("virtual:") && Object.keys(e.caps).some((c) => SETTABLE.has(c)))
+            ((e.entityId.startsWith("virtual:") || e.category === "control")
+              && Object.keys(e.caps).some((c) => SETTABLE.has(c)))
             // Sibling mode keys (a laser's Music/Auto press buttons) ride the actuator's
             // card — the "On" actuator carries power, the modes live in its popover.
             || e.capabilities.includes("press")))

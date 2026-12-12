@@ -15,7 +15,7 @@ import json
 import logging
 import re
 
-from dida_core import prepare_command
+from dida_core import prepare_command, standby
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -48,6 +48,8 @@ async def status(request: Request, user: AuthUser = Depends(current_user)) -> di
     pool = request.app.state.pool
     if not await opus.configured(pool):
         return {"configured": False, "ok": False, "detail": "not configured"}
+    if standby.active():
+        return {"configured": True, "ok": False, "detail": "standby"}
     try:
         await opus.stations(pool)
     except opus.OpusUnavailable as exc:
@@ -137,7 +139,10 @@ async def play(body: PlayIn, request: Request, user: AuthUser = Depends(current_
         except opus.OpusUnavailable as exc:
             raise _unavailable(exc) from exc
     try:
-        found = await opus.queue(pool, body.kind, body.id, body.prefer)
+        # In standby a station still plays: its address is its own, not the player's.
+        found = ({"tracks": [await opus.station(pool, body.id)]}
+                 if body.kind == "station" and standby.active()
+                 else await opus.queue(pool, body.kind, body.id, body.prefer))
     except opus.OpusUnavailable as exc:
         raise _unavailable(exc) from exc
     tracks = found.get("tracks") or []

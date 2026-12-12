@@ -1149,6 +1149,8 @@ export const hr = {
 	'system.healthy': 'zdrav',
 	'system.unavailable': 'nedostupan',
 	'system.adapters': 'Adapteri',
+	'system.standby': 'Pričuva',
+	'system.standbyOffline': 'Nedostupno u pričuvi',
 	'system.engine': 'Jezgra',
 	'system.accepted': 'Prihvaćeno',
 	'system.rejected': 'Odbijeno',

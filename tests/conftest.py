@@ -24,6 +24,27 @@ def _reset_rate_limiters():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _full_mode(tmp_path, monkeypatch):
+    """Every test starts in full mode, with a standby directory of its own. The
+    mark is a file under /run that no test image mounts; a suite that wants
+    standby writes it with `enter_standby`."""
+    d = tmp_path / "standby-run"
+    d.mkdir()
+    monkeypatch.setenv("DIDA_STANDBY_DIR", str(d))
+    yield d
+
+
+@pytest.fixture
+def enter_standby(_full_mode):
+    def enter(*, settled: bool = False):
+        (_full_mode / "standby").touch()
+        if settled:
+            (_full_mode / "settled").touch()
+        return _full_mode
+    return enter
+
+
 class FakeBroker:
     """Stands in for an adapter's `dida_core.broker.Broker`. Each op answers from
     `answers` — a value, an exception to raise, or a callable given the call's

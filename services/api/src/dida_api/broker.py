@@ -375,6 +375,12 @@ async def _voice(ctx: Ctx, adapter: str, activities: list[str] | None = None) ->
     }
 
 
+async def _standby(ctx: Ctx, adapter: str) -> dict:
+    from dida_api import standby
+
+    return await standby.told(ctx.pool, adapter)
+
+
 Handler = Callable[..., Awaitable[Any]]
 
 # op → (handler, the clients it is open to; None = every adapter)
@@ -402,6 +408,7 @@ OPS: dict[str, tuple[Handler, frozenset[str] | None]] = {
     "push_prune": (_push_prune, frozenset({"notify"})),
     "push_ok": (_push_ok, frozenset({"notify"})),
     "voice": (_voice, frozenset({"matter-bridge"})),
+    "standby": (_standby, None),
 }
 
 

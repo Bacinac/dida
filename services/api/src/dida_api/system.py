@@ -28,7 +28,8 @@ log = logging.getLogger("dida.api.system")
 
 router = APIRouter(tags=["system"])
 
-_STATES = ("ok", "connecting", "idle", "error", "offline")  # offline = adapter not answering
+# offline = adapter not answering; unavailable = standing aside in standby
+_STATES = ("ok", "connecting", "idle", "error", "offline", "unavailable")
 
 
 async def _enabled_by(app) -> dict[str, bool]:

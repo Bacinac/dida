@@ -48,6 +48,7 @@ from dida_core.events import (
     state_subject,
 )
 from dida_core.health import status_subject
+from dida_core.standby import STATE_SUBJECT as STANDBY_SUBJECT
 
 ADAPTERS: frozenset[str] = frozenset({
     "androidtv", "announce", "astro", "baba", "broadlink", "calendar", "cast",
@@ -138,7 +139,7 @@ def permissions(name: str) -> dict:
     subscribe = [
         namespace_commands(name), status_subject(name),
         f"dida.discover.{name}", f"dida.{name}.ctl", f"_INBOX.{name}.>",
-        reannounce_subject(name),
+        reannounce_subject(name), STANDBY_SUBJECT,
         *HEARS.get(name, ()),
     ]
     return {"publish": {"allow": publish}, "subscribe": {"allow": subscribe},

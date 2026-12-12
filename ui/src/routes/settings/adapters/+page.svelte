@@ -854,6 +854,7 @@
     if (!s || s.state === "idle") return null;
     if (s.state === "ok") return { tone: "ok", label: "", title: tr(s.detail) };
     if (s.state === "connecting") return { tone: "warn", label: t("adapters.connecting"), title: tr(s.detail) };
+    if (s.state === "unavailable") return { tone: "idle", label: t("system.unavailable"), title: "" };
     const reason = tr(s.detail);
     return { tone: "bad", label: reason || t("adapters.connError"), title: reason };
   }

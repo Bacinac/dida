@@ -26,10 +26,18 @@
   async function pingApi() {
     try { apiOk = (await api.health()).ok === true; } catch { apiOk = false; }
   }
+  // Running from the standby copy is said to everyone, quietly: it is a state
+  // of the house, not a fault.
+  let standby = $state(false);
+  async function readStandby() {
+    try { standby = (await api.standby()).active; } catch { /* the API tag says it */ }
+  }
   onMount(() => {
     pingApi();
+    readStandby();
     const timer = setInterval(pingApi, 5000);
-    return () => clearInterval(timer);
+    const slow = setInterval(readStandby, 60000);
+    return () => { clearInterval(timer); clearInterval(slow); };
   });
 
   // Signals are colour-coded badges — the colour alone tells the status; the exact
@@ -43,6 +51,9 @@
      doesn't need them (a real outage shows as a stale UI anyway). A phone's bar
      has no room for both while all is well, so there each one shows only when it
      is not. -->
+{#if standby}
+  <Tag tone="quiet">{t("system.standby")}</Tag>
+{/if}
 {#if auth.isAdmin}
   {#if !narrow.current || apiTone !== "ok"}
     <Tag tone={apiTone} title="{t('system.api')}: {apiLabel}">{t("system.api")}</Tag>

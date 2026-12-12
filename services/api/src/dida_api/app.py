@@ -65,6 +65,7 @@ from dida_api import (  # routers
     scenes,
     schedules,
     settings,
+    standby,
     translations,
     users,
     vacuum,
@@ -173,6 +174,7 @@ async def lifespan(app: FastAPI):
     await serve_broker(app.state.bus, app.state.pool)  # adapters' only way to config and records
     backup_task = asyncio.create_task(backup_scheduler(app))  # scheduled backups
     alert_task = asyncio.create_task(alert_loop(app))  # system-health alert evaluator
+    standby_task = asyncio.create_task(standby.loop(app))  # the mode, told to the adapters
     log.info("api up")
     try:
         yield
@@ -180,6 +182,7 @@ async def lifespan(app: FastAPI):
         ch_task.cancel()
         backup_task.cancel()
         alert_task.cancel()
+        standby_task.cancel()
         with suppress(asyncio.CancelledError):
             await ch_task
         with suppress(asyncio.CancelledError):
@@ -210,6 +213,7 @@ async def _assistant_unset(_request: Request, exc: AiNotConfigured) -> JSONRespo
 app.include_router(system_router)  # observability: /system/stats + /metrics (Prometheus)
 app.include_router(alerts_router)  # system-health alerts: /system/alerts + /system/alert-rules
 app.include_router(orphans.router)  # dangling entity references: /system/orphans
+app.include_router(standby.router)  # running from the copy: /standby
 app.include_router(smartthings_router)  # SmartThings OAuth handshake (Samsung cloud)
 app.include_router(contacts_router)  # household address book: Google handshake + birthdays
 app.include_router(upkeep_router)  # address-book upkeep: propose, confirm, write back

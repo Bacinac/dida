@@ -22,12 +22,23 @@ import pytest
 from dida_core import Command, CommandRejected, adapter_runner
 
 
+class _Hears:
+    """What the runner subscribes to on the bare connection, and the reachability
+    verdicts it publishes — recorded."""
+
+    async def subscribe(self, subject, cb):
+        self.heard[subject] = cb
+
+    async def publish_reachability(self, event):
+        self.unreachable.append((event.device_key, event.adapter, event.reachable, event.detail))
+
+
 def _patch_collaborators(monkeypatch):
     """Swap Bus / StatusReporter / HealthMarker / Broker for recording fakes and
     return a `created` dict the test reads back the constructed instances from."""
     created: dict[str, object] = {}
 
-    class FakeBus:
+    class FakeBus(_Hears):
         def __init__(self, url, *, name, user):
             created["bus"] = self
             self.url = url
@@ -36,6 +47,9 @@ def _patch_collaborators(monkeypatch):
             self.connected = False
             self.closed = False
             self.command_handler = None
+            self.heard: dict = {}
+            self.unreachable: list = []
+            self.nc = self
 
         async def connect(self):
             self.connected = True
@@ -58,6 +72,10 @@ def _patch_collaborators(monkeypatch):
             created["status"] = self
             self.name = name
             self.served_on = None
+            self.state = None
+
+        def unavailable(self, detail=""):
+            self.state = ("unavailable", detail)
 
         async def serve(self, bus):
             self.served_on = bus
@@ -80,6 +98,9 @@ def _patch_collaborators(monkeypatch):
         def __init__(self, bus, name):
             self.bus, self.adapter = bus, name
             created["broker"] = self
+
+        async def call(self, op, **args):
+            return created.get("answers", {"standby": {"active": False}})[op]
 
     monkeypatch.setattr(adapter_runner, "Broker", FakeBroker)
     return created
@@ -263,3 +284,119 @@ async def test_run_adapter_stop_error_does_not_block_bus_close(monkeypatch):
 
     assert created["bus"].closed is True, \
         "a raising adapter.stop() is suppressed so the bus still closes (fault isolation)"
+
+
+class Told:
+    def __init__(self, **mode) -> None:
+        import json
+        self.data = json.dumps(mode).encode()
+
+
+async def _boot(adapter, created):
+    """Run the adapter until the runner has subscribed to the mode, and hand back
+    the task; the caller ends it with SIGINT."""
+    task = asyncio.create_task(adapter_runner.run_adapter(adapter))
+    for _ in range(200):
+        if "bus" in created and "dida.standby" in created["bus"].heard:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
+    return task
+
+
+async def _end(task):
+    os.kill(os.getpid(), signal.SIGINT)
+    await asyncio.wait_for(task, timeout=5)
+
+
+async def _settle_tasks(check):
+    for _ in range(100):
+        if check():
+            return
+        await asyncio.sleep(0.01)
+
+
+def _journal(monkeypatch) -> list:
+    journal: list[tuple] = []
+
+    async def record(bus, kind, **fields):
+        journal.append((kind, fields["message"]))
+
+    monkeypatch.setattr(adapter_runner, "emit_journal", record)
+    return journal
+
+
+ON = Command(entity_id="loopy:plug", capability="on_off", command="turn_on", ts_ns=1)
+
+
+async def test_standby_holds_every_command_until_the_api_says_settled(monkeypatch):
+    monkeypatch.setenv("DIDA_NATS_URL", "nats://localhost:4222")
+    created = _patch_collaborators(monkeypatch)
+    created["answers"] = {"standby": {"active": True, "settled": False, "offline": False}}
+    journal = _journal(monkeypatch)
+    adapter = LongAdapter()
+    task = await _boot(adapter, created)
+    bus = created["bus"]
+
+    await bus.command_handler(ON)
+    await _settle_tasks(lambda: journal)
+    assert adapter.commands == [], "an unsettled standby copy sent a command"
+    assert journal == [("command_failed",
+                        "standby has not heard Zigbee and Matter yet — no command leaves")]
+
+    await bus.heard["dida.standby"](Told(active=True, settled=True))
+    await bus.command_handler(ON)
+    await _settle_tasks(lambda: adapter.commands)
+    assert adapter.commands == [ON], "a settled standby copy must command the house"
+    await _end(task)
+
+
+async def test_full_mode_never_holds_a_command(monkeypatch):
+    monkeypatch.setenv("DIDA_NATS_URL", "nats://localhost:4222")
+    created = _patch_collaborators(monkeypatch)
+    adapter = LongAdapter()
+    task = await _boot(adapter, created)
+    await created["bus"].command_handler(ON)
+    await _settle_tasks(lambda: adapter.commands)
+    assert adapter.commands == [ON]
+    await _end(task)
+
+
+async def test_an_adapter_whose_backend_stayed_behind_stands_aside(monkeypatch):
+    monkeypatch.setenv("DIDA_NATS_URL", "nats://localhost:4222")
+    created = _patch_collaborators(monkeypatch)
+    created["answers"] = {
+        "standby": {"active": True, "settled": True, "offline": True},
+        "entities": [{"entity_id": "loopy:a", "device_key": "loopy:box"},
+                     {"entity_id": "loopy:b", "device_key": "loopy:box"},
+                     {"entity_id": "loopy:c", "device_key": None}],
+    }
+    journal = _journal(monkeypatch)
+    adapter = LongAdapter()
+    task = await _boot(adapter, created)
+    bus = created["bus"]
+
+    assert not adapter.started.is_set(), "it dialled a backend that is not there"
+    assert created["status"].state == ("unavailable", "standby")
+    assert bus.unreachable == [("loopy:box", "loopy", False, "standby")], \
+        "its devices are said out of reach once each"
+
+    await bus.command_handler(ON)
+    await _settle_tasks(lambda: journal)
+    assert adapter.commands == []
+    assert journal == [("command_failed", "unavailable while the house runs from standby")]
+    await _end(task)
+
+
+@pytest.mark.parametrize("booted, told", [(False, True), (True, False)])
+async def test_a_mode_that_changed_under_an_adapter_restarts_it(monkeypatch, booted, told):
+    """The mark is written after the copy's containers may already be up: one that
+    started in full mode must not stay in it."""
+    monkeypatch.setenv("DIDA_NATS_URL", "nats://localhost:4222")
+    created = _patch_collaborators(monkeypatch)
+    created["answers"] = {"standby": {"active": booted, "settled": True, "offline": False}}
+    adapter = LongAdapter()
+    task = await _boot(adapter, created)
+    await created["bus"].heard["dida.standby"](Told(active=told, settled=False))
+    await asyncio.wait_for(task, timeout=5)
+    assert adapter.stopped is True

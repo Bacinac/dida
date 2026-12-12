@@ -1,16 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Button, Card, Picks, SaveButton, Tag, dialog } from "#lib/kit/index.js";
+  import { Button, Card, Field, Input, Pairs, Picks, Row, SaveButton, Select, State, Tag, type MenuItem } from "#lib/kit/index.js";
   import { api, type Automation, type Condition, type ComputedHelper, type Scalar, type VirtualEntity } from "#lib/api.js";
   import { devices } from "#lib/store.svelte.js";
   import { capLabel as deviceCapLabel } from "#lib/capabilities.js";
   import EntityPicker, { pickerItem } from "#lib/EntityPicker.svelte";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
-  import { LABEL_CLASS } from "#lib/ui/index.js";
   import { auth } from "#lib/auth.svelte.js";
 
-  const BADGE = "inline-block rounded px-1.5 py-0.5 text-s";
   const cmp = (a: string, b: string) => a.localeCompare(b, "hr");
 
   // A helper is one of two KINDS, unified into a single list and a single builder:
@@ -193,8 +191,6 @@
   }
 
   async function remove(r: Row) {
-    const ok = await dialog.confirm({ title: t("common.delete"), message: t("helpers.confirmDelete", { name: rowName(r) }), confirmLabel: t("common.delete"), danger: true });
-    if (!ok) return;
     try {
       if (r.kind === "manual") await api.deleteVirtual(r.v.entity_id);
       else { await api.deleteComputed(r.c.id); if (cEditId === r.c.id) resetBuilder(); }
@@ -228,6 +224,33 @@
           .map((b) => "IF " + b.conditions.map((cd) => `${cd.entity_id} ${cd.op} ${cd.value}`).join(" & ") + ` → ${b.value}`)
           .join("  ·  ") + `  ·  else ${c.definition.default}`;
 
+  const typeOptions = $derived(
+    [
+      { value: "boolean", label: t("helpers.boolean") },
+      { value: "on_off", label: t("helpers.switch") },
+      { value: "enum", label: t("helpers.enum") },
+      { value: "number", label: t("helpers.number") },
+      { value: "time", label: t("helpers.time") },
+    ].sort((a, b) => cmp(a.label, b.label)));
+  const capOptions = $derived(
+    CH_CAPS.map((c) => ({ value: c, label: capLabel(c) })).sort((a, b) => cmp(a.label, b.label)));
+  const rowMenu = (r: Row): MenuItem[] => {
+    const n = autoCount(rowId(r));
+    return [
+      ...(n > 0 ? [{ label: `${t("nav.automations")} (${n})`, href: `/automations?q=${encodeURIComponent(rowName(r))}` }] : []),
+      ...(r.kind === "computed" ? [{ label: t("common.edit"), onpick: () => editComputed(r.c) }] : []),
+      { label: t("common.delete"), danger: true, onpick: () => remove(r) },
+    ];
+  };
+  const rowPairs = (r: Row) => [
+    { label: t("helpers.type"), value: capLabel(r.kind === "manual" ? r.v.capability : r.c.capability) },
+    { label: t("helpers.kind"), value: r.kind === "computed" ? t("helpers.kindComputed") : t("helpers.kindManual") },
+    ...(r.kind === "manual"
+      ? [{ label: t("helpers.usage"), value: r.v.category === "config" ? t("helpers.config") : t("helpers.control") }]
+      : []),
+    { label: t("helpers.id"), value: rowId(r) },
+  ];
+
   onMount(load);
 </script>
 
@@ -249,46 +272,37 @@
         <p class="text-s text-dida-text-muted">{bKind === "manual" ? t("helpers.manualHint") : t("helpers.computedHint")}</p>
 
         <div class="flex flex-wrap items-end gap-3">
-          <label class="space-y-1">
-            <span class={LABEL_CLASS}>{t("helpers.name")}</span>
-            <input bind:value={bName} placeholder={t("helpers.namePlaceholder")} class="w-52" />
-          </label>
+          <div class="w-52">
+            <Field id="h-name" label={t("helpers.name")} bind:value={bName} placeholder={t("helpers.namePlaceholder")} />
+          </div>
 
           {#if bKind === "manual"}
-            <label class="space-y-1">
-              <span class={LABEL_CLASS}>{t("helpers.type")}</span>
-              <select bind:value={mType}>
-                <option value="boolean">{t("helpers.boolean")}</option>
-                <option value="on_off">{t("helpers.switch")}</option>
-                <option value="enum">{t("helpers.enum")}</option>
-                <option value="number">{t("helpers.number")}</option>
-                <option value="time">{t("helpers.time")}</option>
-              </select>
-            </label>
+            <div class="w-44">
+              <Field id="h-type" label={t("helpers.type")}>
+                <Select id="h-type" bind:value={mType} options={typeOptions} wide />
+              </Field>
+            </div>
             {#if mType === "enum"}
-              <label class="min-w-56 flex-1 space-y-1">
-                <span class={LABEL_CLASS}>{t("helpers.options")}</span>
-                <input bind:value={mOptions} placeholder={t("helpers.optionsPlaceholder")} class="w-full" />
-              </label>
+              <div class="min-w-56 flex-1">
+                <Field id="h-options" label={t("helpers.options")} bind:value={mOptions} placeholder={t("helpers.optionsPlaceholder")} />
+              </div>
             {:else if mType === "number"}
-              <label class="space-y-1"><span class={LABEL_CLASS}>{t("helpers.rangeMin")}</span>
-                <input type="number" bind:value={mMin} class="w-20" /></label>
-              <label class="space-y-1"><span class={LABEL_CLASS}>{t("helpers.rangeMax")}</span>
-                <input type="number" bind:value={mMax} class="w-20" /></label>
-              <label class="space-y-1"><span class={LABEL_CLASS}>{t("helpers.rangeStep")}</span>
-                <input type="number" bind:value={mStep} class="w-20" /></label>
+              <div class="w-20"><Field id="h-min" type="number" label={t("helpers.rangeMin")} bind:value={mMin} /></div>
+              <div class="w-20"><Field id="h-max" type="number" label={t("helpers.rangeMax")} bind:value={mMax} /></div>
+              <div class="w-20"><Field id="h-step" type="number" label={t("helpers.rangeStep")} bind:value={mStep} /></div>
             {/if}
-            <label class="tap flex items-center gap-1.5 pb-2 text-m text-dida-text-muted">
-              <input type="checkbox" bind:checked={mSetting} />
-              {t("helpers.config")}
-            </label>
+            <div>
+              <Field label={t("helpers.usage")}>
+                <Picks picks={[{ key: "config", label: t("helpers.config") }, { key: "control", label: t("helpers.control") }]}
+                  chosen={[mSetting ? "config" : "control"]} onpick={(k) => (mSetting = k === "config")} />
+              </Field>
+            </div>
           {:else}
-            <label class="space-y-1">
-              <span class={LABEL_CLASS}>{t("helpers.type")}</span>
-              <select bind:value={cCap}>
-                {#each CH_CAPS as c (c)}<option value={c}>{capLabel(c)}</option>{/each}
-              </select>
-            </label>
+            <div class="w-44">
+              <Field id="h-cap" label={t("helpers.type")}>
+                <Select id="h-cap" bind:value={cCap} options={capOptions} wide />
+              </Field>
+            </div>
             <div class="ml-auto self-end"><Picks picks={[{ key: "typed", label: t("helpers.ruleTyped") }, { key: "advanced", label: t("helpers.ruleAdvanced") }]}
               chosen={[cMode]} onpick={(k) => (cMode = k as typeof cMode)} /></div>
           {/if}
@@ -310,18 +324,17 @@
                       <EntityPicker bind:value={leaf.entity_id} items={leafItems}
                         onchange={(id) => (leaf.capability = capsOf(id)[0] ?? "")} />
                     </div>
-                    <select bind:value={leaf.capability}>
-                      {#each capsOf(leaf.entity_id) as cp (cp)}<option value={cp}>{deviceCapLabel(cp)}</option>{/each}
-                    </select>
-                    <select bind:value={leaf.op}>{#each OPERATORS as o (o)}<option value={o}>{o}</option>{/each}</select>
-                    <input bind:value={leaf.value} placeholder={t("helpers.value")} class="w-28" />
+                    <Select bind:value={leaf.capability} label={t("helpers.type")}
+                      options={capsOf(leaf.entity_id).map((cp) => ({ value: cp, label: deviceCapLabel(cp) })).sort((x, y) => cmp(x.label, y.label))} />
+                    <Select bind:value={leaf.op} label={t("helpers.operator")} options={OPERATORS.map((o) => ({ value: o, label: o }))} />
+                    <Input bind:value={leaf.value} label={t("helpers.value")} placeholder={t("helpers.value")} chars={10} />
                     {#if b.conds.length > 1}<Button size="small" label={t("common.remove")} title={t("common.remove")} onclick={() => (b.conds = b.conds.filter((_, i) => i !== li))}>✕</Button>{/if}
                   </div>
                 {/each}
                 <div class="mt-1.5 flex flex-wrap items-center gap-1">
                   <Button size="small" onclick={() => addCond(b)}>+ {t("helpers.branchAnd")}</Button>
                   <span class="ml-3 text-s text-dida-text-muted">→ {t("helpers.value")}:</span>
-                  <input bind:value={b.value} placeholder={t("helpers.value")} class="w-32" />
+                  <Input bind:value={b.value} label={t("helpers.value")} placeholder={t("helpers.value")} chars={12} />
                   {#if cBranches.length > 1}<Button size="small" onclick={() => (cBranches = cBranches.filter((_, i) => i !== bi))}>{t("common.delete")}</Button>{/if}
                 </div>
               </div>
@@ -329,7 +342,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <Button size="small" onclick={addBranch}>+ {t("helpers.branchAdd")}</Button>
               <span class="ml-3 text-s text-dida-text-muted">{t("helpers.branchElse")}:</span>
-              <input bind:value={cDefault} placeholder={t("helpers.value")} class="w-32" />
+              <Input bind:value={cDefault} label={t("helpers.branchElse")} placeholder={t("helpers.value")} chars={12} />
             </div>
           {/if}
         {/if}
@@ -348,80 +361,47 @@
       {#snippet actions()}
         {#if !builderOpen}<Button tone="primary" size="small" onclick={openNew}>+ {t("helpers.add")}</Button>{/if}
       {/snippet}
-      <div class="divide-y divide-dida-border/40">
+      <div>
         {#each rows as r (rowId(r))}
-          <div class="flex items-start gap-3 py-3 first:pt-0 last:pb-0 hover:bg-dida-panel-2/30 {r.kind === 'computed' && cEditId === r.c.id ? 'bg-dida-accent/5' : ''}">
-            <!-- Name + metadata. min-w-0 lets the rule summary truncate rather than
-                 push the row wider than the card — the source of the old h-scroll. -->
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="font-medium">{rowName(r)}</span>
-                <span class="{BADGE} bg-dida-panel-2 text-dida-text-muted">{capLabel(r.kind === "manual" ? r.v.capability : r.c.capability)}</span>
-                <span class="{BADGE} {r.kind === 'computed' ? 'bg-dida-accent/15 text-dida-accent' : 'bg-dida-panel-2 text-dida-text-muted'}">
-                  {r.kind === "computed" ? t("helpers.kindComputed") : t("helpers.kindManual")}
-                </span>
-                {#if r.kind === "manual"}
-                  <span class="{BADGE} {r.v.category === 'config' ? 'bg-dida-accent/15 text-dida-accent' : 'bg-dida-panel-2 text-dida-text-muted'}">
-                    {r.v.category === "config" ? t("helpers.config") : t("helpers.control")}
-                  </span>
-                {/if}
-              </div>
-              <div class="mt-0.5 text-s text-dida-text-faint">{rowId(r)}</div>
-              {#if r.kind === "computed"}
-                <code class="mt-1 block truncate text-s text-dida-text-faint" title={ruleSummary(r.c)}>{ruleSummary(r.c)}</code>
-                {#if r.c.last_error}<div class="mt-0.5 text-s text-dida-danger">⚠ {r.c.last_error}</div>{/if}
-              {/if}
-            </div>
-
+          <Row name={rowName(r)} menu={rowMenu(r)}>
+            {#snippet state()}
+              {#if r.kind === "computed" && r.c.last_error}<State is="fault">{r.c.last_error}</State>{/if}
+            {/snippet}
             <!-- Value: editable for manual, read-only for computed -->
-            <div class="shrink-0 pt-0.5 text-m">
+            {#snippet value()}
               {#if r.kind === "manual"}
                 {@const v = liveVal(r.v.entity_id, r.v.capability)}
                 {#if r.v.capability === "boolean" || r.v.capability === "on_off"}
                   <Tag tone={v ? "busy" : "quiet"} onclick={() => send(r.v, v ? "turn_off" : "turn_on")}>{v ? t("common.on") : t("common.off")}</Tag>
                 {:else if r.v.capability === "time"}
-                  <input type="time" value={toHHMM(v)}
-                    onchange={(e) => send(r.v, "set_time", fromHHMM((e.currentTarget as HTMLInputElement).value))}
-                    />
+                  <Input type="time" value={toHHMM(v)} label={rowName(r)}
+                    onchange={(hhmm) => send(r.v, "set_time", fromHHMM(hhmm))} />
                 {:else if r.v.capability === "enum"}
-                  <select value={String(v ?? "")}
-                    onchange={(e) => send(r.v, "set_option", (e.currentTarget as HTMLSelectElement).value)}
-                   >
-                    {#each Array.isArray(r.v.options) ? r.v.options : [] as o (o)}<option value={o}>{o}</option>{/each}
-                  </select>
+                  <Select value={String(v ?? "")} label={rowName(r)}
+                    options={(Array.isArray(r.v.options) ? r.v.options : []).map((o) => ({ value: String(o), label: String(o) }))}
+                    onchange={(o) => send(r.v, "set_option", o)} />
                 {:else if r.v.capability === "number"}
                   {@const rg = numRange(r.v.entity_id)}
                   {#if rg}
-                    <div class="flex items-center gap-2">
-                      <input type="range" min={rg.min} max={rg.max} step={rg.step} value={Number(v ?? rg.min)}
-                        onchange={(e) => send(r.v, "set_value", Number((e.currentTarget as HTMLInputElement).value))}
-                        class="w-28 sm:w-36" aria-label={rowName(r)} />
-                      <span class="w-8 text-right font-mono text-s tabular-nums text-dida-text">{v ?? rg.min}</span>
-                    </div>
-                  {:else}
-                    <input type="number" value={String(v ?? 0)}
+                    <input type="range" min={rg.min} max={rg.max} step={rg.step} value={Number(v ?? rg.min)}
                       onchange={(e) => send(r.v, "set_value", Number((e.currentTarget as HTMLInputElement).value))}
-                      class="w-24" />
+                      class="w-28 sm:w-36" aria-label={rowName(r)} />
+                    <span class="w-8 text-right font-mono text-s tabular-nums text-dida-text">{v ?? rg.min}</span>
+                  {:else}
+                    <Input type="number" value={String(v ?? 0)} label={rowName(r)} chars={6}
+                      onchange={(n) => send(r.v, "set_value", Number(n))} />
                   {/if}
                 {/if}
               {:else}
                 <span class="font-mono">{liveVal(r.c.entity_id, r.c.capability) ?? "—"}</span>
               {/if}
-            </div>
+            {/snippet}
 
-            <!-- Actions -->
-            <div class="flex shrink-0 items-center gap-1 pt-0.5">
-              {#if autoCount(rowId(r)) > 0}
-                <a href="/automations?q={encodeURIComponent(rowName(r))}"
-                   class="tap rounded px-2 py-1 text-s text-dida-accent hover:underline"
-                   title={t("nav.automations")}>{t("nav.automations")} ({autoCount(rowId(r))})</a>
-              {/if}
-              {#if r.kind === "computed"}
-                <Button size="small" onclick={() => editComputed(r.c)}>{t("common.edit")}</Button>
-              {/if}
-              <Button tone="danger" size="small" onclick={() => remove(r)}>{t("common.delete")}</Button>
-            </div>
-          </div>
+            <Pairs pairs={rowPairs(r)} />
+            {#if r.kind === "computed"}
+              <code class="block truncate text-s text-dida-text-faint" title={ruleSummary(r.c)}>{ruleSummary(r.c)}</code>
+            {/if}
+          </Row>
         {/each}
         {#if rows.length === 0}
           <div class="px-4 py-3 text-s text-dida-text-faint">{t("helpers.empty")}</div>

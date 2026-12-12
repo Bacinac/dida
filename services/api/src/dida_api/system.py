@@ -19,10 +19,11 @@ import logging
 import os
 
 from dida_core import ADAPTER_CONFIG
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 
 from dida_api.adapters import _adapter_status
 from dida_api.auth import AuthUser, current_user
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api.system")
 
@@ -160,8 +161,8 @@ async def metrics(request: Request, token: str = "", authorization: str = Header
     it as `?token=` or `Authorization: Bearer <token>` (secure-by-default)."""
     want = os.environ.get("DIDA_METRICS_TOKEN", "").strip()
     if not want:
-        raise HTTPException(404, "metrics disabled — set DIDA_METRICS_TOKEN to enable scraping")
+        raise Refusal(404, "metrics.disabled")
     got = token or authorization.removeprefix("Bearer ").strip()
     if not (got and hmac.compare_digest(got, want)):
-        raise HTTPException(401, "invalid metrics token")
+        raise Refusal(401, "metrics.bad_token")
     return Response(_prom(await _gather(request.app)), media_type="text/plain; version=0.0.4; charset=utf-8")

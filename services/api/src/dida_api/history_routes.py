@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 
 from dida_core import house_timezone
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, can_see_page, current_user, require_admin
@@ -30,6 +30,7 @@ from dida_api.energy import (
     query_energy_hourly,
     save_roles,
 )
+from dida_api.errors import Refusal
 from dida_api.history import MAX_HOURS, last_nonempty, query_series, query_sparklines
 from dida_api.replay import MAX_ENTITIES, build_replay
 from dida_api.visibility import can_view_entity, hidden_for
@@ -58,17 +59,17 @@ async def history(request: Request, entity_id: str,
     # View-hidden OR out of the user's page scope → 404 (don't confirm it exists).
     # Closes history enumeration for a narrow-scoped login, matching /state.
     if not await can_view_entity(request.app.state.pool, user, entity_id):
-        raise HTTPException(404, "entity not found")
+        raise Refusal(404, "entity.not_found")
     ch = request.app.state.ch
     if ch is None:
-        raise HTTPException(503, "history store unavailable")
+        raise Refusal(503, "history.unavailable")
     hours = max(1, min(hours, MAX_HOURS))
     caps = [c.strip() for c in (capabilities.split(",") if capabilities else []) if c.strip()]
     if capability and capability.strip():
         caps.append(capability.strip())
     caps = list(dict.fromkeys(caps))  # dedupe, preserve order
     if not caps:
-        raise HTTPException(400, "capability or capabilities required")
+        raise Refusal(400, "history.capability_required")
     tz = (await house_timezone(request.app.state.pool)).key
     series = [await query_series(ch, entity_id, c, hours, tz) for c in caps]
     return {"entity_id": entity_id, "hours": hours, "series": series}
@@ -114,11 +115,11 @@ async def history_replay(request: Request, body: ReplayIn, user: AuthUser = Depe
     still gets a replay of their own surface."""
     ch = request.app.state.ch
     if ch is None:
-        raise HTTPException(503, "history store unavailable")
+        raise Refusal(503, "history.unavailable")
     hidden = await hidden_for(request.app.state.pool, user)
     ids = [e for e in dict.fromkeys(body.entities) if e not in hidden][:MAX_ENTITIES]
     if not ids:
-        raise HTTPException(404, "no replayable entities")
+        raise Refusal(404, "history.nothing_to_replay")
     return await build_replay(ch, ids, body.frm, body.to)
 
 
@@ -133,10 +134,10 @@ async def history_last_nonempty(request: Request, entity_id: str,
     no car in it — so the surface can show the memory ("Ana's Car, three hours
     ago") greyed out instead of a dash. Same view gate as /history."""
     if not await can_view_entity(request.app.state.pool, user, entity_id):
-        raise HTTPException(404, "entity not found")
+        raise Refusal(404, "entity.not_found")
     ch = request.app.state.ch
     if ch is None:
-        raise HTTPException(503, "history store unavailable")
+        raise Refusal(503, "history.unavailable")
     return await last_nonempty(ch, entity_id, capability)
 
 
@@ -152,7 +153,7 @@ async def history_commands(request: Request, entity_id: str | None = None,
     automation name, "matter"). Admin-only — sources expose other users' actions."""
     ch = request.app.state.ch
     if ch is None:
-        raise HTTPException(503, "history store unavailable")
+        raise Refusal(503, "history.unavailable")
     hours = max(1, min(hours, MAX_HOURS))
     limit = max(1, min(limit, 2000))
     where = ["ts > now() - toIntervalHour({hours:UInt32})"]
@@ -197,7 +198,7 @@ async def app_logs(request: Request, service: str | None = None,
     """
     ch = request.app.state.ch
     if ch is None:
-        raise HTTPException(503, "log store unavailable")
+        raise Refusal(503, "logs.unavailable")
     hours = max(1, min(hours, MAX_HOURS))
     limit = max(1, min(limit, 2000))
     where = ["ts > now() - toIntervalHour({hours:UInt32})"]
@@ -236,7 +237,7 @@ async def app_log_services(request: Request, _admin: AuthUser = Depends(require_
     read from the data rather than hardcoded, so a new adapter appears by itself."""
     ch = request.app.state.ch
     if ch is None:
-        raise HTTPException(503, "log store unavailable")
+        raise Refusal(503, "logs.unavailable")
     res = await ch.query(
         "SELECT service, count() AS n FROM app_logs "
         "WHERE ts > now() - toIntervalHour(24) GROUP BY service ORDER BY service")
@@ -250,7 +251,7 @@ async def history_energy(request: Request, days: int = 30, _user: AuthUser = Dep
     await _require_energy_access(request.app.state.pool, _user, aggregate=True)
     ch = request.app.state.ch
     if ch is None:
-        raise HTTPException(503, "history store unavailable")
+        raise Refusal(503, "history.unavailable")
     pool = request.app.state.pool
     return await query_energy(ch, days, await load_roles(pool), await house_timezone(pool))
 
@@ -262,9 +263,9 @@ async def history_energy_hourly(request: Request, frm: int, to: int, _user: Auth
     await _require_energy_access(request.app.state.pool, _user, aggregate=True)
     ch = request.app.state.ch
     if ch is None:
-        raise HTTPException(503, "history store unavailable")
+        raise Refusal(503, "history.unavailable")
     if to <= frm or to - frm > 40 * 3600:  # a day (+ DST slack); never an open range
-        raise HTTPException(400, "invalid window")
+        raise Refusal(400, "history.bad_window")
     roles = await load_roles(request.app.state.pool)
     return await query_energy_hourly(ch, roles, frm, to)
 
@@ -275,7 +276,7 @@ async def energy_config_get(request: Request, _user: AuthUser = Depends(current_
     hidden = await _require_energy_access(request.app.state.pool, _user)
     ch = request.app.state.ch
     if ch is None:
-        raise HTTPException(503, "history store unavailable")
+        raise Refusal(503, "history.unavailable")
     pool = request.app.state.pool
     meters = await list_meters(ch, pool, await load_roles(pool))
     return {"meters": [m for m in meters if m["entity_id"] not in hidden], "roles": list(ROLES)}
@@ -283,13 +284,13 @@ async def energy_config_get(request: Request, _user: AuthUser = Depends(current_
 
 async def _require_energy_access(pool, user: AuthUser, *, aggregate: bool = False) -> set[str]:
     if not can_see_page(user, "history"):
-        raise HTTPException(403, "history access required")
+        raise Refusal(403, "history.forbidden")
     hidden = await hidden_for(pool, user)
     if aggregate and hidden and await pool.fetchval(
         "SELECT EXISTS (SELECT 1 FROM entities WHERE entity_id = ANY($1::text[]) "
         "AND (capabilities ? 'energy' OR capabilities ? 'power'))", list(hidden)
     ):
-        raise HTTPException(403, "house energy balance requires access to all meters")
+        raise Refusal(403, "energy.needs_all_meters")
     return hidden
 
 

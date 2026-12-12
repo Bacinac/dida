@@ -3,8 +3,9 @@
 
 import { tr } from "#lib/translations.svelte.js";
 import type { HubActivity, HubDevice, HubMapping, HubRemoteConfig } from "#lib/remote/renderer.js";
-import { ApiError, refusal, send, TRANSFER_MS, type AiSetting, type Locale, type Sending, type Theme } from "#lib/kit/index.js";
+import { send, TRANSFER_MS, type AiSetting, type Locale, type Sending, type Theme } from "#lib/kit/index.js";
 import { t } from "#lib/i18n/index.js";
+import { refused } from "#lib/errors.js";
 
 const API = "/api";
 
@@ -545,10 +546,7 @@ function request(path: string, init: Sending = {}): Promise<Response> {
 async function ok(r: Response): Promise<Response> {
   if (r.ok) return r;
   if (r.status === 401) throw new Unauthorized("unauthorized");
-  const e = await refusal(r);
-  // The backend emits English error detail; localise it through the same
-  // translations dictionary as display names (fallback = the English text).
-  throw new ApiError(e.status, tr(e.detail) || e.message, e.detail);
+  throw await refused(r);
 }
 
 async function jsonOrThrow(r: Response) {

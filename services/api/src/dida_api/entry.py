@@ -15,11 +15,12 @@ from __future__ import annotations
 import json
 
 from dida_core import CapabilityError, prepare_command, set_app_setting
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.common import as_list, get_setting
+from dida_api.errors import Refusal
 from dida_api.permissions import require_control
 from dida_api.visibility import is_hidden
 
@@ -140,28 +141,28 @@ async def entry_action(
     for an irreversible physical act that software cannot undo."""
     pool = request.app.state.pool
     if body.slot not in ACTION_SLOTS:
-        raise HTTPException(400, "unknown action")
+        raise Refusal(400, "entry.unknown_action")
     cfg = await _load(pool)
     eid = (cfg.get(body.slot) or "").strip()
     if not eid:
-        raise HTTPException(404, "access point is not configured")
+        raise Refusal(404, "entry.not_configured")
     ent = await _entity(pool, eid)
     if ent is None:
-        raise HTTPException(404, "device does not exist")
+        raise Refusal(404, "device.not_found")
     act = _open_action(ent["caps"])
     if act is None:
-        raise HTTPException(409, "device cannot be opened")
+        raise Refusal(409, "entry.cannot_open")
     capability, command = act
     # Per-user boundary — identical to /command. A hidden entity is a 404, an
     # un-granted one a 403, both rejected before the bus.
     if await is_hidden(pool, user, eid):
-        raise HTTPException(404, "device does not exist")
+        raise Refusal(404, "device.not_found")
     await require_control(pool, user, eid, capability)
     try:
         cmd = await prepare_command(pool, eid, capability, command,
                                     source=f"user:{user.username}:entry")
     except CapabilityError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise Refusal(400, "command.invalid", detail=str(exc)) from exc
     bus = request.app.state.bus
     await bus.publish_command(cmd)
     if body.slot == "door" and bool(cfg.get("notify_on_open", True)):

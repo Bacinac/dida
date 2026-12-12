@@ -15,10 +15,11 @@ import re
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, can_see_page, current_user, require_admin
+from dida_api.errors import Refusal
 
 router = APIRouter(tags=["floors"])
 
@@ -44,16 +45,15 @@ def _slugify(name: str) -> str:
     return s or "floor"
 
 
-def _planvision_error(e: httpx.HTTPError) -> HTTPException:
+def _planvision_error(e: httpx.HTTPError) -> Refusal:
     """A crashed pipeline and a missing container are different faults.
 
     Both used to surface as "planvision unreachable", which sent every
     investigation to the network and the container list while the real cause — an
     image OpenCV choked on — sat in planvision's own log, unread."""
     if isinstance(e, httpx.HTTPStatusError):
-        return HTTPException(502, f"planvision failed ({e.response.status_code}): "
-                                  f"{e.response.text[:200]}")
-    return HTTPException(502, f"planvision unreachable: {e}")
+        return Refusal(502, "planvision.failed", status=e.response.status_code, detail=e.response.text[:200])
+    return Refusal(502, "planvision.unreachable", detail=str(e))
 
 
 class FloorIn(BaseModel):
@@ -109,12 +109,12 @@ async def patch_floor(floor_id: int, body: FloorPatch, request: Request,
     if "name" in fields and fields["name"] is not None:
         fields["name"] = fields["name"].strip()
     if not fields:
-        raise HTTPException(400, "nothing to update")
+        raise Refusal(400, "nothing_to_update")
     sets = ", ".join(f"{k} = ${i + 2}" for i, k in enumerate(fields))
     row = await request.app.state.pool.fetchrow(
         f"UPDATE floors SET {sets} WHERE id = $1 RETURNING {_COLS}", floor_id, *fields.values())  # noqa: S608
     if row is None:
-        raise HTTPException(404, "floor not found")
+        raise Refusal(404, "floor.not_found")
     return dict(row)
 
 
@@ -137,12 +137,12 @@ async def upload_image(floor_id: int, request: Request,
     ctype = request.headers.get("content-type", "").split(";")[0].strip()
     ext = _EXT.get(ctype)
     if ext is None:
-        raise HTTPException(415, "image must be PNG, JPEG or WebP")
+        raise Refusal(415, "image.bad_type")
     data = await request.body()
     if not data:
-        raise HTTPException(400, "empty body")
+        raise Refusal(400, "file.empty")
     if len(data) > _MAX_BYTES:
-        raise HTTPException(413, "image too large")
+        raise Refusal(413, "image.too_large")
     try:
         w = int(request.query_params.get("w", "0")) or None
         h = int(request.query_params.get("h", "0")) or None
@@ -158,7 +158,7 @@ async def upload_image(floor_id: int, request: Request,
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         floor = await conn.fetchrow("SELECT key, img_path FROM floors WHERE id = $1", floor_id)
         if floor is None:
-            raise HTTPException(404, "floor not found")
+            raise Refusal(404, "floor.not_found")
         fname = f"{floor['key']}.{ext}"
         await asyncio.to_thread(_store_image, fname, data, floor["img_path"])
         row = await conn.fetchrow(
@@ -175,14 +175,14 @@ async def serve_image(key: str, request: Request,
     page — a narrow-scoped login (e.g. ulaz-only) has no business fetching the
     home's layout."""
     if not can_see_page(user, "floorplan"):
-        raise HTTPException(403, "no access to floor plan")
+        raise Refusal(403, "floorplan.forbidden")
     row = await request.app.state.pool.fetchrow(
         "SELECT img_path FROM floors WHERE key = $1", key)
     if row is None or not row["img_path"]:
-        raise HTTPException(404, "no image")
+        raise Refusal(404, "floor.no_image")
     path = _DIR / row["img_path"]
     if not path.is_file():
-        raise HTTPException(404, "no image")
+        raise Refusal(404, "floor.no_image")
     ext = row["img_path"].rsplit(".", 1)[-1]
     return Response(content=path.read_bytes(), media_type=_MEDIA.get(ext, "application/octet-stream"),
                     headers={"Cache-Control": "no-cache"})
@@ -193,10 +193,10 @@ async def _scaffold_bytes(request: Request, key: str) -> tuple[bytes, str]:
     row = await request.app.state.pool.fetchrow(
         "SELECT img_path FROM floors WHERE key = $1", key)
     if row is None or not row["img_path"]:
-        raise HTTPException(400, "floor has no plan image")
+        raise Refusal(400, "floor.no_image")
     path = _DIR / row["img_path"]
     if not path.is_file():
-        raise HTTPException(400, "plan image missing")
+        raise Refusal(400, "floor.image_missing")
     return path.read_bytes(), _MEDIA.get(row["img_path"].rsplit(".", 1)[-1], "image/png")
 
 
@@ -229,7 +229,7 @@ async def save_borders(floor_id: int, body: BordersIn, request: Request,
         f"UPDATE floors SET borders = $2::jsonb WHERE id = $1 RETURNING {_COLS}",  # noqa: S608
         floor_id, body.borders)
     if row is None:
-        raise HTTPException(404, "floor not found")
+        raise Refusal(404, "floor.not_found")
     return dict(row)
 
 
@@ -245,7 +245,7 @@ async def rooms_from_borders(key: str, body: RoomsFromBordersIn, request: Reques
     row = await request.app.state.pool.fetchrow(
         "SELECT borders, img_w, img_h FROM floors WHERE key = $1", key)
     if row is None:
-        raise HTTPException(404, "floor not found")
+        raise Refusal(404, "floor.not_found")
     borders = body.borders if body.borders is not None else (row["borders"] or [])
     payload = {"borders": borders, "w": row["img_w"] or 1000, "h": row["img_h"] or 1000}
     try:
@@ -269,11 +269,11 @@ async def erase_border(key: str, body: EraseBorderIn, request: Request,
     source of truth (planvision). Returns the thinned set + the erased pieces; the UI
     previews, then confirms into its draft (removed == [] → the areas aren't adjacent)."""
     if len(body.polys) != 2:
-        raise HTTPException(400, "merge needs exactly two areas")
+        raise Refusal(400, "floor.merge_two")
     row = await request.app.state.pool.fetchrow(
         "SELECT img_w, img_h FROM floors WHERE key = $1", key)
     if row is None:
-        raise HTTPException(404, "floor not found")
+        raise Refusal(404, "floor.not_found")
     payload = {"borders": body.borders, "polys": body.polys,
                "w": row["img_w"] or 1000, "h": row["img_h"] or 1000}
     try:

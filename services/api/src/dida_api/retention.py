@@ -8,10 +8,11 @@ live via `apply_retention()` — no migration, no rebuild. Admin-only.
 from __future__ import annotations
 
 from dida_core import apply_retention
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, require_admin
+from dida_api.errors import Refusal
 
 router = APIRouter(tags=["retention"])
 
@@ -83,13 +84,13 @@ async def put_retention(
 ) -> dict:
     names = {c.name for c in body.classes}
     if "default" not in names:
-        raise HTTPException(400, "the 'default' class is required")
+        raise Refusal(400, "retention.default_required")
     for cap, cls in body.capabilities.items():
         if cls not in names:
-            raise HTTPException(400, f"capability {cap!r} → unknown class {cls!r}")
+            raise Refusal(400, "retention.unknown_class", capability=cap, name=cls)
     for o in body.overrides:
         if o.class_name not in names:
-            raise HTTPException(400, f"override {o.entity_id}/{o.capability} → unknown class")
+            raise Refusal(400, "retention.override_unknown_class", entity=o.entity_id, capability=o.capability)
 
     pool = request.app.state.pool
     async with pool.acquire() as conn, conn.transaction():
@@ -127,5 +128,5 @@ async def put_retention(
         try:
             await apply_retention(ch, pool)
         except Exception as exc:
-            raise HTTPException(502, f"saved, but ClickHouse TTL apply failed: {exc}") from exc
+            raise Refusal(502, "retention.ttl_failed", detail=str(exc)) from exc
     return {"ok": True}

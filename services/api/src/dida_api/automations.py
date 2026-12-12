@@ -11,7 +11,7 @@ import logging
 
 from anthropic import APIError
 from dida_core import CapabilityError, validate_definition
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.ai import llm_for
@@ -19,6 +19,7 @@ from dida_api.assistant import CHECK_SUBJECT as _CHECK_SUBJECT
 from dida_api.assistant import RUN_SUBJECT as _RUN_SUBJECT
 from dida_api.assistant import explain_automation, synthesize_definition
 from dida_api.auth import AuthUser, require_admin
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api.automations")
 
@@ -52,7 +53,7 @@ def _validate_def_or_400(definition: dict) -> None:
     try:
         validate_definition(definition)
     except CapabilityError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise Refusal(400, "automation.invalid", detail=str(exc)) from exc
 
 
 # Admin-only, like every write route below and the whole /automations UI page
@@ -113,7 +114,7 @@ async def update_automation(automation_id: int, body: AutomationIn, request: Req
         automation_id, body.name, body.enabled, body.definition,
     )
     if row is None:
-        raise HTTPException(404, "automation not found")
+        raise Refusal(404, "automation.not_found")
     return dict(row)
 
 
@@ -160,7 +161,7 @@ async def set_automation_enabled(automation_id: int, body: EnabledPatch, request
     try:
         return await set_enabled(request.app.state.pool, automation_id, body.enabled)
     except CapabilityError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        raise Refusal(404, "automation.refused", detail=str(exc)) from exc
 
 
 @router.delete("/{automation_id}", status_code=204)
@@ -170,7 +171,7 @@ async def delete_automation(automation_id: int, request: Request,
         "DELETE FROM automations WHERE id = $1", automation_id
     )
     if result.endswith("0"):
-        raise HTTPException(404, "automation not found")
+        raise Refusal(404, "automation.not_found")
 
 
 @router.post("/synthesize")
@@ -189,12 +190,12 @@ async def synthesize_automation(body: SynthesizeIn, request: Request,
             bus=request.app.state.bus, mode=body.mode,
         )
     except CapabilityError as exc:
-        raise HTTPException(422, f"AI proposed an invalid rule: {exc}") from exc
+        raise Refusal(422, "automation.ai_invalid", detail=str(exc)) from exc
     except APIError:
         raise
     except Exception as exc:  # malformed model output / timeout / SDK error → clean 502, not a raw 500
         log.exception("automation synthesis failed (mode=%s)", body.mode)
-        raise HTTPException(502, "AI generation failed — try again or rephrase the description.") from exc
+        raise Refusal(502, "automation.ai_failed") from exc
     return {"definition": definition}
 
 
@@ -207,7 +208,7 @@ async def explain_automation_endpoint(automation_id: int, request: Request,
     try:
         explanation = await explain_automation(chat, request.app.state.pool, automation_id)
     except CapabilityError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        raise Refusal(404, "automation.refused", detail=str(exc)) from exc
     return {"explanation": explanation}
 
 
@@ -221,7 +222,7 @@ async def run_automation_now(automation_id: int, request: Request,
     except CapabilityError as exc:
         # "not found" vs "disabled" — 404 and 409 as before.
         code = 404 if "not found" in str(exc) else 409
-        raise HTTPException(code, str(exc)) from exc
+        raise Refusal(code, "automation.refused", detail=str(exc)) from exc
 
 
 @router.post("/check-script")
@@ -236,5 +237,5 @@ async def check_script(body: CheckScriptIn, request: Request,
     try:
         reply = await request.app.state.bus.nc.request(_CHECK_SUBJECT, payload, timeout=5.0)
     except Exception as exc:
-        raise HTTPException(503, "the automation service is not answering") from exc
+        raise Refusal(503, "automation.silent") from exc
     return json.loads(reply.data)

@@ -189,7 +189,7 @@ async def test_update_gives_the_hub_the_url_on_its_vlan_and_follows_its_state(po
         assert (await c.post("/harmony/hub/update")).status_code == 401, "admin only"
         assert (await c.post("/auth/login", json={"username": "pkgadmin", "password": "adminpw12"})).status_code == 200
         r = await c.get("/harmony/hub/update")
-        assert r.status_code == 503 and "no hub configured" in r.json()["detail"]
+        assert r.status_code == 503 and "no hub configured" in r.json()["params"]["detail"]
 
         await pool.execute("INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'host', '192.168.20.90')")
         await _setting(pool, "lan_ip", "192.168.1.100")
@@ -219,10 +219,10 @@ async def test_update_gives_the_hub_the_url_on_its_vlan_and_follows_its_state(po
         # The hub's refusals are said, not swallowed.
         hub.apply = (409, {"ok": False, "status": "activity_switch", "error": "An activity switch is running"})
         r = await c.post("/harmony/hub/update")
-        assert r.status_code == 409 and r.json()["detail"] == "activity_switch"
+        assert r.status_code == 409 and r.json() == {"detail": "hub.update_busy", "params": {"status": "activity_switch"}}
         hub.apply = (400, {"ok": False, "status": "bad_source", "error": "bad source"})
         r = await c.post("/harmony/hub/update")
-        assert r.status_code == 502 and "bad_source" in r.json()["detail"]
+        assert r.status_code == 502 and "bad_source" in r.json()["params"]["detail"]
         hub.apply = (500, {"ok": False, "status": "no_updater", "error": "no update.sh"})
         assert (await c.post("/harmony/hub/update")).status_code == 502
 
@@ -239,7 +239,7 @@ async def test_update_gives_the_hub_the_url_on_its_vlan_and_follows_its_state(po
             hub.status = {**Hub().status, **status}
             assert (await c.get("/harmony/hub/update")).json()["blocked"] == verdict
             r = await c.post("/harmony/hub/update")
-            assert r.status_code == 409 and r.json()["detail"] == verdict
+            assert r.status_code == 409 and r.json() == {"detail": "hub.update_blocked", "params": {"reason": verdict}}
         assert len(hub.applied) == sent, "a blocked update never reaches the hub"
         hub.status = {**Hub().status, "current_version": VERSION, "kernel_retry": True}
         assert (await c.get("/harmony/hub/update")).json()["blocked"] is None, "the same version again on kernel_retry"

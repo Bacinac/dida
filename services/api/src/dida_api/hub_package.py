@@ -28,11 +28,12 @@ from pathlib import Path
 
 import httpx
 from dida_core import local_ip
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 
 from dida_api.auth import AuthUser, require_admin
 from dida_api.common import get_setting
+from dida_api.errors import Refusal
 from dida_api.harmony_hub import (
     HubUnavailable,
     _connect,
@@ -143,15 +144,15 @@ def package_file(version: str, name: str) -> FileResponse:
         manifest = read_manifest()
     except PackageMissing as exc:
         log.error("hub package requested but not served: %s", exc)
-        raise HTTPException(404, "no such package") from exc
+        raise Refusal(404, "package.not_found") from exc
     if version != manifest["version"]:
-        raise HTTPException(404, "no such package")
+        raise Refusal(404, "package.not_found")
     if name not in manifest["files"] and name not in (MANIFEST, SIGNATURE):
-        raise HTTPException(404, "no such file")
+        raise Refusal(404, "package.no_file")
     root = PACKAGE_DIR.resolve()
     path = (PACKAGE_DIR / name).resolve()
     if not path.is_relative_to(root) or not path.is_file():
-        raise HTTPException(404, "no such file")
+        raise Refusal(404, "package.no_file")
     media = "application/json" if name == MANIFEST else (
         "text/plain" if name == SIGNATURE else "application/octet-stream")
     return FileResponse(path, media_type=media)
@@ -200,7 +201,7 @@ async def package_source(pool, version: str) -> str:
     port = os.environ.get("DIDA_UI_PORT", "").strip() or "5273"
     source = f"http://{await _own_address(pool, host)}:{port}{PUBLIC_PREFIX}/{version}"
     if len(source) > SOURCE_MAX or not _SOURCE.match(source):
-        raise HTTPException(500, f"the package URL breaks the hub's rule for a source: {source}")
+        raise Refusal(500, "package.bad_source", source=source)
     return source
 
 
@@ -237,7 +238,7 @@ async def _update_state(request: Request) -> tuple[dict | None, str | None, dict
         except HubUnavailable as exc:
             raise _hub_error(exc) from exc
     if not isinstance(hub, dict):
-        raise HTTPException(502, "hub sent no update status object")
+        raise Refusal(502, "hub.no_update_status")
     return package, problem, hub
 
 
@@ -258,9 +259,9 @@ async def update_apply(request: Request, admin: AuthUser = Depends(require_admin
     package, problem, hub = await _update_state(request)
     blocked = _verdict(package, hub)
     if blocked == "no_package":
-        raise HTTPException(503, problem)
+        raise Refusal(503, "package.unavailable", detail=problem)
     if blocked:
-        raise HTTPException(409, blocked)
+        raise Refusal(409, "hub.update_blocked", reason=blocked)
     source = await package_source(pool, package["version"])
     async with await _connect(request) as http:
         try:
@@ -273,10 +274,10 @@ async def update_apply(request: Request, admin: AuthUser = Depends(require_admin
         data = None
     data = data if isinstance(data, dict) else {}
     if resp.status_code == 409:
-        raise HTTPException(409, data.get("status") or "busy")
+        raise Refusal(409, "hub.update_busy", status=data.get("status") or "busy")
     if resp.status_code >= 400 or data.get("ok") is False or not data.get("update_run"):
-        raise HTTPException(502, f"hub refused the update: {resp.status_code} "
-                                 f"{data.get('status') or ''} {data.get('error') or resp.text[:200]}".strip())
+        said = f"{data.get('status') or ''} {data.get('error') or resp.text[:200]}".strip()
+        raise Refusal(502, "hub.update_refused", status=resp.status_code, detail=said)
     log.info("harmony: hub update to %s started by %s (run %s, source %s)",
              package["version"], admin.username, data["update_run"], source)
     return {"update_run": data["update_run"], "version": package["version"], "source": source}

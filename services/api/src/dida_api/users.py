@@ -11,12 +11,13 @@ import secrets
 from datetime import UTC, datetime, timedelta
 
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from home_core.auth import hash_password
 from pydantic import BaseModel, Field
 
 from dida_api import owntracks
 from dida_api.auth import AuthUser, require_admin
+from dida_api.errors import Refusal
 
 router = APIRouter(tags=["users"])
 
@@ -59,7 +60,7 @@ class UserPatch(BaseModel):
 
 def _norm_role(role: str) -> str:
     if role not in ("admin", "user"):
-        raise HTTPException(400, "unknown role")
+        raise Refusal(400, "user.unknown_role")
     return role
 
 
@@ -68,7 +69,7 @@ def _norm_rules(rules: list[ControlRule] | None) -> list[tuple[str, str]]:
     seen: set[tuple[str, str]] = set()
     for r in rules or ():
         if r.scope not in CONTROL_SCOPES:
-            raise HTTPException(400, f"unknown rule scope: {r.scope}")
+            raise Refusal(400, "user.unknown_scope", scope=r.scope)
         seen.add((r.scope, r.ref))
     return sorted(seen)
 
@@ -77,7 +78,7 @@ async def _replace_rules(conn, user_id: int, kind: str, rules: list[ControlRule]
     """Full-replace one kind ('control'|'view') of a user's access rules."""
     tuples = _norm_rules(rules)
     if await conn.fetchval("SELECT 1 FROM users WHERE id = $1", user_id) is None:
-        raise HTTPException(404, "user does not exist")
+        raise Refusal(404, "user.not_found")
     await conn.execute("DELETE FROM user_access_rules WHERE user_id = $1 AND kind = $2", user_id, kind)
     if tuples:
         await conn.executemany(
@@ -94,9 +95,9 @@ def _norm_pages(pages: list[str] | None) -> list[str] | None:
         return None
     unknown = set(pages) - SELECTABLE_PAGES
     if unknown:
-        raise HTTPException(400, f"unknown pages: {', '.join(sorted(unknown))}")
+        raise Refusal(400, "user.unknown_pages", pages=", ".join(sorted(unknown)))
     if not pages:
-        raise HTTPException(400, "select at least one page (or all for full access)")
+        raise Refusal(400, "user.needs_page")
     chosen = set(pages)
     return [p for p in PAGE_ORDER if p in chosen]
 
@@ -139,7 +140,7 @@ async def create_user(body: UserCreate, request: Request, _admin: AuthUser = Dep
             body.username.strip(), pw_hash, role,
         )
     except asyncpg.UniqueViolationError as exc:
-        raise HTTPException(409, "That username already exists.") from exc
+        raise Refusal(409, "user.exists") from exc
     return {"id": str(row["id"]), "username": row["username"], "role": row["role"]}
 
 
@@ -161,9 +162,9 @@ async def update_user(user_id: int, body: UserPatch, request: Request,
         fields["can_control"] = body.can_control
     async with pool.acquire() as conn, conn.transaction():
         if await conn.fetchval("SELECT id FROM users WHERE id = $1 FOR UPDATE", user_id) is None:
-            raise HTTPException(404, "user does not exist")
+            raise Refusal(404, "user.not_found")
         if fields.get("role") == "user" and await _is_last_admin(conn, user_id):
-            raise HTTPException(400, "at least one administrator must remain")
+            raise Refusal(400, "user.last_admin")
         if fields:
             sets = [f"{key} = ${i + 2}" for i, key in enumerate(fields)]
             if body.password is not None:
@@ -183,13 +184,13 @@ async def update_user(user_id: int, body: UserPatch, request: Request,
 @router.delete("/users/{user_id}", status_code=204)
 async def delete_user(user_id: int, request: Request, admin: AuthUser = Depends(require_admin)) -> None:
     if admin.id == user_id:
-        raise HTTPException(400, "You cannot delete your own account.")
+        raise Refusal(400, "user.delete_self")
     pool = request.app.state.pool
     if await _is_last_admin(pool, user_id):
-        raise HTTPException(400, "at least one administrator must remain")
+        raise Refusal(400, "user.last_admin")
     res = await pool.execute("DELETE FROM users WHERE id = $1", user_id)
     if res.endswith("0"):
-        raise HTTPException(404, "user does not exist")
+        raise Refusal(404, "user.not_found")
     await request.app.state.hub.disconnect_user(user_id, 4401)
 
 
@@ -205,7 +206,7 @@ async def _user_row(pool: asyncpg.Pool, user_id: int) -> asyncpg.Record:
         "SELECT username, owntracks_token, login_token FROM users WHERE id = $1", user_id
     )
     if row is None:
-        raise HTTPException(404, "user does not exist")
+        raise Refusal(404, "user.not_found")
     return row
 
 
@@ -217,7 +218,7 @@ async def owntracks_revoke(user_id: int, request: Request, _admin: AuthUser = De
     pool = request.app.state.pool
     res = await pool.execute("UPDATE users SET owntracks_token = NULL WHERE id = $1", user_id)
     if res.endswith("0"):
-        raise HTTPException(404, "user does not exist")
+        raise Refusal(404, "user.not_found")
 
 
 async def _access_payload(pool, username: str, token: str) -> dict:
@@ -276,7 +277,7 @@ async def ensure_login_token(pool: asyncpg.Pool, user_id: int) -> str:
         "SELECT login_token, login_token_expires_at FROM users WHERE id = $1", user_id
     )
     if row is None:
-        raise HTTPException(404, "user does not exist")
+        raise Refusal(404, "user.not_found")
     token = row["login_token"]
     expires = row["login_token_expires_at"]
     if not token or (expires is not None and expires <= datetime.now(UTC)):
@@ -291,7 +292,7 @@ async def access_setup(user_id: int, request: Request, _admin: AuthUser = Depend
     pool = request.app.state.pool
     row = await pool.fetchrow("SELECT username FROM users WHERE id = $1", user_id)
     if row is None:
-        raise HTTPException(404, "user does not exist")
+        raise Refusal(404, "user.not_found")
     token = await ensure_login_token(pool, user_id)
     return await _access_payload(pool, row["username"], token)
 
@@ -309,4 +310,4 @@ async def access_revoke(user_id: int, request: Request, _admin: AuthUser = Depen
     pool = request.app.state.pool
     res = await pool.execute("UPDATE users SET login_token = NULL WHERE id = $1", user_id)
     if res.endswith("0"):
-        raise HTTPException(404, "user does not exist")
+        raise Refusal(404, "user.not_found")

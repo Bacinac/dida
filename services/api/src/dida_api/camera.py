@@ -40,6 +40,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, can_see_page, current_user, require_admin
+from dida_api.errors import Refusal
 from dida_api.visibility import is_hidden
 
 log = logging.getLogger("dida.api.camera")
@@ -305,11 +306,11 @@ async def _guard(request: Request, entity_id: str, user: AuthUser) -> None:
     the per-user view boundary (a view-hide rule on this camera makes it 404, so
     the raw proxy read path can't leak a stream the UI has already hidden)."""
     if not _ENTITY_RE.match(entity_id):
-        raise HTTPException(400, "invalid camera id")
+        raise Refusal(400, "camera.invalid_id")
     if not can_see_page(user, "cameras"):
-        raise HTTPException(403, "no access to cameras")
+        raise Refusal(403, "camera.forbidden")
     if await is_hidden(request.app.state.pool, user, entity_id):
-        raise HTTPException(404, "no camera")  # don't confirm a hidden camera's existence
+        raise Refusal(404, "camera.not_found")  # don't confirm a hidden camera's existence
 
 
 async def _fetch_upstream(desc: dict, url: str, pool, *, timeout_s: float = 8.0) -> httpx.Response:
@@ -324,7 +325,7 @@ async def _fetch_upstream(desc: dict, url: str, pool, *, timeout_s: float = 8.0)
                 r = await client.get(url, headers=headers)
         except Exception:
             log.warning("camera: upstream %s failed", url, exc_info=True)
-            raise HTTPException(502, "camera source unavailable") from None
+            raise Refusal(502, "camera.source_unavailable") from None
     return r
 
 
@@ -336,7 +337,7 @@ async def _proxy_image(desc: dict, url: str, pool, *, timeout_s: float = 8.0) ->
     frame, which Frigate won't downscale) gets a longer one so a slow tunnel loads."""
     r = await _fetch_upstream(desc, url, pool, timeout_s=timeout_s)
     if r.status_code >= 400:
-        raise HTTPException(404, "no frame")
+        raise Refusal(404, "camera.no_frame")
     return Response(
         content=r.content,
         media_type=r.headers.get("content-type", "image/jpeg"),
@@ -438,15 +439,15 @@ async def serve_snapshot(name: str) -> Response:
     """Serve a minted frame. Deliberately unauthenticated — see above; the name is
     the capability, and it stops working on its own."""
     if not _SNAP_NAME_RE.match(name):
-        raise HTTPException(404, "no frame")
+        raise Refusal(404, "camera.no_frame")
     path = _SNAP_DIR / name
     try:
         st = path.stat()
     except OSError:
-        raise HTTPException(404, "no frame") from None
+        raise Refusal(404, "camera.no_frame") from None
     if time.time() - st.st_mtime > _SNAP_TTL_S:
         path.unlink(missing_ok=True)
-        raise HTTPException(404, "no frame")
+        raise Refusal(404, "camera.no_frame")
     return Response(content=path.read_bytes(), media_type="image/jpeg",
                     headers={"cache-control": "private, max-age=3600"})
 
@@ -464,7 +465,7 @@ async def camera_snapshot(
     desc = await _camera_descriptor(request, entity_id)
     url = _snapshot_url(desc, w) if desc else None
     if not url:
-        raise HTTPException(404, "no camera")
+        raise Refusal(404, "camera.not_found")
     return await _proxy_image(desc, url, request.app.state.pool)
 
 
@@ -504,7 +505,7 @@ async def camera_events(
                 r = await client.get(base, params=params, headers=headers)
         except Exception:
             log.warning("camera: events of %s failed", base, exc_info=True)
-            raise HTTPException(502, "camera source unavailable") from None
+            raise Refusal(502, "camera.source_unavailable") from None
     if r.status_code >= 400:
         return {"events": []}
     try:
@@ -586,11 +587,11 @@ async def camera_event_snapshot(
     Frigate/BABA."""
     await _guard(request, entity_id, user)
     if not _EVENT_ID_RE.match(event_id):
-        raise HTTPException(400, "invalid event id")
+        raise Refusal(400, "camera.invalid_event")
     desc = await _camera_descriptor(request, entity_id)
     base = _upstream(desc, "events") if desc else None
     if not base:
-        raise HTTPException(404, "no events")
+        raise Refusal(404, "camera.no_events")
     variant = "thumbnail.jpg" if thumb else "snapshot.jpg"
     return await _proxy_image(desc, f"{base}/{event_id}/{variant}", request.app.state.pool,
                               timeout_s=8.0 if thumb else 20.0)
@@ -606,11 +607,11 @@ async def camera_thumb(
     so it can't traverse or smuggle a path into the upstream URL."""
     await _guard(request, entity_id, user)
     if not _THUMB_RE.match(name):
-        raise HTTPException(400, "invalid thumbnail name")
+        raise Refusal(400, "camera.invalid_thumbnail")
     desc = await _camera_descriptor(request, entity_id)
     base = _upstream(desc, "thumbs") if desc else None
     if not base:
-        raise HTTPException(404, "no thumbnails")
+        raise Refusal(404, "camera.no_thumbnails")
     return await _proxy_image(desc, f"{base}/{name}", request.app.state.pool)
 
 
@@ -628,9 +629,9 @@ async def camera_clip(
     desc = await _camera_descriptor(request, entity_id)
     base = _upstream(desc, "clip") if desc else None
     if not base:
-        raise HTTPException(404, "no recordings")
+        raise Refusal(404, "camera.no_recordings")
     if not (end > start) or (end - start) > 600:
-        raise HTTPException(400, "bad clip window")
+        raise Refusal(400, "camera.bad_window")
     pool = request.app.state.pool
     headers = await _auth_headers(desc, base, pool)
     rng = request.headers.get("range")
@@ -652,11 +653,11 @@ async def camera_clip(
     except Exception:
         log.warning("camera: clip stream failed", exc_info=True)
         await client.aclose()
-        raise HTTPException(502, "camera source unavailable") from None
+        raise Refusal(502, "camera.source_unavailable") from None
     if upstream.status_code >= 400:
         await upstream.aclose()
         await client.aclose()
-        raise HTTPException(404, "no clip")
+        raise Refusal(404, "camera.no_clip")
 
     async def body():
         try:
@@ -688,7 +689,7 @@ async def camera_mp4(
     desc = await _camera_descriptor(request, entity_id)
     url = _upstream(desc, "mp4") if desc else None
     if not url:
-        raise HTTPException(404, "no camera")
+        raise Refusal(404, "camera.not_found")
     pool = request.app.state.pool
     headers = await _auth_headers(desc, url, pool)
     client = httpx.AsyncClient(timeout=httpx.Timeout(None, connect=8.0))
@@ -701,11 +702,11 @@ async def camera_mp4(
     except Exception:
         log.warning("camera: mp4 stream failed", exc_info=True)
         await client.aclose()
-        raise HTTPException(502, "camera source unavailable") from None
+        raise Refusal(502, "camera.source_unavailable") from None
     if upstream.status_code >= 400:
         await upstream.aclose()
         await client.aclose()
-        raise HTTPException(404, "no stream")
+        raise Refusal(404, "camera.no_stream")
 
     async def body():
         try:

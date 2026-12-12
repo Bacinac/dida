@@ -24,12 +24,13 @@ import os
 from urllib.parse import urlsplit
 
 from dida_core import encrypt_secret, ensure_app_setting, prepare_command, slug
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, field_validator
 
 from dida_api.alerts import DEFAULT_LOCALE, Msg, say
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.common import get_setting
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api.push")
 
@@ -65,7 +66,7 @@ async def vapid_key(request: Request, _user: AuthUser = Depends(current_user)) -
     key = await get_setting(request.app.state.pool, "webpush_vapid_public")
     if not key:
         # ensure_vapid runs in lifespan, so this only happens if keygen failed loudly.
-        raise HTTPException(503, "web push is not initialized")
+        raise Refusal(503, "push.uninitialised")
     return {"key": key}
 
 
@@ -111,7 +112,7 @@ async def push_subscribe(
         user.id, body.endpoint, body.keys.p256dh, body.keys.auth, ua,
     )
     if not stored:
-        raise HTTPException(409, "this subscription belongs to another user")
+        raise Refusal(409, "push.foreign_subscription")
 
 
 class PushEndpointIn(BaseModel):
@@ -158,7 +159,7 @@ async def push_test(
         "     + (SELECT count(*) FROM fcm_tokens WHERE user_id = $1)", user.id
     )
     if not n:
-        raise HTTPException(400, "no push subscription or app on this account yet")
+        raise Refusal(400, "push.no_target")
     [text] = await say(request.app.state.pool, user.locale or DEFAULT_LOCALE, Msg("Test notification"))
     await request.app.state.bus.publish_command(await prepare_command(
         request.app.state.pool, f"notify:{slug(user.username)}", "notify", "notify",

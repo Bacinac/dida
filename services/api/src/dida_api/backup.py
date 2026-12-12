@@ -41,13 +41,14 @@ from dida_core.db import pg_password
 from dida_core.db_roles import grant
 from dida_core.history_access import RECOVERY_KEY, HistoryBusyError, HistoryRecoveryRequiredError
 from dida_core.history_partitions import HistoryRollbackError
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from dida_api.auth import AuthUser, require_admin
 from dida_api.common import get_setting
+from dida_api.errors import Refusal
 from dida_api.history_restore import recover_history, restore_history
 
 log = logging.getLogger("dida.api.backup")
@@ -104,7 +105,7 @@ async def download_backup(_admin: AuthUser = Depends(require_admin)) -> Streamin
     except RuntimeError as exc:
         _cleanup(path)
         log.error("%s", exc)
-        raise HTTPException(500, "backup failed — see api logs") from exc
+        raise Refusal(500, "backup.failed") from exc
 
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
     filename = f"dida-backup-{stamp}.dump"
@@ -137,15 +138,15 @@ async def restore_backup(request: Request, _admin: AuthUser = Depends(require_ad
             async for chunk in request.stream():
                 total += len(chunk)
                 if total > _MAX_RESTORE_BYTES:
-                    raise HTTPException(413, "backup file too large")
+                    raise Refusal(413, "backup.too_large")
                 f.write(chunk)
         if total == 0:
-            raise HTTPException(400, "empty file")
+            raise Refusal(400, "file.empty")
 
         # 1) Validate it's a genuine pg_dump custom archive before touching the DB.
         rc, _out, err = await _run("pg_restore", "--list", path, env=env)
         if rc != 0:
-            raise HTTPException(400, "not a valid DIDA backup archive")
+            raise Refusal(400, "backup.not_archive")
 
         # 2) Boot every OTHER session off the database so pg_restore's DROPs (which
         #    take ACCESS EXCLUSIVE locks) can't deadlock against a live reader. This
@@ -169,7 +170,7 @@ async def restore_backup(request: Request, _admin: AuthUser = Depends(require_ad
         )
         if rc != 0:
             log.error("pg_restore failed (rc=%s): %s", rc, err.decode(errors="replace")[:1000])
-            raise HTTPException(500, "restore failed — database left unchanged (rolled back)")
+            raise Refusal(500, "backup.restore_rolled_back")
         await grant(pool)
     finally:
         _cleanup(path)
@@ -201,7 +202,7 @@ async def _ch_export(client: httpx.AsyncClient, base: str, headers: dict, query:
     """Stream a `... FORMAT Native` query result into a file (no in-memory buffering)."""
     async with client.stream("POST", base, headers=headers, content=query.encode()) as r:
         if r.status_code != 200:
-            raise HTTPException(500, f"clickhouse export failed: {(await r.aread()).decode(errors='replace')[:300]}")
+            raise Refusal(500, "backup.history_export_failed", detail=(await r.aread()).decode(errors="replace")[:300])
         f = await asyncio.to_thread(open, path, "wb")
         try:
             async for chunk in r.aiter_bytes(256 * 1024):
@@ -223,7 +224,7 @@ async def _ch_import_native(client: httpx.AsyncClient, base: str, headers: dict,
     r = await client.post(base, headers=headers,
                           params={"query": f"INSERT INTO {table} FORMAT Native"}, content=_file_chunks(path))
     if r.status_code != 200:
-        raise HTTPException(500, f"clickhouse insert {table} failed: {r.text[:300]}")
+        raise Refusal(500, "backup.history_insert_failed", table=table, detail=r.text[:300])
 
 
 @router.get("/system/history/info")
@@ -237,7 +238,7 @@ async def history_info(request: Request, _admin: AuthUser = Depends(require_admi
     async with httpx.AsyncClient(timeout=httpx.Timeout(15.0)) as client:
         r = await client.post(base, headers=headers, content=q.encode())
         if r.status_code != 200:
-            raise HTTPException(500, "clickhouse unavailable")
+            raise Refusal(500, "history.unavailable")
         parts = r.text.strip().split("\t")
     rows = parts[0] if parts and parts[0] else "0"
     byts = parts[1] if len(parts) > 1 and parts[1] else "0"
@@ -277,23 +278,23 @@ def _unpack_history(archive: str, tmpdir: str) -> list[str]:
     try:
         with tarfile.open(archive, "r:gz") as tar:
             if "manifest.json" not in tar.getnames():
-                raise HTTPException(400, "not a DIDA history backup")
+                raise Refusal(400, "backup.history_foreign")
             tar.extractall(tmpdir, filter="data")  # path-sanitised (py3.12+)
     except tarfile.TarError as exc:
-        raise HTTPException(400, "not a valid .tar.gz history backup") from exc
+        raise Refusal(400, "backup.history_not_archive") from exc
     # The manifest says which tables this archive carries — an older backup
     # (pre command_history) restores what it has; unknown names are refused.
     try:
         with open(os.path.join(tmpdir, "manifest.json")) as f:
             manifest_tables = json.load(f).get("tables") or []
     except (OSError, ValueError) as exc:
-        raise HTTPException(400, "unreadable backup manifest") from exc
+        raise Refusal(400, "backup.manifest_unreadable") from exc
     tables = [t for t in manifest_tables if t in _HISTORY_TABLES]
     if not tables:
-        raise HTTPException(400, "backup manifest lists no known history tables")
+        raise Refusal(400, "backup.manifest_empty")
     for tbl in tables:
         if not os.path.exists(os.path.join(tmpdir, f"{tbl}.native")):
-            raise HTTPException(400, f"backup is missing {tbl}")
+            raise Refusal(400, "backup.table_missing", table=tbl)
     return tables
 
 
@@ -334,23 +335,23 @@ async def restore_history_backup(request: Request, _admin: AuthUser = Depends(re
             async for chunk in request.stream():
                 total += len(chunk)
                 if total > _MAX_HISTORY_BYTES:
-                    raise HTTPException(413, "history backup too large")
+                    raise Refusal(413, "backup.history_too_large")
                 await asyncio.to_thread(f.write, chunk)
         finally:
             await asyncio.to_thread(f.close)
         if total == 0:
-            raise HTTPException(400, "empty file")
+            raise Refusal(400, "file.empty")
         tables = await asyncio.to_thread(_unpack_history, archive, tmpdir)
         states = {"state_history", "state_history_1h", "state_history_1d"}
         if states & set(tables) and not states <= set(tables):
-            raise HTTPException(400, "history backup must contain all three state history tiers")
+            raise Refusal(400, "backup.history_incomplete")
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(None)) as client:
             query, insert = _restore_transport(client, base, headers, db)
             await restore_history(request.app.state.pool, query, insert,
                                   {table: os.path.join(tmpdir, f"{table}.native") for table in tables}, db)
     except (HistoryBusyError, HistoryRecoveryRequiredError, HistoryRollbackError) as exc:
-        raise HTTPException(409, str(exc)) from exc
+        raise Refusal(409, "backup.history_conflict", detail=str(exc)) from exc
     finally:
         await asyncio.to_thread(shutil.rmtree, tmpdir, ignore_errors=True)
 
@@ -362,7 +363,7 @@ def _restore_transport(client: httpx.AsyncClient, base: str, headers: dict, data
     async def query(sql):
         response = await client.post(base, headers=headers, params={"default_format": "TSVRaw"}, content=sql.encode())
         if response.status_code != 200:
-            raise HTTPException(500, f"clickhouse restore failed: {response.text[:300]}")
+            raise Refusal(500, "backup.history_restore_failed", detail=response.text[:300])
         return response.text
 
     async def insert(table, path):
@@ -379,9 +380,9 @@ async def recover_history_backup(request: Request, _admin: AuthUser = Depends(re
             query, _ = _restore_transport(client, base, headers, db)
             recovered = await recover_history(request.app.state.pool, query, db, _HISTORY_TABLES)
     except (HistoryBusyError, ValueError) as exc:
-        raise HTTPException(409, str(exc)) from exc
+        raise Refusal(409, "backup.history_conflict", detail=str(exc)) from exc
     if not recovered:
-        raise HTTPException(409, "no history restore requires recovery")
+        raise Refusal(409, "backup.nothing_to_recover")
     return {"ok": True}
 
 
@@ -613,10 +614,10 @@ async def run_backup_now(request: Request, _admin: AuthUser = Depends(require_ad
 @router.get("/system/backup/file/{name}")
 def download_backup_file(name: str, _admin: AuthUser = Depends(require_admin)) -> StreamingResponse:
     if not _NAME_RE.match(name):
-        raise HTTPException(404, "no such backup")
+        raise Refusal(404, "backup.not_found")
     path = os.path.join(_BACKUP_DIR, name)
     if not os.path.isfile(path):
-        raise HTTPException(404, "no such backup")
+        raise Refusal(404, "backup.not_found")
     media = "application/gzip" if name.endswith(".tar.gz") else "application/octet-stream"
 
     def _iter():
@@ -631,8 +632,8 @@ def download_backup_file(name: str, _admin: AuthUser = Depends(require_admin)) -
 @router.delete("/system/backup/file/{name}", status_code=204)
 def delete_backup_file(name: str, _admin: AuthUser = Depends(require_admin)) -> None:
     if not _NAME_RE.match(name):
-        raise HTTPException(404, "no such backup")
+        raise Refusal(404, "backup.not_found")
     path = os.path.join(_BACKUP_DIR, name)
     if not os.path.isfile(path):
-        raise HTTPException(404, "no such backup")
+        raise Refusal(404, "backup.not_found")
     os.unlink(path)

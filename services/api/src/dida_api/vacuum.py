@@ -12,10 +12,11 @@ from __future__ import annotations
 import json
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, can_see_page, current_user, require_admin
+from dida_api.errors import Refusal
 from dida_api.visibility import can_view_entity
 
 log = logging.getLogger("dida.api.vacuum")
@@ -29,9 +30,9 @@ PLACEMENT_KEY = "placement"
 
 async def vacuum_user(request: Request, user: AuthUser = Depends(current_user)) -> AuthUser:
     if not can_see_page(user, "floorplan"):
-        raise HTTPException(403, "floorplan access required")
+        raise Refusal(403, "floorplan.forbidden")
     if not await can_view_entity(request.app.state.pool, user, "dreame:vacuum"):
-        raise HTTPException(404, "entity not found")
+        raise Refusal(404, "entity.not_found")
     return user
 
 
@@ -59,10 +60,12 @@ async def vacuum_map(request: Request, _user: AuthUser = Depends(vacuum_user)) -
         reply = await request.app.state.bus.nc.request(MAP_SUBJECT, b"{}", timeout=25)
     except Exception as exc:
         log.warning("vacuum did not answer: %s", exc)
-        raise HTTPException(503, "The robot is not answering.") from exc
+        raise Refusal(503, "vacuum.silent") from exc
     data = json.loads(reply.data)
     if not data.get("ok"):
-        raise HTTPException(409, data.get("error") or "The map is not available.")
+        if data.get("error"):
+            raise Refusal(409, "vacuum.refused", detail=data["error"])
+        raise Refusal(409, "vacuum.no_map")
     async with request.app.state.pool.acquire() as conn:
         raw = await conn.fetchval(
             "SELECT value FROM adapter_config WHERE adapter = 'dreame' AND key = $1", PLACEMENT_KEY)
@@ -90,7 +93,7 @@ async def vacuum_live(request: Request, _user: AuthUser = Depends(vacuum_user)) 
         reply = await request.app.state.bus.nc.request(LIVE_SUBJECT, b"{}", timeout=8)
     except Exception as exc:
         log.warning("vacuum did not answer: %s", exc)
-        raise HTTPException(503, "The robot is not answering.") from exc
+        raise Refusal(503, "vacuum.silent") from exc
     return json.loads(reply.data)
 
 

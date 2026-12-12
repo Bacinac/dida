@@ -6,7 +6,7 @@
   import { clock } from "#lib/clock.svelte.js";
   import { tr } from "#lib/translations.svelte.js";
   import { errMsg } from "#lib/errors.js";
-  import { Button, Dialog, Tag, Toggle, formatNumber } from "#lib/kit/index.js";
+  import { Button, Dialog, Input, Tag, Toggle, formatNumber } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import LiveVideo from "#lib/LiveVideo.svelte";
   import { devices, type CapState } from "#lib/store.svelte.js";
@@ -128,6 +128,10 @@
     if (!dragging && typeof cs.value === "number") local = cs.value;
   });
 
+  const hhmm = $derived.by(() => {
+    const m = typeof cs.value === "number" ? cs.value : 0;
+    return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  });
   async function send(command: string, args?: Record<string, number | string>) {
     if (readOnly) return;
     busy = true;
@@ -308,6 +312,10 @@
           <span class="text-s text-dida-text-faint/70">{formatNumber(lo, { maximumFractionDigits: 1 })}–{formatNumber(hi, { maximumFractionDigits: 1 })}</span>
         {/if}
       </span>
+
+    {:else if meta.control === "time"}
+      <Input type="time" value={hhmm} {label} disabled={busy || readOnly}
+        onchange={(v) => { const [h, m] = v.split(":").map(Number); if (Number.isFinite(h) && Number.isFinite(m)) send("set_time", { value: h * 60 + m }); }} />
 
     {:else if meta.control === "press"}
       <!-- A named press (a laser's Auto/Music mode) labels the button itself → a clean

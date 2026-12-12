@@ -16,12 +16,13 @@ import logging
 import re
 
 from dida_core import prepare_command
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
 from dida_api import opus
 from dida_api.auth import AuthUser, current_user
+from dida_api.errors import Refusal
 from dida_api.permissions import require_control
 from dida_api.visibility import is_hidden
 
@@ -37,8 +38,8 @@ TV = "opus:tv"
 _PLACE = re.compile(r"^[a-z]{1,20}$")
 
 
-def _unavailable(exc: opus.OpusUnavailable) -> HTTPException:
-    return HTTPException(503, str(exc))
+def _unavailable(exc: opus.OpusUnavailable) -> Refusal:
+    return Refusal(503, "opus.unavailable", detail=str(exc))
 
 
 
@@ -94,13 +95,13 @@ async def art(request: Request, u: str = Query(..., max_length=2000),
               user: AuthUser = Depends(current_user)) -> Response:
     picture_id = opus.picture(u)
     if picture_id is None:
-        raise HTTPException(404, "not a picture OPUS names")
+        raise Refusal(404, "opus.not_picture")
     try:
         upstream = await opus.art(request.app.state.pool, picture_id, w)
     except opus.OpusUnavailable as exc:
         raise _unavailable(exc) from exc
     if upstream.status_code >= 400:
-        raise HTTPException(upstream.status_code, "no picture")
+        raise Refusal(upstream.status_code, "opus.no_picture")
     return Response(upstream.content, media_type=upstream.headers.get("content-type", "image/jpeg"),
                     headers={"Cache-Control": upstream.headers.get("cache-control", "public, max-age=86400")})
 
@@ -122,18 +123,18 @@ async def play(body: PlayIn, request: Request, user: AuthUser = Depends(current_
     the adapters' radio path, which names the codec for the streamer and reads
     the live song off the stream — and anything with files as `play_queue`."""
     if body.kind not in KINDS:
-        raise HTTPException(400, "kind must be release, track or station")
+        raise Refusal(400, "opus.bad_kind")
     pool = request.app.state.pool
     if await is_hidden(pool, user, body.player_id) or not await pool.fetchval(
             "SELECT 1 FROM entities WHERE entity_id = $1", body.player_id):
-        raise HTTPException(404, "unknown player")
+        raise Refusal(404, "player.unknown")
     await require_control(pool, user, body.player_id, "media_transport")
     # The television only takes an order while the player is open on it; said
     # here, where the person pressed play, rather than lost in the adapter's log.
     if body.player_id == TV:
         try:
             if not (await opus.tv_now(pool)).get("listening"):
-                raise HTTPException(409, "OPUS is not open on the television")
+                raise Refusal(409, "opus.tv_closed")
         except opus.OpusUnavailable as exc:
             raise _unavailable(exc) from exc
     try:
@@ -142,7 +143,7 @@ async def play(body: PlayIn, request: Request, user: AuthUser = Depends(current_
         raise _unavailable(exc) from exc
     tracks = found.get("tracks") or []
     if not tracks:
-        raise HTTPException(404, "nothing to play")
+        raise Refusal(404, "opus.nothing_to_play")
     source = f"user:{user.username}"
     if body.kind == "station":
         st = tracks[0]
@@ -178,7 +179,7 @@ async def tv_items(key: str, request: Request, lang: str = "hr",
                    user: AuthUser = Depends(current_user)) -> list[dict]:
     """What can be opened in one of those places."""
     if not _PLACE.match(key) or lang not in ("hr", "en"):
-        raise HTTPException(404, "no such place")
+        raise Refusal(404, "opus.no_place")
     try:
         return await opus.tv_items(request.app.state.pool, key, lang)
     except opus.OpusUnavailable as exc:
@@ -198,23 +199,23 @@ async def tv_open(body: TvOpenIn, request: Request, user: AuthUser = Depends(cur
     boundary as every other command to it."""
     pool = request.app.state.pool
     if await is_hidden(pool, user, TV):
-        raise HTTPException(404, "unknown player")
+        raise Refusal(404, "player.unknown")
     await require_control(pool, user, TV, "media_transport")
     if body.link is not None:
         if not _PLACE.match(body.link):
-            raise HTTPException(404, "no such place")
+            raise Refusal(404, "opus.no_place")
         order = {"link": body.link}
     elif body.kind in OPENS and body.id is not None and body.id > 0:
         order = {"kind": body.kind, "id": body.id, "lang": body.lang if body.lang in ("hr", "en") else "hr"}
     else:
-        raise HTTPException(400, "nothing the television can open")
+        raise Refusal(400, "opus.tv_cannot_open")
     try:
         await opus.tv_open(pool, order)
     except opus.OpusUnavailable as exc:
         raise _unavailable(exc) from exc
     except opus.OpusRefused as exc:
         if exc.status == 503:
-            raise HTTPException(409, "OPUS is not open on the television") from exc
-        raise HTTPException(exc.status if exc.status < 500 else 502, str(exc)) from exc
+            raise Refusal(409, "opus.tv_closed") from exc
+        raise Refusal(exc.status if exc.status < 500 else 502, "opus.refused", detail=str(exc)) from exc
     log.info("opus tv: %s opened %s", user.username, order)
     return {"ok": True}

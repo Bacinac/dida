@@ -10,11 +10,12 @@ from __future__ import annotations
 import msgspec
 from dida_core.db import DELETE_DEVICE_ENTITIES
 from dida_core.events import DeviceRestored
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.common import DEVICE_TYPES
+from dida_api.errors import Refusal
 from dida_api.visibility import hidden_for
 
 router = APIRouter(tags=["devices"])
@@ -59,7 +60,7 @@ async def patch_device(key: str, body: DevicePatch, request: Request,
             "SELECT adapter FROM entities WHERE device_key = $1 OR entity_id = $1 LIMIT 1", key
         )
         if adapter is None:
-            raise HTTPException(404, "device not found")
+            raise Refusal(404, "device.not_found")
         await pool.execute(
             "INSERT INTO devices (device_key, adapter, label) VALUES ($1, $2, $3) "
             "ON CONFLICT (device_key) DO UPDATE SET label = EXCLUDED.label",
@@ -74,7 +75,7 @@ async def patch_device(key: str, body: DevicePatch, request: Request,
     if "device_type" in fields:
         dt = body.device_type
         if dt not in DEVICE_TYPES:
-            raise HTTPException(400, "invalid device_type")
+            raise Refusal(400, "device.invalid_type")
         # Set DIDA's canonical type across the whole device (all its gangs).
         await pool.execute(
             "UPDATE entities SET device_type = $1 WHERE device_key = $2 OR entity_id = $2",
@@ -107,7 +108,7 @@ async def restore_device(key: str, request: Request,
         "DELETE FROM removed_devices WHERE key = $1 RETURNING adapter", key
     )
     if row is None:
-        raise HTTPException(404, "not a removed device")
+        raise Refusal(404, "device.not_removed")
     await request.app.state.bus.nc.publish(
         "dida.engine.restore", msgspec.msgpack.encode(DeviceRestored(key, row["adapter"]))
     )

@@ -79,11 +79,13 @@ def _cmd(slot=1, capability="notify", command="notify", **args) -> Command:
 
 
 class _Hub:
-    """POST answers `post`; each GET answers the next of `states`."""
+    """POST answers `post`; each GET of the notification answers the next of
+    `states`, a GET of RF status answers `status`."""
 
-    def __init__(self, post, states=()):
+    def __init__(self, post, states=(), status=None):
         self.post = post
         self.states = list(states)
+        self.status = status
         self.bodies = []
         self.paths = []
 
@@ -92,6 +94,8 @@ class _Hub:
         if request.method == "POST":
             self.bodies.append(json.loads(request.content))
             return self.post
+        if request.url.path == "/api/rf/status":
+            return httpx.Response(200, json=self.status) if self.status else httpx.Response(502)
         return httpx.Response(200, json=self.states.pop(0))
 
 
@@ -115,15 +119,68 @@ async def test_a_shown_notification_sends_only_hub_fields_and_publishes_the_verd
                              (eid, "notify_state", "shown"), (eid, "notify_error", "")]
 
 
-async def test_a_remote_in_deep_standby_ends_failed_and_says_why(monkeypatch):
-    hub = _Hub(_accepted(), [{"ok": True, "slot": 1, "id": 7, "state": "failed",
-                              "error": "the remote did not answer"}])
-    a = _adapter(hub, monkeypatch)
-    with pytest.raises(CommandRejected, match="the remote did not answer"):
+# The hub's own sentence for a remote that never acked the first frame (rf_notify.c).
+NO_ANSWER = "the remote did not answer (asleep, out of range, or without notifications)"
+
+
+def _failed(error):
+    return [{"ok": True, "slot": 1, "id": 7, "state": "failed", "error": error}]
+
+
+def _rf_status(charging):
+    return {"ok": True, "slots": [{"slot": 1, "active": True, "has_screen": True,
+                                   "battery": {"percent": 80, "charging": charging}}]}
+
+
+async def _failure(monkeypatch, error, status):
+    a = _adapter(_Hub(_accepted(), _failed(error), status), monkeypatch)
+    with pytest.raises(CommandRejected, match="notify to remote 1") as rejected:
         await a.handle_command(_cmd(message="Alarm"))
     eid = remote_entity(1)
-    assert a._bus.states[-2:] == [(eid, "notify_state", "failed"),
-                                  (eid, "notify_error", "the remote did not answer")]
+    assert a._bus.states[-2][:2] == (eid, "notify_state") and a._bus.states[-2][2] == "failed"
+    assert a._bus.states[-1][:2] == (eid, "notify_error")
+    return a._bus.states[-1][2], str(rejected.value)
+
+
+async def test_a_silent_remote_on_battery_is_asleep(monkeypatch):
+    reason, rejected = await _failure(monkeypatch, NO_ANSWER, _rf_status(charging=False))
+    assert reason == "asleep"
+    assert "the remote did not answer" in rejected, "the hub's sentence stays in the refusal"
+
+
+async def test_a_silent_remote_on_its_cradle_is_out_of_range(monkeypatch):
+    """A powered remote never suspends, so its silence is not sleep."""
+    reason, _ = await _failure(monkeypatch, NO_ANSWER, _rf_status(charging=True))
+    assert reason == "out_of_range"
+
+
+async def test_a_silent_remote_is_taken_as_on_battery_when_rf_status_is_unreadable(monkeypatch):
+    reason, _ = await _failure(monkeypatch, NO_ANSWER, None)
+    assert reason == "asleep"
+
+
+@pytest.mark.parametrize(("error", "code"), [
+    ("the remote is updating or syncing its config", "busy"),
+    ("the remote refused it as malformed", "remote"),
+    ("the remote could not store it", "remote"),
+    ("the remote stopped taking the body", "remote"),
+    ("the remote did not confirm the notification", "remote"),
+    ("worker not started", "hub"),
+    ("out of memory", "hub"),
+])
+async def test_a_fault_is_never_reported_as_sleep(monkeypatch, error, code):
+    reason, _ = await _failure(monkeypatch, error, _rf_status(charging=False))
+    assert reason == code
+
+
+def test_every_reason_code_passes_the_core_and_a_sentence_does_not():
+    from dida_adapter_harmony.mapping import NOTIFY_REASONS
+    from dida_core.capabilities import CapabilityError, validate_state
+
+    for code in ("", *NOTIFY_REASONS):
+        validate_state("notify_error", code)
+    with pytest.raises(CapabilityError):
+        validate_state("notify_error", NO_ANSWER)
 
 
 async def test_a_hub_firmware_without_notifications_is_refused_loudly(monkeypatch):

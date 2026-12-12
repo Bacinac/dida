@@ -28,11 +28,12 @@ from dida_core.heating import (
     validate_settings,
     valve_ids,
 )
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, can_see_page, current_user, require_admin
 from dida_api.commands import require_visible_control
+from dida_api.errors import Refusal
 from dida_api.visibility import hidden_for
 
 router = APIRouter(prefix="/heating", tags=["heating"])
@@ -56,7 +57,7 @@ async def _settings(pool) -> dict:
     except (ValueError, CapabilityError) as exc:
         # A stored config that stopped decoding is a fault to show, not to paper
         # over with defaults that would read as "heating is configured off".
-        raise HTTPException(500, f"stored heating settings are invalid: {exc}") from exc
+        raise Refusal(500, "heating.stored_invalid", detail=str(exc)) from exc
 
 
 def _as_dict(cfg: HeatingSettings) -> dict:
@@ -76,7 +77,7 @@ async def get_heating(request: Request, user: AuthUser = Depends(current_user)) 
     naming them beats leaving the user to notice a room that never appeared.
     """
     if not can_see_page(user, "heating"):
-        raise HTTPException(403, "heating access required")
+        raise Refusal(403, "heating.forbidden")
     pool = request.app.state.pool
     contains, orphans = await derive_rooms(pool)
     rows = await pool.fetch("SELECT id, name, kind, heating_config FROM areas ORDER BY id")
@@ -119,7 +120,7 @@ async def put_settings(body: dict, request: Request, _admin: AuthUser = Depends(
     try:
         cfg = validate_settings(body)
     except CapabilityError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise Refusal(400, "heating.invalid", detail=str(exc)) from exc
     if cfg.boiler:
         await _require_capability(pool, cfg.boiler, "on_off")
     if cfg.away_helper:
@@ -136,7 +137,7 @@ async def put_room(area_id: int, body: dict, request: Request,
     try:
         room = validate_room(body)
     except CapabilityError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise Refusal(400, "heating.invalid", detail=str(exc)) from exc
     # Every referenced entity must exist — a typo'd valve id would otherwise be a
     # room that silently never heats.
     for valve in room.valves:
@@ -148,7 +149,7 @@ async def put_room(area_id: int, body: dict, request: Request,
         "UPDATE areas SET heating_config = $2 WHERE id = $1 RETURNING id", area_id, stored
     )
     if row is None:
-        raise HTTPException(404, "room not found")
+        raise Refusal(404, "room.not_found")
     return {"area_id": area_id, "config": stored}
 
 
@@ -162,7 +163,7 @@ async def delete_room(area_id: int, request: Request,
         area_id,
     )
     if row is None:
-        raise HTTPException(404, "this room has no heating config")
+        raise Refusal(404, "heating.room_no_config")
 
 
 @router.post("/rooms/{area_id}/boost")
@@ -197,16 +198,16 @@ async def _load_room(pool, area_id: int):
     saved a config for it."""
     row = await pool.fetchrow("SELECT id, heating_config FROM areas WHERE id = $1", area_id)
     if row is None:
-        raise HTTPException(404, "room not found")
+        raise Refusal(404, "room.not_found")
     contains, _ = await derive_rooms(pool)
     valves = list(contains.get(area_id, RoomEntities([], [], [], [])).valves)
     raw = row["heating_config"]
     if raw is None and not valves:
-        raise HTTPException(404, "this room has no heating")
+        raise Refusal(404, "heating.room_none")
     try:
         room = validate_room(raw) if raw is not None else RoomHeating()
     except CapabilityError as exc:
-        raise HTTPException(500, f"stored room config is invalid: {exc}") from exc
+        raise Refusal(500, "heating.room_stored_invalid", detail=str(exc)) from exc
     return (room.valves or valves), _room_dict(room)
 
 
@@ -244,7 +245,7 @@ async def _require_room_control(pool, user: AuthUser, valves: list[str]) -> None
     if user.role == "admin":
         return
     if not valves:
-        raise HTTPException(403, "you do not have permission to control this room's heating")
+        raise Refusal(403, "heating.room_forbidden")
     for valve in valves:
         await require_visible_control(pool, user, valve, "target_temperature")
 
@@ -252,7 +253,7 @@ async def _require_room_control(pool, user: AuthUser, valves: list[str]) -> None
 async def _require_capability(pool, entity_id: str, capability: str) -> None:
     caps = await _caps(pool, entity_id)
     if capability not in caps:
-        raise HTTPException(400, f"{entity_id} does not expose {capability}")
+        raise Refusal(400, "entity.lacks_capability", entity=entity_id, capability=capability)
 
 
 async def _require_valve(pool, entity_id: str) -> None:
@@ -262,11 +263,11 @@ async def _require_valve(pool, entity_id: str) -> None:
     await _caps(pool, entity_id)  # exists at all
     rows = await pool.fetch("SELECT entity_id, capabilities FROM entities")
     if entity_id not in valve_ids(rows):
-        raise HTTPException(400, f"{entity_id} is not a thermostatic valve")
+        raise Refusal(400, "heating.not_valve", entity=entity_id)
 
 
 async def _caps(pool, entity_id: str) -> set[str]:
     caps = await pool.fetchval("SELECT capabilities FROM entities WHERE entity_id = $1", entity_id)
     if caps is None:
-        raise HTTPException(400, f"unknown entity {entity_id}")
+        raise Refusal(400, "entity.unknown", entity=entity_id)
     return set(caps or [])

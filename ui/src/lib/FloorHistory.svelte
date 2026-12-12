@@ -10,20 +10,19 @@
     MOWER_STATE_ORDER, capLabel, capMeta, mowerStateLabel, parkedVehicleLane, parkedVehicleLaneLabel,
   } from "#lib/capabilities.js";
   import { errMsg } from "#lib/errors.js";
-  import { t, type MessageKey } from "#lib/i18n/index.js";
+  import { t } from "#lib/i18n/index.js";
   import TimeChart from "#lib/TimeChart.svelte";
 
-  let { readings, cap, name, ondetail }: {
-  readings: { entityId: string; cap: string }[]; cap: string; name: string;
-  ondetail?: (entityId: string) => void;   // open the device-detail panel
-} = $props();
+  let { readings, cap, name, values = [], onpick, ondetail }: {
+    readings: { entityId: string; cap: string }[]; cap: string; name: string;
+    // a room's details: its current readings, the charted one chosen among them
+    values?: { cap: string; value: string }[];
+    onpick?: (cap: string) => void;
+    ondetail?: (entityId: string) => void;   // open the device-detail panel
+  } = $props();
 
-  const RANGES: { key: MessageKey; hours: number }[] = [
-    { key: "history.range6h", hours: 6 },
-    { key: "history.range24h", hours: 24 },
-    { key: "history.range7d", hours: 168 },
-    { key: "history.range30d", hours: 720 },
-  ];
+  // Short on purpose: the ranges share the heading's row.
+  const RANGES = [{ hours: 6, label: "6h" }, { hours: 24, label: "24h" }, { hours: 168, label: "7d" }, { hours: 720, label: "30d" }];
 
   let hours = $state(24);
   // Boolean channels (on_off, occupancy, contact …) are stored as 0/1 — render
@@ -123,19 +122,22 @@
 </script>
 
 <div class="rounded-lg border border-dida-border bg-dida-panel p-3 shadow-xl">
-  <div class="mb-2 flex items-baseline justify-between gap-2 pr-7">
-    <div class="flex min-w-0 items-baseline gap-1.5">
-      <h3 class="truncate text-m font-semibold leading-tight">{name}</h3>
-      {#if ondetail && readings.length}
-        <Button size="small" label={t("detail.title")} title={t("detail.title")} onclick={() => ondetail?.(readings[0].entityId)}>ⓘ</Button>
-      {/if}
+  <div class="mb-2 flex items-center gap-1.5 pr-7">
+    <h3 class="min-w-0 flex-1 truncate text-m font-semibold leading-tight">{name}{#if !values.length}<span
+        class="font-normal text-dida-text-muted"> · {capLabel(cap)}{#if readings.length > 1} · ⌀ {readings.length}{/if}</span>{/if}</h3>
+    {#if ondetail && readings.length}
+      <Button size="small" label={t("detail.title")} title={t("detail.title")} onclick={() => ondetail?.(readings[0].entityId)}>ⓘ</Button>
+    {/if}
+    <div class="shrink-0" class:hidden={remote}>
+      <Picks picks={RANGES.map((r) => ({ key: String(r.hours), label: r.label }))} chosen={[String(hours)]} onpick={(k) => (hours = Number(k))} />
     </div>
-    <span class="shrink-0 text-s text-dida-text-muted">{capLabel(cap)}{#if readings.length > 1} · ⌀ {readings.length}{/if}</span>
   </div>
 
-  <div class="mb-2 flex gap-1" class:hidden={remote}>
-    <Picks picks={RANGES.map((r) => ({ key: String(r.hours), label: t(r.key) }))} chosen={[String(hours)]} onpick={(k) => (hours = Number(k))} />
-  </div>
+  {#if values.length}
+    <div class="mb-2">
+      <Picks wrap picks={values.map((v) => ({ key: v.cap, label: capLabel(v.cap), note: v.value }))} chosen={[cap]} onpick={(k) => onpick?.(k)} />
+    </div>
+  {/if}
 
   {#if remote}
     <p class="py-6 text-center text-m text-dida-text-faint">{t("history.remote")}</p>

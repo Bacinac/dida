@@ -308,11 +308,11 @@ async def test_config_restore_validation():
             await _login(c, "bkpadmin", "adminpw12")
 
             r = await c.post("/system/restore", content=b"")
-            assert r.status_code == 400 and "empty" in r.text, "empty upload rejected"
+            assert r.status_code == 400 and r.json()["detail"] == "file.empty", "empty upload rejected"
 
             r = await c.post("/system/restore", content=b"this is definitely not a pg_dump archive")
             assert r.status_code == 400, "a non-archive upload is rejected before touching the DB"
-            assert "valid DIDA backup" in r.text
+            assert r.json()["detail"] == "backup.not_archive"
     finally:
         await _drop_users(pool)
         await pool.close()
@@ -328,29 +328,29 @@ async def test_history_restore_validation():
 
             # empty upload
             r = await c.post("/system/restore/history", content=b"")
-            assert r.status_code == 400 and "empty" in r.text
+            assert r.status_code == 400 and r.json()["detail"] == "file.empty"
 
             # not a gzip tar at all
             r = await c.post("/system/restore/history", content=b"not a tar.gz at all, just bytes")
-            assert r.status_code == 400 and "tar.gz" in r.text, "unparseable archive rejected"
+            assert r.status_code == 400 and r.json()["detail"] == "backup.history_not_archive", "unparseable archive rejected"
 
             # valid tar.gz but no manifest
             r = await c.post("/system/restore/history", content=_make_targz({"foo.native": b"x"}))
-            assert r.status_code == 400 and "DIDA history backup" in r.text
+            assert r.status_code == 400 and r.json()["detail"] == "backup.history_foreign"
 
             # manifest present but not JSON
             r = await c.post(
                 "/system/restore/history",
                 content=_make_targz({"manifest.json": b"this is not json"}),
             )
-            assert r.status_code == 400 and "manifest" in r.text
+            assert r.status_code == 400 and r.json()["detail"] == "backup.manifest_unreadable"
 
             # manifest lists only unknown tables
             r = await c.post(
                 "/system/restore/history",
                 content=_make_targz({"manifest.json": json.dumps({"tables": ["bogus"]}).encode()}),
             )
-            assert r.status_code == 400 and "no known history tables" in r.text
+            assert r.status_code == 400 and r.json()["detail"] == "backup.manifest_empty"
 
             # manifest lists a known table but its .native member is missing
             r = await c.post(
@@ -359,7 +359,7 @@ async def test_history_restore_validation():
                     {"manifest.json": json.dumps({"tables": ["state_history"]}).encode()}
                 ),
             )
-            assert r.status_code == 400 and "missing state_history" in r.text
+            assert r.status_code == 400 and r.json() == {"detail": "backup.table_missing", "params": {"table": "state_history"}}
     finally:
         await _drop_users(pool)
         await pool.close()

@@ -99,7 +99,7 @@ def test_an_impossible_date_is_refused(key, bad):
     with pytest.raises(HTTPException) as e:
         mod._validate("calendar", _params(**{key: bad}))
     assert e.value.status_code == 400
-    assert "date" in e.value.detail
+    assert "date" in e.value.params["detail"]
 
 
 @pytest.mark.parametrize("good", ["2026-08-08", "2026-8-8", "2024-2-29", "2024-02-29"])

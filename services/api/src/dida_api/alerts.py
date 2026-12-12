@@ -42,11 +42,12 @@ import asyncpg
 from dida_core import app_setting, prepare_command, set_app_setting, slug
 from dida_core.heating import validate_settings
 from dida_core.liveness import LIVENESS_SERVICES, STALE_AFTER_S, liveness_subject
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.backup import _BACKUP_DIR
+from dida_api.errors import Refusal
 from dida_api.heating import SETTINGS_KEY as HEATING_KEY
 from dida_api.system import _gather
 
@@ -667,14 +668,14 @@ async def update_alert_rule(
             args.append(data[col])
             sets.append(f"{col} = ${len(args)}")
     if not sets:
-        raise HTTPException(400, "nothing to update")
+        raise Refusal(400, "nothing_to_update")
     args.append(key)
     updated = await request.app.state.pool.fetchval(
         f"UPDATE alert_rules SET {', '.join(sets)}, updated_at = now() WHERE key = ${len(args)} RETURNING key",  # noqa: S608
         *args,
     )
     if updated is None:
-        raise HTTPException(404, f"no alert rule {key!r}")
+        raise Refusal(404, "alert_rule.unknown", key=key)
 
 
 class SilenceIn(BaseModel):
@@ -696,7 +697,7 @@ async def silence_alert(body: SilenceIn, request: Request, admin: AuthUser = Dep
             body.key, body.scope, until, admin.username,
         )
     except asyncpg.ForeignKeyViolationError:
-        raise HTTPException(404, f"no alert rule {body.key!r}") from None
+        raise Refusal(404, "alert_rule.unknown", key=body.key) from None
     ev = getattr(request.app.state, "alert_evaluator", None)
     if ev is not None:
         ev.silence((body.key, body.scope), until)
@@ -744,5 +745,5 @@ async def put_alert_recipients(
     )}
     unknown = sorted(set(body.recipients) - known)
     if unknown:
-        raise HTTPException(400, f"unknown notify target(s): {', '.join(unknown)}")
+        raise Refusal(400, "notify.unknown_targets", targets=", ".join(unknown))
     await set_app_setting(pool, RECIPIENTS_KEY, json.dumps(sorted(set(body.recipients))))

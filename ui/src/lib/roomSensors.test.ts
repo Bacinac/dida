@@ -5,7 +5,7 @@
 // is simply not a property of the room.
 import { describe, expect, it } from "vitest";
 import {
-  hasRoomReadings, isAmbientSensor, numericCaps, primaryCap,
+  hasRoomReadings, isAmbientSensor, numericCaps, primaryCap, stripCap,
   readingDefaultIn, roomAggregate, roomEligible,
 } from "#lib/roomSensors.js";
 
@@ -129,5 +129,21 @@ describe("the collapsed headline", () => {
 
   it("a room with nothing to say has no headline instead of an empty pill", () => {
     expect(primaryCap([])).toBeNull();
+  });
+});
+
+describe("the strip a room keeps on the plan", () => {
+  it("is the headline when that is not a light level", () => {
+    const caps = roomAggregate([dev("a", { illuminance: 300, temperature: 21 })], null);
+    expect(stripCap(caps)!.cap).toBe("temperature");
+  });
+
+  it("skips illuminance even when it was dragged to the top", () => {
+    const caps = roomAggregate([dev("a", { illuminance: 300, humidity: 50 })], { order: ["illuminance"] });
+    expect(stripCap(caps)!.cap).toBe("humidity");
+  });
+
+  it("a room measuring only light has none", () => {
+    expect(stripCap(roomAggregate([dev("a", { illuminance: 300 })], null))).toBeNull();
   });
 });

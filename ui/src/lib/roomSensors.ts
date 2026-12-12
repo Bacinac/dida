@@ -118,3 +118,10 @@ export function readingDefaultIn(rc: RoomCap, entityId: string): boolean {
 export function primaryCap(caps: RoomCap[]): RoomCap | null {
   return caps.find((c) => !c.hidden && c.mean != null) ?? null;
 }
+
+// The value a room keeps permanently on the plan: the first shown one that is not a
+// light level. Illuminance is read in the room's details, so a room measuring only
+// that has no strip.
+export function stripCap(caps: RoomCap[]): RoomCap | null {
+  return caps.find((c) => !c.hidden && c.mean != null && c.cap !== "illuminance") ?? null;
+}

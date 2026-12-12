@@ -649,7 +649,11 @@ async def _send_command(ctx: AssistantCtx, entity_id: str, capability: str,
         await dispatch_command(ctx.pool, ctx.bus, ctx.user, entity_id, capability, command, args,
                                source=f"assistant:{ctx.user.username}" if ctx.user else "assistant")
     except HTTPException as exc:
-        raise CapabilityError("unknown device" if exc.status_code == 404 else str(exc.detail)) from exc
+        # The model is the reader here and has no catalogue: a refusal's code is
+        # worded for it in English, and it tells the user in theirs.
+        said = {404: "unknown device",
+                403: "this user has no permission to control this device"}.get(exc.status_code, str(exc))
+        raise CapabilityError(said) from exc
     ctx.actions.append({"type": "command", "entity_id": entity_id, "capability": capability, "command": command})
     return {"ok": True, "entity_id": entity_id, "command": command}
 

@@ -25,10 +25,17 @@ import pytest
 from dida_adapter_samsung import adapter, credential
 from dida_adapter_samsung.adapter import CertificateRefused, Link, SamsungAdapter, _hosts
 from dida_adapter_samsung.mapping import (
+    DELAY_END,
+    DELAY_START,
     Refused,
+    delay_for,
+    delay_left,
+    delay_write,
     entity_id,
     flatten,
+    has_delay,
     kind,
+    programme,
     readings,
     remote_control,
     seconds,
@@ -179,6 +186,41 @@ def test_a_setting_is_written_only_with_a_value_the_appliance_lists_and_smart_co
         setting_write("temperature", "set_option", {"value": "50"}, res)
     with pytest.raises(Refused, match="no drying"):
         setting_write("drying", "set_option", {"value": "1"}, res)
+
+
+def test_a_delay_is_reckoned_from_the_clock_time_of_the_start_or_of_the_end():
+    now, lasts = 14 * 3600 + 30 * 60, programme(WASHER)
+    assert lasts == 2 * 3600 + 44 * 60
+    # end at 20:00 → 5 h 30 min from now; start at 20:00 → that plus the programme
+    assert delay_for(DELAY_END, 20 * 60, now, lasts) == 5 * 3600 + 30 * 60
+    assert delay_for(DELAY_START, 20 * 60, now, lasts) == 5 * 3600 + 30 * 60 + lasts
+    # a time already past today is tomorrow's
+    assert delay_for(DELAY_END, 6 * 60, now, lasts) == 15 * 3600 + 30 * 60
+    with pytest.raises(Refused, match="lasts longer"):
+        delay_for(DELAY_END, 16 * 60, now, lasts)
+    with pytest.raises(Refused, match="takes"):
+        delay_for("soon", 16 * 60, now, lasts)
+
+
+def test_a_delay_is_written_only_at_rest_with_smart_control_on_and_has_taken_while_it_counts_down():
+    assert has_delay(WASHER) and delay_left(WASHER) == 0
+    with pytest.raises(Refused, match="Smart Control"):
+        delay_write(5 * 3600, WASHER)
+    with pytest.raises(Refused, match="before the cycle starts"):
+        delay_write(5 * 3600, _washer(remote={"value": True}, state={"x.com.samsung.da.state": "Run"}))
+    res = _washer(remote={"value": True})
+    write = delay_write(5 * 3600 + 29 * 60 + 10, res)
+    assert write.path == ("operational", "state", "vs", "0")
+    assert write.body == {"x.com.samsung.da.delayEndTime": "05:30:00"}
+    assert took(write, {"x.com.samsung.da.delayEndTime": "05:30:00"})
+    assert took(write, {"x.com.samsung.da.delayEndTime": "05:29:00"})
+    assert not took(write, {"x.com.samsung.da.delayEndTime": "00:00:00"})
+    assert not took(write, {"x.com.samsung.da.delayEndTime": "06:00:00"})
+    assert not took(write, {})
+    off = delay_write(0, _washer(remote={"value": True}, state={"x.com.samsung.da.delayEndTime": "05:00:00"}))
+    assert off.body == {"x.com.samsung.da.delayEndTime": "00:00:00"}
+    assert took(off, {"x.com.samsung.da.delayEndTime": "00:00:00"})
+    assert not took(off, {"x.com.samsung.da.delayEndTime": "05:00:00"})
 
 
 # --- the certificate -------------------------------------------------------------

@@ -5,10 +5,11 @@ reports against; exactly one may be flagged `is_home`.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, current_user, require_admin
+from dida_api.errors import Refusal
 
 router = APIRouter(tags=["zones"])
 
@@ -60,7 +61,7 @@ async def patch_zone(zone_id: int, body: ZonePatch, request: Request,
     if "name" in fields and fields["name"] is not None:
         fields["name"] = fields["name"].strip()
     if not fields:
-        raise HTTPException(400, "nothing to update")
+        raise Refusal(400, "nothing_to_update")
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         if fields.get("is_home"):
             await conn.execute("UPDATE zones SET is_home = false WHERE is_home AND id <> $1", zone_id)
@@ -70,7 +71,7 @@ async def patch_zone(zone_id: int, body: ZonePatch, request: Request,
             zone_id, *fields.values(),
         )
     if row is None:
-        raise HTTPException(404, "zone not found")
+        raise Refusal(404, "zone.not_found")
     return dict(row)
 
 

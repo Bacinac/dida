@@ -35,9 +35,11 @@ from dida_adapter_harmony.mapping import (
     build_button_map,
     button_entity,
     fit_folded,
+    notify_reason,
     remote_entity,
     remote_slot,
     screen_slots,
+    slot_charging,
 )
 
 log = logging.getLogger("dida.adapter.harmony")
@@ -578,9 +580,11 @@ class HarmonyAdapter:
             raise CommandRejected(f"hub firmware has no notifications (HTTP {r.status_code}, no id)")
         await self._publish_notify(slot, "sending", "")
         state, error = await self._notify_outcome(path, nid)
-        await self._publish_notify(slot, state, error)
         if state != "shown":
-            raise CommandRejected(f"notify to remote {slot}: {error}")
+            reason = notify_reason(error, await self._remote_charging(slot))
+            await self._publish_notify(slot, state, reason)
+            raise CommandRejected(f"notify to remote {slot}: {reason} ({error})")
+        await self._publish_notify(slot, state, "")
         log.info("harmony: notification %s shown on remote %s", nid, slot)
 
     async def _house_state(self, slot: int, args: dict) -> None:
@@ -596,6 +600,16 @@ class HarmonyAdapter:
             raise CommandRejected(f"house_state to remote {slot} failed: {exc}") from exc
         if r.status_code != 200:
             raise CommandRejected(f"house_state to remote {slot}: {_json(r).get('error') or f'HTTP {r.status_code}'}")
+
+    async def _remote_charging(self, slot: int) -> bool:
+        """Read when a notification failed. With RF status unreadable the remote
+        counts as on battery, its usual place, and the miss is logged."""
+        assert self._client is not None
+        try:
+            return slot_charging(await self._get(self._client, "/api/rf/status"), slot)
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("harmony: RF status unreadable, remote %s taken as on battery: %s", slot, exc)
+            return False
 
     async def _notify_outcome(self, path: str, nid: int) -> tuple[str, str]:
         deadline = time.monotonic() + NOTIFY_WAIT_S

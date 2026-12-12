@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 import asyncpg
 import jwt
 from dida_core import ensure_app_setting
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Depends, Request, Response
 from home_core.auth import (
     ALGO,
     SessionCookie,
@@ -32,6 +32,8 @@ from home_core.auth import (
     encode_session_token,
     hash_password,
 )
+
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api.auth")
 
@@ -106,9 +108,9 @@ async def session_user(pool: asyncpg.Pool, token: str, secret: str) -> AuthUser:
         user_id, _token_hash(token),
     )
     if row is None:
-        raise HTTPException(401, "user no longer exists")
+        raise Refusal(401, "auth.user_gone")
     if row["signed_out"] or int(row["token_version"]) != token_tv:
-        raise HTTPException(401, "session revoked, please sign in again")
+        raise Refusal(401, "auth.session_revoked")
     return _auth_user(row)
 
 
@@ -134,13 +136,13 @@ async def current_user(request: Request) -> AuthUser:
     `session_user`."""
     token = request_token(request)
     if not token:
-        raise HTTPException(401, "not authenticated")
+        raise Refusal(401, "auth.required")
     return await session_user(request.app.state.pool, token, request.app.state.secret_key)
 
 
 async def require_admin(user: AuthUser = Depends(current_user)) -> AuthUser:
     if user.role != "admin":
-        raise HTTPException(403, "administrators only")
+        raise Refusal(403, "auth.admin_only")
     return user
 
 

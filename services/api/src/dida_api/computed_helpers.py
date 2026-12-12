@@ -22,10 +22,11 @@ import asyncpg
 import msgspec
 from dida_core import CapabilityError, CapabilityKind, Condition, validate_state
 from dida_core.automations import _validate_condition
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, current_user, require_admin
+from dida_api.errors import Refusal
 
 router = APIRouter(prefix="/computed-helpers", tags=["computed-helpers"])
 
@@ -58,26 +59,22 @@ def _cond_entities(c: Condition) -> list[str]:
 
 def _reject_computed(entity_id: str) -> None:
     if entity_id.split(":", 1)[0] in _COMPUTED_NS:
-        raise HTTPException(
-            400,
-            f"a computed helper may read raw statuses, not another computed value "
-            f"({entity_id!r}) — that would create a race/cycle. Read the underlying status instead.",
-        )
+        raise Refusal(400, "helper.reads_computed", entity=entity_id)
 
 
 def _validate(body: HelperIn) -> None:
     if body.capability not in _ALLOWED:
-        raise HTTPException(400, f"value type must be one of {sorted(_ALLOWED)}")
+        raise Refusal(400, "helper.bad_value_type", allowed=", ".join(sorted(_ALLOWED)))
     try:
         CapabilityKind(body.capability)
     except ValueError as exc:
-        raise HTTPException(400, f"unknown capability {body.capability!r}") from exc
+        raise Refusal(400, "capability.unknown", capability=body.capability) from exc
 
     d = body.definition or {}
     script = str(d.get("script") or "").strip()
     branches = d.get("branches") or []
     if not script and not branches:
-        raise HTTPException(400, "a helper needs either branches (conditions→value) or an advanced script")
+        raise Refusal(400, "helper.needs_branches_or_script")
 
     if script:
         for ref in _STATE_CALL.findall(script):
@@ -88,20 +85,20 @@ def _validate(body: HelperIn) -> None:
     # condition reads a computed value. `default` is required so the helper always
     # resolves to something.
     if "default" not in d:
-        raise HTTPException(400, "typed helper needs a `default` value")
+        raise Refusal(400, "helper.needs_default")
     try:
         validate_state(body.capability, d["default"])
         for br in branches:
             conds = msgspec.convert(br.get("conditions") or [], list[Condition])
             if not conds:
-                raise HTTPException(400, "each branch needs at least one condition")
+                raise Refusal(400, "helper.branch_needs_condition")
             for cond in conds:
                 _validate_condition(cond)
                 for e in _cond_entities(cond):
                     _reject_computed(e)
             validate_state(body.capability, br.get("value"))
     except (CapabilityError, msgspec.ValidationError) as exc:
-        raise HTTPException(400, f"invalid rule: {exc}") from exc
+        raise Refusal(400, "helper.invalid_rule", detail=str(exc)) from exc
 
 
 @router.get("")
@@ -124,7 +121,7 @@ async def create_helper(body: HelperIn, request: Request,
             entity_id, body.name.strip(), body.capability, json.dumps(body.definition), body.enabled,
         )
     except asyncpg.UniqueViolationError as exc:
-        raise HTTPException(409, f"a helper named {entity_id!r} already exists") from exc
+        raise Refusal(409, "helper.exists", name=entity_id) from exc
     return dict(row)
 
 
@@ -139,7 +136,7 @@ async def update_helper(helper_id: int, body: HelperIn, request: Request,
         helper_id, body.name.strip(), body.capability, json.dumps(body.definition), body.enabled,
     )
     if row is None:
-        raise HTTPException(404, "helper not found")
+        raise Refusal(404, "helper.not_found")
     return dict(row)
 
 
@@ -149,7 +146,7 @@ async def delete_helper(helper_id: int, request: Request,
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         eid = await conn.fetchval("SELECT entity_id FROM computed_helpers WHERE id = $1", helper_id)
         if eid is None:
-            raise HTTPException(404, "helper not found")
+            raise Refusal(404, "helper.not_found")
         await conn.execute("DELETE FROM current_state WHERE entity_id = $1", eid)
         await conn.execute("DELETE FROM entities WHERE entity_id = $1", eid)
         await conn.execute("DELETE FROM computed_helpers WHERE id = $1", helper_id)

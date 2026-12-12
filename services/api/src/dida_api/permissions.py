@@ -10,9 +10,9 @@ share `flip_rules`).
 from __future__ import annotations
 
 import asyncpg
-from fastapi import HTTPException
 
 from dida_api.auth import AuthUser
+from dida_api.errors import Refusal
 
 
 async def can_control_entity(
@@ -48,4 +48,4 @@ async def require_control(
 ) -> None:
     """Raise 403 if the user may not control this entity/capability."""
     if not await can_control_entity(pool, user, entity_id, capability):
-        raise HTTPException(403, "you do not have permission to control this device")
+        raise Refusal(403, "control.forbidden")

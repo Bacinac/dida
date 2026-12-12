@@ -107,8 +107,10 @@ class CapabilityKind(StrEnum):
     NOTIFY = "notify"
     # READ, on a device with its own screen that notify delivers to (a touchscreen
     # remote): what became of the last notification sent to it. `shown` only when
-    # the device confirmed it is on screen; NOTIFY_ERROR is the device's reason for
-    # the last `failed`, verbatim, and "" otherwise.
+    # the device confirmed it is on screen; NOTIFY_ERROR is why the last `failed`
+    # did not arrive, as a code, and "" otherwise. `asleep` and `out_of_range` are
+    # the device's expected absences, the rest are faults (`busy`: the device is
+    # updating; `remote`: the device refused or dropped it; `hub`: its bridge did).
     NOTIFY_STATE = "notify_state"
     NOTIFY_ERROR = "notify_error"
     # WRITE-only, on a Harmony remote: the automation hands it {item key: on|off|unknown}
@@ -484,6 +486,7 @@ CAPABILITIES: dict[CapabilityKind, CapabilitySpec] = {
     ),
     CapabilityKind.NOTIFY_ERROR: CapabilitySpec(
         CapabilityKind.NOTIFY_ERROR, ValueType.STRING, Access.READ,
+        choices=("", "asleep", "out_of_range", "busy", "remote", "hub"),
     ),
     CapabilityKind.HOUSE_STATE: CapabilitySpec(
         CapabilityKind.HOUSE_STATE, ValueType.STRING, Access.WRITE,

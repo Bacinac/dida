@@ -9,11 +9,12 @@ from __future__ import annotations
 import json
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, can_see_page, current_user, require_admin
 from dida_api.common import DEVICE_TYPES
+from dida_api.errors import Refusal
 from dida_api.stats import entity_stats
 from dida_api.visibility import can_view_entity, hidden_for, page_allowed_ids
 
@@ -93,13 +94,13 @@ async def entity_detail(entity_id: str, request: Request,
     not an empty shell that confirms it exists."""
     pool = request.app.state.pool
     if not await can_view_entity(pool, user, entity_id):
-        raise HTTPException(404, "entity not found")
+        raise Refusal(404, "entity.not_found")
     row = await pool.fetchrow(
         "SELECT entity_id, name, label, adapter, device_type, area_id, diagnostic, category, "
         "       exposed, voice_exposed, voice_effective, hidden_caps, device_key, capabilities, fp_style, "
         "       last_seen FROM entities WHERE entity_id = $1", entity_id)
     if row is None:
-        raise HTTPException(404, "entity not found")
+        raise Refusal(404, "entity.not_found")
     detail: dict = dict(row)
 
     # Live values, with age — a stale reading is a fact about the device, so the
@@ -220,13 +221,13 @@ async def entity_stats_route(entity_id: str, request: Request, days: int = 30,
     is a 404, not an empty answer."""
     pool = request.app.state.pool
     if not await can_view_entity(pool, user, entity_id):
-        raise HTTPException(404, "entity not found")
+        raise Refusal(404, "entity.not_found")
     row = await pool.fetchrow("SELECT capabilities FROM entities WHERE entity_id = $1", entity_id)
     if row is None:
-        raise HTTPException(404, "entity not found")
+        raise Refusal(404, "entity.not_found")
     ch = getattr(request.app.state, "ch", None)
     if ch is None:
-        raise HTTPException(503, "history store unavailable")
+        raise Refusal(503, "history.unavailable")
     caps = row["capabilities"]
     if isinstance(caps, str):
         caps = json.loads(caps)
@@ -239,11 +240,11 @@ async def patch_entity(entity_id: str, body: EntityPatch, request: Request,
     """Assign an entity to a room, rename it, set its canonical type, or place it."""
     fields = body.model_dump(exclude_unset=True)
     if not fields:
-        raise HTTPException(400, "nothing to update")
+        raise Refusal(400, "nothing_to_update")
     # device_type is DIDA's canonical kind — must be a real type, never cleared to
     # null (every entity carries a concrete type).
     if "device_type" in fields and fields["device_type"] not in DEVICE_TYPES:
-        raise HTTPException(400, "invalid device_type")
+        raise Refusal(400, "device.invalid_type")
     sets = ", ".join(f"{k} = ${i + 2}" for i, k in enumerate(fields))
     row = await request.app.state.pool.fetchrow(
         f"UPDATE entities SET {sets} WHERE entity_id = $1 "  # noqa: S608
@@ -252,7 +253,7 @@ async def patch_entity(entity_id: str, body: EntityPatch, request: Request,
         entity_id, *fields.values(),
     )
     if row is None:
-        raise HTTPException(404, "entity not found")
+        raise Refusal(404, "entity.not_found")
     return dict(row)
 
 
@@ -306,7 +307,7 @@ async def patch_area(area_id: int, body: AreaPatch, request: Request,
     fp_poly is jsonb — asyncpg's codec encodes the list from the column type."""
     fields = body.model_dump(exclude_unset=True)
     if not fields:
-        raise HTTPException(400, "nothing to update")
+        raise Refusal(400, "nothing_to_update")
     sets = ", ".join(f"{k} = ${i + 2}" for i, k in enumerate(fields))
     row = await request.app.state.pool.fetchrow(
         f"UPDATE areas SET {sets} WHERE id = $1 "  # noqa: S608
@@ -314,7 +315,7 @@ async def patch_area(area_id: int, body: AreaPatch, request: Request,
         area_id, *fields.values(),
     )
     if row is None:
-        raise HTTPException(404, "area not found")
+        raise Refusal(404, "area.not_found")
     return dict(row)
 
 

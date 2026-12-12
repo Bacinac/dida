@@ -37,6 +37,7 @@ _WASHER_VS = "/washer/vs/0"
 
 _F_POWER = "x.com.samsung.da.power"
 _F_STATE = "x.com.samsung.da.state"
+_F_DELAY = "x.com.samsung.da.delayEndTime"
 
 # The same three words the SmartThings cloud reports, so a rule written against
 # one reads the other.
@@ -59,6 +60,13 @@ _SETTINGS = {
     "spin": ("Spin", "x.com.samsung.da.spinLevel", "x.com.samsung.da.supportedSpinLevel"),
     "rinse": ("Rinse cycles", "x.com.samsung.da.rinseCycles", "x.com.samsung.da.supportedRinseCycles"),
 }
+
+
+# Delay End: the board holds the time from now at which the cycle is to finish and
+# counts it down. A person thinks of it as a clock time, of the start or of the end.
+DELAY_OFF, DELAY_START, DELAY_END = "off", "start at", "end at"
+DELAY_MODES = (DELAY_OFF, DELAY_START, DELAY_END)
+_DAY = 86400
 
 
 class Refused(ValueError):
@@ -87,6 +95,7 @@ class Write:
     href: str
     field: str
     settled: tuple[object, ...]  # values of `field` that mean the write took
+    within: tuple[int, int] | None = None  # or the span of seconds a `HH:MM:SS` field must read
 
 
 def entity_id(device_id: str) -> str:
@@ -222,6 +231,48 @@ def settings(res: dict[str, dict]) -> list[Setting]:
     return out
 
 
+def has_delay(res: dict[str, dict]) -> bool:
+    return _F_DELAY in (res.get(_STATE_VS) or {})
+
+
+def delay_left(res: dict[str, dict]) -> int:
+    """Seconds until the delayed cycle is to finish; 0 with no delay set."""
+    return seconds((res.get(_STATE_VS) or {}).get(_F_DELAY))
+
+
+def programme(res: dict[str, dict]) -> int:
+    """How long the selected programme lasts: at rest the board holds its length
+    in the countdown field."""
+    return seconds((res.get(_STATE_VS) or {}).get("x.com.samsung.da.remainingTime"))
+
+
+def delay_for(mode: str, at: int, now: int, lasts: int) -> int:
+    """The delay, in seconds from `now` (second of the day) to the cycle's end, that
+    starts or ends a programme of `lasts` seconds at minute-of-day `at`."""
+    gap = (at * 60 - now) % _DAY
+    if mode == DELAY_START:
+        return gap + lasts
+    if mode == DELAY_END:
+        if gap < lasts:
+            raise Refused("the programme lasts longer than that")
+        return gap
+    raise Refused(f"the delay takes {', '.join(DELAY_MODES)}")
+
+
+def delay_write(left: int, res: dict[str, dict]) -> Write:
+    """The write that sets the delay to `left` seconds, 0 clearing it."""
+    if not has_delay(res):
+        raise Refused("this appliance has no delay")
+    if not remote_control(res):
+        raise Refused("Smart Control is off on the appliance")
+    if machine_state(res) != "stop":
+        raise Refused("the delay is set before the cycle starts")
+    minutes = -(-left // 60)
+    body = {_F_DELAY: f"{minutes // 60:02d}:{minutes % 60:02d}:00"}
+    span = (0, 0) if minutes == 0 else (max(1, minutes * 60 - 120), minutes * 60)
+    return Write(("operational", "state", "vs", "0"), body, _STATE_VS, _F_DELAY, (), span)
+
+
 def setting_write(key: str, command: str, args: dict | None, res: dict[str, dict]) -> Write:
     """The write that sets one cycle setting. Raises `Refused` like `write_for`."""
     found = next((s for s in settings(res) if s.key == key), None)
@@ -276,6 +327,8 @@ def write_for(cap: str, command: str, args: dict | None, res: dict[str, dict]) -
 def took(write: Write, rep: dict | None) -> bool:
     """Whether the appliance, read back, holds what `write` asked for."""
     value = (rep or {}).get(write.field)
+    if write.within is not None:
+        return value is not None and write.within[0] <= seconds(value) <= write.within[1]
     if isinstance(value, str):
         return value.lower() in {str(v).lower() for v in write.settled}
     return value in write.settled

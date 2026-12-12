@@ -12,8 +12,9 @@ from __future__ import annotations
 import logging
 import os
 
-from fastapi import HTTPException
 from home_core.rate_limit import LoginLimits, TokenBucketLimiter, TrustedPeers
+
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api.ratelimit")
 
@@ -35,8 +36,4 @@ ASSISTANT_LIMITER = TokenBucketLimiter(capacity=10, refill_per_s=10 / 60.0)
 def enforce_assistant_limit(username: str) -> None:
     if not ASSISTANT_LIMITER.take(username):
         log.warning("rate limit: assistant turns exhausted for %s", username)
-        raise HTTPException(
-            status_code=429,
-            detail="too many assistant requests; wait a few seconds",
-            headers={"Retry-After": "10"},
-        )
+        raise Refusal(429, "assistant.rate_limited", headers={"Retry-After": "10"})

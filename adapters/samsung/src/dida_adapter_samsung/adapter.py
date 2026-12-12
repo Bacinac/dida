@@ -17,6 +17,8 @@ import json
 import logging
 import threading
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import cbor2
 from dida_core import (
@@ -33,15 +35,24 @@ from home_core.tasks import spawn
 
 from dida_adapter_samsung import credential
 from dida_adapter_samsung.mapping import (
+    DELAY_END,
+    DELAY_MODES,
+    DELAY_OFF,
     NAMESPACE,
     OBSERVE_PATHS,
     SEED_PATH,
     Refused,
     Write,
+    delay_for,
+    delay_left,
+    delay_write,
     device_type,
     entity_id,
     flatten,
+    has_delay,
     kind,
+    machine_state,
+    programme,
     readings,
     remote_control,
     setting_write,
@@ -160,6 +171,9 @@ class Appliance:
         self.announced: tuple | None = None
         self.state: dict[str, object] = {}
         self.settings: set[str] = set()
+        # The delay as a person set it; the appliance itself holds only a countdown.
+        self.delay_mode = DELAY_OFF
+        self.delay_at: int | None = None
         self.reachable: bool | None = None
         self.misses = 0
         self.error = ""
@@ -174,6 +188,7 @@ class SamsungAdapter:
         self.broker = None
         self._cfg: AdapterConfig | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._tz = ZoneInfo("UTC")  # the house's, read at start
         self._cert = ""
         self._key = ""
         self._known: dict[str, dict] = {}       # host → {"di", "kind"}, kept across restarts
@@ -212,6 +227,7 @@ class SamsungAdapter:
         await self._cfg.load()
         await self._load_credential()
         await self._load_known()
+        self._tz = ZoneInfo((await self.broker.call("house"))["tz"])
         spawn(self._cfg.poll_loop(), log=log, name="samsung config poll")
         while True:
             await self._reconcile()
@@ -373,7 +389,74 @@ class SamsungAdapter:
                     ts_ns=time.time_ns(), name=name, device=a.entity, device_name=a.name,
                 ))
 
+        if has_delay(a.res):
+            await self._project_delay(a)
+
+    def _now(self) -> int:
+        """The second of the house's day."""
+        now = datetime.now(self._tz)
+        return now.hour * 3600 + now.minute * 60 + now.second
+
+    async def _project_delay(self, a: Appliance) -> None:
+        assert self._bus is not None
+        left = delay_left(a.res)
+        if left == 0:
+            a.delay_mode = DELAY_OFF
+        elif a.delay_mode == DELAY_OFF:
+            # Set at the appliance, or before this process started: all the board
+            # says is when the cycle ends.
+            a.delay_mode = DELAY_END
+            a.delay_at = ((self._now() + left) // 60) % 1440
+        if a.delay_at is None:
+            a.delay_at = (-(-(self._now() + programme(a.res)) // 60)) % 1440
+        idle = remote_control(a.res) and machine_state(a.res) == "stop"
+        options = DELAY_MODES if idle else (a.delay_mode,)
+        for key, label, caps, values in (
+            ("delay", "Delay", ["enum", "enum_options"],
+             (("enum_options", json.dumps(list(options))), ("enum", a.delay_mode))),
+            ("delay_at", "Delay time", ["time"], (("time", a.delay_at),)),
+        ):
+            entity = f"{a.entity}:{key}"
+            name = f"{a.name} {label}"
+            if entity not in a.settings:
+                await self._bus.publish_entity(EntityInfo(
+                    entity_id=entity, adapter=NAMESPACE, capabilities=caps, name=name,
+                    device=a.entity, device_name=a.name,
+                ))
+                a.settings.add(entity)
+            for cap, value in values:
+                if a.state.get(f"{key}/{cap}") == value:
+                    continue
+                a.state[f"{key}/{cap}"] = value
+                await self._bus.publish_state(StateUpdate(
+                    entity_id=entity, capability=cap, value=value, adapter=NAMESPACE,
+                    ts_ns=time.time_ns(), name=name, device=a.entity, device_name=a.name,
+                ))
+
     # --- commands ----------------------------------------------------------
+
+    def _delay_command(self, a: Appliance, setting: str, command: Command, args: dict) -> tuple[Write | None, str, int]:
+        """What a command on the delay's mode or its time means: the write, if the
+        appliance is to hear of it, and the mode and time to keep once it took."""
+        mode, at = a.delay_mode, a.delay_at
+        if setting == "delay":
+            if command.command != "set_option" or args.get("value") not in DELAY_MODES:
+                raise Refused(f"the delay takes {', '.join(DELAY_MODES)}")
+            mode = str(args["value"])
+        else:
+            value = args.get("value")
+            if command.command != "set_time" or not isinstance(value, int) or not 0 <= value < 1440:
+                raise Refused("the delay time is a minute of the day")
+            at = value
+        if at is None:
+            raise Refused("this appliance has no delay")
+        if mode == DELAY_OFF:
+            # Nothing to clear is nothing to send: the time is only kept for later.
+            write = delay_write(0, a.res) if delay_left(a.res) or setting == "delay" else None
+        else:
+            write = delay_write(delay_for(mode, at, self._now(), programme(a.res)), a.res)
+        return write, mode, at
+
 
     async def handle_command(self, command: Command) -> None:
         owner, _, setting = command.entity_id.partition(":")[2].partition(":")
@@ -381,21 +464,28 @@ class SamsungAdapter:
         if a is None or a.link is None or not a.res:
             raise CommandRejected(f"{command.entity_id} is not connected")
         args = dict(command.args or {})
+        kept: tuple[str, int] | None = None
         try:
-            if setting:
+            if setting in ("delay", "delay_at"):
+                write, *held = self._delay_command(a, setting, command, args)
+                kept = (held[0], held[1])
+            elif setting:
                 write = setting_write(setting, command.command, args, a.res)
             else:
                 write = write_for(command.capability, command.command, args, a.res)
         except Refused as exc:
             raise CommandRejected(str(exc)) from exc
-        try:
-            await asyncio.to_thread(a.link.write, write.path, write.body)
-            rep = await self._read_back(a, write)
-        except CommandRejected:
-            raise
-        except Exception as exc:
-            raise CommandRejected(f"{command.command} failed: {exc}") from exc
-        a.res[write.href] = rep
+        if write is not None:
+            try:
+                await asyncio.to_thread(a.link.write, write.path, write.body)
+                rep = await self._read_back(a, write)
+            except CommandRejected:
+                raise
+            except Exception as exc:
+                raise CommandRejected(f"{command.command} failed: {exc}") from exc
+            a.res[write.href] = rep
+        if kept is not None:
+            a.delay_mode, a.delay_at = kept
         log.info("samsung: %s %s sent to %s (%s)", command.capability, command.command, a.name, command.source or "?")
         await self._project(a)
         a.wake.set()

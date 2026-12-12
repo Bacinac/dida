@@ -96,6 +96,8 @@ from dida_api.broker import serve_broker
 from dida_api.commands import dispatch_command
 from dida_api.common import assistant_failure, get_setting
 from dida_api.contacts import router as contacts_router
+from dida_api.errors import Refusal
+from dida_api.errors import install as install_refusals
 from dida_api.harmony import ensure_hook_token
 from dida_api.harmony import router as harmony_router
 from dida_api.harmony_hub import router as harmony_hub_router
@@ -193,6 +195,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="DIDA API", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+install_refusals(app)
 app.state.hub = Hub()
 
 
@@ -337,7 +340,7 @@ async def login(
     )
     if not await verify_password(body.password, row["password_hash"] if row is not None else None):
         # Deliberately vague — don't reveal which of username/password was wrong.
-        raise HTTPException(401, "invalid username or password")
+        raise Refusal(401, "auth.bad_credentials")
     await app.state.pool.execute(
         "UPDATE users SET last_login_at = $1 WHERE id = $2", datetime.now(UTC), row["id"]
     )
@@ -377,7 +380,7 @@ async def auth_panel(
     brute-forced; revocable by regenerating app_settings.panel_token."""
     user = await verify_panel_key(app.state.pool, body.k)
     if user is None:
-        raise HTTPException(401, "invalid panel key")
+        raise Refusal(401, "auth.bad_panel_key")
     token = encode_session_token(user.id, app.state.secret_key, token_version=user.token_version, ttl=TOKEN_TTL)
     SESSION_COOKIE.set(response, token, request)
     return MeResponse(
@@ -503,7 +506,7 @@ async def change_password(
     invalidated, then reissues a cookie for THIS one so the caller stays in."""
     row = await app.state.pool.fetchrow("SELECT password_hash FROM users WHERE id = $1", user.id)
     if row is None or not await verify_password(body.old_password, row["password_hash"]):
-        raise HTTPException(401, "current password is wrong")
+        raise Refusal(401, "auth.wrong_password")
     new_hash = await hash_password(body.new_password)
     new_tv = await app.state.pool.fetchval(
         "UPDATE users SET password_hash = $1, token_version = token_version + 1, "
@@ -646,7 +649,7 @@ async def command(body: CommandIn, user: AuthUser = Depends(current_user)) -> di
         await dispatch_command(app.state.pool, app.state.bus, user, body.entity_id,
                                body.capability, body.command, body.args, source=f"user:{user.username}")
     except CapabilityError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise Refusal(400, "command.invalid", detail=str(exc)) from exc
     return {"ok": True}
 
 
@@ -679,7 +682,7 @@ async def assistant(body: AssistantIn, user: AuthUser = Depends(current_user)) -
     ordinary status codes; only failures after the first byte become error events.
     """
     if not can_see_page(user, "assistant"):
-        raise HTTPException(403, "you do not have access to the assistant")
+        raise Refusal(403, "assistant.forbidden")
     enforce_assistant_limit(user.username)
     ctx = AssistantCtx(
         chat=await llm_for(app.state, "chat"),
@@ -740,7 +743,7 @@ async def _authenticate_ws(ws: WebSocket) -> AuthUser | None:
     token = ws.cookies.get(SESSION_COOKIE.name)
     try:
         if not token:
-            raise HTTPException(401, "not authenticated")
+            raise Refusal(401, "auth.required")
         return await session_user(app.state.pool, token, app.state.secret_key)
     except HTTPException:
         await ws.accept()

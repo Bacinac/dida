@@ -23,10 +23,11 @@ from urllib.parse import urlsplit
 
 import httpx
 from dida_core import decrypt_secret, encrypt_secret
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 
 from dida_api.auth import AuthUser, require_admin
+from dida_api.errors import Refusal
 from dida_api.oauth import consume_state, issue_state
 
 log = logging.getLogger("dida.api.smartthings")
@@ -43,7 +44,7 @@ _SCOPES = "r:devices:* x:devices:* r:locations:*"
 def _secret() -> str:
     secret = os.environ.get("DIDA_SECRET_KEY", "").strip()
     if not secret:
-        raise HTTPException(500, "DIDA_SECRET_KEY is not set — SmartThings tokens cannot be saved.")
+        raise Refusal(500, "secret_key.unset")
     return secret
 
 
@@ -115,7 +116,7 @@ async def locations(request: Request, _admin: AuthUser = Depends(require_admin))
 async def login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     cfg = await _cfg(request)
     if not (cfg["client_id"] and cfg["client_secret"] and cfg["redirect_uri"]):
-        raise HTTPException(503, "Enter Client ID, Client Secret and Redirect URI, then save.")
+        raise Refusal(503, "oauth.client_redirect_required")
     state = await issue_state(request, _admin, "smartthings")
     params = {
         "client_id": cfg["client_id"], "response_type": "code",

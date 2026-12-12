@@ -28,11 +28,12 @@ from dida_core import (
     subnet_hosts,
 )
 from dida_core.adapter_config import DISCOVERABLE
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, require_admin
 from dida_api.common import get_setting, vlan_networks
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api.adapters")
 router = APIRouter(prefix="/adapters", tags=["adapters"])
@@ -45,12 +46,7 @@ def _adapter_secret() -> str:
     # container uses and breaks all adapter secrets on the default install.
     secret = os.environ.get("DIDA_SECRET_KEY", "").strip()
     if not secret:
-        raise HTTPException(
-            500,
-            "DIDA_SECRET_KEY is not set — adapter secrets cannot be saved or read. "
-            "Set it (the same value on api and every adapter with secrets) "
-            "and restart the services.",
-        )
+        raise Refusal(500, "secret_key.unset")
     return secret
 
 
@@ -103,7 +99,7 @@ async def _scan_subnets(request: Request) -> list[str]:
     try:
         subnet_hosts(scanned)
     except ValueError as exc:
-        raise HTTPException(400, str(exc)) from None
+        raise Refusal(400, "subnet.invalid", detail=str(exc)) from None
     return scanned
 
 
@@ -160,10 +156,10 @@ async def _runner_ctl(request: Request, payload: dict, timeout_s: float = 20) ->
         )
     except Exception as exc:
         log.warning("runner did not answer: %s", exc)
-        raise HTTPException(503, "The runner is not answering.") from exc
+        raise Refusal(503, "runner.silent") from exc
     result = json.loads(resp.data)
     if result.get("error") and not result.get("profiles"):
-        raise HTTPException(400, result["error"])
+        raise Refusal(400, "adapter.refused", detail=result["error"])
     return result
 
 
@@ -219,7 +215,7 @@ async def discover_adapter(adapter: str, request: Request, _admin: AuthUser = De
     adapter — which is on the right network — replies with a list of found devices
     describing how a click fills the config form."""
     if adapter not in DISCOVERABLE:
-        raise HTTPException(404, "This adapter cannot scan the network.")
+        raise Refusal(404, "adapter.no_scan")
     subnets = await _scan_subnets(request)
     try:
         resp = await request.app.state.bus.nc.request(
@@ -227,7 +223,7 @@ async def discover_adapter(adapter: str, request: Request, _admin: AuthUser = De
         )
     except Exception as exc:
         log.warning("adapter %s did not answer the scan: %s", adapter, exc)
-        raise HTTPException(503, "The adapter is not answering.") from exc
+        raise Refusal(503, "adapter.silent") from exc
     return json.loads(resp.data)
 
 
@@ -243,7 +239,7 @@ async def put_adapter_config(
     stored value untouched; a blank plain field clears it (falls back to env)."""
     fields = {f.key: f for f in fields_for(adapter)}
     if not fields:
-        raise HTTPException(404, "unknown adapter")
+        raise Refusal(404, "adapter.unknown")
     secret = _adapter_secret()
     pool = request.app.state.pool
     upsert = (
@@ -277,7 +273,7 @@ async def put_adapter_label(
     """Human-friendly display name for an adapter, stored under the reserved
     `_label` key (not a ConfigField). Blank clears it (falls back to the name)."""
     if adapter not in ADAPTER_CONFIG:
-        raise HTTPException(404, "unknown adapter")
+        raise Refusal(404, "adapter.unknown")
     pool = request.app.state.pool
     label = body.label.strip()
     if label:
@@ -310,7 +306,7 @@ async def add_discovered(
     (decrypted), appends, and re-saves (re-encrypted). Idempotent per device."""
     fields = {f.key: f for f in fields_for(adapter)}
     if not fields:
-        raise HTTPException(404, "unknown adapter")
+        raise Refusal(404, "adapter.unknown")
     secret = _adapter_secret()
     pool = request.app.state.pool
     rows = await pool.fetch(
@@ -460,13 +456,13 @@ async def esphome_edit_node(
          if _esphome_key(str(d.get("name", "") or d.get("host", ""))) == key), None
     )
     if target is None:
-        raise HTTPException(404, "No such node.")
+        raise Refusal(404, "node.unknown")
     fields = body.model_dump(exclude_unset=True)
     for f in ("name", "host", "noise_psk", "password"):
         if f in fields:
             target[f] = (fields[f] or "").strip()
     if not str(target.get("host", "")).strip():
-        raise HTTPException(400, "Host is required.")
+        raise Refusal(400, "host.required")
     new_key = _esphome_key(str(target.get("name", "") or target.get("host", "")))
     val = encrypt_secret(_adapter_secret(), json.dumps(nodes, indent=2))
     await pool.execute(
@@ -583,7 +579,7 @@ async def frigate_save_site(
     an existing key edits in place. The adapter's refresh loop picks it up live."""
     url = body.url.strip()
     if not url:
-        raise HTTPException(400, "URL is required.")
+        raise Refusal(400, "url.required")
     name = body.name.strip() or url
     sites = await _sites_raw(request, "frigate", "url")
     target = next((d for d in sites if _site_key(str(d.get("name", "") or d.get("url", ""))) == key), None)
@@ -666,11 +662,11 @@ async def baba_save_site(
     and reconnects ONLY this location."""
     nats_url = body.nats_url.strip()
     if not nats_url:
-        raise HTTPException(400, "The NATS address is required.")
+        raise Refusal(400, "nats.address_required")
     # A password inside the URL is shown back in the form and can become the
     # location's name; it has its own masked field.
     if urlsplit(nats_url).username is not None:
-        raise HTTPException(400, "The NATS user and password go in their own fields, not in the address.")
+        raise Refusal(400, "nats.credentials_in_address")
     name = body.name.strip() or urlsplit(nats_url).hostname or "BABA"
     sites = await _sites_raw(request, "baba", "nats_url")
     target = next(
@@ -755,13 +751,13 @@ async def _tuya_ctl(request: Request, payload: dict, wait_s: float) -> dict:
         resp = await request.app.state.bus.nc.request(_TUYA_CTL, json.dumps(payload).encode(), timeout=wait_s)
     except Exception as exc:
         log.warning("tuya adapter did not answer: %s", exc)
-        raise HTTPException(503, "The Tuya adapter is not answering.") from exc
+        raise Refusal(503, "adapter.silent_named", name="Tuya") from exc
     return json.loads(resp.data)
 
 
 def _tuya_ok(result: dict, prefix: str = "Tuya") -> dict:
     if result.get("error"):
-        raise HTTPException(400, f"{prefix}: {result['error']}")
+        raise Refusal(400, "adapter.refused_named", name=prefix, detail=result["error"])
     return result
 
 
@@ -772,7 +768,7 @@ async def tuya_cloud_devices(request: Request, _admin: AuthUser = Depends(requir
     subnets = await _scan_subnets(request)
     result = await _tuya_ctl(request, {"action": "cloud_devices", "subnets": subnets}, 100)
     if result.get("error") == "no_creds":
-        raise HTTPException(400, "Enter the Tuya cloud Access ID and Secret (and the region), then save.")
+        raise Refusal(400, "tuya.credentials_required")
     return _tuya_ok(result, "Tuya cloud")
 
 
@@ -826,7 +822,7 @@ async def homekit_discovered(request: Request, _admin: AuthUser = Depends(requir
         )
     except Exception as exc:
         log.warning("homekit adapter did not answer: %s", exc)
-        raise HTTPException(503, "The HomeKit adapter is not answering.") from exc
+        raise Refusal(503, "adapter.silent_named", name="HomeKit") from exc
     return json.loads(resp.data)
 
 
@@ -851,10 +847,10 @@ async def homekit_pair(body: HomekitPairIn, request: Request, _admin: AuthUser =
         )
     except Exception as exc:
         log.warning("homekit adapter did not answer: %s", exc)
-        raise HTTPException(503, "The HomeKit adapter is not answering.") from exc
+        raise Refusal(503, "adapter.silent_named", name="HomeKit") from exc
     result = json.loads(resp.data)
     if result.get("error"):
-        raise HTTPException(400, result["error"])
+        raise Refusal(400, "adapter.refused", detail=result["error"])
     return result
 
 
@@ -874,10 +870,10 @@ async def _androidtv_ctl(request: Request, payload: dict, timeout_s: float) -> d
         )
     except Exception as exc:
         log.warning("androidtv adapter did not answer: %s", exc)
-        raise HTTPException(503, "The Android TV adapter is not answering.") from exc
+        raise Refusal(503, "adapter.silent_named", name="Android TV") from exc
     result = json.loads(resp.data)
     if result.get("error"):
-        raise HTTPException(400, result["error"])
+        raise Refusal(400, "adapter.refused", detail=result["error"])
     return result
 
 
@@ -911,10 +907,10 @@ async def _cloudflare_ctl(request: Request, payload: dict, timeout_s: float = 35
         )
     except Exception as exc:
         log.warning("cloudflare adapter did not answer: %s", exc)
-        raise HTTPException(503, "The Cloudflare adapter is not answering.") from exc
+        raise Refusal(503, "adapter.silent_named", name="Cloudflare") from exc
     result = json.loads(resp.data)
     if result.get("error"):
-        raise HTTPException(400, result["error"])
+        raise Refusal(400, "adapter.refused", detail=result["error"])
     return result
 
 
@@ -1008,7 +1004,7 @@ async def _mqtt_ctl(request: Request, payload: dict, timeout_s: float) -> dict:
         )
     except Exception as exc:
         log.warning("mqtt adapter did not answer: %s", exc)
-        raise HTTPException(503, "The MQTT adapter is not answering.") from exc
+        raise Refusal(503, "adapter.silent_named", name="MQTT") from exc
     return json.loads(resp.data)
 
 
@@ -1016,7 +1012,9 @@ def _raise_on_z2m_error(result: dict) -> dict:
     """A bridge action that z2m refused comes back status=error (+ a reason); a
     transport-level failure came back as our own {error}. Surface both loud."""
     if result.get("error") or result.get("status") == "error":
-        raise HTTPException(400, result.get("error") or "zigbee2mqtt odbio zahtjev")
+        if result.get("error"):
+            raise Refusal(400, "adapter.refused", detail=result["error"])
+        raise Refusal(400, "zigbee.refused")
     return result
 
 

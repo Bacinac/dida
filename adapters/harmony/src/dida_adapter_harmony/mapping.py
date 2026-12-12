@@ -83,6 +83,30 @@ def screen_slots(rf_status: dict) -> dict[int, str]:
     return out
 
 
+# Why a notification did not reach a remote's screen, as the codes `notify_error`
+# carries. The hub words its verdict in a sentence (rf_notify.c) and cannot tell a
+# remote asleep from one out of range: neither answers. A powered remote never
+# suspends (REMOTE.md, "Sleep Behavior"), so silence from one on its cradle is
+# range; on battery, deep standby is the expected state.
+NOTIFY_REASONS = ("asleep", "out_of_range", "busy", "remote", "hub")
+
+
+def notify_reason(error: str, charging: bool) -> str:
+    if error.startswith("the remote did not answer"):
+        return "out_of_range" if charging else "asleep"
+    if error == "the remote is updating or syncing its config":
+        return "busy"
+    return "remote" if error.startswith("the remote") else "hub"
+
+
+def slot_charging(rf_status: dict, slot: int) -> bool:
+    """Whether the remote in `slot` last reported itself powered (`GET /api/rf/status`)."""
+    for s in (rf_status or {}).get("slots", []) or []:
+        if s.get("slot") == slot:
+            return (s.get("battery") or {}).get("charging") is True
+    return False
+
+
 # Notification limits of `POST /api/rf/notify` (API.md 7.7). The hub folds title
 # and text to ASCII and counts the folded text; a body over a limit is refused
 # whole, so a long alert is cut here instead of being lost.

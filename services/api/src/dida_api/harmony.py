@@ -32,11 +32,12 @@ import secrets
 import time
 
 from dida_core import EntityInfo, StateUpdate, ensure_app_setting, slug
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from home_core.rate_limit import TokenBucketLimiter, client_ip
 from pydantic import BaseModel, Field
 
 from dida_api.common import get_setting
+from dida_api.errors import Refusal
 from dida_api.rate_limit import TRUSTED_PROXIES
 
 log = logging.getLogger("dida.api.harmony")
@@ -91,9 +92,9 @@ async def harmony_button(body: ButtonPress, request: Request) -> dict:
     sent = request.headers.get("x-harmony-token") or ""
     if not token or not secrets.compare_digest(sent, token):
         if not _LIMITER.take(ip):
-            raise HTTPException(429, "too many attempts", headers={"Retry-After": "15"})
+            raise Refusal(429, "rate.limited", headers={"Retry-After": "15"})
         log.warning("harmony: bad hook token from %s", ip)
-        raise HTTPException(401, "authentication required")
+        raise Refusal(401, "auth.required")
 
     hub = await _hub_name(state.pool)
     eid = f"{HUB_ENTITY}_{slug(body.button)}"

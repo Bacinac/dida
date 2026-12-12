@@ -7,20 +7,21 @@ import time
 from decimal import Decimal
 
 from dida_core import StateUpdate
-from fastapi import HTTPException
+
+from dida_api.errors import Refusal
 
 
 def timestamp_ns(value, *, milliseconds: bool = False) -> int:
     if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0 or (
         isinstance(value, float) and not math.isfinite(value)
     ):
-        raise HTTPException(400, "observation timestamp required")
+        raise Refusal(400, "presence.ts_required")
     scale = 1_000_000 if milliseconds else 1_000_000_000
     if value > (time.time_ns() + 300_000_000_000) / scale:
-        raise HTTPException(400, "observation timestamp is in the future")
+        raise Refusal(400, "presence.ts_future")
     ts = int(Decimal(str(value)) * scale)
     if ts > time.time_ns() + 300_000_000_000:
-        raise HTTPException(400, "observation timestamp is in the future")
+        raise Refusal(400, "presence.ts_future")
     return ts
 
 
@@ -31,7 +32,7 @@ def frame_timing(body: dict) -> dict:
         isinstance(sequence, bool) or not isinstance(sequence, int) or not 0 <= sequence < 2**63
         or not isinstance(reporter, str) or not 1 <= len(reporter) <= 64
     ):
-        raise HTTPException(400, "invalid reporter sequence")
+        raise Refusal(400, "presence.bad_sequence")
     return {"observed_ns": observed, "sequence": sequence, "reporter": reporter}
 
 

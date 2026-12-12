@@ -37,11 +37,12 @@ import httpx
 from dida_core import host_setting
 from dida_core.adapter_config import decrypt_secret, encrypt_secret, house_timezone
 from dida_core.people import age_turning, birthday_offset, plain, read_export, store_book
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 from dida_api.auth import AuthUser, current_user, require_admin
+from dida_api.errors import Refusal
 from dida_api.oauth import consume_state, issue_state
 
 log = logging.getLogger("dida.api.contacts")
@@ -76,7 +77,7 @@ _MAX_EXPORT = 8 * 1024 * 1024
 def _secret() -> str:
     secret = os.environ.get("DIDA_SECRET_KEY", "").strip()
     if not secret:
-        raise HTTPException(500, "DIDA_SECRET_KEY is not set — the Google token cannot be saved.")
+        raise Refusal(500, "secret_key.unset")
     return secret
 
 
@@ -142,7 +143,7 @@ async def status(request: Request, _admin: AuthUser = Depends(require_admin)) ->
 async def login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     cfg = await _cfg(request)
     if not (cfg["client_id"] and cfg["client_secret"] and cfg["redirect_uri"]):
-        raise HTTPException(503, "Enter Client ID and Client Secret, then save.")
+        raise Refusal(503, "oauth.client_required")
     state = await issue_state(request, _admin, "contacts")
     params = {
         "client_id": cfg["client_id"], "response_type": "code",
@@ -213,10 +214,10 @@ async def import_export(
     and no token. Never prunes: an export is usually a subset, and pruning against
     one would empty the table."""
     if len(text) > _MAX_EXPORT:
-        raise HTTPException(413, "The file is too large.")
+        raise Refusal(413, "file.too_large")
     book = read_export(text)
     if not book:
-        raise HTTPException(400, "The file has no contact with a birthday.")
+        raise Refusal(400, "contacts.no_birthdays")
     return await store_book(request.app.state.pool, book, source="file", prune=False)
 
 
@@ -244,7 +245,7 @@ async def set_announce(
         person_id, patch.announce,
     )
     if row is None:
-        raise HTTPException(404, "person_not_found")
+        raise Refusal(404, "person_not_found")
     return {"ok": True}
 
 
@@ -269,7 +270,9 @@ async def person(
         "SELECT name, born_on, contact_id FROM people WHERE plain_name = $1", plain(name)
     )
     if len(rows) != 1:
-        raise HTTPException(404, "ambiguous" if rows else "unknown")
+        if rows:
+            raise Refusal(404, "ambiguous")
+        raise Refusal(404, "unknown")
     row = rows[0]
     return {"name": row["name"], "born_on": row["born_on"].isoformat(),
             "contact_id": row["contact_id"]}

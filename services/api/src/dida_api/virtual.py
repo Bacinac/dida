@@ -9,10 +9,11 @@ from __future__ import annotations
 import re
 
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, current_user, require_admin
+from dida_api.errors import Refusal
 
 router = APIRouter(tags=["virtual"])
 
@@ -51,18 +52,18 @@ async def create_virtual(body: VirtualIn, request: Request,
                          _admin: AuthUser = Depends(require_admin)) -> dict:
     cap = body.capability
     if cap not in VIRTUAL_CAPS:
-        raise HTTPException(400, f"capability must be one of {sorted(VIRTUAL_CAPS)}")
+        raise Refusal(400, "capability.not_allowed", allowed=", ".join(sorted(VIRTUAL_CAPS)))
     if body.category not in VIRTUAL_CATEGORIES:
-        raise HTTPException(400, f"category must be one of {sorted(VIRTUAL_CATEGORIES)}")
+        raise Refusal(400, "helper.bad_category", allowed=", ".join(sorted(VIRTUAL_CATEGORIES)))
     opts: list[str] | dict | None = [o.strip() for o in (body.options or []) if o.strip()]
     if cap == "enum" and len(opts) < 2:
-        raise HTTPException(400, "an enum helper needs at least 2 options")
+        raise Refusal(400, "helper.enum_needs_options")
     if cap == "number":
         # carry the slider range in the options column: {min, max, step}
         lo = body.min if body.min is not None else 0
         hi = body.max if body.max is not None else 100
         if hi <= lo:
-            raise HTTPException(400, "a number helper needs max greater than min")
+            raise Refusal(400, "helper.number_range")
         opts = {"min": lo, "max": hi, "step": body.step if body.step is not None else 1}
     elif cap != "enum":
         opts = None
@@ -75,7 +76,7 @@ async def create_virtual(body: VirtualIn, request: Request,
             entity_id, body.name.strip(), cap, opts, body.category,
         )
     except asyncpg.UniqueViolationError as exc:
-        raise HTTPException(409, f"a helper named {entity_id!r} already exists") from exc
+        raise Refusal(409, "helper.exists", name=entity_id) from exc
     return dict(row)
 
 
@@ -83,11 +84,11 @@ async def create_virtual(body: VirtualIn, request: Request,
 async def delete_virtual(entity_id: str, request: Request,
                          _admin: AuthUser = Depends(require_admin)) -> None:
     if not entity_id.startswith("virtual:"):
-        raise HTTPException(400, "not a virtual entity")
+        raise Refusal(400, "helper.not_virtual")
     pool = request.app.state.pool
     result = await pool.execute("DELETE FROM virtual_entities WHERE entity_id = $1", entity_id)
     if result.endswith("0"):
-        raise HTTPException(404, "helper not found")
+        raise Refusal(404, "helper.not_found")
     # Remove its live state + registry row too (it's no longer owned by anyone).
     await pool.execute("DELETE FROM current_state WHERE entity_id = $1", entity_id)
     await pool.execute("DELETE FROM entities WHERE entity_id = $1", entity_id)

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
-  import { SUBSECTION_TITLE_CLASS } from "#lib/ui/index.js";
   import { devices } from "#lib/store.svelte.js";
   import { api } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
@@ -62,52 +61,27 @@
 </script>
 
 {#if allPeople.length}
-  <section class={cls}>
-    <div class="mb-2 flex items-center justify-between gap-2">
-      <h2 class="{SUBSECTION_TITLE_CLASS}">{t("presence.title")}</h2>
-      {#if auth.isAdmin}
-        <Button size="small" selected={editing} onclick={() => (editing = !editing)}>{editing ? t("presence.editDone") : t("presence.edit")}</Button>
-      {/if}
+  <!-- One row: a person and where they are (the last real place, never a placeless
+       "away": green when there now, amber when only last-known, muted when no zone
+       was ever seen), then Edit. While editing everyone shows and a press takes the
+       person in or out of the row instead of opening the map. -->
+  <section class="{cls} flex items-center gap-1.5" aria-label={t("presence.title")}>
+    <div class="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
+      {#each shown as p (p.entityId)}
+        {@const st = presenceStatus(p, lastZones[p.entityId], now)}
+        {@const isHidden = hidden.has(p.entityId)}
+<span class="shrink-0">        <Button size="small" selected={editing && !isHidden}
+          title={editing ? t(isHidden ? "presence.hiddenTag" : "presence.shown") : `${p.name} · ${st.text}`}
+          onclick={() => (editing ? toggleHidden(p.entityId) : (mapPerson = p))}>
+          <span class="whitespace-nowrap"><span class="font-semibold">{p.name}</span><span class="text-dida-text-faint">{" · "}</span><span
+              class={presenceToneClass[st.tone]} style={st.colorStyle}>{st.place}</span></span>
+        </Button></span>
+      {:else}
+        <p class="text-s text-dida-text-faint">{t("presence.allHidden")}</p>
+      {/each}
     </div>
-    <!-- All people in ONE row (grid-flow-col + auto-cols-fr → equal columns that
-         never overflow) at a FIXED height: two lines, name over place, each a
-         single truncating line — nothing here may wrap, or a narrow phone column
-         grows the whole track taller. The clock time of a last-known fix is the
-         first thing to go: it only appears from `sm` up, where there's room; on a
-         phone the tooltip and the map carry it. No initials avatar — initials
-         collide (Bea/Ben → "BE"). The place is the last real one (never a
-         placeless "away"): green when they're there now, amber when that's only
-         the last-known, muted "Vani" when no zone was ever seen — so the colour
-         still reads even when the name of the place is clipped. In edit mode a
-         chip toggles the person's visibility instead of opening the map. -->
-    {#if shown.length}
-      <div class="grid grid-flow-col auto-cols-fr gap-1.5">
-        {#each shown as p (p.entityId)}
-          {@const st = presenceStatus(p, lastZones[p.entityId], now)}
-          {@const isHidden = hidden.has(p.entityId)}
-          <button type="button"
-            onclick={() => (editing ? toggleHidden(p.entityId) : (mapPerson = p))}
-            class="tap relative flex min-w-0 flex-col gap-0.5 rounded-lg border bg-dida-panel px-1.5 py-1 leading-tight
-                   {editing ? 'border-dashed border-dida-border' : 'border-dida-border hover:border-dida-accent'}
-                   {editing && isHidden ? 'opacity-40' : ''}"
-            title={editing ? t(isHidden ? "presence.hiddenTag" : "presence.shown") : `${p.name} · ${st.text}`}
-          >
-            {#if editing}
-              <span class="absolute right-0.5 top-0.5 rounded px-1 text-2xs font-semibold uppercase tracking-wide
-                           {isHidden ? 'bg-dida-border/40 text-dida-text-faint' : 'bg-dida-accent/15 text-dida-accent'}"
-              >{t(isHidden ? "presence.hiddenTag" : "presence.shown")}</span>
-            {/if}
-            <span class="w-full truncate rounded bg-dida-accent/15 px-1 text-center text-s font-semibold text-dida-accent sm:text-m">
-              {p.name}
-            </span>
-            <span class="w-full truncate text-center text-xs sm:text-s {presenceToneClass[st.tone]}" style={st.colorStyle}>
-              {st.place}{#if st.at}<span class="hidden text-dida-text-faint sm:inline"> {st.at}</span>{/if}
-            </span>
-          </button>
-        {/each}
-      </div>
-    {:else}
-      <p class="text-s text-dida-text-faint">{t("presence.allHidden")}</p>
+    {#if auth.isAdmin}
+      <Button size="small" selected={editing} onclick={() => (editing = !editing)}>{editing ? t("presence.editDone") : t("presence.edit")}</Button>
     {/if}
   </section>
 {/if}

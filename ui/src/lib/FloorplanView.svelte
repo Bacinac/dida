@@ -10,6 +10,7 @@
   import FloorMarker from "#lib/FloorMarker.svelte";
   import FloorSensorLabel from "#lib/FloorSensorLabel.svelte";
   import RoomSensorLabel from "#lib/RoomSensorLabel.svelte";
+  import { stripCap } from "#lib/roomSensors.js";
 
   let { floor, markerScale = 1, class: klass = "" }: {
     floor: Floor;
@@ -26,7 +27,7 @@
   const floorAreas = $derived(areas.filter((a) => a.fp_poly && a.fp_floor === fkey));
   const items = $derived(buildPlanItems(planCandidates()));
   const placedItems = $derived(items.map((it) => ({ it, p: itemPosOn(it, fkey) })).filter((x) => x.p));
-  const roomLabels = $derived(buildRoomLabels(fkey).filter((r) => !r.off));
+  const roomLabels = $derived(buildRoomLabels(fkey).filter((r) => !r.off && stripCap(r.caps)));
   const glows = $derived(buildGlows(placedItems, floorAreas, areaById, fkey));
 </script>
 

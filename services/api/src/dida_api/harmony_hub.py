@@ -41,10 +41,11 @@ import re
 
 import httpx
 from dida_core import entity_references, starlark_calls
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, require_admin
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api.harmony_hub")
 
@@ -103,7 +104,7 @@ async def _connect(request: Request) -> httpx.AsyncClient:
     try:
         return client(await hub_address(request.app.state.pool))
     except HubUnavailable as exc:
-        raise HTTPException(503, str(exc)) from exc
+        raise Refusal(503, "hub.unavailable", detail=str(exc)) from exc
 
 
 async def hub_get(http: httpx.AsyncClient, path: str, **params) -> object:
@@ -155,12 +156,14 @@ async def hub_post(http: httpx.AsyncClient, path: str, body: object, **params) -
 
 def _slot(slot: int) -> int:
     if slot not in SLOTS:
-        raise HTTPException(422, f"slot must be {SLOTS.start}–{SLOTS.stop - 1}")
+        raise Refusal(422, "hub.slot_range", min=SLOTS.start, max=SLOTS.stop - 1)
     return slot
 
 
-def _hub_error(exc: Exception) -> HTTPException:
-    return HTTPException(502 if isinstance(exc, HubRejected) else 503, str(exc))
+def _hub_error(exc: Exception) -> Refusal:
+    if isinstance(exc, HubRejected):
+        return Refusal(502, "hub.refused", detail=str(exc))
+    return Refusal(503, "hub.unavailable", detail=str(exc))
 
 
 # ---- documents, etags, diff ------------------------------------------------
@@ -452,88 +455,88 @@ def _check_actions(buttons: dict, where: str, device_ids: set[str]) -> None:
     for key, action in buttons.items():
         if key == "screen_buttons":
             if not isinstance(action, list):
-                raise HTTPException(422, f"{where}.screen_buttons must be a list")
+                raise Refusal(422, "hub.screen_buttons_not_list", where=where)
             for i, item in enumerate(action):
                 _check_action(item, f"{where}.screen_buttons[{i}]", device_ids)
                 if not isinstance(item.get("label"), str) or not item["label"].strip():
-                    raise HTTPException(422, f"{where}.screen_buttons[{i}] needs a label")
+                    raise Refusal(422, "hub.needs_label", where=f"{where}.screen_buttons[{i}]")
         else:
             _check_action(action, f"{where}.{key}", device_ids)
 
 
 def _check_action(action: object, where: str, device_ids: set[str]) -> None:
     if not isinstance(action, dict):
-        raise HTTPException(422, f"{where} must be an object")
+        raise Refusal(422, "hub.must_be_object", where=where)
     if action.get("action") == "device_cmd":
         if not isinstance(action.get("deviceId"), str):
-            raise HTTPException(422, f"{where}: a device id is a string, not {action.get('deviceId')!r}")
+            raise Refusal(422, "hub.device_id_not_string", where=where, value=repr(action.get("deviceId")))
         if action["deviceId"] not in device_ids:
-            raise HTTPException(422, f"{where}: the hub has no device {action.get('deviceId')!r}")
+            raise Refusal(422, "hub.device_unknown_at", where=where, id=action.get("deviceId"))
         if not isinstance(action.get("command"), str) or not action["command"]:
-            raise HTTPException(422, f"{where}: a device command needs its command")
+            raise Refusal(422, "hub.device_command_needed", where=where)
 
 
 def _check_activity(body: dict, ref: str, device_ids: set[str]) -> None:
     if _NEW_REF.match(ref):
         if body.get("id") not in (None, ref):
-            raise HTTPException(422, "a new activity gets its id from the hub; leave it out")
+            raise Refusal(422, "hub.new_activity_has_id")
     elif str(body.get("id")) != ref:
-        raise HTTPException(422, "the activity's id must match the path")
+        raise Refusal(422, "hub.activity_id_mismatch")
     if not isinstance(body.get("name"), str) or not body["name"].strip():
-        raise HTTPException(422, "an activity needs a name")
+        raise Refusal(422, "hub.activity_needs_name")
     for did in body.get("deviceIds") or []:
         if not isinstance(did, str):
-            raise HTTPException(422, f"deviceIds: a device id is a string, not {did!r}")
+            raise Refusal(422, "hub.device_id_not_string", where="deviceIds", value=repr(did))
         if did not in device_ids:
-            raise HTTPException(422, f"deviceIds: the hub has no device {did!r}")
+            raise Refusal(422, "hub.device_unknown_at", where="deviceIds", id=did)
     for seq in ("startSequence", "stopSequence"):
         steps = body.get(seq, [])
         if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
-            raise HTTPException(422, f"{seq} must be a list of steps")
+            raise Refusal(422, "hub.steps_not_list", where=seq)
         for i, step in enumerate(steps):
             if "deviceId" not in step:
                 continue
             if not isinstance(step["deviceId"], str):
-                raise HTTPException(422, f"{seq}[{i}]: a device id is a string, not {step['deviceId']!r}")
+                raise Refusal(422, "hub.device_id_not_string", where=f"{seq}[{i}]", value=repr(step["deviceId"]))
             if step["deviceId"] not in device_ids:
-                raise HTTPException(422, f"{seq}[{i}]: the hub has no device {step['deviceId']!r}")
+                raise Refusal(422, "hub.device_unknown_at", where=f"{seq}[{i}]", id=step["deviceId"])
 
 
 async def _check_house(pool, house: object) -> None:
     if house is None:
         return
     if not isinstance(house, list):
-        raise HTTPException(422, "house must be a list")
+        raise Refusal(422, "hub.house_not_list")
     if len(house) > HOUSE_MAX:
-        raise HTTPException(422, f"house: at most {HOUSE_MAX} items")
+        raise Refusal(422, "hub.house_too_long", max=HOUSE_MAX)
     switchable = {r["entity_id"] for r in await pool.fetch(
         "SELECT entity_id FROM entities WHERE capabilities ? 'on_off'")}
     seen: set[str] = set()
     for i, it in enumerate(house):
         where = f"house[{i}]"
         if not isinstance(it, dict):
-            raise HTTPException(422, f"{where} must be an object")
+            raise Refusal(422, "hub.must_be_object", where=where)
         extra = sorted(set(it) - _HOUSE_HUB_FIELDS - _HOUSE_DIDA_FIELDS)
         if extra:
-            raise HTTPException(422, f"{where}: {extra[0]} is not a field of a Home item")
+            raise Refusal(422, "hub.house_field_unknown", where=where, field=extra[0])
         if it.get("action") != "dida_event":
-            raise HTTPException(422, f"{where}: action must be dida_event")
+            raise Refusal(422, "hub.house_action", where=where)
         key = it.get("item")
         if not isinstance(key, str) or not _HOUSE_KEY.match(key):
-            raise HTTPException(422, f"{where}: item must be 1 to 8 letters, digits, - or _")
+            raise Refusal(422, "hub.house_item_key", where=where)
         if key in seen:
-            raise HTTPException(422, f"{where}: item {key} is used twice")
+            raise Refusal(422, "hub.house_item_twice", where=where, key=key)
         seen.add(key)
         if not isinstance(it.get("label"), str) or not it["label"].strip():
-            raise HTTPException(422, f"{where} needs a label")
+            raise Refusal(422, "hub.needs_label", where=where)
         if "icon" in it and not isinstance(it["icon"], str):
-            raise HTTPException(422, f"{where}: icon must be a string")
+            raise Refusal(422, "hub.icon_not_string", where=where)
         if "hold" in it and not isinstance(it["hold"], bool):
-            raise HTTPException(422, f"{where}: hold must be true or false")
+            raise Refusal(422, "hub.hold_not_bool", where=where)
         if it.get("entity") not in switchable:
-            raise HTTPException(422, f"{where}: DIDA has no switchable entity {it.get('entity')!r}")
+            raise Refusal(422, "hub.entity_not_switchable", where=where, entity=it.get("entity"))
         if it.get("command") not in HOUSE_COMMANDS:
-            raise HTTPException(422, f"{where}: command must be turn_on or toggle")
+            raise Refusal(422, "hub.house_command", where=where)
 
 
 async def validate(pool, hub: HubView, kind: str, ref: str, body: dict) -> None:
@@ -551,12 +554,12 @@ async def validate(pool, hub: HubView, kind: str, ref: str, body: dict) -> None:
     for section, known in (("activities", acts), ("devices", devs)):
         part = body.get(section)
         if not isinstance(part, dict):
-            raise HTTPException(422, f"a mapping needs an object '{section}'")
+            raise Refusal(422, "hub.mapping_needs_section", section=section)
         for key, buttons in part.items():
             if key not in known:
-                raise HTTPException(422, f"{section}.{key}: the hub has no such id")
+                raise Refusal(422, "hub.mapping_id_unknown", where=f"{section}.{key}")
             if not isinstance(buttons, dict):
-                raise HTTPException(422, f"{section}.{key} must be an object")
+                raise Refusal(422, "hub.must_be_object", where=f"{section}.{key}")
             _check_actions(buttons, f"{section}.{key}", devs)
     await _check_house(pool, body.get("house"))
 
@@ -666,19 +669,19 @@ async def send(pool, http: httpx.AsyncClient) -> dict:
     rows = await drafts(pool)
     for row in rows:
         if _conflict(row, await hub.current(row["kind"], row["ref"])):
-            raise HTTPException(409, f"{row['kind']} {_label(row)} changed on the hub since it was edited")
+            raise Refusal(409, "hub.changed_since_edit", kind=row["kind"], name=_label(row))
     rf = await hub.rf()
     if not rows and not rf.get("sync_pending"):
         return {"sent": [], "pushed": False}
     if (rf.get("ota") or {}).get("in_progress"):
-        raise HTTPException(409, "the hub is updating a remote; send again when it has finished")
+        raise Refusal(409, "hub.updating_remote")
     sent = []
     for row in sorted((r for r in rows if _step(r) == 0), key=lambda r: r["ref"]):
         aid = _next_activity_id(await hub.activities())
         await hub_post(http, "/api/activity-save", {**row["body"], "id": aid})
         hub.forget()
         if _activity(await hub.activities(), aid) is None:
-            raise HTTPException(502, f"the hub did not create activity {_label(row)}")
+            raise Refusal(502, "hub.activity_not_created", name=_label(row))
         await _adopt_id(pool, row["ref"], aid)
         sent.append({"kind": "activity", "ref": row["ref"], "id": aid})
         log.info("harmony: created activity %s as %s on the hub", row["ref"], aid)
@@ -849,16 +852,16 @@ async def _put(request: Request, user: AuthUser, kind: str, ref: str, draft: Dra
     (`new-…`) has nothing on the hub to stand against."""
     pool = request.app.state.pool
     if draft.body is None:
-        raise HTTPException(422, "body is required")
+        raise Refusal(422, "body.required")
     new = kind == "activity" and bool(_NEW_REF.match(ref))
 
     async def check(hub: HubView):
         current = None if new else await hub.current(kind, ref)
         if not new:
             if current is None:
-                raise HTTPException(404, f"the hub has no {kind} {ref}")
+                raise Refusal(404, "hub.no_such", kind=kind, ref=ref)
             if etag(kind, current) != draft.etag:
-                raise HTTPException(409, f"the hub's {kind} {ref} changed since it was loaded")
+                raise Refusal(409, "hub.changed_since_load", kind=kind, ref=ref)
         await validate(pool, hub, kind, ref, draft.body)
         return current
 
@@ -884,14 +887,14 @@ async def put_activity_delete(aid: str, draft: DraftIn, request: Request,
     never sent is simply discarded."""
     pool = request.app.state.pool
     if _NEW_REF.match(aid):
-        raise HTTPException(422, "a new activity is discarded, not deleted: DELETE /draft/activity/" + aid)
+        raise Refusal(422, "hub.new_activity_discard", id=aid)
 
     async def check(hub: HubView):
         current = await hub.current("activity", aid)
         if current is None:
-            raise HTTPException(404, f"the hub has no activity {aid}")
+            raise Refusal(404, "hub.no_such", kind="activity", ref=aid)
         if etag("activity", current) != draft.etag:
-            raise HTTPException(409, f"the hub's activity {aid} changed since it was loaded")
+            raise Refusal(409, "hub.changed_since_load", kind="activity", ref=aid)
         return current
 
     current = await _view(request, check)
@@ -920,15 +923,15 @@ async def put_icon(name: str, icon: IconIn, request: Request,
     `activity_<id>.png`, `device_<id>.png` or `custom_<name>.png` as the hub
     files it; a new activity's icon uses its `new-…` ref as the id."""
     if not _ICON_NAME.match(name):
-        raise HTTPException(422, "icon name must be activity_<id>.png, device_<id>.png or custom_<name>.png")
+        raise Refusal(422, "hub.icon_name")
     try:
         png = base64.b64decode(icon.image_base64, validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise HTTPException(422, "image_base64 is not base64") from exc
+        raise Refusal(422, "hub.icon_not_base64") from exc
     if not png.startswith(_PNG_MAGIC):
-        raise HTTPException(422, "the Elite shows PNG only")
+        raise Refusal(422, "hub.icon_png_only")
     if len(png) > ICON_MAX_BYTES:
-        raise HTTPException(422, f"icon is {len(png)} bytes; the Elite takes at most {ICON_MAX_BYTES}")
+        raise Refusal(422, "hub.icon_too_big", size=len(png), max=ICON_MAX_BYTES)
     await _store_draft(request.app.state.pool, "icon", name, {"image_base64": icon.image_base64}, None, user)
     return {"kind": "icon", "ref": name, "changed": True}
 
@@ -938,13 +941,13 @@ async def discard_draft(kind: str, ref: str, request: Request,
                         _admin: AuthUser = Depends(require_admin)) -> dict:
     kind = kind.replace("-", "_")
     if kind not in KINDS:
-        raise HTTPException(404, "unknown draft kind")
+        raise Refusal(404, "hub.draft_kind_unknown")
     pool = request.app.state.pool
     gone = await pool.fetchval(
         "DELETE FROM harmony_drafts WHERE kind = $1 AND ref = $2 RETURNING ref", kind, ref
     )
     if gone is None:
-        raise HTTPException(404, "no such draft")
+        raise Refusal(404, "hub.draft_not_found")
     if kind == "activity" and _NEW_REF.match(ref):
         await _forget_new(pool, ref)
     return {"kind": kind, "ref": ref, "discarded": True}
@@ -982,15 +985,15 @@ async def try_command(did: str, body: TryIn, request: Request,
             "SELECT body FROM harmony_drafts WHERE kind = 'command' AND ref = $1", f"{did}:{body.command}"
         )
         if row is None:
-            raise HTTPException(404, f"no learned command {body.command!r} for device {did}")
+            raise Refusal(404, "hub.no_learned_command", command=body.command, device=did)
         payload["raw"] = row["body"]["raw"]
 
     async def act(hub: HubView):
         device = _device(await hub.devices(), did)
         if device is None:
-            raise HTTPException(404, f"the hub has no device {did}")
+            raise Refusal(404, "hub.no_such", kind="device", ref=did)
         if not body.learned and _command(device, body.command) is None:
-            raise HTTPException(404, f"{device.get('name')} has no command {body.command!r}")
+            raise Refusal(404, "hub.device_no_command", device=device.get("name"), command=body.command)
         return await hub_post(hub.http, "/api/ir-send", payload)
 
     try:
@@ -1007,22 +1010,24 @@ async def learn_command(did: str, body: LearnIn, request: Request,
     """Capture the next IR signal the hub hears (point the original remote at it
     and press) as a command of an IR device. The capture is a draft until Send."""
     if not _COMMAND_NAME.match(body.name):
-        raise HTTPException(422, "a command name is letters, digits, space and _ + . -")
+        raise Refusal(422, "hub.command_name")
     pool = request.app.state.pool
 
     async def capture(hub: HubView):
         device = _device(await hub.devices(), did)
         if device is None:
-            raise HTTPException(404, f"the hub has no device {did}")
+            raise Refusal(404, "hub.no_such", kind="device", ref=did)
         if device.get("type") in _NOT_IR:
-            raise HTTPException(422, f"{device.get('name')} is not an IR device")
+            raise Refusal(422, "hub.not_ir", device=device.get("name"))
         resp = await hub_call(hub.http, "/api/capture", {"timeout": body.timeout}, wait_s=body.timeout + 5)
         data = _answer(resp)
         detail = (data or {}).get("error") if isinstance(data, dict) else None
         if resp.status_code in (408, 409):
-            raise HTTPException(resp.status_code, detail or "no IR signal received")
+            if detail:
+                raise Refusal(resp.status_code, "hub.refused", detail=detail)
+            raise Refusal(resp.status_code, "hub.no_ir_signal")
         if resp.status_code >= 400 or not isinstance(data, dict) or not data.get("raw"):
-            raise HTTPException(502, f"hub capture failed: {resp.status_code} {detail or resp.text[:200]}")
+            raise Refusal(502, "hub.capture_failed", status=resp.status_code, detail=detail or resp.text[:200])
         return data
 
     data = await _view(request, capture)

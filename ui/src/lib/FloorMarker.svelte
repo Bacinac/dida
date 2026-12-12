@@ -37,27 +37,30 @@
   const open = $derived(num("open_close"));
   // An appliance lights up while it RUNS — it's drawing real power (its on/off relay
   // is NOT the signal: a plug can be on but idle), or its run-state enum says so (a
-  // washer between fills draws ~0 W yet is still running).
-  const running = $derived.by(() => {
-    const s = caps["enum"]?.value;
-    return typeof s === "string" && /^(run|running|active|washing|drying|cooking|on)$/i.test(s);
-  });
+  // washer between fills draws ~0 W yet is still running). The state is the first
+  // member's own: the selectors folded in after it (temperature, spin) carry an
+  // `enum` too and would overwrite it in the merged caps.
+  const own = (c: string): unknown => (members[0] && !members[0].hiddenCaps.includes(c) ? members[0].caps[c]?.value : undefined);
+  const machine = $derived.by(() => { const s = own("enum"); return typeof s === "string" ? s.toLowerCase() : ""; });
+  const running = $derived(/^(run|running|active|washing|drying|cooking|on)$/.test(machine));
   const drawing = $derived.by(() => {
-    const pw = num("power"), cur = num("current");
-    return running || (pw != null && pw > 1) || (cur != null && cur > 0.02);
+    const pw = num("power"), cur = num("current"), left = num("remaining");
+    // A live countdown is itself proof of a cycle: the adapter zeroes it at the end.
+    return running || (left != null && left > 0) || (pw != null && pw > 1) || (cur != null && cur > 0.02);
   });
-  // An appliance reporting its time-left (a washer/dryer) shifts RED → amber → GREEN as
-  // it finishes: hue 0 while there's ≥90 min to go, 120 (green) at 0. So a glance at the
-  // marker says how close the wash is to done. A live countdown (remaining > 0) is ITSELF
-  // proof it's running — the adapter zeroes `remaining` the instant the cycle ends, so a
-  // finished unit reads idle (gray), never an eternal green. Deliberately INDEPENDENT of
-  // `drawing`: mid-rinse a washer draws ~0 W (and its machine-state enum may be hidden or
-  // report a phase name), yet the countdown must still color the marker.
+  // A running appliance is coloured by what it is doing, never by red: wash, rinse,
+  // spin and finish each have a tone, a pause asks for attention, and a phase it
+  // does not name leaves the plain active colour.
   const runColor = $derived.by<string | null>(() => {
-    const left = num("remaining");
-    if (left == null || left <= 0) return null;
-    const hue = Math.round(120 * (1 - Math.min(1, left / 5400)));
-    return `hsl(${hue} 70% 55%)`; // 55% L reads on the chip in both light/dark plans (ring + glyph, not a fill)
+    if (/^paused?$/.test(machine)) return "var(--color-dida-warn)";
+    if (!drawing) return null;
+    const phase = own("text");
+    const p = typeof phase === "string" ? phase.toLowerCase() : "";
+    if (/finish|end|done/.test(p)) return "var(--color-dida-ok)";
+    if (/spin/.test(p)) return "hsl(270 75% 70%)";
+    if (/rinse/.test(p)) return "hsl(185 75% 50%)";
+    if (/wash/.test(p)) return "hsl(212 90% 62%)";
+    return null;
   });
   // A climate unit (AC / heat pump) is "running" when its hvac_mode isn't off.
   const hvacOn = $derived.by(() => {
@@ -145,7 +148,7 @@
     {plug && runColor
       ? 'bg-black/30'
       : plug && drawing
-        ? 'border-dida-danger bg-dida-danger text-white shadow-dida-danger/40'
+        ? 'border-dida-accent bg-dida-accent-strong text-dida-on-accent shadow-dida-accent/40'
         : activeGlow
           ? (glowColor ? 'text-white shadow-black/30' : 'border-dida-accent bg-dida-accent-strong text-dida-on-accent shadow-dida-accent/40')
           : tint

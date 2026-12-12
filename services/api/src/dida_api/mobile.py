@@ -42,13 +42,14 @@ from datetime import timedelta
 from pathlib import Path
 
 from dida_core import LogRecord
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 from home_core.auth import encode_session_token
 from pydantic import BaseModel, Field
 
 from dida_api import owntracks
 from dida_api.auth import AuthUser, current_user
+from dida_api.errors import Refusal
 from dida_api.users import ensure_login_token
 
 log = logging.getLogger("dida.api.mobile")
@@ -75,9 +76,7 @@ async def my_mobile_config(request: Request, user: AuthUser = Depends(current_us
     if not owntracks.is_reachable(public):
         # Fail loud: credentials that can only ever POST to a loopback origin
         # would arm a reporter that goes dark the moment the phone leaves WiFi.
-        raise HTTPException(
-            503, "The public address is not externally reachable — set it to the tunnel origin in Settings → Network"
-        )
+        raise Refusal(503, "network.public_unreachable")
     return {
         "user_id": str(user.id),
         "username": username,
@@ -98,9 +97,7 @@ async def my_app_link(request: Request, user: AuthUser = Depends(current_user)) 
     was a live bug: every tap of the setup button invalidated the QR."""
     public = await owntracks.public_base_url(request.app.state.pool)
     if not owntracks.is_reachable(public):
-        raise HTTPException(
-            503, "the public address is not externally reachable — set it in Settings → Network"
-        )
+        raise Refusal(503, "network.public_unreachable")
     token = await ensure_login_token(request.app.state.pool, user.id)
     return {"url": f"{public}/api/auth/link?k={token}&next=/onboard"}
 
@@ -227,7 +224,7 @@ async def crash_report(
     for Auto/Music): crashes are diagnostics, not an anonymous write path."""
     service = _CRASH_SERVICES.get(body.app)
     if service is None:
-        raise HTTPException(422, f"unknown app id {body.app!r}")
+        raise Refusal(422, "mobile.unknown_app", app=body.app)
     now_ns = time.time_ns()
     ts_ns = min(body.occurred_at_ms * 1_000_000, now_ns)
     if ts_ns < now_ns - _CRASH_MAX_AGE_NS:
@@ -254,12 +251,10 @@ def _apk_meta(meta: str) -> dict:
     try:
         return json.loads((_APK_DIR / meta).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise HTTPException(
-            404, f"{meta} artifact missing — android/build.sh builds it (dev), deploy ships it"
-        ) from None
+        raise Refusal(404, "mobile.artifact_missing", name=meta) from None
     except ValueError:
         log.error("%s in %s is corrupt", meta, _APK_DIR)
-        raise HTTPException(500, f"{meta} is corrupt — rebuild with android/build.sh") from None
+        raise Refusal(500, "mobile.artifact_corrupt", name=meta) from None
 
 
 @router.get("/app/apk.json")
@@ -286,9 +281,7 @@ def _apk_response(stem: str, meta: str) -> FileResponse:
     version the query (?v=) so any edge cache splits keys."""
     apk = _APK_DIR / f"{stem}.apk"
     if not apk.is_file():
-        raise HTTPException(
-            404, f"{stem}.apk artifact missing — android/build.sh builds it (dev), deploy ships it"
-        )
+        raise Refusal(404, "mobile.artifact_missing", name=f"{stem}.apk")
     version = ""
     # Metadata missing/corrupt → plain name; the download itself still works.
     with contextlib.suppress(OSError, ValueError):

@@ -15,11 +15,12 @@ from pathlib import Path
 
 import httpx
 from dida_core import clear_app_setting, encrypt_secret, host_setting, set_app_setting, subnet_hosts
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, require_admin
 from dida_api.common import get_setting, stored_api_key, vlan_networks
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api.settings")
 
@@ -87,10 +88,10 @@ def zigbee_token(_admin: AuthUser = Depends(require_admin)) -> dict:
     try:
         text = Path(Z2M_CONFIG).read_text()
     except OSError as exc:
-        raise HTTPException(404, f"zigbee2mqtt config not readable: {exc}") from exc
+        raise Refusal(404, "zigbee.config_unreadable", detail=str(exc)) from exc
     m = _Z2M_TOKEN.search(text)
     if not m:
-        raise HTTPException(404, "zigbee2mqtt has no auth_token — the console is open")
+        raise Refusal(404, "zigbee.console_open")
     return {"token": m.group(1)}
 
 
@@ -173,7 +174,7 @@ async def test_setting(body: SettingsTestIn, request: Request,
     pool = request.app.state.pool
     provider = body.provider
     if provider not in ("opus", "owntracks"):
-        raise HTTPException(400, "unknown provider")
+        raise Refusal(400, "settings.unknown_provider")
     if provider == "owntracks":
         ok, detail, age_min = await _check_owntracks(pool)
         return {"ok": ok, "detail": detail, "age_min": age_min}
@@ -212,12 +213,12 @@ def _host_value(key: str, value: str | None) -> str | None:
     if not value:
         return ""
     if key.endswith("url") and not value.startswith(("http://", "https://")):
-        raise HTTPException(400, f"{key} must start with http:// or https://")
+        raise Refusal(400, "url.bad_scheme", field=key)
     if key == "lan_ip":
         try:
             ipaddress.IPv4Address(value)
         except ValueError:
-            raise HTTPException(400, "lan_ip must be an IPv4 address") from None
+            raise Refusal(400, "network.lan_ip_invalid") from None
     return value
 
 
@@ -229,7 +230,7 @@ async def _media_player(pool, player: str | None) -> str | None:
         "SELECT 1 FROM current_state WHERE entity_id = $1 AND capability = 'media_transport'",
         player,
     ):
-        raise HTTPException(400, f"{player} is not a media player")
+        raise Refusal(400, "player.not_media", entity=player)
     return player
 
 
@@ -246,19 +247,14 @@ async def _discovery_subnets(pool, subnets: str | None) -> str | None:
         try:
             net = ipaddress.ip_network(tok, strict=False)
         except ValueError:
-            raise HTTPException(400, f"Invalid subnet: {tok}") from None
+            raise Refusal(400, "subnet.malformed", subnet=tok) from None
         for vid, vnet in vlan_nets:
             if net.version == vnet.version and net.subnet_of(vnet):
-                raise HTTPException(
-                    400,
-                    f"{tok} is already covered by VLAN {vid} ({vnet}) — the VLAN "
-                    "foot supersedes a routed scan of the same range. Remove it "
-                    "here, or scan a different subnet.",
-                )
+                raise Refusal(400, "subnet.covered_by_vlan", subnet=tok, vlan=str(vid), net=vnet)
     try:
         subnet_hosts(s for s in subnets.split(",") if s.strip())
     except ValueError as exc:
-        raise HTTPException(400, str(exc)) from None
+        raise Refusal(400, "subnet.invalid", detail=str(exc)) from None
     return subnets
 
 

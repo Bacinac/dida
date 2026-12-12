@@ -38,10 +38,11 @@ import time
 import asyncpg
 import segno
 from dida_core import decrypt_secret
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from home_core.rate_limit import TokenBucketLimiter, client_ip
 
 from dida_api.common import get_setting
+from dida_api.errors import Refusal
 from dida_api.presence import publish_report, publish_transition
 from dida_api.presence_order import frame_timing
 from dida_api.rate_limit import TRUSTED_PROXIES
@@ -64,11 +65,7 @@ _wp_pushed: dict[str, str] = {}
 # phone hammering bad credentials here must not lock the family out of the UI.
 _LIMITER = TokenBucketLimiter(capacity=5, refill_per_s=5 / 60.0)
 
-_401 = HTTPException(
-    status_code=401,
-    detail="authentication required",
-    headers={"WWW-Authenticate": 'Basic realm="dida-owntracks"'},
-)
+_401 = Refusal(401, "auth.required", headers={"WWW-Authenticate": 'Basic realm="dida-owntracks"'})
 
 
 async def basic_user(request: Request) -> str:
@@ -92,7 +89,7 @@ async def basic_user(request: Request) -> str:
         raise _401
     if not _LIMITER.take(client_ip(request, TRUSTED_PROXIES)):
         log.warning("owntracks: auth attempts exhausted for %s", client_ip(request, TRUSTED_PROXIES))
-        raise HTTPException(429, "too many attempts", headers={"Retry-After": "15"})
+        raise Refusal(429, "rate.limited", headers={"Retry-After": "15"})
     # Case-insensitive on purpose: phone keyboards auto-capitalize the first
     # letter ("Marko"), and every family member would trip over it. The canonical
     # (stored) username is what gets returned, so the presence entity is right.
@@ -157,7 +154,7 @@ async def owntracks_report(request: Request) -> list:
     try:
         body = await request.json()
     except ValueError:
-        raise HTTPException(400, "invalid JSON body") from None
+        raise Refusal(400, "body.invalid_json") from None
     if isinstance(body, dict) and body.get("_type") == "encrypted":
         body = await _decrypt_frame(request, username, body)
         if body is None:
@@ -190,9 +187,9 @@ async def owntracks_report(request: Request) -> list:
     try:
         lat, lon = float(body["lat"]), float(body["lon"])
     except (KeyError, TypeError, ValueError):
-        raise HTTPException(400, "lat/lon required") from None
+        raise Refusal(400, "location.required") from None
     if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-        raise HTTPException(400, "lat/lon out of range")
+        raise Refusal(400, "location.out_of_range")
     acc = body.get("acc")
     batt = body.get("batt")
     result = await publish_report(

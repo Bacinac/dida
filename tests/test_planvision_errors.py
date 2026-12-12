@@ -21,33 +21,32 @@ def _status_error(code: int, body: str) -> httpx.HTTPStatusError:
 def test_a_500_from_planvision_is_reported_as_failed_not_unreachable():
     err = _planvision_error(_status_error(500, "cv2.error: (-215:Assertion failed)"))
     assert err.status_code == 502
-    assert "unreachable" not in err.detail
-    assert "failed (500)" in err.detail
+    assert err.detail == "planvision.failed" and err.params["status"] == 500
 
 
 def test_the_pipelines_own_message_survives_into_the_api_response():
     """Without the body the operator learns only that something returned 500."""
     err = _planvision_error(_status_error(500, "cv2.error: (-215:Assertion failed) !empty()"))
-    assert "cv2.error" in err.detail
+    assert "cv2.error" in err.params["detail"]
 
 
 def test_a_transport_failure_still_reads_unreachable():
     request = httpx.Request("POST", "http://planvision:8094/borders")
     err = _planvision_error(httpx.ConnectError("nodename nor servname", request=request))
     assert err.status_code == 502
-    assert "unreachable" in err.detail
+    assert err.detail == "planvision.unreachable"
 
 
 def test_a_long_pipeline_traceback_is_truncated():
     """A full traceback would otherwise land whole in an HTTP error detail."""
     err = _planvision_error(_status_error(500, "x" * 5000))
-    assert len(err.detail) < 300
+    assert len(err.params["detail"]) < 300
 
 
 @pytest.mark.parametrize("code", [400, 413, 415, 500, 502])
 def test_every_error_status_is_named_in_the_detail(code):
     err = _planvision_error(_status_error(code, "nope"))
-    assert f"({code})" in err.detail
+    assert err.params["status"] == code
 
 
 def test_the_planvision_log_switch_has_not_drifted_from_core():

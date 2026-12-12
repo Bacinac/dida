@@ -21,10 +21,11 @@ import urllib.parse
 
 import httpx
 from dida_core import opus_base
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 
 from dida_api import opus
 from dida_api.auth import AuthUser, current_user
+from dida_api.errors import Refusal
 from dida_api.visibility import is_hidden
 
 log = logging.getLogger("dida.api.pipeline")
@@ -184,10 +185,10 @@ async def _measure_dac(pool) -> dict | None:
 async def pipeline(entity_id: str, request: Request, user: AuthUser = Depends(current_user)) -> dict:
     pool = request.app.state.pool
     if await is_hidden(pool, user, entity_id):
-        raise HTTPException(404, "unknown entity")
+        raise Refusal(404, "entity.not_found")
     rows = await pool.fetch("SELECT capability, value FROM current_state WHERE entity_id = $1", entity_id)
     if not rows:
-        raise HTTPException(404, "unknown entity")
+        raise Refusal(404, "entity.not_found")
     st = {r["capability"]: r["value"] for r in rows}
 
     source = str(st.get("media_source") or "")
@@ -306,7 +307,7 @@ async def lyrics(entity_id: str, request: Request, user: AuthUser = Depends(curr
     report of what it is fetching says which row."""
     pool = request.app.state.pool
     if await is_hidden(pool, user, entity_id):
-        raise HTTPException(404, "unknown entity")
+        raise Refusal(404, "entity.not_found")
     source = await pool.fetchval(
         "SELECT value FROM current_state WHERE entity_id = $1 AND capability = 'media_source'", entity_id)
     if str(source or "") != "library":
@@ -319,7 +320,7 @@ async def lyrics(entity_id: str, request: Request, user: AuthUser = Depends(curr
                 return {"text": None, "subtitles": None}
             words = await opus.lyrics(pool, int(now["track_id"]))
         except opus.OpusUnavailable as exc:
-            raise HTTPException(503, str(exc)) from exc
+            raise Refusal(503, "opus.unavailable", detail=str(exc)) from exc
         return {"text": words.get("plain") or None, "subtitles": _lrc(words.get("lines") or [])}
     cfg = await pool.fetchrow("SELECT probe_url FROM media_renderer_output WHERE entity_id = $1", entity_id)
     if not cfg or not cfg["probe_url"]:
@@ -336,5 +337,5 @@ async def lyrics(entity_id: str, request: Request, user: AuthUser = Depends(curr
     try:
         words = await opus.lyrics(pool, int(m.group(1)))
     except opus.OpusUnavailable as exc:
-        raise HTTPException(503, str(exc)) from exc
+        raise Refusal(503, "opus.unavailable", detail=str(exc)) from exc
     return {"text": words.get("plain") or None, "subtitles": _lrc(words.get("lines") or [])}

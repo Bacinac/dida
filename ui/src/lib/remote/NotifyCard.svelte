@@ -1,7 +1,7 @@
 <script lang="ts">
   // The remote's screen as a notification recipient: what became of the last one,
   // and a test send through the same notify target alerts and rules use.
-  import { Button, Card, Tag, toasts } from "#lib/kit/index.js";
+  import { Button, Card, Tag, toasts, type TagTone } from "#lib/kit/index.js";
   import { api } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -16,9 +16,24 @@
   const remote = $derived(devices.byId[`harmony:hub_remote${hub.slot}`]);
   const target = $derived(`notify:harmony_hub_remote${hub.slot}`);
   const last = $derived(remote?.caps.notify_state?.value as "sending" | "shown" | "failed" | undefined);
-  const error = $derived(String(remote?.caps.notify_error?.value ?? ""));
   const TONE = { sending: "warn", shown: "ok", failed: "err" } as const;
   const LABEL = { sending: "remote.notify.sending", shown: "remote.notify.shown", failed: "remote.notify.failed" } as const;
+
+  // Why the last one failed, by the code in `notify_error` (dida_core capabilities).
+  // A remote asleep or out of range is where a remote usually is, not a fault.
+  const REASON = {
+    asleep: { tone: "quiet", label: "remote.notify.reason.asleep" },
+    out_of_range: { tone: "quiet", label: "remote.notify.reason.out_of_range" },
+    busy: { tone: "warn", label: "remote.notify.reason.busy" },
+    remote: { tone: "err", label: "remote.notify.reason.remote" },
+    hub: { tone: "err", label: "remote.notify.reason.hub" },
+  } as const satisfies Record<string, { tone: TagTone; label: string }>;
+  // undefined for a value that is no code, as a reason stored before codes is.
+  const reason = $derived(
+    last === "failed"
+      ? (REASON as Partial<typeof REASON>)[remote?.caps.notify_error?.value as keyof typeof REASON]
+      : undefined,
+  );
 
   async function test() {
     busy = true;
@@ -38,15 +53,14 @@
 {#if remote?.capabilities.includes("notify_state")}
   <Card title={t("remote.notify.title")}>
     {#snippet actions()}
-      {#if last}
+      {#if reason}
+        <Tag tone={reason.tone}>{t(reason.label)}</Tag>
+      {:else if last}
         <Tag tone={TONE[last]}>{t(LABEL[last])}</Tag>
       {:else}
         <Tag>{t("remote.notify.none")}</Tag>
       {/if}
     {/snippet}
-    <div class="grid gap-3">
-      {#if last === "failed" && error}<p class="text-m text-dida-danger">{error}</p>{/if}
-      <div><Button disabled={busy} onclick={test}>{t("remote.notify.test")}</Button></div>
-    </div>
+    <div><Button disabled={busy} onclick={test}>{t("remote.notify.test")}</Button></div>
   </Card>
 {/if}

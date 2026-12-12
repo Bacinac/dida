@@ -11,9 +11,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 
 from dida_api.auth import AuthUser, can_see_page, current_user
+from dida_api.errors import Refusal
 from dida_api.visibility import is_hidden
 
 router = APIRouter(tags=["androidtv"])
@@ -31,17 +32,17 @@ async def androidtv_snapshot(
     # The route is a `:path` (accepts slashes) — validate the slug so a crafted
     # entity_id like "../../etc/passwd" can't traverse out of the snapshot dir.
     if not _SLUG_RE.match(slug):
-        raise HTTPException(404, "no snapshot yet")
+        raise Refusal(404, "snapshot.none")
     # A live screen frame is device state — gate it exactly like every other read
     # path: page-level scope (this surfaces on the Media page) AND the per-user
     # view boundary, so a hidden TV can't be watched by URL after the tile is gone.
     if not can_see_page(user, "media"):
-        raise HTTPException(403, "no access")
+        raise Refusal(403, "access.denied")
     if await is_hidden(request.app.state.pool, user, entity_id):
-        raise HTTPException(404, "no snapshot yet")
+        raise Refusal(404, "snapshot.none")
     path = _SNAP / f"{slug}.jpg"
     if not path.exists():
-        raise HTTPException(404, "no snapshot yet")
+        raise Refusal(404, "snapshot.none")
     return Response(
         content=path.read_bytes(),
         media_type="image/jpeg",

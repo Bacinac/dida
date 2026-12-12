@@ -13,7 +13,7 @@
   import { auth } from "#lib/auth.svelte.js";
   import { ui } from "#lib/shell.svelte.js";
   import { t } from "#lib/i18n/index.js";
-  import { Tag, narrow, type TagTone } from "#lib/kit/index.js";
+  import { Tag, type TagTone } from "#lib/kit/index.js";
 
   const conn = $derived(devices.conn);
   const connLabel = $derived(
@@ -26,28 +26,30 @@
   async function pingApi() {
     try { apiOk = (await api.health()).ok === true; } catch { apiOk = false; }
   }
+  // A page that has just opened is still connecting, and so is every healthy
+  // start: the bus badge waits this long before it calls that a state. Once the
+  // bus has been live, losing it shows at once.
+  const CONNECT_GRACE_MS = 4000;
+  let settled = $state(false);
+  $effect(() => { if (conn === "live") settled = true; });
   onMount(() => {
     pingApi();
     const timer = setInterval(pingApi, 5000);
-    return () => clearInterval(timer);
+    const grace = setTimeout(() => (settled = true), CONNECT_GRACE_MS);
+    return () => { clearInterval(timer); clearTimeout(grace); };
   });
 
-  // Signals are colour-coded badges — the colour alone tells the status; the exact
-  // word (healthy / live / connecting…) lives in the tooltip.
-  const apiTone: TagTone = $derived(apiOk === null ? "quiet" : apiOk ? "ok" : "err");
-  const apiLabel = $derived(apiOk === null ? "…" : apiOk ? t("system.healthy") : t("system.unavailable"));
-  const busTone: TagTone = $derived(conn === "live" ? "ok" : conn === "connecting" ? "warn" : "err");
+  const busTone: TagTone = $derived(conn === "connecting" ? "warn" : "err");
 </script>
 
 <!-- Connection/health signals are ops info — admin only; a regular user (family)
-     doesn't need them (a real outage shows as a stale UI anyway). A phone's bar
-     has no room for both while all is well, so there each one shows only when it
-     is not. -->
+     doesn't need them (a real outage shows as a stale UI anyway). A healthy
+     system shows neither: each badge appears only while its link is not live. -->
 {#if auth.isAdmin}
-  {#if !narrow.current || apiTone !== "ok"}
-    <Tag tone={apiTone} title="{t('system.api')}: {apiLabel}">{t("system.api")}</Tag>
+  {#if apiOk === false}
+    <Tag tone="err" title="{t('system.api')}: {t('system.unavailable')}">{t("system.api")}</Tag>
   {/if}
-  {#if !narrow.current || busTone !== "ok"}
+  {#if conn !== "live" && settled}
     <Tag tone={busTone} title="{t('system.bus')}: {connLabel}">{t("system.busShort")}</Tag>
   {/if}
 {/if}

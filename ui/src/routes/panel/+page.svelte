@@ -27,6 +27,7 @@
   import { goto } from "$app/navigation";
   import { auth } from "#lib/auth.svelte.js";
   import { api, Unauthorized, type Floor, type PanelConfig, type SlideshowPhoto } from "#lib/api.js";
+  import { Refused } from "#lib/errors.js";
   import { devices, type CapState } from "#lib/store.svelte.js";
   import { capMeta, formatValue } from "#lib/capabilities.js";
   import Brand from "#lib/Brand.svelte";
@@ -173,7 +174,7 @@
       if (!r.photos.length) { photosErr = true; return false; } // transient empty → retry
       photoQueue = r.photos; photoPos = 0; photosErr = false; return true;
     } catch (e) {
-      if (e instanceof Error && e.message.includes("photos_not_configured")) photosConfigured = false;
+      if (e instanceof Refused && e.code === "photos_not_configured") photosConfigured = false;
       else photosErr = true;
       return false;
     }

@@ -209,7 +209,7 @@ $RUN dida/api:latest -c "$INSTALL; export PYTHONPATH=$PP_API:/w/services/runner/
     tests/test_bus_subjects.py tests/test_bus_identity.py tests/test_device_type.py tests/test_health.py tests/test_logbus.py tests/test_logsetup.py \
     tests/test_layering.py \
     tests/test_presence.py tests/test_bus.py tests/test_discovery.py tests/test_adapter_runner.py \
-    tests/test_automations_core.py tests/test_alerts.py \
+    tests/test_automations_core.py tests/test_alerts.py tests/test_refusals.py \
     tests/test_heating_core.py \
     tests/test_help_docs.py \
     tests/test_assistant.py tests/test_astro_mapping.py \

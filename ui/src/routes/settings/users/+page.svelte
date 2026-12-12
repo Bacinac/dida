@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { api, type User, type ControlRule, type AccessSetup } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
-  import { Button, Card, Notice, dialog, i18n } from "#lib/kit/index.js";
+  import { Button, Card, Field, Input, Notice, OpenForm, Pairs, Picks, Row, Select, dialog, i18n } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { dateTime } from "#lib/dt.js";
   import { CONSUMER_PAGES } from "#lib/pages.js";
@@ -49,6 +49,14 @@
     return capabilities.map((c) => ({ value: c, label: capLabel(c) }));
   }
 
+  const roleOptions = $derived(
+    [{ value: "admin", label: t("role.admin") }, { value: "user", label: t("role.user") }]
+      .sort((a, b) => cmp(a.label, b.label)));
+  const scopeOptions = $derived(
+    (["entity", "area", "capability"] as const)
+      .map((sc) => ({ value: sc as string, label: t(`users.scope.${sc}`) }))
+      .sort((a, b) => cmp(a.label, b.label)));
+
   let users = $state<User[]>([]);
   let nuName = $state("");
   let nuPw = $state("");
@@ -61,14 +69,16 @@
     if (!auth.isAdmin) return;
     try { users = await api.listUsers(); } catch { users = []; }
   }
-  async function addUser() {
+  const resetNew = () => { nuName = ""; nuPw = ""; nuRole = "user"; };
+  async function addUser(): Promise<boolean> {
     userMsg = null;
-    if (!nuName.trim() || nuPw.length < 8) { userMsg = t("account.pwTooShort"); return; }
+    if (!nuName.trim() || nuPw.length < 8) { userMsg = t("account.pwTooShort"); return false; }
     try {
       await api.createUser(nuName.trim(), nuPw, nuRole);
-      nuName = ""; nuPw = ""; nuRole = "user";
+      resetNew();
       await loadUsers();
-    } catch (e) { userMsg = errMsg(e); }
+      return true;
+    } catch (e) { userMsg = errMsg(e); return false; }
   }
   async function changeRole(u: User, role: string) {
     try { await api.updateUser(u.id, { role }); await loadUsers(); }
@@ -85,10 +95,10 @@
     try { await api.updateUser(u.id, { allowed_pages }); await loadUsers(); }
     catch (e) { userMsg = errMsg(e); await loadUsers(); }
   }
-  async function doResetPw(id: string) {
-    if (resetPw.length < 8) { userMsg = t("account.pwTooShort"); return; }
-    try { await api.updateUser(id, { password: resetPw }); resetId = null; resetPw = ""; userMsg = t("users.pwReset"); }
-    catch (e) { userMsg = errMsg(e); }
+  async function doResetPw(id: string): Promise<boolean> {
+    if (resetPw.length < 8) { userMsg = t("account.pwTooShort"); return false; }
+    try { await api.updateUser(id, { password: resetPw }); resetPw = ""; userMsg = t("users.pwReset"); return true; }
+    catch (e) { userMsg = errMsg(e); return false; }
   }
   async function saveControl(u: User, patch: { can_control?: boolean; control_rules?: ControlRule[]; view_hides?: ControlRule[] }) {
     userMsg = null;
@@ -158,11 +168,6 @@
   }
 
   async function removeUser(u: User) {
-    const ok = await dialog.confirm({
-      title: t("common.delete"), message: t("users.confirmDelete", { name: u.username }),
-      confirmLabel: t("common.delete"), danger: true,
-    });
-    if (!ok) return;
     try { await api.deleteUser(u.id); await loadUsers(); }
     catch (e) { userMsg = errMsg(e); }
   }
@@ -175,89 +180,69 @@
   <p class="text-m text-dida-text-muted">{t("settings.adminOnly")}</p>
 {:else}
   <Card>
-    <div class="mb-4 flex flex-wrap items-end gap-2">
-      <input bind:value={nuName} placeholder={t("login.username")}
-        />
-      <input type="password" bind:value={nuPw} placeholder={t("users.newPw")} autocomplete="new-password"
-        />
-      <select bind:value={nuRole}
-       >
-        <option value="user">{t("role.user")}</option>
-        <option value="admin">{t("role.admin")}</option>
-      </select>
-      <Button tone="primary" onclick={addUser}>{t("users.add")}</Button>
+    <div class="flex flex-wrap items-center gap-2">
+      <OpenForm label={t("users.add")} tone="primary" saveLabel={t("users.add")}
+        dirty={!!nuName.trim() || !!nuPw} blocked={!nuName.trim() || nuPw.length < 8}
+        onsave={addUser} oncancel={resetNew}>
+        <Input bind:value={nuName} label={t("login.username")} placeholder={t("login.username")} chars={16} />
+        <Input type="password" bind:value={nuPw} label={t("users.newPw")} placeholder={t("users.newPw")}
+          autocomplete="new-password" chars={20} />
+        <Select bind:value={nuRole} options={roleOptions} label={t("users.role")} />
+      </OpenForm>
       {#if userMsg}<span class="text-s text-dida-text-muted">{userMsg}</span>{/if}
     </div>
-    <div class="flex flex-col gap-2.5">
+    <div>
       {#each users as u (u.id)}
         {@const isUser = u.role === "user"}
-        <div class="rounded-lg border border-dida-border bg-dida-panel-2/30 p-3">
-          <!-- header: name · role · last login -->
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <span class="font-semibold">{u.username}</span>
-            <select value={u.role} onchange={(e) => changeRole(u, e.currentTarget.value)}
-             >
-              <option value="user">{t("role.user")}</option>
-              <option value="admin">{t("role.admin")}</option>
-            </select>
-            <span class="ml-auto text-s text-dida-text-faint">
-              {u.last_login_at ? dateTime(u.last_login_at) : t("users.never")}
-            </span>
+        <Row name={u.username}
+          menu={[{ label: t("common.delete"), danger: true, onpick: () => removeUser(u) }]}>
+          {#snippet value()}<span class="text-dida-text-muted">{u.role === "admin" ? t("role.admin") : t("role.user")}</span>{/snippet}
+
+          <Pairs pairs={[{ label: t("users.lastLogin"), value: u.last_login_at ? dateTime(u.last_login_at) : t("users.never") }]} />
+
+          <div class="w-48 max-w-full">
+            <Field id="role-{u.id}" label={t("users.role")}>
+              <Select id="role-{u.id}" value={u.role} options={roleOptions} wide onchange={(role) => changeRole(u, role)} />
+            </Field>
           </div>
 
           {#if isUser}
             <!-- visible pages -->
-            <div class="mt-3">
-              <p class="mb-1.5 text-s font-medium text-dida-text-muted">{t("users.pages")}</p>
-              <div class="flex flex-wrap gap-x-4 gap-y-1.5">
-                {#each CONSUMER_PAGES as pg (pg.key)}
-                  <label class="tap inline-flex items-center gap-1.5 text-m text-dida-text-muted">
-                    <input type="checkbox" checked={pagesFor(u).has(pg.key)} class="accent-dida-accent"
-                      onchange={(e) => togglePage(u, pg.key, e.currentTarget.checked)} />
-                    {t(pg.nav)}
-                  </label>
-                {/each}
-              </div>
-            </div>
+            <Field label={t("users.pages")}>
+              <Picks many picks={CONSUMER_PAGES.map((pg) => ({ key: pg.key, label: t(pg.nav) }))}
+                chosen={[...pagesFor(u)]}
+                onpick={(key) => togglePage(u, key, !pagesFor(u).has(key))} />
+            </Field>
           {/if}
 
           <!-- actions -->
-          <div class="mt-3 flex flex-wrap items-center gap-2">
-            {#if resetId === u.id}
-              <input type="password" bind:value={resetPw} placeholder={t("users.newPw")} autocomplete="new-password"
-                class="w-48" />
-              <Button tone="primary" size="small" onclick={() => doResetPw(u.id)} disabled={resetPw.length < 8}>{t("common.save")}</Button>
-              <Button size="small" onclick={() => { resetId = null; resetPw = ""; }}>{t("common.cancel")}</Button>
-            {:else}
-              {#if isUser}
-                <Button size="small"
-                  onclick={() => { expandedId = expandedId === u.id ? null : u.id; addRef = ""; addViewRef = ""; }}>
-                  {t("users.control")} {expandedId === u.id ? "▴" : "▾"}
-                </Button>
-              {/if}
-              <Button size="small" onclick={() => openAccess(u)}>
-                {t("users.setupPhone")} {accId === u.id ? "▴" : "▾"}
+          <div class="flex flex-wrap items-center gap-2">
+            {#if isUser}
+              <Button size="small"
+                onclick={() => { expandedId = expandedId === u.id ? null : u.id; addRef = ""; addViewRef = ""; }}>
+                {t("users.control")} {expandedId === u.id ? "▴" : "▾"}
               </Button>
-              <Button size="small" onclick={() => { resetId = u.id; resetPw = ""; }}>{t("users.resetPw")}</Button>
-              <Button tone="danger" size="small" onclick={() => removeUser(u)}>{t("common.delete")}</Button>
             {/if}
+            <Button size="small" onclick={() => openAccess(u)}>
+              {t("users.setupPhone")} {accId === u.id ? "▴" : "▾"}
+            </Button>
+            <OpenForm label={t("users.resetPw")} size="small"
+              bind:open={() => resetId === u.id, (on) => { resetId = on ? u.id : null; resetPw = ""; }}
+              dirty={resetPw.length > 0} blocked={resetPw.length < 8}
+              onsave={() => doResetPw(u.id)}>
+              <Input type="password" bind:value={resetPw} label={t("users.newPw")} placeholder={t("users.newPw")}
+                autocomplete="new-password" chars={20} />
+            </OpenForm>
           </div>
 
           {#if expandedId === u.id && isUser}
-            <div class="mt-3 flex flex-col gap-3 border-t border-dida-border/50 pt-3">
+            <div class="flex flex-col gap-3 border-t border-dida-border/50 pt-3">
               <!-- control baseline -->
               <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-m">
                 <span class="font-medium">{t("users.control")}</span>
-                <label class="tap inline-flex items-center gap-1.5">
-                  <input type="radio" name="ctl-{u.id}" checked={u.can_control} class="accent-dida-accent"
-                    onchange={() => saveControl(u, { can_control: true })} />
-                  {t("users.controlAll")}
-                </label>
-                <label class="tap inline-flex items-center gap-1.5">
-                  <input type="radio" name="ctl-{u.id}" checked={!u.can_control} class="accent-dida-accent"
-                    onchange={() => saveControl(u, { can_control: false })} />
-                  {t("users.controlNone")}
-                </label>
+                <Picks picks={[{ key: "all", label: t("users.controlAll") }, { key: "none", label: t("users.controlNone") }]}
+                  chosen={[u.can_control ? "all" : "none"]}
+                  onpick={(key) => saveControl(u, { can_control: key === "all" })} />
               </div>
               <!-- control exceptions -->
               <div>
@@ -274,22 +259,14 @@
                   {/each}
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <select bind:value={addScope} onchange={() => (addRef = "")}
-                   >
-                    <option value="entity">{t("users.scope.entity")}</option>
-                    <option value="area">{t("users.scope.area")}</option>
-                    <option value="capability">{t("users.scope.capability")}</option>
-                  </select>
+                  <Select bind:value={addScope} options={scopeOptions} label={t("users.control")} onchange={() => (addRef = "")} />
                   {#if addScope === "entity"}
                     <div class="w-72 max-w-full"><EntityPicker bind:value={addRef} items={pickerItems} /></div>
                   {:else}
-                    <select bind:value={addRef}
-                      class="max-w-[16rem]">
-                      <option value="" disabled>{t("users.pickValue")}</option>
-                      {#each refOptions(addScope) as opt (opt.value)}
-                        <option value={opt.value}>{opt.label}</option>
-                      {/each}
-                    </select>
+                    <div class="max-w-[16rem]">
+                      <Select bind:value={addRef} options={refOptions(addScope)} placeholder={t("users.pickValue")}
+                        label={t(`users.scope.${addScope}`)} wide />
+                    </div>
                   {/if}
                   <Button tone="primary" size="small" onclick={() => addRule(u)} disabled={!addRef}>{t("users.addException")}</Button>
                 </div>
@@ -309,22 +286,14 @@
                   {/each}
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <select bind:value={addViewScope} onchange={() => (addViewRef = "")}
-                   >
-                    <option value="entity">{t("users.scope.entity")}</option>
-                    <option value="area">{t("users.scope.area")}</option>
-                    <option value="capability">{t("users.scope.capability")}</option>
-                  </select>
+                  <Select bind:value={addViewScope} options={scopeOptions} label={t("users.hideList")} onchange={() => (addViewRef = "")} />
                   {#if addViewScope === "entity"}
                     <div class="w-72 max-w-full"><EntityPicker bind:value={addViewRef} items={pickerItems} /></div>
                   {:else}
-                    <select bind:value={addViewRef}
-                      class="max-w-[16rem]">
-                      <option value="" disabled>{t("users.pickValue")}</option>
-                      {#each refOptions(addViewScope) as opt (opt.value)}
-                        <option value={opt.value}>{opt.label}</option>
-                      {/each}
-                    </select>
+                    <div class="max-w-[16rem]">
+                      <Select bind:value={addViewRef} options={refOptions(addViewScope)} placeholder={t("users.pickValue")}
+                        label={t(`users.scope.${addViewScope}`)} wide />
+                    </div>
                   {/if}
                   <Button tone="primary" size="small" onclick={() => addHide(u)} disabled={!addViewRef}>{t("users.addException")}</Button>
                 </div>
@@ -333,7 +302,7 @@
           {/if}
 
           {#if accId === u.id}
-            <div class="mt-3 border-t border-dida-border/50 pt-3">
+            <div class="border-t border-dida-border/50 pt-3">
               {#if accBusy && !accSetup}
                 <p class="text-s text-dida-text-faint">…</p>
               {:else if accSetup}
@@ -375,8 +344,7 @@
               {/if}
             </div>
           {/if}
-
-        </div>
+        </Row>
       {/each}
     </div>
   </Card>

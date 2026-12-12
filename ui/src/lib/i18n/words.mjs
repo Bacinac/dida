@@ -4,7 +4,7 @@
 // owns, so it reads the repository, not just ui/: `tests/run.sh`.
 
 import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { checkWords, quotedIn, report } from '../kit/words/check.mjs';
 
 // This file sits at <root>/ui/src/lib/i18n/.
@@ -15,6 +15,10 @@ const block = (path, re) => {
 	const found = re.exec(read(path));
 	return found ? found[1] : '';
 };
+const under = (dir) =>
+	readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((e) =>
+		e.isDirectory() ? under(`${dir}/${e.name}`) : e.name.endsWith('.py') ? [`${dir}/${e.name}`] : []
+	);
 const range = (n) => Array.from({ length: n }, (_, i) => String(i));
 
 const CAPS = 'core/src/dida_core/capabilities.py';
@@ -24,7 +28,13 @@ const HEATING = 'ui/src/lib/heating.ts';
 const ADAPTERS_PAGE = 'ui/src/routes/settings/adapters/+page.svelte';
 const DEVICES_PAGE = 'ui/src/routes/settings/devices/+page.svelte';
 
+const API = 'services/api/src/dida_api';
+
 const families = {
+	err: {
+		where: `the code of every Refusal raised under ${API}`,
+		members: () => [...new Set(under(API).flatMap((f) => all(f, /\bRefusal\(\s*[^,()]+,\s*"([a-z0-9_.]+)"/g)))]
+	},
 	cap: {
 		where: `CapabilityKind in ${CAPS}, and BADGE_CAPS' on/off in ${UI_CAPS}`,
 		members: () => [

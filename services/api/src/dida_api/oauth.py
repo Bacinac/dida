@@ -7,9 +7,10 @@ import time
 from datetime import UTC, datetime
 
 import jwt
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from dida_api.auth import AuthUser, _token_hash, request_token
+from dida_api.errors import Refusal
 
 _AUDIENCE = "dida.oauth"
 _TTL = 600
@@ -22,7 +23,7 @@ def _signing_key(secret: str) -> bytes:
 async def issue_state(request: Request, user: AuthUser, integration: str) -> str:
     token = request_token(request)
     if user.role != "admin" or not token:
-        raise HTTPException(403, "an administrator session is required")
+        raise Refusal(403, "auth.admin_only")
     nonce = secrets.token_urlsafe(32)
     now = int(time.time())
     await request.app.state.pool.execute(

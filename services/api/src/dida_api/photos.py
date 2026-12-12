@@ -13,12 +13,13 @@ import logging
 import re
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from PIL import Image
 
 from dida_api import opus
 from dida_api.auth import WALLPANEL_USERNAME, AuthUser, current_user
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api.photos")
 
@@ -37,7 +38,7 @@ _MAX_EDGE = 1920
 
 async def photo_user(user: AuthUser = Depends(current_user)) -> AuthUser:
     if user.role != "admin" and user.username != WALLPANEL_USERNAME:
-        raise HTTPException(403, "household photographs require wall panel or administrator access")
+        raise Refusal(403, "photos.forbidden")
     return user
 
 
@@ -60,12 +61,12 @@ async def photos_random(
     pool = request.app.state.pool
     response.headers["cache-control"] = "private, no-store"
     if not await opus.configured(pool):
-        raise HTTPException(404, "photos_not_configured")
+        raise Refusal(404, "photos_not_configured")
     try:
         drawn = await opus.get(pool, "/photos/wall", count=count)
     except opus.OpusUnavailable as exc:
         log.warning("photos: %s", exc)
-        raise HTTPException(502, "opus unavailable") from None
+        raise Refusal(502, "photos.source_unavailable") from None
     return {"photos": [
         {"id": p["id"], "taken_at": p.get("taken_at"),
          "place": p.get("place") or None, "country": p.get("country") or None}
@@ -80,17 +81,17 @@ async def photo_preview(
 ) -> Response:
     """One photograph as a panel-sized JPEG, streamed through DIDA's origin."""
     if not _CHECKSUM_RE.match(checksum):
-        raise HTTPException(400, "invalid photo id")
+        raise Refusal(400, "photos.invalid_id")
     try:
         data = await opus.fetch(request.app.state.pool, f"/photos/{checksum}/preview")
     except opus.OpusUnavailable as exc:
         log.warning("photos: %s", exc)
-        raise HTTPException(502, "opus unavailable") from None
+        raise Refusal(502, "photos.source_unavailable") from None
     try:
         jpeg = await anyio.to_thread.run_sync(_for_panel, data)
     except OSError as exc:
         log.warning("photos: %s could not be decoded: %s", checksum, exc)
-        raise HTTPException(502, "photo not decodable") from None
+        raise Refusal(502, "photos.undecodable") from None
     return Response(
         content=jpeg,
         media_type="image/jpeg",

@@ -194,7 +194,8 @@ class NotifyAdapter:
                                             capabilities=["notify_state", "notify_error"]):
                 state.setdefault(r["entity_id"], {})[r["capability"]] = r["value"]
             for device, caps in state.items():
-                if caps.get("notify_state") == "failed":
+                # A screen asleep is where it usually is, not a failure to report.
+                if caps.get("notify_state") == "failed" and caps.get("notify_error") != "asleep":
                     errors[device] = str(caps.get("notify_error") or "failed")
         self._screen_errors = errors
 

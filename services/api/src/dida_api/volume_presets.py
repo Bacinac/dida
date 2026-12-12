@@ -8,11 +8,12 @@ from __future__ import annotations
 import json
 
 from dida_core import set_app_setting
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.common import get_setting
+from dida_api.errors import Refusal
 
 router = APIRouter(tags=["media"])
 
@@ -57,7 +58,7 @@ async def set_presets(
     body: PresetsBody, request: Request, _admin: AuthUser = Depends(require_admin)
 ) -> list[dict]:
     if not body.presets:
-        raise HTTPException(400, "at least one preset is required")
+        raise Refusal(400, "volume.preset_required")
     # Store ascending by level so the buttons read low→high (green→red) left→right.
     presets = sorted((p.model_dump() for p in body.presets), key=lambda p: p["value"])
     await set_app_setting(request.app.state.pool, _KEY, json.dumps(presets))

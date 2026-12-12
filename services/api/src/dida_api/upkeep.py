@@ -37,12 +37,13 @@ from dataclasses import dataclass, field
 import httpx
 from dida_core.adapter_config import decrypt_secret
 from dida_core.people import plain
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from home_core.llm import AiNotConfigured
 from pydantic import BaseModel, Field
 
 from dida_api.ai import Llm, llm_for
 from dida_api.auth import AuthUser, require_admin
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api.upkeep")
 
@@ -128,7 +129,7 @@ def _why(resp: httpx.Response) -> str:
 def _secret() -> str:
     secret = os.environ.get("DIDA_SECRET_KEY", "").strip()
     if not secret:
-        raise HTTPException(500, "DIDA_SECRET_KEY is not set — the Google token cannot be read.")
+        raise Refusal(500, "secret_key.unset")
     return secret
 
 
@@ -136,9 +137,9 @@ async def _credentials(pool) -> tuple[str, str, str]:
     rows = {r["key"]: r["value"] for r in await pool.fetch(
         "SELECT key, value FROM adapter_config WHERE adapter = 'contacts'")}
     if rows.get("source") == "ponistra":
-        raise HTTPException(409, "The address book is kept in Ponistra; edit it there.")
+        raise Refusal(409, "contacts.kept_in_ponistra")
     if "_oauth" not in rows:
-        raise HTTPException(409, "Not connected to Google Contacts.")
+        raise Refusal(409, "google.not_connected")
     secret = _secret()
     client_secret = decrypt_secret(secret, rows.get("client_secret", ""),
                                    adapter="contacts", key="client_secret")
@@ -154,14 +155,12 @@ async def _token(pool) -> str:
             "refresh_token": refresh, "grant_type": "refresh_token"})
     if r.status_code != 200:
         log.warning("upkeep: Google refused the token: %s", r.text[:200])
-        raise HTTPException(502, "Google refused the token.")
+        raise Refusal(502, "google.token_refused")
     scopes = set(r.json().get("scope", "").split())
     if "https://www.googleapis.com/auth/contacts" not in scopes:
         # Read-only grants reach every proposal and none of the writes. Saying so
         # here beats a 403 from the middle of an apply, half a list in.
-        raise HTTPException(
-            409, "Connected read-only. Disconnect and connect again — "
-                 "the request now asks for write access too.")
+        raise Refusal(409, "google.read_only")
     return r.json()["access_token"]
 
 

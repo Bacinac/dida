@@ -11,7 +11,7 @@ import { tr } from "#lib/translations.svelte.js";
 
 export type CapabilityKind =
   | "on_off" | "brightness" | "color_temp" | "color_rgb" | "effect" | "open_close" | "lock"
-  | "boolean" | "enum" | "number" | "press" | "fan_speed" | "mower" | "mower_error" | "vacuum"
+  | "boolean" | "enum" | "number" | "time" | "press" | "fan_speed" | "mower" | "mower_error" | "vacuum"
   | "vacuum_mode"
   | "hvac_mode" | "fan_mode" | "target_temperature" | "announce" | "notify" | "notify_state" | "notify_error"
   | "temperature" | "humidity" | "illuminance" | "pm25" | "voc_index" | "power" | "energy"
@@ -32,7 +32,7 @@ export type CapabilityKind =
 //   enum    — pick one option from a list (device mode, virtual select helper)
 //   mower   — robotic mower: state badge + start/dock/pause actions
 //   camera  — live camera view: a stream descriptor rendered as a snapshot/MJPEG image
-export type ControlKind = "toggle" | "slider" | "sensor" | "binary" | "event" | "enum" | "mower" | "color" | "number" | "press" | "camera";
+export type ControlKind = "toggle" | "slider" | "sensor" | "binary" | "event" | "enum" | "mower" | "color" | "number" | "press" | "camera" | "time";
 
 export interface CapMeta {
   control: ControlKind;
@@ -47,6 +47,7 @@ export const CAP_META: Record<CapabilityKind, CapMeta> = {
   on_off:      { control: "toggle" },
   lock:        { control: "toggle" },
   boolean:     { control: "toggle" },
+  time:        { control: "time" },
   enum:        { control: "enum", cmd: "set_option" },
   source:      { control: "enum", cmd: "set_source" },  // AV/remote input picker; options from source_options
   number:      { control: "number", cmd: "set_value" },
@@ -62,7 +63,7 @@ export const CAP_META: Record<CapabilityKind, CapMeta> = {
   announce:    { control: "event" },  // command-only TTS (driven from Settings → TTS); no device-card control
   notify:      { control: "event" },  // command-only push (ntfy / web push); targets never carry state
   notify_state: { control: "sensor" },  // a screen's last notification: sending / shown / failed
-  notify_error: { control: "sensor" },  // the device's reason for the last failed one, verbatim
+  notify_error: { control: "sensor" },  // why the last failed one did not arrive, as a code (asleep, out_of_range, busy, remote, hub)
   brightness:  { control: "slider", unit: "%", min: 0, max: 100, step: 1, cmd: "set_brightness" },
   color_temp:  { control: "slider", unit: "K", min: 1700, max: 6535, step: 50, cmd: "set_color_temp" },
   color_rgb:   { control: "color" },

@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, current_user, require_admin
+from dida_api.errors import Refusal
 from dida_api.permissions import require_control
 from dida_api.visibility import hidden_for, is_hidden
 
@@ -83,7 +84,7 @@ async def create_scene(
         if setter_command(r["capability"], r["value"]) is not None  # settable only
     ]
     if not states:
-        raise HTTPException(400, "no settable state to capture")
+        raise Refusal(400, "scene.nothing_to_capture")
 
     try:
         # Pass the native list — the pool's jsonb codec (jsonb_init) json.dumps it
@@ -94,7 +95,7 @@ async def create_scene(
             body.name.strip(), states,
         )
     except asyncpg.UniqueViolationError as exc:
-        raise HTTPException(409, "A scene with that name already exists.") from exc
+        raise Refusal(409, "scene.exists") from exc
     return {"id": row["id"], "name": row["name"], "count": len(states),
             "created_at": row["created_at"]}
 
@@ -110,7 +111,7 @@ async def get_scene(scene_id: int, request: Request,
         "SELECT id, name, states, created_at FROM scenes WHERE id = $1", scene_id
     )
     if row is None:
-        raise HTTPException(404, "scene not found")
+        raise Refusal(404, "scene.not_found")
     states = row["states"]
     if isinstance(states, str):
         states = json.loads(states)
@@ -138,15 +139,13 @@ async def update_scene(scene_id: int, body: SceneUpdate, request: Request,
     for s in body.states:
         setter = setter_command(s.capability, s.value)
         if setter is None:
-            raise HTTPException(
-                400, f"{s.entity_id}: {s.capability} has no settable value to store"
-            )
+            raise Refusal(400, "scene.not_settable", entity=s.entity_id, capability=s.capability)
         command, args = setter
         try:
             await prepare_command(request.app.state.pool, s.entity_id, s.capability,
                                   command, args, source="")
         except CapabilityError as exc:
-            raise HTTPException(400, f"{s.entity_id}: {exc}") from exc
+            raise Refusal(400, "scene.invalid_state", entity=s.entity_id, detail=str(exc)) from exc
         states.append({"entity_id": s.entity_id, "capability": s.capability, "value": s.value})
 
     try:
@@ -156,9 +155,9 @@ async def update_scene(scene_id: int, body: SceneUpdate, request: Request,
             scene_id, body.name.strip(), states,
         )
     except asyncpg.UniqueViolationError as exc:
-        raise HTTPException(409, "a scene with that name already exists") from exc
+        raise Refusal(409, "scene.exists") from exc
     if row is None:
-        raise HTTPException(404, "scene not found")
+        raise Refusal(404, "scene.not_found")
     return {"id": row["id"], "name": row["name"], "count": len(states),
             "created_at": row["created_at"]}
 
@@ -230,7 +229,7 @@ async def recall_scene(
             request.app.state.pool, request.app.state.bus, user, scene_id
         )
     except CapabilityError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        raise Refusal(404, "scene.refused", detail=str(exc)) from exc
 
 
 @router.delete("/scenes/{scene_id}", status_code=204)
@@ -239,4 +238,4 @@ async def delete_scene(
 ) -> None:
     res = await request.app.state.pool.execute("DELETE FROM scenes WHERE id = $1", scene_id)
     if res.endswith("0"):
-        raise HTTPException(404, "scene not found")
+        raise Refusal(404, "scene.not_found")

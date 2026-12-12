@@ -40,7 +40,7 @@ def test_a_MISSING_secret_fails_loudly_instead_of_falling_back(monkeypatch):
     with pytest.raises(HTTPException) as e:
         _adapter_secret()
     assert e.value.status_code == 500
-    assert "DIDA_SECRET_KEY" in str(e.value.detail), "the message must name the variable to set"
+    assert e.value.detail == "secret_key.unset", "the refusal must name the missing key"
 
 
 def test_a_BLANK_secret_counts_as_missing(monkeypatch):
@@ -126,7 +126,7 @@ async def test_a_range_too_wide_for_a_house_is_refused_not_cut(scan):
     """A /16 was cut to its first 1024 addresses and the rest silently not scanned."""
     with pytest.raises(HTTPException) as e:
         await scan(vlans=["192.168.20.0/24"], subnets="10.0.0.0/16")
-    assert e.value.status_code == 400 and "65792 addresses" in e.value.detail
+    assert e.value.status_code == 400 and "65792 addresses" in e.value.params["detail"]
 
 
 async def test_DIDAs_own_segment_is_scanned_even_with_no_config(scan):
@@ -183,7 +183,7 @@ def test_a_z2m_refusal_is_a_400_not_a_silent_ok():
     the UI show 'done' for a device that never paired/renamed."""
     with pytest.raises(HTTPException) as e:
         _raise_on_z2m_error({"status": "error", "error": "device not found"})
-    assert e.value.status_code == 400 and "device not found" in str(e.value.detail)
+    assert e.value.status_code == 400 and e.value.params == {"detail": "device not found"}
 
 
 def test_a_transport_error_field_is_also_a_400():

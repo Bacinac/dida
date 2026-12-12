@@ -4,10 +4,12 @@
   // (handled by the parent) expands it to every reading of the room.
   import { capMeta, formatValue, stateColor } from "#lib/capabilities.js";
   import DeviceIcon from "#lib/DeviceIcon.svelte";
-  import { primaryCap, type RoomCap } from "#lib/roomSensors.js";
+  import { primaryCap, stripCap, type RoomCap } from "#lib/roomSensors.js";
 
-  let { caps, heating = false }: { caps: RoomCap[]; heating?: boolean } = $props();
-  const prim = $derived(primaryCap(caps));
+  // `placing`: while labels are arranged a room without a strip still shows its first
+  // value, or there would be nothing to drag.
+  let { caps, heating = false, placing = false }: { caps: RoomCap[]; heating?: boolean; placing?: boolean } = $props();
+  const prim = $derived(stripCap(caps) ?? (placing ? primaryCap(caps) : null));
   const unit = (cap: string): string => (cap === "temperature" ? "°" : (capMeta(cap).unit ?? ""));
 </script>
 

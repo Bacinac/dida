@@ -253,7 +253,7 @@ async def test_harmony_hub_reads_drafts_diff_and_send(monkeypatch):
         assert (await c.post("/auth/login", json={"username": "hubadmin", "password": "adminpw12"})).status_code == 200
 
         r = await c.get("/harmony/hub/status")
-        assert r.status_code == 503 and "no hub configured" in r.json()["detail"], "an unset hub is said, not empty"
+        assert r.status_code == 503 and "no hub configured" in r.json()["params"]["detail"], "an unset hub is said, not empty"
         await pool.execute("INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'host', 'hub.test')")
 
         # Reads: the hub's documents unchanged, the credential hidden.
@@ -286,7 +286,7 @@ async def test_harmony_hub_reads_drafts_diff_and_send(monkeypatch):
         bad = copy.deepcopy(_MAPPING)
         bad["activities"]["4"]["VolumeUp"]["deviceId"] = "77"
         r = await c.put("/harmony/hub/draft/mapping/1", json={"etag": mapping["etag"], "body": bad})
-        assert r.status_code == 422 and "no device '77'" in r.json()["detail"], "a dead key is refused"
+        assert r.status_code == 422 and (r.json()["detail"], r.json()["params"]["id"]) == ("hub.device_unknown_at", "77"), "a dead key is refused"
         new_map = copy.deepcopy(_MAPPING)
         new_map["activities"]["4"]["screen_buttons"][0]["label"] = "Projektor"
         r = await c.put("/harmony/hub/draft/mapping/1", json={"etag": mapping["etag"], "body": new_map})
@@ -334,7 +334,7 @@ async def test_harmony_hub_reads_drafts_diff_and_send(monkeypatch):
         # A hub refusing half-way: what it accepted leaves the drafts, the rest stays, no push.
         hub.refuse = {"/api/rf-mapping-save"}
         r = await c.post("/harmony/hub/send")
-        assert r.status_code == 502 and "flash full" in r.json()["detail"]
+        assert r.status_code == 502 and "flash full" in r.json()["params"]["detail"]
         assert [w[0] for w in hub.writes] == ["/api/activity-save", "/api/rf-mapping-save"]
         left = {(row["kind"], row["ref"]) for row in await pool.fetch("SELECT kind, ref FROM harmony_drafts")}
         assert left == {("mapping", "1"), ("screen", "1"), ("icon", "activity_4.png")}
@@ -440,7 +440,7 @@ async def test_harmony_hub_activity_lifecycle_and_ir(monkeypatch):
         for bad in ({**movie, "deviceIds": [2]},
                     {**movie, "startSequence": [{"deviceId": 2, "command": "PowerOn"}]}):
             r = await c.put("/harmony/hub/draft/activity/new-x", json={"body": bad})
-            assert r.status_code == 422 and "is a string" in r.json()["detail"], \
+            assert r.status_code == 422 and r.json()["detail"] == "hub.device_id_not_string", \
                 "the hub refuses a numeric device id with 400 on Send, so the draft must not pass"
         assert (await c.put("/harmony/hub/draft/activity/new-x", json={"body": movie})).json()["changed"] is True
         mapping = (await c.get("/harmony/hub/mapping", params={"slot": 1})).json()
@@ -450,7 +450,7 @@ async def test_harmony_hub_activity_lifecycle_and_ir(monkeypatch):
         bad_map = copy.deepcopy(new_map)
         bad_map["activities"]["new-x"]["VolumeUp"]["deviceId"] = 2
         r = await c.put("/harmony/hub/draft/mapping/1", json={"etag": mapping["etag"], "body": bad_map})
-        assert r.status_code == 422 and "is a string" in r.json()["detail"], \
+        assert r.status_code == 422 and r.json()["detail"] == "hub.device_id_not_string", \
             "a mapping goes to the Elite verbatim; the hub refuses a numeric device id"
         assert (await c.put("/harmony/hub/draft/mapping/1", json={"etag": mapping["etag"], "body": new_map})
                 ).json()["changed"] is True, "a mapping may name a new activity's ref"
@@ -475,7 +475,7 @@ async def test_harmony_hub_activity_lifecycle_and_ir(monkeypatch):
         assert r.status_code == 408, "a device imported from stock firmware keeps its own type and is IR"
         assert (await c.post("/harmony/hub/devices/99/learn", json={"name": "Zoom"})).status_code == 404
         r = await c.post("/harmony/hub/devices/2/learn", json={"name": "Zoom", "timeout": 3})
-        assert r.status_code == 408 and "No IR signal" in r.json()["detail"]
+        assert r.status_code == 408 and "No IR signal" in r.json()["params"]["detail"]
         assert ("/api/capture", "", {"timeout": 3}) in hub.writes
         hub.capture = "F9470P0156S00A9"
         r = await c.post("/harmony/hub/devices/2/learn", json={"name": "Zoom"})
@@ -556,7 +556,7 @@ async def test_harmony_hub_icon_archive(monkeypatch):
         assert (await c.post("/auth/login", json={"username": "hubadmin", "password": "adminpw12"})).status_code == 200
 
         r = await c.get("/harmony/hub/icons/archive")
-        assert r.status_code == 503 and "no icon archive" in r.json()["detail"], \
+        assert r.status_code == 503 and "no icon archive" in r.json()["params"]["detail"], \
             "a hub without the archive fails the preview instead of a preview without icons"
 
         hub.archive = b"\x1f\x8b" + b"stock icons v1" * 64
@@ -612,18 +612,20 @@ async def test_harmony_hub_home_items(monkeypatch):
                                json={"etag": mapping["etag"], "body": {**_MAPPING, "house": house}})
 
         for house, named in (
-            ([{**lamp, "entity": "zzhome:temp"}], "no switchable entity 'zzhome:temp'"),
-            ([{**lamp, "entity": "zzhome:none"}], "no switchable entity 'zzhome:none'"),
-            ([{**lamp, "command": "turn_off"}], "command must be turn_on or toggle"),
-            ([{**lamp, "action": "device_cmd"}], "action must be dida_event"),
-            ([{**lamp, "item": "toolongkey"}], "item must be 1 to 8"),
-            ([lamp, {**gate, "item": "lamp"}], "item lamp is used twice"),
-            ([{**lamp, "label": " "}], "needs a label"),
-            ([{**lamp, "deviceId": "2"}], "deviceId is not a field of a Home item"),
-            ([{**lamp, "item": f"i{n}"} for n in range(17)], "at most 16 items"),
+            ([{**lamp, "entity": "zzhome:temp"}], ("hub.entity_not_switchable", "zzhome:temp")),
+            ([{**lamp, "entity": "zzhome:none"}], ("hub.entity_not_switchable", "zzhome:none")),
+            ([{**lamp, "command": "turn_off"}], ("hub.house_command", None)),
+            ([{**lamp, "action": "device_cmd"}], ("hub.house_action", None)),
+            ([{**lamp, "item": "toolongkey"}], ("hub.house_item_key", None)),
+            ([lamp, {**gate, "item": "lamp"}], ("hub.house_item_twice", "lamp")),
+            ([{**lamp, "label": " "}], ("hub.needs_label", None)),
+            ([{**lamp, "deviceId": "2"}], ("hub.house_field_unknown", "deviceId")),
+            ([{**lamp, "item": f"i{n}"} for n in range(17)], ("hub.house_too_long", 16)),
         ):
             r = await put(house)
-            assert r.status_code == 422 and named in r.json()["detail"], (named, r.json())
+            code, value = named
+            assert r.status_code == 422 and r.json()["detail"] == code, (named, r.json())
+            assert value is None or value in r.json()["params"].values(), (named, r.json())
         assert (await put([gate, lamp])).json()["changed"] is True
         assert (await c.get("/harmony/hub/diff")).json()["items"][0]["fields"] == ["house"]
 

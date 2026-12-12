@@ -5,7 +5,7 @@
   import { errMsg } from "#lib/errors.js";
   import { api, type VacuumLive, type VacuumMap, type VacuumMapEntry, type VacuumPlacement, type FloorPoly, type Floor, type Area, type Border, type SensorConfig } from "#lib/api.js";
   import { capLabel, capMeta, formatValue, stateColor, optionLabel } from "#lib/capabilities.js";
-  import { primaryCap, readingDefaultIn, type RoomCap, type RoomReading } from "#lib/roomSensors.js";
+  import { primaryCap, readingDefaultIn, stripCap, type RoomCap, type RoomReading } from "#lib/roomSensors.js";
   import { ICON_LIST } from "#lib/deviceIcons.js";
   import { pointInPolygon, polygonCentroid, toPoints } from "#lib/floorGeometry.js";
   import { buildGlows, buildPlanItems, buildRoomLabels, DEFAULT_R, isPlacedAny, isPlug, isSensorLabel, itemPosOn, opensControls, planCandidates, type PlaceItem, type RoomLabelItem } from "#lib/floorplanItems.js";
@@ -21,7 +21,7 @@
   import FloorReplay from "#lib/FloorReplay.svelte";
   import { replay } from "#lib/replay.svelte.js";
   import PresencePanel from "#lib/PresencePanel.svelte";
-  import { Button, PageActions, Picks, SaveButton, formatNumber, toasts } from "#lib/kit/index.js";
+  import { Button, PageActions, Picks, SaveButton, formatNumber, narrow, toasts } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import { ui } from "#lib/shell.svelte.js";
@@ -69,6 +69,7 @@
   let configItem = $state<PlaceItem | null>(null);   // marker whose icon/size/glow panel is open
   // Expanded room label (tap a room's temperature) + a value's history popover.
   let roomOpen = $state<RoomLabel | null>(null);
+  let roomCapSel = $state<string | null>(null);   // the reading charted in the open room's details
   let hist = $state<{ readings: { entityId: string; cap: string }[]; cap: string; name: string; x: number; y: number } | null>(null);
   let detailId = $state<string | null>(null);   // device-detail panel target
   let histArm = false; // backdrop close armed by a pointerdown ON the backdrop (not a stray hold-release click)
@@ -561,6 +562,14 @@
       sendBusy = false;
     }
   }
+
+  // ── the page's actions: one menu on a wide screen (a phone's frame already keeps
+  //    them behind one button); whatever is switched on stands beside it ──
+  let menuOpen = $state(false);
+  let menuBtn = $state<HTMLElement>();
+  const adminActs = $derived(auth.isAdmin && !replay.active);
+  const menuCount = $derived((!edit && !replay.active ? 1 : 0) + (adminActs && !vacShow ? 1 : 0) + (adminActs && !edit ? 1 : 0));
+  const asMenu = $derived(!narrow.current && menuCount > 1);
 
   function rawXY(e: { clientX: number; clientY: number }): { x: number; y: number } {
     const r = planEl.getBoundingClientRect();
@@ -1172,11 +1181,10 @@
   }
 </script>
 
-<PageActions>
-  {#if !edit}
+{#snippet replayAct()}
     <Button selected={replay.active} onclick={toggleReplay} disabled={replay.loading || replayEntities.length === 0} title={replayEntities.length === 0 ? t("replay.noEntities") : undefined}>{t("replay.open")}</Button>
-  {/if}
-  {#if auth.isAdmin && !replay.active}
+{/snippet}
+{#snippet robotAct()}
     <Button selected={vacShow} onclick={async () => {
         vacShow = !vacShow;
         if (vacShow && !vacMap) await loadVacMap();
@@ -1184,10 +1192,38 @@
         if (vacShow && vacMap && !vacMap.placement) vacEdit = true;
         if (!vacShow) vacEdit = false;
       }}>{t("fp.robotMap")}</Button>
-    {#if vacShow}
+{/snippet}
+{#snippet adjustAct()}
       <Button selected={vacEdit} onclick={() => (vacEdit = !vacEdit)}>{t("fp.adjustMap")}</Button>
-    {/if}
+{/snippet}
+{#snippet arrangeAct()}
     <Button selected={edit} onclick={() => { edit = !edit; picking = null; selected = null; configItem = null; hist = null; camSnap = null; roomOpen = null; roomSel = null; mergeFrom = null; mergePreview = null; selBorder = null; addingBorder = false; drawBorder = null; snapDot = null; }}>{edit ? t("fp.done") : t("fp.arrange")}</Button>
+{/snippet}
+
+<PageActions>
+  {#if asMenu}
+    {#if replay.active}{@render replayAct()}{/if}
+    {#if adminActs && vacShow}{@render robotAct()}{@render adjustAct()}{/if}
+    {#if adminActs && edit}{@render arrangeAct()}{/if}
+    <div class="relative">
+      <span bind:this={menuBtn} class="contents">
+        <Button square selected={menuOpen} label={t("fp.menu")} title={t("fp.menu")} onclick={() => (menuOpen = !menuOpen)}>⋯</Button>
+      </span>
+      {#if menuOpen}
+        <div class="absolute right-0 top-full z-50 mt-1 flex w-max flex-col gap-1 rounded-lg border border-dida-border bg-dida-panel p-1.5 shadow-xl *:w-full">
+          {#if !edit && !replay.active}{@render replayAct()}{/if}
+          {#if adminActs && !vacShow}{@render robotAct()}{/if}
+          {#if adminActs && !edit}{@render arrangeAct()}{/if}
+        </div>
+      {/if}
+    </div>
+  {:else}
+    {#if !edit}{@render replayAct()}{/if}
+    {#if adminActs}
+      {@render robotAct()}
+      {#if vacShow}{@render adjustAct()}{/if}
+      {@render arrangeAct()}
+    {/if}
   {/if}
 </PageActions>
 
@@ -1215,16 +1251,16 @@
   <div class="*:w-full"><Button size="small" onclick={() => { mergeFrom = r; roomSel = null; }}>{t("fp.mergeNeighbor")}</Button></div>
 {/snippet}
 
-<!-- Expanded room label: every reading of the room (mean per capability). View mode →
-     each value opens its history; edit mode → toggle a capability, or a single sensor
-     in/out of the mean when a room has more than one for the same thing. -->
+<!-- A room label while arranging: every reading of the room (mean per capability) —
+     toggle a capability, reorder them, or take a single sensor in or out of the mean
+     when a room has more than one for the same thing. -->
 {#snippet roomPanel(rl: RoomLabel)}
   {@const unit = (cap: string): string => (cap === "temperature" ? "°" : (capMeta(cap).unit ?? ""))}
   <div class="mb-2 flex items-center gap-2">
     <p class="min-w-0 flex-1 truncate pr-6 text-m font-semibold">{devices.roomLabel(rl.area)}</p>
   </div>
   <div class="flex flex-col gap-1">
-    {#each (edit ? rl.caps : rl.caps.filter((c) => !c.hidden && c.mean != null)) as rc (rc.cap)}
+    {#each rl.caps as rc (rc.cap)}
       <!-- svelte-ignore a11y_no_static_element_interactions -- drag a capability chip onto the plan, edit mode only; positioning by pointer has no keyboard equivalent -->
       <div class="flex items-center gap-2 rounded text-m {dragCap === rc.cap ? 'opacity-40' : ''}"
         draggable={edit} ondragstart={() => (dragCap = rc.cap)} ondragend={() => (dragCap = null)}
@@ -1303,6 +1339,8 @@
   {/if}
 {/snippet}
 
+<!-- --fp-w: the square plan with the presence row under it fits the window's height, so the page never scrolls -->
+<div style="--fp-w: min(100%, calc(100dvh - 14rem))">
 <div class="flex flex-col gap-3 lg:flex-row">
   <!-- svelte-ignore a11y_no_static_element_interactions -- hover tracking on the plan surface: it drives the highlight, never an action -->
   <!-- isolate: the plan's own ladder (glow 1-16, markers 26-30, popovers 40) is a
@@ -1310,7 +1348,7 @@
        the page's, and a marker at z-30 painted straight through the header's z-20
        menu — a light bulb sitting on top of "Log out". -->
   <div bind:this={planEl} onpointermove={onPlanHover} onpointerleave={() => (hover = null)}
-    class="@container relative isolate mx-auto aspect-square w-full max-w-2xl select-none self-start overflow-hidden rounded-lg border border-dida-border bg-dida-panel max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:rounded-none max-sm:border-x-0">
+    class="@container relative isolate mx-auto aspect-square w-full select-none sm:w-[var(--fp-w)] self-start overflow-hidden rounded-lg border border-dida-border bg-dida-panel max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:rounded-none max-sm:border-x-0">
     {#if floorImg}
       <img src={floorImg} alt={t("nav.floorplan")} class="pointer-events-none absolute inset-0 h-full w-full object-contain" draggable="false" />
     {:else if floorsLoaded && !hasOwnPlan}
@@ -1573,14 +1611,26 @@
 
     <!-- ROOM labels: one aggregated reading (temperature by default) per room; tap to
          expand every value; drag (edit) to reposition. -->
-    {#each roomLabels as rl (rl.area.id)}
+    {#if !edit}
+      <!-- a room's floor opens its details, so a room without a strip is still read -->
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="pointer-events-none absolute inset-0 z-[5] h-full w-full">
+        {#each roomLabels as rl (rl.area.id)}
+          {#if rl.area.fp_poly}
+            <!-- svelte-ignore a11y_click_events_have_key_events -- the room's strip is the keyboard way in; a strip-less room is reached by pointer only -->
+            <polygon points={toPoints(rl.area.fp_poly)} fill="transparent" class="pointer-events-auto cursor-pointer"
+              role="button" tabindex="-1" aria-label={devices.roomLabel(rl.area)} onclick={() => (roomOpen = rl)} />
+          {/if}
+        {/each}
+      </svg>
+    {/if}
+    {#each roomLabels.filter((r) => edit || stripCap(r.caps)) as rl (rl.area.id)}
       <!-- svelte-ignore a11y_no_static_element_interactions -- room label, dragged to position in edit mode -->
       <div style="left:{rl.x}%; top:{rl.y}%; transform: translate(-50%,-50%) scale(calc({markerScale} * var(--fp-mark, 1)))"
         class="@max-xl:[--fp-mark:0.95] @max-md:[--fp-mark:0.85] absolute z-[28] {edit && mode !== 'devices' ? 'pointer-events-none opacity-60' : ''} {edit ? 'cursor-grab' : 'cursor-pointer'}"
         onpointerdown={(e) => onRoomDown(e, rl)} onpointermove={(e) => onRoomMove(e, rl)} onpointerup={(e) => onRoomUp(e, rl)}
         onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); roomOpen = roomOpen?.area.id === rl.area.id ? null : rl; } }}
         role="button" tabindex="0" aria-label={devices.roomLabel(rl.area)}>
-        <RoomSensorLabel caps={rl.caps} heating={rl.heating} />
+        <RoomSensorLabel caps={rl.caps} heating={rl.heating} placing={edit} />
       </div>
     {/each}
 
@@ -1656,11 +1706,23 @@
         </div>
       {/if}
     {/if}
-    {#if roomOpen && roomOpenLive}
+    {#if roomOpen && roomOpenLive && edit}
       <button type="button" onclick={() => (roomOpen = null)} aria-label={t("fp.close")} class="absolute inset-0 z-[22]"></button>
       <div style={aPos(roomOpenLive.x, roomOpenLive.y)} class="absolute z-40 w-56 max-w-[calc(100%-1rem)] rounded-lg border border-dida-border bg-dida-panel p-3 shadow-xl">
         {@render closeX(() => (roomOpen = null))}
         {@render roomPanel(roomOpenLive)}
+      </div>
+    {:else if roomOpen && roomOpenLive}
+      {@const vals = roomOpenLive.caps.filter((c) => !c.hidden && c.mean != null)}
+      {@const rc = vals.find((c) => c.cap === roomCapSel) ?? stripCap(vals) ?? vals[0]}
+      <button type="button" onclick={() => (roomOpen = null)} aria-label={t("fp.close")} class="absolute inset-0 z-40"></button>
+      <div style={aPos(roomOpenLive.x, roomOpenLive.y)} class="absolute z-[41] w-96 max-w-[calc(100%-1rem)]">
+        {@render closeX(() => (roomOpen = null))}
+        <FloorHistory name={devices.roomLabel(roomOpenLive.area)} cap={rc.cap}
+          readings={rc.readings.filter((r) => r.included).map((r) => ({ entityId: r.entityId, cap: rc.cap }))}
+          values={vals.map((c) => ({ cap: c.cap, value: `${formatValue(c.cap, c.mean as number)}${c.cap === "temperature" ? "°" : (capMeta(c.cap).unit ?? "")}` }))}
+          onpick={(c) => (roomCapSel = c)}
+          ondetail={(entityId) => { detailId = entityId; roomOpen = null; }} />
       </div>
     {/if}
     {#if hist}
@@ -1670,7 +1732,7 @@
       <button type="button" onpointerdown={() => (histArm = true)}
         onclick={() => { if (histArm) hist = null; histArm = false; }}
         aria-label={t("fp.close")} class="absolute inset-0 z-40"></button>
-      <div style={aPos(hist.x, hist.y)} class="absolute z-[41] w-72 max-w-[calc(100%-1rem)]">
+      <div style={aPos(hist.x, hist.y)} class="absolute z-[41] w-96 max-w-[calc(100%-1rem)]">
         {@render closeX(() => { hist = null; histArm = false; })}
         <!-- A simple device (one on_off light) never opens the control popover — a
              tap just toggles it — so this history card is its ONLY surface, and the
@@ -1791,10 +1853,12 @@
      Devices page (one chip per person: name + current zone / "Vani", stale-faded
      once reports stop). Aligned to the plan's width; hidden while arranging. -->
 {#if !edit}
-  <PresencePanel class="mx-auto mt-4 w-full max-w-2xl" />
+  <PresencePanel class="mx-auto mt-3 w-full sm:w-[var(--fp-w)]" />
 {/if}
+</div>
 
-<svelte:window onkeydown={onPlanKey} />
+<svelte:window onkeydown={(e) => { if (e.key === "Escape") menuOpen = false; onPlanKey(e); }}
+  onclick={(e) => { if (menuOpen && !menuBtn?.contains(e.target as Node)) menuOpen = false; }} />
 
 {#if edit}
   <p class="mt-3 text-s text-dida-text-faint max-lg:hidden">{mode === "plan" ? t("fp.help.plan") : t("fp.help.editDevices")}</p>

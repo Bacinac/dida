@@ -19,11 +19,12 @@ import re
 from datetime import UTC, datetime
 
 from dida_core import set_app_setting
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import WALLPANEL_USERNAME, AuthUser, current_user, require_admin
 from dida_api.common import get_setting
+from dida_api.errors import Refusal
 
 log = logging.getLogger("dida.api")
 router = APIRouter(tags=["panel"])
@@ -88,7 +89,7 @@ async def panel_event(body: PanelEventBody, user: AuthUser = Depends(current_use
     particular whether DashCast on the Nest Hub actually delivers touch — is
     verifiable from `docker logs dida-api`."""
     if body.kind not in _PANEL_EVENTS:
-        raise HTTPException(400, "unknown event")
+        raise Refusal(400, "panel.unknown_event")
     log.info("panel: %s (user=%s)", body.kind, user.username)
 
 
@@ -151,11 +152,11 @@ async def set_panel_config(
     cfg = await get_panel_config(pool)
     data = body.model_dump(exclude_none=True)
     if "transition" in data and data["transition"] not in _TRANSITIONS:
-        raise HTTPException(400, "unknown transition")
+        raise Refusal(400, "panel.unknown_transition")
     if "photo_fit" in data and data["photo_fit"] not in _FITS:
-        raise HTTPException(400, "unknown photo fit")
+        raise Refusal(400, "panel.unknown_fit")
     if "presence_entity" in data and data["presence_entity"] and not _ENTITY_RE.match(data["presence_entity"]):
-        raise HTTPException(400, "invalid presence entity")
+        raise Refusal(400, "panel.bad_presence_entity")
     cfg.update(data)
     # Store only the fields we know — never let an unexpected key ride in.
     await set_app_setting(pool, "panel_config", json.dumps({k: cfg[k] for k in DEFAULTS}))

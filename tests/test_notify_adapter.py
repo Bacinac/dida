@@ -488,14 +488,24 @@ async def test_a_screens_own_namespace_is_never_a_screen():
     assert a._screens == {}
 
 
-async def test_a_failed_notification_on_a_screen_is_shown_with_its_reason():
+async def _failures_after(reason):
     a = _adapter()
     a.broker = _screens_broker(state=[
         {"entity_id": SCREEN, "capability": "notify_state", "value": "failed", "age": 3.0},
-        {"entity_id": SCREEN, "capability": "notify_error", "value": "the remote did not answer", "age": 3.0},
+        {"entity_id": SCREEN, "capability": "notify_error", "value": reason, "age": 3.0},
     ])
     await a._load_screens()
-    assert a._screen_failures() == [("Elite", "the remote did not answer")]
+    return a._screen_failures()
+
+
+@pytest.mark.parametrize("reason", ["out_of_range", "busy", "remote", "hub"])
+async def test_a_failed_notification_on_a_screen_is_shown_with_its_reason(reason):
+    assert await _failures_after(reason) == [("Elite", reason)]
+
+
+async def test_a_screen_that_was_asleep_is_no_failure():
+    """Deep standby is where a remote on battery usually is, not a fault."""
+    assert await _failures_after("asleep") == []
 
 
 async def test_a_shown_notification_leaves_no_failure():

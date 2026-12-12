@@ -9,6 +9,7 @@
 
 import { api } from "#lib/api.js";
 import { i18n } from "#lib/kit/index.js";
+import { marked, passed, said } from "#lib/i18n/index.js";
 
 class Translations {
   // key (English descriptor) -> localised value, for the ACTIVE language.
@@ -31,6 +32,11 @@ class Translations {
   /** Localise a descriptor: its translation for the active language, else itself
    *  (device/user names have no translation and pass through unchanged). */
   tr(s: string): string {
+    if (marked) {
+      // English is the identity base, so there a descriptor is said by being itself.
+      if (i18n.locale === "en" || s in this.map) return said(this.map[s] ?? s);
+      return passed(s);
+    }
     return this.map[s] ?? s;
   }
 }

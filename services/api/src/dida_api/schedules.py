@@ -11,10 +11,11 @@ from __future__ import annotations
 from datetime import date
 
 from dida_core.schedules import schedule_active, validate_pattern
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from dida_api.auth import AuthUser, current_user, require_admin
+from dida_api.errors import Refusal
 
 router = APIRouter(tags=["schedules"])
 
@@ -38,11 +39,11 @@ class SchedulePreviewIn(BaseModel):
 
 def _validate(kind: str, params: dict) -> None:
     if kind != "calendar":
-        raise HTTPException(400, "kind must be 'calendar'")
+        raise Refusal(400, "schedule.bad_kind")
     try:
         validate_pattern(params)
     except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise Refusal(400, "schedule.invalid", detail=str(exc)) from exc
 
 
 @router.get("/schedules")
@@ -87,7 +88,7 @@ async def patch_schedule(sid: int, body: SchedulePatch, request: Request,
     pool = request.app.state.pool
     cur = await pool.fetchrow("SELECT name, kind, params FROM schedules WHERE id = $1", sid)
     if cur is None:
-        raise HTTPException(404, "schedule not found")
+        raise Refusal(404, "schedule.not_found")
     params = body.params
     if params is not None:
         _validate(cur["kind"], params)
@@ -111,7 +112,7 @@ async def delete_schedule(sid: int, request: Request,
     pool = request.app.state.pool
     row = await pool.fetchrow("DELETE FROM schedules WHERE id = $1 RETURNING id", sid)
     if row is None:
-        raise HTTPException(404, "schedule not found")
+        raise Refusal(404, "schedule.not_found")
     # Clear the (stable id-based) entity's live state + registry row.
     entity_id = f"calendar:{sid}"
     await pool.execute("DELETE FROM current_state WHERE entity_id = $1", entity_id)

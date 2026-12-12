@@ -1150,6 +1150,8 @@ export const en = {
 	'system.people': 'People',
 	'system.unavailable': 'unavailable',
 	'system.adapters': 'Adapters',
+	'system.standby': 'Standby',
+	'system.standbyOffline': 'Unavailable in standby',
 	'system.engine': 'Engine',
 	'system.accepted': 'Accepted',
 	'system.rejected': 'Rejected',

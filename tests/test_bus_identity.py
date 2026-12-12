@@ -69,8 +69,27 @@ def test_a_client_hears_only_what_is_addressed_to_it():
         perms = identity.permissions(name)
         heard = set(perms["subscribe"]["allow"]) - set(identity.HEARS.get(name, ()))
         assert heard == {f"dida.command.{name}.>", f"dida.status.{name}", f"dida.discover.{name}",
-                         f"dida.{name}.ctl", f"_INBOX.{name}.>", f"dida.reannounce.{name}"}
+                         f"dida.{name}.ctl", f"_INBOX.{name}.>", f"dida.reannounce.{name}",
+                         "dida.standby"}
         assert perms["allow_responses"] is True
+
+
+def test_only_core_tells_the_standby_mode():
+    """`dida.standby` opens the command gate of a standby copy (`settled`): a client
+    that could publish it could open the gate for every adapter."""
+    for name in identity.BUS_CLIENTS:
+        allowed = identity.permissions(name)["publish"]["allow"]
+        assert not any(_covers(pattern, "dida.standby") for pattern in allowed), name
+
+
+def _covers(pattern: str, subject: str) -> bool:
+    want, have = pattern.split("."), subject.split(".")
+    for i, token in enumerate(want):
+        if token == ">":
+            return i < len(have)
+        if i >= len(have) or token not in ("*", have[i]):
+            return False
+    return len(want) == len(have)
 
 
 def test_only_broker_clients_reach_the_broker():

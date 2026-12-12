@@ -32,11 +32,19 @@
   const CONNECT_GRACE_MS = 4000;
   let settled = $state(false);
   $effect(() => { if (conn === "live") settled = true; });
+  // Running from the standby copy is said to everyone, quietly: it is a state
+  // of the house, not a fault.
+  let standby = $state(false);
+  async function readStandby() {
+    try { standby = (await api.standby()).active; } catch { /* the API tag says it */ }
+  }
   onMount(() => {
     pingApi();
+    readStandby();
     const timer = setInterval(pingApi, 5000);
     const grace = setTimeout(() => (settled = true), CONNECT_GRACE_MS);
-    return () => { clearInterval(timer); clearTimeout(grace); };
+    const slow = setInterval(readStandby, 60000);
+    return () => { clearInterval(timer); clearTimeout(grace); clearInterval(slow); };
   });
 
   const busTone: TagTone = $derived(conn === "connecting" ? "warn" : "err");
@@ -45,6 +53,9 @@
 <!-- Connection/health signals are ops info — admin only; a regular user (family)
      doesn't need them (a real outage shows as a stale UI anyway). A healthy
      system shows neither: each badge appears only while its link is not live. -->
+{#if standby}
+  <Tag tone="quiet">{t("system.standby")}</Tag>
+{/if}
 {#if auth.isAdmin}
   {#if apiOk === false}
     <Tag tone="err" title="{t('system.api')}: {t('system.unavailable')}">{t("system.api")}</Tag>

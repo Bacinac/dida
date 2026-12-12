@@ -63,9 +63,10 @@ _SETTINGS = {
 
 
 # Delay End: the board holds the time from now at which the cycle is to finish and
-# counts it down. A person thinks of it as a clock time, of the start or of the end.
-DELAY_OFF, DELAY_START, DELAY_END = "off", "start at", "end at"
-DELAY_MODES = (DELAY_OFF, DELAY_START, DELAY_END)
+# counts it down. A person thinks of when the programme starts: not at all, now, at
+# a clock time, or so that it is finished by one.
+DELAY_OFF, DELAY_NOW, DELAY_START, DELAY_END = "off", "start now", "start at", "finish at"
+DELAY_MODES = (DELAY_OFF, DELAY_NOW, DELAY_START, DELAY_END)
 _DAY = 86400
 
 

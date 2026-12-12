@@ -101,14 +101,44 @@
         if (HIDDEN.has(cap) && !(showToggle && cap === "on_off")) continue;
         if (m === climateMember && CLIMATE_CAPS.has(cap)) continue;
         if (m === mediaMember && MEDIA_CAPS.has(cap)) continue;
+        // A line of text that says nothing is no row.
+        if (cap === "text" && !m.caps[cap]?.value) continue;
         const key = `${m.name}|${cap}`;
         if (seen.has(key)) continue;
         seen.add(key);
         out.push({ entity: m, cap, cs: m.caps[cap] ?? { value: null, unit: null, updatedAt: 0 } });
       }
     }
-    return out.sort((a, b) => capRank(a.cap) - capRank(b.cap));
+    return out.sort((a, b) => place(a) - place(b) || labelOf(a).localeCompare(labelOf(b), "hr", { sensitivity: "base" })
+      || a.entity.entityId.length - b.entity.entityId.length || capRank(a.cap) - capRank(b.cap));
   });
+
+  // A device with settings of their own names (a washer's temperature, spin, start)
+  // reads top to bottom as it is used: what the device itself is switched by, then
+  // its settings, those with a clock time last, then what it only reports. A card
+  // without that split keeps the capabilities' own order.
+  const split = $derived(members.some((m) => m.hasOwnName) && members.some((m) => !m.hasOwnName));
+  // An entity whose id extends another member's ("…:delay_at" beside "…:delay") stands with it.
+  const lead = (m: Device): Device =>
+    members.find((o) => o !== m && m.entityId.startsWith(`${o.entityId}_`)) ?? m;
+  const timed = (m: Device): boolean =>
+    members.some((o) => lead(o) === lead(m) && "time" in o.caps);
+  function place(f: Field): number {
+    if (!split) return capRank(f.cap);
+    if (f.entity.hasOwnName) return timed(f.entity) ? 2000 : 1000;
+    return CLICK_HISTORY.has(capMeta(f.cap).control) ? 3000 + capRank(f.cap) : capRank(f.cap);
+  }
+  // A setting's name without its device's in front: the card's heading already says it.
+  function ownName(m: Device): string {
+    const n = m.name;
+    return n.toLowerCase().startsWith(`${name.toLowerCase()} `) ? n.slice(name.length + 1) : n;
+  }
+  const labelOf = (f: Field): string => (split && f.entity.hasOwnName ? ownName(lead(f.entity)) : "");
+  function rowName(f: Field): string | undefined {
+    if (!(GENERIC.has(f.cap) || f.cap === "press")) return undefined;
+    if (split && !f.entity.hasOwnName) return undefined;   // the device's own state: the capability names it
+    return ownName(f.entity);
+  }
 
   function jsonList(entity: Device, cap: string): string[] {
     const v = entity.caps[cap]?.value;
@@ -155,7 +185,7 @@
         cs={f.cs}
         options={optionsFor(f)}
         range={rangeFor(f)}
-        name={GENERIC.has(f.cap) || f.cap === "press" ? f.entity.name : undefined}
+        name={rowName(f)}
         sinceIso={f.cap === "identity_presence"
           ? String(f.entity.caps["identity_since"]?.value ?? "")
           : undefined}

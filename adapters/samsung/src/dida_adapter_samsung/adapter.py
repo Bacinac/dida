@@ -37,6 +37,7 @@ from dida_adapter_samsung import credential
 from dida_adapter_samsung.mapping import (
     DELAY_END,
     DELAY_MODES,
+    DELAY_NOW,
     DELAY_OFF,
     NAMESPACE,
     OBSERVE_PATHS,
@@ -401,8 +402,8 @@ class SamsungAdapter:
         assert self._bus is not None
         left = delay_left(a.res)
         if left == 0:
-            a.delay_mode = DELAY_OFF
-        elif a.delay_mode == DELAY_OFF:
+            a.delay_mode = DELAY_NOW if machine_state(a.res) == "run" else DELAY_OFF
+        elif a.delay_mode in (DELAY_OFF, DELAY_NOW):
             # Set at the appliance, or before this process started: all the board
             # says is when the cycle ends.
             a.delay_mode = DELAY_END
@@ -412,9 +413,9 @@ class SamsungAdapter:
         idle = remote_control(a.res) and machine_state(a.res) == "stop"
         options = DELAY_MODES if idle else (a.delay_mode,)
         for key, label, caps, values in (
-            ("delay", "Delay", ["enum", "enum_options"],
+            ("delay", "Start", ["enum", "enum_options"],
              (("enum_options", json.dumps(list(options))), ("enum", a.delay_mode))),
-            ("delay_at", "Delay time", ["time"], (("time", a.delay_at),)),
+            ("delay_at", "Time", ["time"], (("time", a.delay_at),)),
         ):
             entity = f"{a.entity}:{key}"
             name = f"{a.name} {label}"
@@ -436,8 +437,9 @@ class SamsungAdapter:
     # --- commands ----------------------------------------------------------
 
     def _delay_command(self, a: Appliance, setting: str, command: Command, args: dict) -> tuple[Write | None, str, int]:
-        """What a command on the delay's mode or its time means: the write, if the
-        appliance is to hear of it, and the mode and time to keep once it took."""
+        """What a command on when the programme starts, or on its time, means: the
+        write, if the appliance is to hear of it, and the choice and time to keep
+        once it took."""
         mode, at = a.delay_mode, a.delay_at
         if setting == "delay":
             if command.command != "set_option" or args.get("value") not in DELAY_MODES:
@@ -450,6 +452,12 @@ class SamsungAdapter:
             at = value
         if at is None:
             raise Refused("this appliance has no delay")
+        if mode == DELAY_NOW:
+            if setting != "delay":
+                return None, a.delay_mode, at   # a time alone starts nothing
+            if delay_left(a.res):
+                raise Refused("a delay is set: turn it off first")
+            return write_for("enum", "set_option", {"value": "run"}, a.res), DELAY_NOW, at
         if mode == DELAY_OFF:
             # Nothing to clear is nothing to send: the time is only kept for later.
             write = delay_write(0, a.res) if delay_left(a.res) or setting == "delay" else None

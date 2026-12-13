@@ -194,3 +194,64 @@ def test_the_api_of_the_emergency_install_knows_it_is_one():
     it in compose the radio and the emergency_holding alert never see it."""
     api = COMPOSE.read_text().split("\n  api:\n", 1)[1].split("\n  ui:\n", 1)[0]
     assert "DIDA_EMERGENCY: ${DIDA_EMERGENCY:-}" in api
+
+
+def _z2m_start(tmp_path, readings: list[str]) -> subprocess.CompletedProcess:
+    """docker/z2m-wait-coordinator.sh against a coordinator whose /ha_sensors gives
+    `readings` in turn (the last repeats); docker-entrypoint.sh only says it ran."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (tmp_path / "configuration.yaml").write_text("serial:\n  port: tcp://192.0.2.19:6638\n")
+    for i, r in enumerate(readings):
+        (tmp_path / f"reading{i}").write_text(r)
+    (bin_ / "wget").write_text(f"""#!/bin/sh
+case "$*" in
+  *ha_info*) exit 0 ;;
+  *ha_sensors*)
+    n=$(cat {tmp_path}/n 2>/dev/null || echo 0)
+    f={tmp_path}/reading$n; [ -e "$f" ] || f={tmp_path}/reading{len(readings) - 1}
+    echo $((n + 1)) > {tmp_path}/n
+    cat "$f" ;;
+esac
+""")
+    (bin_ / "docker-entrypoint.sh").write_text('#!/bin/sh\necho "STARTED $*"\n')
+    (bin_ / "sleep").write_text("#!/bin/sh\n")
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    script = tmp_path / "wait.sh"
+    script.write_text((ROOT / "docker" / "z2m-wait-coordinator.sh").read_text()
+                      .replace("/app/data/configuration.yaml", str(tmp_path / "configuration.yaml")))
+    return subprocess.run(["sh", str(script), "/sbin/tini", "--", "node", "index.js"],
+                          env={"PATH": f"{bin_}:/usr/bin:/bin"}, capture_output=True, text=True, timeout=20)
+
+
+def test_z2m_waits_while_another_z2m_holds_the_coordinator(tmp_path):
+    held, free = '{"socket_uptime":4120}', '{"socket_uptime":0}'
+    run = _z2m_start(tmp_path, [held, held, held, free])
+    assert run.returncode == 0 and run.stdout.strip().endswith("STARTED /sbin/tini -- node index.js"), run
+    assert (tmp_path / "n").read_text().strip() == "4", "it asked until the socket was free"
+    assert run.stdout.count("waiting for it to let go") == 1, "one line while it waits"
+
+
+def test_z2m_refuses_a_coordinator_that_no_longer_says_who_holds_it(tmp_path):
+    run = _z2m_start(tmp_path, ['{"model":"SLZB-06"}'])
+    assert run.returncode == 1 and "STARTED" not in run.stdout and "FATAL" in run.stderr
+
+
+def test_z2m_starts_through_the_wait():
+    z2m = COMPOSE.read_text().split("\n  zigbee2mqtt:\n", 1)[1].split("\n\n  #", 1)[0]
+    assert 'entrypoint: ["/bin/sh", "/dida/z2m-wait-coordinator.sh"]' in z2m
+    assert 'command: ["/sbin/tini", "--", "node", "index.js"]' in z2m
+    assert "./docker/z2m-wait-coordinator.sh:/dida/z2m-wait-coordinator.sh:ro" in z2m
+
+
+def test_a_host_without_curl_is_refused_loudly(tmp_path):
+    """Every check of the watch reads over curl; without it the house could never
+    count as gone, and the emergency install would stand by in silence forever."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for tool in ("dirname", "flock", "timeout"):
+        (bin_ / tool).symlink_to(subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True,
+                                                text=True).stdout.strip())
+    run = subprocess.run(["/bin/bash", str(WATCH)], env={"PATH": str(bin_)}, capture_output=True, text=True)
+    assert run.returncode == 1 and "FATAL: curl is missing" in run.stderr, run

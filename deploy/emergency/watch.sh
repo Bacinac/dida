@@ -17,6 +17,10 @@
 # and deploy/emergency/sync.sh overwrites it with the house's copy again.
 set -uo pipefail
 
+for tool in curl flock timeout; do
+  command -v "$tool" >/dev/null || { echo "FATAL: $tool is missing on this host; without it no check can pass" >&2; exit 1; }
+done
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
 RUN=/run/dida-emergency

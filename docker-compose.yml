@@ -226,6 +226,10 @@ services:
     profiles: ["zigbee"]
     image: ghcr.io/koenkk/zigbee2mqtt:2.14.3
     container_name: dida-zigbee2mqtt
+    # Starts z2m only once no other z2m (the house's or its emergency install's)
+    # holds the network coordinator; the image's own entrypoint and command follow.
+    entrypoint: ["/bin/sh", "/dida/z2m-wait-coordinator.sh"]
+    command: ["/sbin/tini", "--", "node", "index.js"]
     security_opt:
       - "no-new-privileges:true"
     <<: *dida-logging
@@ -239,6 +243,7 @@ services:
       - ${DIDA_ZIGBEE_DEVICE:-/dev/null}:/dev/zigbee
     volumes:
       - ${DIDA_STATE_HOST}/zigbee2mqtt:/app/data
+      - ./docker/z2m-wait-coordinator.sh:/dida/z2m-wait-coordinator.sh:ro
     ports:
       # Exposed on the LAN (0.0.0.0) so the z2m frontend is reachable at
       # http://<host>:8092 — network map / LQI / permit-join during onboarding.

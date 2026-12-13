@@ -130,12 +130,25 @@ echo "BACKGROUND ${{background[*]}}"
 
 def test_a_standing_by_install_only_builds():
     source = UPGRADE.read_text()
-    branch = source[source.index("# ── 7a."):source.index("# ── 7. start and wait")]
-    assert "DIDA_EMERGENCY" in branch and "/run/dida-emergency/active" in branch
-    code = "\n".join(ln for ln in branch.splitlines() if not ln.lstrip().startswith("#"))
-    assert "docker compose up -d postgres" in code
-    assert re.search(r"up -d(?! postgres)", code) is None
-    assert "exit 0" in code
+    assert re.search(r'\[ "\$\(env_read DIDA_EMERGENCY\)" = 1 \] && \[ ! -e /run/dida-emergency/active \] '
+                     r'&& STANDING_BY=1', source), "standing by is an emergency install that holds nothing"
+
+    def code(start, end):
+        part = source[source.index(start):source.index(end, source.index(start))]
+        return "\n".join(ln for ln in part.splitlines() if not ln.lstrip().startswith("#"))
+
+    build = code("# ── 7a.", "# ── 7. start and wait")
+    assert 'if [ -n "$STANDING_BY" ]' in build and "exit 0" in build
+    assert "docker compose up -d postgres" in build and re.search(r"up -d(?! postgres)", build) is None
+
+    # Nothing runs there, so there is no snapshot to demand and a failed release
+    # must not start what never ran.
+    snap = code("ROLLBACK_MAP=$(mktemp)", "git reset --hard origin/main")
+    assert re.search(r'if \[ -n "\$STANDING_BY" \]; then\n\s*echo [^\n]*\nelse\n[^\n]*\n\s*snapshot_images', snap)
+    fn = source[source.index("roll_back() {"):]
+    back = fn[fn.index('if [ -n "${STANDING_BY:-}" ]'):fn.index('echo "== rolling back to the previous images =="')]
+    assert "exit 1" in back
+    assert re.search(r"up -d(?! postgres)", back) is None
 
 
 def test_nothing_comes_back_by_itself_on_an_emergency_install():

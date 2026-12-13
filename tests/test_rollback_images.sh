@@ -43,7 +43,7 @@ fi
 SH
 chmod +x "$WORK/docker"
 export PATH="$WORK:$PATH"
-awk '/^snapshot_images\(\)/ {copy=1} /^echo "== snapshotting/ {copy=0} copy' \
+awk '/^snapshot_images\(\)/ {copy=1} /^ROLLBACK_MAP=\$\(mktemp\)/ {copy=0} copy' \
   "$ROOT/deploy/upgrade.sh" > "$WORK/functions.sh"
 source "$WORK/functions.sh"
 test "$("$REAL_DOCKER" exec "$CID" printenv SNAPSHOT_MARKER)" = old

@@ -28,6 +28,10 @@ cd "$ROOT"
 # credentials and the state/backup locations.
 [ -f .env ] || { echo "FAILED: no .env in $ROOT — this is not an installed DIDA" >&2; exit 1; }
 env_read() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'; }
+# An emergency install that does not hold the house runs nothing but its postgres
+# (deploy/emergency/watch.sh); a release only builds it (7a).
+STANDING_BY=""
+[ "$(env_read DIDA_EMERGENCY)" = 1 ] && [ ! -e /run/dida-emergency/active ] && STANDING_BY=1
 
 PG_USER=$(env_read POSTGRES_USER); PG_USER=${PG_USER:-dida}
 PG_DB=$(env_read POSTGRES_DB);     PG_DB=${PG_DB:-dida}
@@ -209,10 +213,14 @@ restore_images() {
   echo "restored $count captured image(s) from :rollback"
 }
 
-echo "== snapshotting the running images =="
 ROLLBACK_MAP=$(mktemp)
 trap 'rm -f "$ROLLBACK_MAP"' EXIT
-snapshot_images "$ROLLBACK_MAP"
+if [ -n "$STANDING_BY" ]; then
+  echo "== standing by: no running images to snapshot =="
+else
+  echo "== snapshotting the running images =="
+  snapshot_images "$ROLLBACK_MAP"
+fi
 
 git reset --hard origin/main
 # The UI's kit and the backend's home-core are public submodules fetched over
@@ -340,6 +348,15 @@ roll_back() {
     exit 1
   fi
 
+  if [ -n "${STANDING_BY:-}" ]; then
+    # Nothing ran before, so nothing is restored and nothing may start.
+    git reset --hard "$PREV_SHA" --quiet || true
+    git submodule update --init --quiet || true
+    ./scripts/gen-revision.sh >/dev/null || true
+    docker compose up -d postgres
+    echo "NOT UPGRADED — standing by on $(git rev-parse --short HEAD)"
+    exit 1
+  fi
   echo "== rolling back to the previous images =="
   restore_images "$ROLLBACK_MAP"
   # The images are the previous build again, so the tree and the reported revision
@@ -380,7 +397,7 @@ fi
 # It holds a copy of the house and must not act on it: started, its rules would fire
 # beside the house's and its z2m would talk over the house's to the one coordinator.
 # So a release only builds; deploy/emergency/watch.sh starts the stack on takeover.
-if [ "$(env_read DIDA_EMERGENCY)" = 1 ] && [ ! -e /run/dida-emergency/active ]; then
+if [ -n "$STANDING_BY" ]; then
   docker compose up -d postgres
   for _ in $(seq 1 18); do
     docker compose ps --status running --format '{{.Service}} {{.Status}}' | grep -q '^postgres .*(healthy)' && break

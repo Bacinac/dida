@@ -139,8 +139,9 @@ def test_a_standing_by_install_only_builds():
 
     build = code("# ── 7a.", "# ── 7. start and wait")
     assert 'if [ -n "$STANDING_BY" ]' in build and "exit 0" in build
-    assert "docker compose config --images | grep -v '^dida/'" in build and 'docker pull -q "$image"' in build, \
-        "a takeover does not wait on the registry, and our own images are never asked of it"
+    assert "./deploy/emergency/pull.sh || exit 1" in build, "a takeover does not wait on the registry"
+    pull = (ROOT / "deploy" / "emergency" / "pull.sh").read_text()
+    assert "docker compose config --images | grep -v '^dida/'" in pull, "our own images are never asked of a registry"
     assert "docker compose up -d postgres" in build and re.search(r"up -d(?! postgres)", build) is None
 
     # Nothing runs there, so there is no snapshot to demand and a failed release
@@ -306,3 +307,42 @@ def test_only_the_usb_override_maps_a_device():
     assert "${DIDA_ZIGBEE_DEVICE:?" in usb and ":/dev/zigbee" in usb
     for script in ("install.sh", "deploy/upgrade.sh"):
         assert "./deploy/zigbee-usb.sh" in (ROOT / script).read_text(), script
+
+
+def test_the_house_hands_out_its_adapters_and_their_state(tmp_path):
+    home = tmp_path / "house"
+    (home / "deploy" / "emergency").mkdir(parents=True)
+    script = home / "deploy" / "emergency" / "serve.sh"
+    script.write_text((ROOT / "deploy" / "emergency" / "serve.sh").read_text())
+    state = tmp_path / "state"
+    (state / "zigbee2mqtt").mkdir(parents=True)
+    for f in ("configuration.yaml", "coordinator_backup.json", "database.db", "state.json"):
+        (state / "zigbee2mqtt" / f).write_text(f)
+    (state / "zigbee2mqtt" / "log").mkdir()
+    (state / "adapter-govee").mkdir()
+    (state / "adapter-govee" / "token").write_text("t")
+    (state / "ingress").mkdir()
+    (home / ".env").write_text(f'DIDA_STATE_HOST="{state}"\nCOMPOSE_PROFILES=mqtt,homekit,matter\n')
+
+    def serve(command):
+        return subprocess.run(["sh", str(script)], env={"SSH_ORIGINAL_COMMAND": command, "PATH": "/usr/bin:/bin"},
+                              capture_output=True)
+
+    assert serve("profiles").stdout.decode().strip() == "mqtt,homekit,matter"
+    out = serve("state")
+    assert out.returncode == 0, out.stderr
+    names = subprocess.run(["tar", "-tf", "-"], input=out.stdout, capture_output=True).stdout.decode().split()
+    assert "zigbee2mqtt/database.db" in names and "adapter-govee/token" in names
+    assert not any(n.startswith(("ingress", "zigbee2mqtt/log")) for n in names), "only z2m's four files and adapters"
+
+
+def test_the_emergency_install_runs_the_house_adapters_but_those_that_must_exist_once():
+    code = (ROOT / "deploy" / "emergency" / "sync.sh").read_text()
+    assert "dida-house profiles" in code
+    assert "grep -vxE 'matter|frigate|cloudflare|cloudflare-tunnel'" in code
+    line = next(ln for ln in code.splitlines() if "grep -vxE" in ln)
+    house = "androidtv,cloudflare,frigate,homekit,matter,mqtt,zigbee"
+    got = subprocess.run(["bash", "-c", line.strip() + '\necho "$profiles"'],
+                         env={"house_profiles": house, "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    assert got.stdout.strip() == "androidtv,homekit,mqtt,zigbee", got
+    assert "./deploy/emergency/pull.sh" in code.split("COMPOSE_PROFILES=$profiles", 1)[1].split("\nfi\n", 1)[0]

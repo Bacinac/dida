@@ -272,7 +272,11 @@ class Evaluator:
         rows = await self.app.state.pool.fetch(
             "SELECT key, severity, threshold, hold_s FROM alert_rules WHERE enabled"
         )
-        return {r["key"]: dict(r) for r in rows}
+        rules = {r["key"]: dict(r) for r in rows}
+        if emergency.holding():
+            # Its database is the house's copy and the house keeps the backups.
+            rules.pop("backup_stale", None)
+        return rules
 
     async def _conditions(self, rules: dict[str, dict]) -> list[tuple[str, str, bool, float, Msg]]:
         """Evaluate every enabled rule against a fresh health snapshot. Returns one

@@ -38,9 +38,17 @@ ssh -o BatchMode=yes -o ConnectTimeout=15 dida-house dump > "$tmp/dida.dump" || 
 # lists (see deploy/upgrade.sh, step 1).
 docker compose exec -T postgres pg_restore -f /dev/null < "$tmp/dida.dump" >/dev/null 2>&1 \
   || fail "the database copy is not a whole dump"
-ssh -o BatchMode=yes -o ConnectTimeout=15 dida-house zigbee > "$tmp/z2m.tar" || fail "the z2m copy did not come"
-mkdir "$tmp/z2m" && tar -C "$tmp/z2m" -xf "$tmp/z2m.tar" && [ -s "$tmp/z2m/database.db" ] \
-  || fail "the z2m copy is not whole"
+ssh -o BatchMode=yes -o ConnectTimeout=15 dida-house state > "$tmp/state.tar" || fail "the state copy did not come"
+mkdir "$tmp/state" && tar -C "$tmp/state" -xf "$tmp/state.tar" && [ -s "$tmp/state/zigbee2mqtt/database.db" ] \
+  || fail "the state copy is not whole"
+# The house's rules count on every adapter the house runs (13 Dec: without homekit
+# the living room read as empty and the amplifier went off), so this install runs
+# the same ones, but for those that must exist once: matter (Google would see the
+# house twice), frigate (the cameras, beyond this install) and cloudflare (the
+# address is Ponistra OS's).
+house_profiles="$(ssh -o BatchMode=yes -o ConnectTimeout=15 dida-house profiles)" || fail "the house's adapters did not come"
+[ -n "$house_profiles" ] || fail "the house names no adapters"
+profiles="$(tr ',' '\n' <<< "$house_profiles" | grep -vxE 'matter|frigate|cloudflare|cloudflare-tunnel' | paste -sd, -)"
 
 # Restore beside the live database and swap names, so a restore that breaks half way
 # leaves the previous copy in place. Nothing but this script is connected while the
@@ -65,8 +73,19 @@ psql_su 'DROP DATABASE dida_prev'
 
 install -d "$STATE_HOST/zigbee2mqtt"
 for f in configuration.yaml coordinator_backup.json database.db state.json; do
-  [ -e "$tmp/z2m/$f" ] && install -m 0644 "$tmp/z2m/$f" "$STATE_HOST/zigbee2mqtt/$f"
+  [ -e "$tmp/state/zigbee2mqtt/$f" ] && install -m 0644 "$tmp/state/zigbee2mqtt/$f" "$STATE_HOST/zigbee2mqtt/$f"
 done
+for dir in "$tmp"/state/adapter-*/; do
+  [ -d "$dir" ] || continue
+  name="$(basename "$dir")"
+  rm -rf "${STATE_HOST:?}/$name" && cp -a "$dir" "$STATE_HOST/$name"
+done
+
+if [ "$(env_read COMPOSE_PROFILES)" != "$profiles" ]; then
+  sed -i '/^COMPOSE_PROFILES=/d' .env && echo "COMPOSE_PROFILES=$profiles" >> .env
+  echo "adapters now as the house's: $profiles"
+  ./deploy/emergency/pull.sh || fail "the images of the house's adapters did not pull"
+fi
 
 touch "$STATE/synced"
 ssh -o BatchMode=yes -o ConnectTimeout=15 dida-house copied || fail "the house did not hear of the copy"

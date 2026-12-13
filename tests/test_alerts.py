@@ -646,3 +646,16 @@ async def test_the_page_gets_the_template_and_its_values(monkeypatch):
     [(_table, [row], cols)] = ch.inserts
     record = dict(zip(cols, row, strict=True))
     assert (record["message"], json.loads(record["params"])) == ("Device “{name}” is unreachable", {"name": "Kuhinja"})
+
+
+async def test_the_emergency_install_does_not_miss_backups_it_never_keeps(monkeypatch):
+    class Pool:
+        async def fetch(self, q, *a):
+            return [{"key": k, "severity": "warning", "threshold": 1, "hold_s": 0}
+                    for k in ("backup_stale", "emergency_holding")]
+
+    ev = Evaluator(StubApp(pool=Pool()))
+    monkeypatch.delenv("DIDA_EMERGENCY", raising=False)
+    assert "backup_stale" in await ev._rules(), "the house misses its backups"
+    monkeypatch.setenv("DIDA_EMERGENCY", "1")
+    assert set(await ev._rules()) == {"emergency_holding"}, "its copy of the house keeps none"

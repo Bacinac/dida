@@ -399,14 +399,9 @@ fi
 # beside the house's and its z2m would talk over the house's to the one coordinator.
 # So a release only builds; deploy/emergency/watch.sh starts the stack on takeover.
 if [ -n "$STANDING_BY" ]; then
-  # A takeover must not wait on the registry: the images this install does not
-  # build (mosquitto, z2m, ...) are pulled now (13 Dec: the first takeover spent
-  # minutes pulling them).
-  # Our own dida/* images are built above, some by a service other than the one
-  # that runs them, so only the others come from a registry.
-  for image in $(docker compose config --images | grep -v '^dida/' | sort -u); do
-    docker pull -q "$image" >/dev/null || { echo "FAILED: $image, which a takeover needs, did not pull"; exit 1; }
-  done
+  # A takeover must not wait on the registry (13 Dec: the first one spent minutes
+  # pulling mosquitto, z2m, ...).
+  ./deploy/emergency/pull.sh || exit 1
   docker compose up -d postgres
   for _ in $(seq 1 18); do
     docker compose ps --status running --format '{{.Service}} {{.Status}}' | grep -q '^postgres .*(healthy)' && break

@@ -235,12 +235,7 @@ services:
     <<: *dida-logging
     environment:
       TZ: ${DIDA_TZ:-Europe/Zagreb}
-    devices:
-      # The USB stick lands on a fixed in-container path, so configuration.yaml
-      # says `/dev/zigbee` on every host regardless of the by-id name outside.
-      # A network coordinator leaves DIDA_ZIGBEE_DEVICE unset; /dev/null is the
-      # inert stand-in, since compose has no way to drop a list entry.
-      - ${DIDA_ZIGBEE_DEVICE:-/dev/null}:/dev/zigbee
+    # A USB stick is mapped in by docker-compose.zigbee-usb.yml (deploy/zigbee-usb.sh).
     volumes:
       - ${DIDA_STATE_HOST}/zigbee2mqtt:/app/data
       - ./docker/z2m-wait-coordinator.sh:/dida/z2m-wait-coordinator.sh:ro

@@ -1,0 +1,10 @@
+# zigbee2mqtt on a USB stick: deploy/zigbee-usb.sh adds this file to COMPOSE_FILE
+# in .env whenever DIDA_ZIGBEE_DEVICE is set. A network coordinator runs without
+# it, since a device mapping cannot be created in an unprivileged LXC guest even
+# for /dev/null.
+services:
+  zigbee2mqtt:
+    devices:
+      # Fixed in-container path, so configuration.yaml says `/dev/zigbee` on every
+      # host regardless of the by-id name outside.
+      - ${DIDA_ZIGBEE_DEVICE:?DIDA_ZIGBEE_DEVICE names the USB stick}:/dev/zigbee

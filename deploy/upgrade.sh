@@ -246,6 +246,7 @@ if grep -qE '^COMPOSE_PROFILES=.*medialib' .env; then
   echo "seed: medialib dropped from COMPOSE_PROFILES (the music is OPUS's)"
 fi
 env_set DIDA_DOCKER_GID "$(stat -c %g /var/run/docker.sock)"
+./deploy/zigbee-usb.sh .env
 for gone in DIDA_MEDIA_BASE_URL DIDA_MEDIA_HTTP_PORT DIDA_MEDIA_RESCAN_SECONDS \
             DIDA_MUSIC_VOLUME_TYPE DIDA_MUSIC_VOLUME_OPTS DIDA_MUSIC_DEVICE \
             DIDA_SPOTIFY_CLIENT_ID DIDA_SPOTIFY_CLIENT_SECRET; do

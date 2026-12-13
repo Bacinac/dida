@@ -61,6 +61,8 @@ while IFS= read -r line; do
   esac
 done < "$EXAMPLE"
 
+./deploy/zigbee-usb.sh "$ENV_FILE"
+
 # ── 2. secrets — generated once, kept on every re-run ────────────────────────
 for spec in POSTGRES_PASSWORD:24 CLICKHOUSE_PASSWORD:24 DIDA_SECRET_KEY:32 DIDA_MQTT_PASSWORD:24; do
   key=${spec%%:*}; len=${spec##*:}

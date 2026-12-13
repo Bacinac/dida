@@ -267,3 +267,41 @@ def test_the_copy_makes_the_house_roles_before_it_restores():
     keys = code.index("docker compose run --rm --no-deps keys")
     assert '|| fail "the database roles could not be made"' in code[keys:keys + 120]
     assert keys < code.index("-d dida_sync'"), "roles before the restore"
+
+
+def _zigbee_usb(tmp_path, env: str) -> tuple[subprocess.CompletedProcess, str]:
+    f = tmp_path / ".env"
+    f.write_text(env)
+    run = subprocess.run(["bash", str(ROOT / "deploy" / "zigbee-usb.sh"), str(f)], capture_output=True, text=True)
+    return run, f.read_text()
+
+
+USB_FILES = "COMPOSE_FILE=docker-compose.yml:docker-compose.zigbee-usb.yml"
+
+
+def test_a_usb_stick_brings_its_device_mapping_and_a_network_coordinator_none(tmp_path):
+    """No device mapping can be made in an unprivileged LXC guest, not even
+    /dev/null (13 Dec: the emergency install's z2m failed on it), so it lives in an
+    override file that only a USB stick brings."""
+    run, env = _zigbee_usb(tmp_path, "DIDA_ZIGBEE_DEVICE=/dev/serial/by-id/usb-stick\n")
+    assert run.returncode == 0 and env.count(USB_FILES) == 1
+    run, env = _zigbee_usb(tmp_path, env)
+    assert run.returncode == 0 and env.count(USB_FILES) == 1, "idempotent"
+    run, env = _zigbee_usb(tmp_path, "DIDA_ZIGBEE_DEVICE=\n" + USB_FILES + "\n")
+    assert run.returncode == 0 and "COMPOSE_FILE" not in env, "a network coordinator drops it"
+    run, env = _zigbee_usb(tmp_path, "DIDA_ZIGBEE_DEVICE=\n")
+    assert run.returncode == 0 and "COMPOSE_FILE" not in env
+
+
+def test_a_compose_file_list_of_someone_else_is_not_overwritten(tmp_path):
+    run, env = _zigbee_usb(tmp_path, "DIDA_ZIGBEE_DEVICE=/dev/ttyACM0\nCOMPOSE_FILE=mine.yml\n")
+    assert run.returncode == 1 and "FATAL" in run.stderr and "COMPOSE_FILE=mine.yml" in env
+
+
+def test_only_the_usb_override_maps_a_device():
+    z2m = COMPOSE.read_text().split("\n  zigbee2mqtt:\n", 1)[1].split("\n\n  #", 1)[0]
+    assert "devices:" not in z2m and "/dev/zigbee" not in z2m.replace("# ", "")
+    usb = (ROOT / "docker-compose.zigbee-usb.yml").read_text()
+    assert "${DIDA_ZIGBEE_DEVICE:?" in usb and ":/dev/zigbee" in usb
+    for script in ("install.sh", "deploy/upgrade.sh"):
+        assert "./deploy/zigbee-usb.sh" in (ROOT / script).read_text(), script

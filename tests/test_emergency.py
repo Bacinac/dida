@@ -146,3 +146,38 @@ def test_nothing_comes_back_by_itself_on_an_emergency_install():
     assert policies
     loose = [p for p in policies if "${DIDA_RESTART:-" not in p and p.strip() != '"no"']
     assert loose == []
+
+
+def _serve(tmp_path, command: str) -> subprocess.CompletedProcess:
+    """deploy/emergency/serve.sh in a stand-in checkout whose .env points the backups
+    at tmp_path/backups."""
+    home = tmp_path / "house"
+    (home / "deploy" / "emergency").mkdir(parents=True)
+    script = home / "deploy" / "emergency" / "serve.sh"
+    script.write_text((ROOT / "deploy" / "emergency" / "serve.sh").read_text())
+    (tmp_path / "backups").mkdir()
+    (home / ".env").write_text(f'DIDA_BACKUP_HOST="{tmp_path / "backups"}"\n')
+    return subprocess.run(["sh", str(script)], env={"SSH_ORIGINAL_COMMAND": command, "PATH": "/usr/bin:/bin"},
+                          capture_output=True, text=True)
+
+
+def test_a_restored_copy_is_marked_where_the_house_api_reads_it(tmp_path):
+    """The house's emergency_copy_stale alert reads /backups/emergency-copied; the
+    emergency install's key may set that mark and nothing else beside the copy."""
+    assert _serve(tmp_path, "copied").returncode == 0
+    marker = tmp_path / "backups" / "emergency-copied"
+    assert marker.exists() and time.time() - marker.stat().st_mtime < 60
+    alerts = (ROOT / "services" / "api" / "src" / "dida_api" / "alerts.py").read_text()
+    assert 'os.path.join(_BACKUP_DIR, "emergency-copied")' in alerts, "the api reads the same mark"
+
+
+def test_the_emergency_key_can_do_nothing_else(tmp_path):
+    done = _serve(tmp_path, "sh -c id")
+    assert done.returncode == 2 and "refused" in done.stderr
+
+
+def test_the_api_of_the_emergency_install_knows_it_is_one():
+    """emergency.holding() reads DIDA_EMERGENCY from the api's environment; without
+    it in compose the radio and the emergency_holding alert never see it."""
+    api = COMPOSE.read_text().split("\n  api:\n", 1)[1].split("\n  ui:\n", 1)[0]
+    assert "DIDA_EMERGENCY: ${DIDA_EMERGENCY:-}" in api

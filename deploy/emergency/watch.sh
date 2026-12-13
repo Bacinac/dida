@@ -29,12 +29,10 @@ need() { local v; v="$(env_read "$1")"; [ -n "$v" ] || { echo "FATAL: $1 is not 
 [ "$(env_read DIDA_EMERGENCY)" = 1 ] || { echo "FATAL: $ROOT is not an emergency install (DIDA_EMERGENCY=1)" >&2; exit 1; }
 HOUSE="$(need DIDA_EMERGENCY_HOUSE)"            # house addresses, e.g. "192.0.2.10:5273 198.51.100.10:5273"
 WITNESSES="$(need DIDA_EMERGENCY_WITNESSES)"    # host:port that must answer, e.g. "192.0.2.1:53 198.51.100.1:53"
-NTFY="$(need DIDA_EMERGENCY_NTFY)"              # ntfy topic URL for the takeover and handback notices
 STATE_HOST="$(need DIDA_STATE_HOST)"
 HANDBACK_AFTER=60
 
 say() { echo "$(TZ=Europe/Zagreb date '+%F %T') $*"; }
-notify() { curl -fsS -m 10 -H "Title: DIDA" -d "$1" "$NTFY" >/dev/null || say "could not send the notice: $1"; }
 
 coordinator() {
   # The serial port of the copied z2m configuration: tcp://<ip>:<port>.
@@ -89,11 +87,8 @@ take_over() {
   exec 9>"$RUN/lock"; flock 9
   touch "$RUN/active"
   say "taking the house over"
-  if docker compose up -d --remove-orphans; then
-    notify "Kuću vodi hitna DIDA: glavna DIDA ne odgovara, a koordinator je slobodan."
-  else
-    notify "Hitna DIDA nije se uspjela pokrenuti: glavna DIDA ne odgovara."
-  fi
+  # The takeover's notice is the emergency_holding alert its own api raises.
+  docker compose up -d --remove-orphans || say "FAILED to take the house over"
   flock -u 9
 }
 
@@ -102,7 +97,6 @@ hand_back() {
   say "the house answers again; handing back"
   stand_by
   rm -f "$RUN/active"
-  notify "Glavna DIDA opet vodi kuću; hitna DIDA stoji."
   flock -u 9
 }
 

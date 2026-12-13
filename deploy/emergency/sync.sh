@@ -20,7 +20,6 @@ env_read() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"
 [ "$(env_read DIDA_EMERGENCY)" = 1 ] || { echo "FATAL: $ROOT is not an emergency install (DIDA_EMERGENCY=1)" >&2; exit 1; }
 STATE_HOST="$(env_read DIDA_STATE_HOST)"
 PG_DB="$(env_read POSTGRES_DB)"; PG_DB="${PG_DB:-dida}"
-NTFY="$(env_read DIDA_EMERGENCY_NTFY)"
 LAN_IP="$(env_read DIDA_LAN_IP)"
 [[ "$LAN_IP" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "FATAL: DIDA_LAN_IP in $ROOT/.env is not an address: '$LAN_IP'" >&2; exit 1; }
 
@@ -30,17 +29,9 @@ exec 9>"$RUN/lock"; flock 9
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-fail() {
-  echo "SYNC FAILED: $*" >&2
-  # Loud once per outage: a copy that stopped coming makes a takeover run on an old
-  # house. The notice repeats only after a copy has come through again.
-  last="$(stat -c %Y "$STATE/synced" 2>/dev/null || echo 0)"
-  if [ $(( $(date +%s) - last )) -gt 3600 ] && [ ! -e "$STATE/sync-alerted" ]; then
-    curl -fsS -m 10 -H "Title: DIDA" -d "Hitna DIDA ne dobiva kopiju kuće više od sat vremena: $*" "$NTFY" >/dev/null \
-      && touch "$STATE/sync-alerted"
-  fi
-  exit 1
-}
+# A copy that stopped coming is the house's emergency_copy_stale alert: the house
+# hears of every restored copy (`copied`) and raises it when they stop.
+fail() { echo "SYNC FAILED: $*" >&2; exit 1; }
 
 ssh -o BatchMode=yes -o ConnectTimeout=15 dida-house dump > "$tmp/dida.dump" || fail "the database copy did not come"
 # Read every block, not just the table of contents: a dump cut off half way still
@@ -75,5 +66,5 @@ for f in configuration.yaml coordinator_backup.json database.db state.json; do
 done
 
 touch "$STATE/synced"
-rm -f "$STATE/sync-alerted"
+ssh -o BatchMode=yes -o ConnectTimeout=15 dida-house copied || fail "the house did not hear of the copy"
 echo "copied the house at $(TZ=Europe/Zagreb date '+%F %T')"

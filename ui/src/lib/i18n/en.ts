@@ -1184,6 +1184,8 @@ export const en = {
 	'alerts.rule.buffer_drop': 'History buffer drops',
 	'alerts.rule.breaker_open': 'Automation breaker tripped',
 	'alerts.rule.backup_stale': 'Backup is stale',
+	'alerts.rule.emergency_holding': 'Emergency install runs the house',
+	'alerts.rule.emergency_copy_stale': 'Emergency install copy is stale',
 	'alerts.rule.disk_low': 'Low disk space',
 	'alerts.rule.device_unreachable': 'Device unreachable',
 	'alerts.rule.alert_unrouted': 'Alerts have no recipient',

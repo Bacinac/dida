@@ -1184,6 +1184,8 @@ export const hr = {
 	'alerts.rule.buffer_drop': 'Ispuštanje povijesnog spremnika',
 	'alerts.rule.breaker_open': 'Breaker automatizacije aktiviran',
 	'alerts.rule.backup_stale': 'Backup zastario',
+	'alerts.rule.emergency_holding': 'Kuću vodi hitna DIDA',
+	'alerts.rule.emergency_copy_stale': 'Kopija za hitnu DIDA-u zastarjela',
 	'alerts.rule.disk_low': 'Malo prostora na disku',
 	'alerts.rule.device_unreachable': 'Uređaj nedostupan',
 	'alerts.rule.alert_unrouted': 'Uzbune nemaju primatelja',

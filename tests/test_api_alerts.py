@@ -14,7 +14,8 @@ from httpx import ASGITransport, AsyncClient
 # rather than printing its raw key at an admin who is trying to read the page.
 SEEDED_RULES = {"adapter_offline", "consumer_lag", "buffer_drop", "breaker_open",
                 "disk_low", "device_unreachable", "backup_stale", "alert_unrouted",
-                "service_down", "heating_fault", "baba_health", "lens_obstructed"}
+                "service_down", "heating_fault", "baba_health", "lens_obstructed",
+                "emergency_holding", "emergency_copy_stale"}
 
 
 

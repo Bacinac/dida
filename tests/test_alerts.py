@@ -14,8 +14,9 @@ from pathlib import Path
 import dida_api.alerts as alerts
 from dida_api.alerts import Evaluator, Msg, _disk_free_pct
 
-_SQL = Path("db/migrations/0106_alert_messages_hr.sql").read_text()
-# The Croatian the migration seeds, as the translations table will hold it.
+_SQL = "".join(Path(f"db/migrations/{m}.sql").read_text()
+               for m in ("0106_alert_messages_hr", "0114_emergency_alerts"))
+# The Croatian the migrations seed, as the translations table will hold it.
 HR = {k.replace("''", "'"): v.replace("''", "'") for k, v in
       re.findall(r"\('((?:[^']|'')*)',\s*'hr',\s*'((?:[^']|'')*)'\)", _SQL)}
 
@@ -553,6 +554,37 @@ async def test_a_lens_with_something_on_it_asks_for_cleaning(monkeypatch):
     assert conds["baba:b0b0:lens"][0] is False
 
 
+async def test_the_emergency_install_raises_that_it_holds_the_house(monkeypatch):
+    _patch_gather(monkeypatch, _snapshot())
+    rule = {"emergency_holding": {"severity": "critical", "threshold": None, "hold_s": 0}}
+    ev = Evaluator(StubApp())
+    monkeypatch.delenv("DIDA_EMERGENCY", raising=False)
+    assert [a for k, _s, a, _v, _m in await ev._conditions(rule)] == [False], "the house itself is quiet"
+    monkeypatch.setenv("DIDA_EMERGENCY", "1")
+    assert [a for k, _s, a, _v, _m in await ev._conditions(rule)] == [True], "the emergency install raises it"
+
+
+async def test_an_emergency_copy_that_stopped_coming_is_raised(monkeypatch, tmp_path):
+    import os
+    import time
+
+    _patch_gather(monkeypatch, _snapshot())
+    monkeypatch.setattr(alerts, "_BACKUP_DIR", str(tmp_path))
+    rule = {"emergency_copy_stale": {"severity": "warning", "threshold": 1, "hold_s": 0}}
+    ev = Evaluator(StubApp())
+
+    async def active():
+        return [a for k, _s, a, _v, _m in await ev._conditions(rule)]
+
+    assert await active() == [False], "a house without an emergency install was never copied"
+    marker = tmp_path / "emergency-copied"
+    marker.touch()
+    assert await active() == [False], "a fresh copy"
+    when = time.time() - 2 * 3600
+    os.utime(marker, (when, when))
+    assert await active() == [True], "two hours without a copy"
+
+
 def _templates() -> set[str]:
     """Every English template the alert code can say: Msg(...) texts, the fault
     tables, the BABA `why`, and the frames _notify wraps a message in."""
@@ -580,9 +612,9 @@ def test_every_alert_message_has_its_croatian_with_the_same_placeholders():
     templates = _templates()
     assert len(templates) > 30, "the walk found the templates"
     missing = sorted(templates - HR.keys())
-    assert not missing, f"0106 has no Croatian for: {missing}"
+    assert not missing, f"no Croatian for: {missing}"
     stale = sorted(HR.keys() - templates)
-    assert not stale, f"0106 translates what the code no longer says: {stale}"
+    assert not stale, f"translated, but the code no longer says it: {stale}"
     for en, hr in HR.items():
         assert set(re.findall(r"\{\w+\}", en)) == set(re.findall(r"\{\w+\}", hr)), en
 

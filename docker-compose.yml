@@ -694,6 +694,8 @@ services:
       <<: [*dida-env, *dida-pg]
       DIDA_API_PORT: ${DIDA_API_PORT:-8090}
       DIDA_CORS_ORIGINS: ${DIDA_CORS_ORIGINS:-}
+      # 1 on the emergency install (deploy/emergency/): radio to the HEOS player, emergency_holding raised.
+      DIDA_EMERGENCY: ${DIDA_EMERGENCY:-}
       # THIS host's address on the LAN the AV devices are on — what the SSDP
       # adapters bind discovery to and the cast panel URL names.
       # SEED ONLY: the api copies these into app_settings on first boot and nothing

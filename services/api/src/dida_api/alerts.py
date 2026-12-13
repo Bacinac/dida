@@ -45,6 +45,7 @@ from dida_core.liveness import LIVENESS_SERVICES, STALE_AFTER_S, liveness_subjec
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from dida_api import emergency
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.backup import _BACKUP_DIR
 from dida_api.errors import Refusal
@@ -139,6 +140,33 @@ def _newest_backup_age_h() -> float | None:
     if not newest:
         return None
     return max(0.0, (time.time() - newest) / 3600.0)
+
+
+def _emergency_copy_age_h() -> float | None:
+    """Hours since the emergency install last restored its copy of the house, which
+    deploy/emergency/serve.sh marks beside the backups; None on a house that has no
+    emergency install, which has never been copied."""
+    try:
+        return max(0.0, (time.time() - os.stat(os.path.join(_BACKUP_DIR, "emergency-copied")).st_mtime) / 3600.0)
+    except FileNotFoundError:
+        return None
+
+
+def _emergency_conditions(rules: dict[str, dict]) -> list[tuple[str, str, bool, float, Msg]]:
+    out: list[tuple[str, str, bool, float, Msg]] = []
+    if "emergency_holding" in rules:
+        holding = emergency.holding()
+        out.append(("emergency_holding", "", holding, 1.0 if holding else 0.0,
+                    Msg("The emergency install is running the house") if holding
+                    else Msg("The house runs on its own installation")))
+    if "emergency_copy_stale" in rules:
+        hours = _emergency_copy_age_h()
+        thr = rules["emergency_copy_stale"]["threshold"] or 1
+        out.append(("emergency_copy_stale", "", hours is not None and hours > thr,
+                    float(hours if hours is not None else -1),
+                    Msg("The emergency install last copied the house {hours} h ago",
+                        {"hours": round(hours or 0)})))
+    return out
 
 
 def _disk_free_pct(path: str) -> float | None:
@@ -319,6 +347,8 @@ class Evaluator:
                         float(hours if hours is not None else -1),
                         Msg("There is no backup") if hours is None
                         else Msg("The newest backup is {hours} h old", {"hours": round(hours)})))
+
+        out += _emergency_conditions(rules)
 
         if "disk_low" in rules:
             free = _disk_free_pct(STATE_PATH)

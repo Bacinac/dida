@@ -45,6 +45,9 @@ mkdir "$tmp/z2m" && tar -C "$tmp/z2m" -xf "$tmp/z2m.tar" && [ -s "$tmp/z2m/datab
 # Restore beside the live database and swap names, so a restore that breaks half way
 # leaves the previous copy in place. Nothing but this script is connected while the
 # install stands by.
+# The dump names the house's roles as owners and grantees; keys creates them from
+# DIDA_SECRET_KEY, the house's own, and changes nothing when they exist.
+docker compose run --rm --no-deps keys >/dev/null 2>&1 || fail "the database roles could not be made"
 psql_su() { printf '%s\n' "$1" | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d postgres' >/dev/null; }
 psql_su 'DROP DATABASE IF EXISTS dida_sync'
 psql_su 'CREATE DATABASE dida_sync'

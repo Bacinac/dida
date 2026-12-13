@@ -255,3 +255,14 @@ def test_a_host_without_curl_is_refused_loudly(tmp_path):
                                                 text=True).stdout.strip())
     run = subprocess.run(["/bin/bash", str(WATCH)], env={"PATH": str(bin_)}, capture_output=True, text=True)
     assert run.returncode == 1 and "FATAL: curl is missing" in run.stderr, run
+
+
+def test_the_copy_makes_the_house_roles_before_it_restores():
+    """The house's dump names dida_app and the other roles as owners; on an install
+    that has never started its stack they exist only once keys has run (13 Dec: the
+    first copy stopped at `role "dida_app" does not exist`)."""
+    code = "\n".join(ln for ln in (ROOT / "deploy" / "emergency" / "sync.sh").read_text().splitlines()
+                     if not ln.lstrip().startswith("#"))
+    keys = code.index("docker compose run --rm --no-deps keys")
+    assert '|| fail "the database roles could not be made"' in code[keys:keys + 120]
+    assert keys < code.index("-d dida_sync'"), "roles before the restore"

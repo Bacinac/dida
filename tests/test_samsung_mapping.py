@@ -454,3 +454,38 @@ async def test_a_command_the_model_cannot_take_never_leaves(rig):
         await rig.handle_command(_command(washer, "on_off", "turn_on", {}))
     assert washer.link.written == []
     await rig._drop(washer)
+
+
+def _setting(washer, key: str, cap: str, command: str, value) -> Command:
+    return Command(entity_id=f"{washer.entity}:{key}", capability=cap, command=command,
+                   args={"value": value}, ts_ns=1)
+
+
+async def test_finish_at_chosen_before_its_time_waits_for_the_time_and_then_is_sent(rig, monkeypatch):
+    # 01:11, a programme of 2 h 44 min: the time offered is the earliest end, never one
+    # reckoned hours before (12.12.: an hour-old 03:40 refused "finish at" outright).
+    monkeypatch.setattr(SamsungAdapter, "_now", lambda self: 1 * 3600 + 11 * 60)
+    washer = await _served(rig, lambda a: a.reachable)
+    assert rig._bus.states["delay/enum"] == "off"
+    assert rig._bus.states["delay_at/time"] == 3 * 60 + 55
+    await rig.handle_command(_setting(washer, "delay", "enum", "set_option", "finish at"))
+    assert washer.link.written == []                    # no time chosen yet: nothing leaves
+    assert rig._bus.states["delay/enum"] == "finish at"
+    await rig.handle_command(_setting(washer, "delay_at", "time", "set_time", 10 * 60))
+    path, body = washer.link.written[-1]
+    assert path == ("operational", "state", "vs", "0")
+    assert body == {"x.com.samsung.da.delayEndTime": "08:49:00"}   # 01:11 → 10:00
+    assert rig._bus.states["delay/enum"] == "finish at"
+    assert rig._bus.states["delay_at/time"] == 10 * 60
+    await rig._drop(washer)
+
+
+async def test_a_time_chosen_first_is_sent_when_finish_at_is_chosen(rig, monkeypatch):
+    monkeypatch.setattr(SamsungAdapter, "_now", lambda self: 1 * 3600 + 11 * 60)
+    washer = await _served(rig, lambda a: a.reachable)
+    await rig.handle_command(_setting(washer, "delay_at", "time", "set_time", 10 * 60))
+    assert washer.link.written == []                    # off: the time is only kept
+    assert rig._bus.states["delay_at/time"] == 10 * 60
+    await rig.handle_command(_setting(washer, "delay", "enum", "set_option", "finish at"))
+    assert washer.link.written[-1][1] == {"x.com.samsung.da.delayEndTime": "08:49:00"}
+    await rig._drop(washer)

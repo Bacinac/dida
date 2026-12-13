@@ -39,6 +39,7 @@ from dida_adapter_samsung.mapping import (
     DELAY_MODES,
     DELAY_NOW,
     DELAY_OFF,
+    DELAY_START,
     NAMESPACE,
     OBSERVE_PATHS,
     SEED_PATH,
@@ -175,6 +176,9 @@ class Appliance:
         # The delay as a person set it; the appliance itself holds only a countdown.
         self.delay_mode = DELAY_OFF
         self.delay_at: int | None = None
+        # Whether a person chose that time. Until one does, it is the earliest end
+        # and follows the clock, so it is never a stale time from hours ago.
+        self.delay_set = False
         self.reachable: bool | None = None
         self.misses = 0
         self.error = ""
@@ -401,14 +405,20 @@ class SamsungAdapter:
     async def _project_delay(self, a: Appliance) -> None:
         assert self._bus is not None
         left = delay_left(a.res)
+        running = machine_state(a.res) == "run"
         if left == 0:
-            a.delay_mode = DELAY_NOW if machine_state(a.res) == "run" else DELAY_OFF
+            if a.delay_mode in (DELAY_START, DELAY_END) and a.delay_set:
+                # A delay that was sent has run out, or was cleared at the appliance.
+                a.delay_mode, a.delay_set = (DELAY_NOW if running else DELAY_OFF), False
+            elif a.delay_mode in (DELAY_OFF, DELAY_NOW):
+                a.delay_mode = DELAY_NOW if running else DELAY_OFF
         elif a.delay_mode in (DELAY_OFF, DELAY_NOW):
             # Set at the appliance, or before this process started: all the board
             # says is when the cycle ends.
             a.delay_mode = DELAY_END
             a.delay_at = ((self._now() + left) // 60) % 1440
-        if a.delay_at is None:
+            a.delay_set = True
+        if a.delay_at is None or not a.delay_set:
             a.delay_at = (-(-(self._now() + programme(a.res)) // 60)) % 1440
         idle = remote_control(a.res) and machine_state(a.res) == "stop"
         options = DELAY_MODES if idle else (a.delay_mode,)
@@ -436,11 +446,12 @@ class SamsungAdapter:
 
     # --- commands ----------------------------------------------------------
 
-    def _delay_command(self, a: Appliance, setting: str, command: Command, args: dict) -> tuple[Write | None, str, int]:
+    def _delay_command(self, a: Appliance, setting: str, command: Command, args: dict) -> tuple[Write | None, str, int, bool]:
         """What a command on when the programme starts, or on its time, means: the
         write, if the appliance is to hear of it, and the choice and time to keep
-        once it took."""
-        mode, at = a.delay_mode, a.delay_at
+        once it took. A clock choice made before its time waits for the time: only
+        a time a person set is sent."""
+        mode, at, chosen = a.delay_mode, a.delay_at, a.delay_set
         if setting == "delay":
             if command.command != "set_option" or args.get("value") not in DELAY_MODES:
                 raise Refused(f"the delay takes {', '.join(DELAY_MODES)}")
@@ -449,21 +460,25 @@ class SamsungAdapter:
             value = args.get("value")
             if command.command != "set_time" or not isinstance(value, int) or not 0 <= value < 1440:
                 raise Refused("the delay time is a minute of the day")
-            at = value
+            at, chosen = value, True
         if at is None:
             raise Refused("this appliance has no delay")
         if mode == DELAY_NOW:
             if setting != "delay":
-                return None, a.delay_mode, at   # a time alone starts nothing
+                return None, a.delay_mode, at, chosen   # a time alone starts nothing
             if delay_left(a.res):
                 raise Refused("a delay is set: turn it off first")
-            return write_for("enum", "set_option", {"value": "run"}, a.res), DELAY_NOW, at
+            return write_for("enum", "set_option", {"value": "run"}, a.res), DELAY_NOW, at, chosen
         if mode == DELAY_OFF:
+            if setting == "delay":
+                chosen = False   # the time follows the clock again
             # Nothing to clear is nothing to send: the time is only kept for later.
             write = delay_write(0, a.res) if delay_left(a.res) or setting == "delay" else None
+        elif not chosen:
+            write = None
         else:
             write = delay_write(delay_for(mode, at, self._now(), programme(a.res)), a.res)
-        return write, mode, at
+        return write, mode, at, chosen
 
 
     async def handle_command(self, command: Command) -> None:
@@ -472,11 +487,11 @@ class SamsungAdapter:
         if a is None or a.link is None or not a.res:
             raise CommandRejected(f"{command.entity_id} is not connected")
         args = dict(command.args or {})
-        kept: tuple[str, int] | None = None
+        kept: tuple[str, int, bool] | None = None
         try:
             if setting in ("delay", "delay_at"):
                 write, *held = self._delay_command(a, setting, command, args)
-                kept = (held[0], held[1])
+                kept = (held[0], held[1], held[2])
             elif setting:
                 write = setting_write(setting, command.command, args, a.res)
             else:
@@ -493,7 +508,7 @@ class SamsungAdapter:
                 raise CommandRejected(f"{command.command} failed: {exc}") from exc
             a.res[write.href] = rep
         if kept is not None:
-            a.delay_mode, a.delay_at = kept
+            a.delay_mode, a.delay_at, a.delay_set = kept
         log.info("samsung: %s %s sent to %s (%s)", command.capability, command.command, a.name, command.source or "?")
         await self._project(a)
         a.wake.set()

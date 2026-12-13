@@ -33,9 +33,7 @@ class StatusReporter:
     with a human detail when it fails. The UI turns this into a coloured badge
     on the adapter card so onboarding fails loud instead of silently.
 
-    States: ``idle`` | ``connecting`` | ``ok`` | ``error`` | ``unavailable``.
-    ``unavailable`` is set by the runner, never by an adapter: the installation
-    runs from its standby copy and this adapter's backend stayed behind.
+    States: ``idle`` | ``connecting`` | ``ok`` | ``error``.
     """
 
     #: State -> journal kind. `idle` and `connecting` are deliberately absent:
@@ -90,9 +88,6 @@ class StatusReporter:
 
     def error(self, detail: str = "") -> None:
         self.set("error", detail)
-
-    def unavailable(self, detail: str = "") -> None:
-        self.set("unavailable", detail)
 
     def snapshot(self) -> dict:
         return {"state": self._state, "detail": self._detail, "since": self._since}

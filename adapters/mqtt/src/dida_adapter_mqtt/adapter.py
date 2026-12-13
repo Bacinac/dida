@@ -413,11 +413,6 @@ class MqttAdapter:
                     "device/remove", {"id": req["id"], "force": bool(req.get("force"))}, 30)
             elif action == "availability":
                 result = {"enabled": self._z_avail}
-            elif action == "health":
-                # Asked, never read off the retained bridge/state: only a running
-                # zigbee2mqtt with a coordinator that answered replies to this.
-                answer = await self._zreq("health_check", {}, 5)
-                result = {"healthy": (answer.get("data") or {}).get("healthy") is True}
             elif action == "set_availability":
                 enabled = bool(req.get("enabled"))
                 result = await self._zreq(

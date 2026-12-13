@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { alertText } from "#lib/alerts.js";
-  import { api, type ActiveAlert, type OrphansData, type Standby, type SystemStats } from "#lib/api.js";
+  import { api, type ActiveAlert, type OrphansData, type SystemStats } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
   import { errMsg } from "#lib/errors.js";
-  import { Button, Card, Notice, Picks, SaveButton, Stats, Tag, formatNumber, type TagTone } from "#lib/kit/index.js";
+  import { Button, Card, Notice, Stats, Tag, formatNumber, type TagTone } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { shortDateTime } from "#lib/dt.js";
   import { Page, Section } from "#lib/ui/index.js";
@@ -71,38 +71,8 @@
     }
   }
 
-  let standby = $state<Standby | null>(null);
-  let offline = $state<string[]>([]);
-  let offlineBusy = $state(false);
-  let offlineErr = $state("");
-  const sorted = (names: string[]) => [...names].sort((a, b) => a.localeCompare(b, "hr", { sensitivity: "base" }));
-  const offlineDirty = $derived(!!standby && sorted(offline).join() !== sorted(standby.offline).join());
-
-  async function loadStandby() {
-    try {
-      standby = await api.standby();
-      offline = standby.offline;
-    } catch (e) {
-      offlineErr = errMsg(e);
-    }
-  }
-
-  async function saveOffline() {
-    offlineBusy = true;
-    offlineErr = "";
-    try {
-      await api.setStandby(offline);
-      await loadStandby();
-    } catch (e) {
-      offlineErr = errMsg(e);
-    } finally {
-      offlineBusy = false;
-    }
-  }
-
   onMount(() => {
     load();
-    loadStandby();
     timer = setInterval(load, 3000); // live poll — the engine counters move in real time
   });
   onDestroy(() => clearInterval(timer));
@@ -126,7 +96,6 @@
     idle: "quiet",
     error: "err",
     offline: "quiet",
-    unavailable: "quiet",
   };
 </script>
 
@@ -235,15 +204,5 @@
         {/each}
       </div>
     </Section>
-
-    {#if standby && auth.isAdmin}
-      <Section title={t("system.standbyOffline")}>
-        <div class="flex flex-wrap items-center gap-2">
-          <Picks many picks={sorted(standby.adapters).map((a) => ({ key: a, label: a }))} bind:chosen={offline} />
-          <SaveButton size="small" dirty={offlineDirty} saving={offlineBusy} onclick={saveOffline} />
-        </div>
-        {#if offlineErr}<Notice tone="err">{offlineErr}</Notice>{/if}
-      </Section>
-    {/if}
   {/if}
 </Page>

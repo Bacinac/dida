@@ -156,16 +156,6 @@ const mirror = new StateMirror((update) => matterState.apply(update), (error) =>
     requestSync();
 });
 let bridgeReady = false;
-const bootedAt = Date.now() / 1000;
-// The status every bus client answers (dida_core.health): `ok` once the Matter
-// server is up. The api waits for it before a standby copy may send a command.
-nc.subscribe("dida.status.matter-bridge", {
-    callback: (_err, msg) => {
-        msg.respond(new TextEncoder().encode(JSON.stringify({
-            state: bridgeReady ? "ok" : "connecting", detail: "", since: bootedAt,
-        })));
-    },
-});
 let syncRequested = false;
 let syncTask: Promise<void> | undefined;
 const bootGeneration = mirror.begin();

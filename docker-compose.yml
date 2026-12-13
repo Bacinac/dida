@@ -745,11 +745,6 @@ services:
     volumes:
       # Persist the JWT secret-key + bootstrap_admin_password across restarts.
       - ${DIDA_STATE_HOST}/api:/state
-      # The standby mark (deploy/standby-start.sh, dida_core.standby). A directory
-      # of the host's /run and never a named volume: /run is not on the replicated
-      # disk, so the mark cannot come back with it. Short syntax on purpose — the
-      # daemon creates the directory at every start, and /run is empty after a boot.
-      - /run/dida:/run/dida
       - androidtv_snap:/snap
       # Scheduled backups land here (config .dump + history .tar.gz). Default is a
       # dir on the logs volume — SEPARATE from /state where the DB lives — so a

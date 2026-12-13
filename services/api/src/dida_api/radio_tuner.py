@@ -3,8 +3,7 @@ a schedule, …) can cycle the stations on a player.
 
 The stations are OPUS's: the api asks the player for them (cached a minute) and
 this only resolves the neighbouring one and pushes a `play_media` command, exactly
-like the media page does. In standby the player and its DAC stayed on the machine
-that fell, so the tuner plays the kept list on the house's HEOS player instead. Entity `radio:tuner` has no adapter — the API handles
+like the media page does. Entity `radio:tuner` has no adapter — the API handles
 its commands directly. Target player and current station persist in
 `app_settings`, so a restart (and the next prev/next) resume from where the
 listener left off.
@@ -18,14 +17,7 @@ from __future__ import annotations
 import json
 import logging
 
-from dida_core import (
-    CapabilityError,
-    Command,
-    app_setting,
-    prepare_command,
-    set_app_setting,
-    standby,
-)
+from dida_core import CapabilityError, Command, app_setting, prepare_command, set_app_setting
 from dida_core.media import STATIONS_SUBJECT
 
 from dida_api import opus
@@ -36,21 +28,7 @@ TUNER = "radio:tuner"
 
 
 async def resolve_target(pool) -> str | None:
-    if standby.active():
-        return await _standby_target(pool)
     return (await app_setting(pool, "radio_player")) or None
-
-
-async def _standby_target(pool) -> str | None:
-    """The house's one HEOS player. With none, or several, there is no saying which
-    amplifier was meant, and the tuner refuses instead of picking."""
-    players = [r["entity_id"] for r in await pool.fetch(
-        "SELECT entity_id FROM entities WHERE adapter = 'heos' "
-        "AND capabilities @> '[\"media_transport\"]'::jsonb ORDER BY entity_id")]
-    if len(players) != 1:
-        log.error("radio_tuner: standby needs exactly one HEOS player, found %d", len(players))
-        return None
-    return players[0]
 
 
 async def _set_current(pool, station_id: int) -> None:

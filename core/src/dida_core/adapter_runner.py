@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import os
 import signal
@@ -39,22 +38,9 @@ from dida_core.bus import Bus
 from dida_core.health import StatusReporter
 from dida_core.journal import emit_journal
 from dida_core.logbus import attach_log_bus
-from dida_core.reachability import reassert_loop, set_reachable
-from dida_core.standby import STATE_SUBJECT, UNAVAILABLE_DETAIL, holds_commands
+from dida_core.reachability import reassert_loop
 
 log = logging.getLogger("dida.adapter")
-
-
-async def _stand_aside(bus, broker, name: str) -> None:
-    """What an adapter does in standby when its backend stayed on the machine that
-    fell: say once that its devices are out of reach, then wait. It never dials,
-    so there is no retry and no error to repeat."""
-    keys = sorted({e["device_key"] for e in await broker.call("entities", own=True)
-                   if e.get("device_key")})
-    for key in keys:
-        await set_reachable(bus, key, name, False, detail=UNAVAILABLE_DETAIL)
-    log.info("adapter %s unavailable in standby — %d device(s) marked out of reach", name, len(keys))
-    await asyncio.Event().wait()
 
 
 async def run_adapter(adapter) -> None:
@@ -74,13 +60,6 @@ async def run_adapter(adapter) -> None:
     adapter.status = status  # adapters report via self.status.{idle,ok,error,...}
     adapter.broker = Broker(bus, name)  # config, secrets and house facts — no database
 
-    # Asked before anything is dialled: in standby an adapter whose backend stayed
-    # behind stands aside, and none sends a command until the api says the copy has
-    # heard its own Zigbee and Matter. No answer is no start — the container exits
-    # and comes back, it never guesses full mode.
-    mode = await adapter.broker.call("standby")
-    absent = bool(mode.get("active") and mode.get("offline"))
-
     health = HealthMarker("dida", f"adapter-{name}")
 
     # Command dispatch: per-entity ORDERED, cross-entity CONCURRENT. NATS delivers
@@ -98,11 +77,6 @@ async def run_adapter(adapter) -> None:
         async def _run() -> None:
             async with lock:
                 try:
-                    if absent:
-                        raise CommandRejected("unavailable while the house runs from standby")
-                    if holds_commands(mode):
-                        raise CommandRejected(
-                            "standby has not heard Zigbee and Matter yet — no command leaves")
                     await adapter.handle_command(command)
                 except CommandRejected as exc:
                     log.warning("command %s %s/%s rejected: %s", command.entity_id,
@@ -131,19 +105,6 @@ async def run_adapter(adapter) -> None:
     await bus.subscribe_reannounce(name)
 
     stop = asyncio.Event()
-
-    async def _on_mode(msg) -> None:
-        told = json.loads(msg.data)
-        if bool(told.get("active")) != bool(mode.get("active")):
-            # The mark appeared after this adapter had started: start again in the
-            # mode the house is really in (the container's restart policy does it).
-            log.warning("adapter %s: standby mode changed under it — restarting", name)
-            stop.set()
-        elif told.get("settled") and not mode.get("settled"):
-            mode["settled"] = True
-            log.info("adapter %s: standby settled — commands pass", name)
-
-    await bus.nc.subscribe(STATE_SUBJECT, cb=_on_mode)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
@@ -157,11 +118,7 @@ async def run_adapter(adapter) -> None:
     # engine still starting after a deploy — the device stays wrong until something
     # flaps. See dida_core.reachability.
     spawn(reassert_loop(bus), log=log, name=f"reachability re-assert {name}")
-    if absent:
-        status.unavailable(UNAVAILABLE_DETAIL)
-        start_task = asyncio.create_task(_stand_aside(bus, adapter.broker, name))
-    else:
-        start_task = asyncio.create_task(adapter.start(bus))
+    start_task = asyncio.create_task(adapter.start(bus))
 
     def _on_start_done(t: asyncio.Task) -> None:
         # A start() that crashes early must fail loud (and trigger shutdown),

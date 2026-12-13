@@ -45,7 +45,6 @@ from dida_core.liveness import LIVENESS_SERVICES, STALE_AFTER_S, liveness_subjec
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from dida_api import standby
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.backup import _BACKUP_DIR
 from dida_api.errors import Refusal
@@ -348,15 +347,12 @@ class Evaluator:
         device_key so several down devices are several alerts, each clearing on its
         own recovery. The verdict comes from the adapter (esphome connection, z2m
         availability, …), never from a stale timestamp — a switch quiet for hours is
-        not unreachable, and this must not say so. The devices of an adapter standing
-        aside in standby are out of reach by arrangement, which the one standby
-        notice already said."""
+        not unreachable, and this must not say so."""
         return [("device_unreachable", d["device_key"], True, 1.0,
                  Msg("Device “{name}” is unreachable", {"name": d["nm"]}))
                 for d in await self.app.state.pool.fetch(
                     "SELECT device_key, COALESCE(label, name, device_key) AS nm "
-                    "FROM devices WHERE reachable = false AND adapter <> ALL($1::text[]) "
-                    "ORDER BY device_key", await standby.absent(self.app.state.pool))]
+                    "FROM devices WHERE reachable = false ORDER BY device_key")]
 
     async def _alert_unrouted(self) -> tuple[str, str, bool, float, Msg]:
         wanted = await alert_recipients(self.app.state.pool)

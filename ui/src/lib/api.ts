@@ -12,13 +12,6 @@ const API = "/api";
 export type Scalar = boolean | number | string;
 
 // Live system health (GET /system/stats) — engine throughput + adapter badges + DB.
-export interface Standby {
-  active: boolean;
-  settled: boolean; // Zigbee and Matter have reported; commands pass
-  offline: string[]; // adapters whose backend stays on the machine that fell
-  adapters: string[];
-}
-
 export interface SystemStats {
   engine: {
     accepted: number;
@@ -1786,16 +1779,6 @@ export const api = {
   systemStats: (): Promise<SystemStats> =>
     request(`/system/stats`).then(jsonOrThrow),
 
-  // Whether the house runs from its standby copy, and which adapters stand aside then.
-  standby: (): Promise<Standby> =>
-    request(`/standby`).then(jsonOrThrow),
-  setStandby: (offline: string[]): Promise<null> =>
-    request(`/standby`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ offline }),
-    }).then(jsonOrThrow),
-
   // Rules pointing at entities that no longer exist. Nothing enforces these
   // references, so a rename leaves them dangling and silently dead.
   systemOrphans: (): Promise<OrphansData> =>
@@ -2130,7 +2113,7 @@ export interface AdapterField {
   configured: boolean;
 }
 export interface AdapterStatus {
-  state: "idle" | "connecting" | "ok" | "error" | "unavailable"; // unavailable = stands aside in standby
+  state: "idle" | "connecting" | "ok" | "error";
   detail: string;
   since: number;
 }

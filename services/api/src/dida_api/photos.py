@@ -65,8 +65,7 @@ async def photos_random(
     try:
         drawn = await opus.get(pool, "/photos/wall", count=count)
     except opus.OpusUnavailable as exc:
-        if not isinstance(exc, opus.OpusStandby):
-            log.warning("photos: %s", exc)
+        log.warning("photos: %s", exc)
         raise Refusal(502, "photos.source_unavailable") from None
     return {"photos": [
         {"id": p["id"], "taken_at": p.get("taken_at"),
@@ -86,8 +85,7 @@ async def photo_preview(
     try:
         data = await opus.fetch(request.app.state.pool, f"/photos/{checksum}/preview")
     except opus.OpusUnavailable as exc:
-        if not isinstance(exc, opus.OpusStandby):
-            log.warning("photos: %s", exc)
+        log.warning("photos: %s", exc)
         raise Refusal(502, "photos.source_unavailable") from None
     try:
         jpeg = await anyio.to_thread.run_sync(_for_panel, data)

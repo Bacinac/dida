@@ -157,7 +157,6 @@ async def test_an_adapter_speaks_only_in_its_own_name(login, theirs, ours):
     "dida.events",
     "dida.automation.run",
     "dida.engine.stats",
-    "dida.standby",
     "dida.cfg.shelly",
     "dida.command.shelly.shelly:probe",
     "_INBOX.core.probe",

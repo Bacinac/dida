@@ -4,8 +4,12 @@ What there is to listen to is not the house's to keep: the records, the songs
 and the stations live in OPUS, and so do the bytes. DIDA holds the devices and
 the rooms; when somebody in a room asks for music, this module asks the player
 what exists and where its bytes are, and the adapters hand that to the device.
-Nothing is copied here — a station list of ours would be the list still naming a
-station a month after it was removed over there.
+Nothing is served from a copy while the player answers — a station list of ours
+would be the list still naming a station a month after it was removed over there.
+
+The one copy is the station list as the player last gave it (`radio_stations`),
+kept for the emergency install alone: the player is on the machine that fell, a
+station's address is the station's own, and the radio must still play.
 
 One credential, the household's service token. In OPUS it is nobody's, so it
 reaches only what the house may: the shelf, the queue, the stations, the
@@ -15,14 +19,16 @@ through as a path.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
 from urllib.parse import urlsplit
 
 import httpx
-from dida_core import host_setting
+from dida_core import app_setting, host_setting, set_app_setting
 
+from dida_api import emergency
 from dida_api.common import stored_api_key
 
 log = logging.getLogger("dida.api.opus")
@@ -36,6 +42,14 @@ class OpusUnavailable(Exception):
     """OPUS is not configured, not reachable, or refused — said out loud, never
     read as an empty shelf."""
 
+
+class OpusAway(OpusUnavailable):
+    """The emergency install holds the house and the player stayed on the machine
+    that fell: expected, and not worth a line in the log each time something asks."""
+
+
+STATIONS_KEY = "radio_stations"
+_kept: str | None = None
 
 _client: httpx.AsyncClient | None = None
 _client_for: tuple[str, str] | None = None
@@ -53,6 +67,8 @@ async def configured(pool) -> bool:
 async def _http(pool) -> httpx.AsyncClient:
     """One connection pool per (address, token), rebuilt when either changes."""
     global _client, _client_for
+    if emergency.holding():
+        raise OpusAway("OPUS is not reachable from the emergency install")
     url = await base(pool)
     token = await stored_api_key(pool, "opus_token") or ""
     if not url or not token:
@@ -137,6 +153,8 @@ async def stations(pool) -> list[dict]:
     adapters classifying what a box is playing and the browse page all ask, and
     none of them needs an answer fresher than that."""
     global _stations
+    if emergency.holding():
+        return await _kept_stations(pool)
     at, kept = _stations
     now = time.monotonic()
     if kept and now - at < _STATIONS_TTL:
@@ -149,7 +167,34 @@ async def stations(pool) -> list[dict]:
         raise
     rows = [_station(s) for s in (found.get("stations") if isinstance(found, dict) else [])]
     _stations = (now, rows)
+    await _keep_stations(pool, rows)
     return rows
+
+
+async def _keep_stations(pool, rows: list[dict]) -> None:
+    """Written only when the list changed, so the row's age says when it did."""
+    global _kept
+    if _kept is None:
+        _kept = await app_setting(pool, STATIONS_KEY) or ""
+    raw = json.dumps(rows, ensure_ascii=False)
+    if rows and raw != _kept:
+        await set_app_setting(pool, STATIONS_KEY, raw)
+        _kept = raw
+
+
+async def _kept_stations(pool) -> list[dict]:
+    raw = await app_setting(pool, STATIONS_KEY)
+    if not raw:
+        raise OpusAway("the house kept no station list before it fell")
+    return json.loads(raw)
+
+
+async def station(pool, station_id: int) -> dict:
+    """One station of the kept list, as a queue row a device can be handed."""
+    found = next((s for s in await _kept_stations(pool) if s["id"] == station_id), None)
+    if found is None:
+        raise OpusAway(f"station {station_id} is not in the kept list")
+    return {"uri": found["url"], "title": found["name"], "art": ""}
 
 
 def _artist(a: dict) -> dict:

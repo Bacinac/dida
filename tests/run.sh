@@ -208,7 +208,7 @@ $RUN dida/api:latest -c "$INSTALL; export PYTHONPATH=$PP_API:/w/services/runner/
     tests/test_failure_gate.py tests/test_geo.py tests/test_ids.py tests/test_media_util.py \
     tests/test_bus_subjects.py tests/test_bus_identity.py tests/test_device_type.py tests/test_health.py tests/test_logbus.py tests/test_logsetup.py \
     tests/test_layering.py \
-    tests/test_presence.py tests/test_bus.py tests/test_discovery.py tests/test_adapter_runner.py \
+    tests/test_presence.py tests/test_bus.py tests/test_discovery.py tests/test_adapter_runner.py tests/test_emergency_radio.py \
     tests/test_automations_core.py tests/test_alerts.py tests/test_refusals.py \
     tests/test_heating_core.py \
     tests/test_help_docs.py \
@@ -216,7 +216,7 @@ $RUN dida/api:latest -c "$INSTALL; export PYTHONPATH=$PP_API:/w/services/runner/
     tests/test_iammeter_mapping.py tests/test_peer_mapping.py \
     tests/test_api_camera_auth.py tests/test_unconfigured_adapters.py tests/test_ws_events.py \
     tests/test_landroid_control.py tests/test_landroid_state.py tests/test_runner_env.py tests/test_host_settings.py \
-    tests/test_stats.py tests/test_planvision_errors.py tests/test_upgrade_guard.py \
+    tests/test_stats.py tests/test_planvision_errors.py tests/test_upgrade_guard.py tests/test_emergency.py \
     tests/test_orphan_references.py tests/test_setting_registry.py tests/test_pool_budget.py tests/test_compose_boundary.py tests/test_broker.py tests/test_broker_scope.py tests/test_camera_urls.py tests/test_adapters_api.py tests/test_camera_access.py tests/test_owntracks_auth.py tests/test_backup_files.py tests/test_assistant_boundary.py tests/test_smartthings_oauth.py tests/test_media_proxies.py tests/test_entry_surface.py tests/test_settings_secrets.py tests/test_push_subscriptions.py tests/test_schedule_routes.py tests/test_history_access.py tests/test_camera_snapshots.py tests/test_migration_scope.py tests/test_pipeline_dac.py tests/test_local_time.py tests/test_reachability.py tests/test_reachability_reassert.py tests/test_people.py \
     core/src/home_core/tests"
 

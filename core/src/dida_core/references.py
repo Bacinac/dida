@@ -216,6 +216,7 @@ SETTING_REFERENCES: dict[str, tuple[str, ...]] = {
     "presence_hidden": ("[]",),
     "radio_current_id": (),
     "radio_player": ("",),
+    "radio_stations": (),
     "smartthings_locations": (),
     "vlan_config": (),
     "vlan_status": (),

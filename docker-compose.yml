@@ -47,7 +47,7 @@ x-docker-proxy: &docker-proxy
   group_add:
     - "${DIDA_DOCKER_GID:?DIDA_DOCKER_GID unset — run install.sh or deploy/upgrade.sh}"
   <<: *dida-logging
-  restart: unless-stopped
+  restart: ${DIDA_RESTART:-unless-stopped}
 
 services:
 
@@ -88,7 +88,7 @@ services:
     depends_on:
       keys:
         condition: service_completed_successfully
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8222/healthz || exit 1"]
       interval: 10s
@@ -146,7 +146,7 @@ services:
       # mount, so the directory carries no version; the Postgres 18 data of earlier
       # installs stays in `pgdata18`, the way back to the previous compose file.
       - ${DIDA_STATE_HOST}/pgdata:/var/lib/postgresql
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dida} -d ${POSTGRES_DB:-dida}"]
       interval: 10s
@@ -173,7 +173,7 @@ services:
         hard: 262144
     volumes:
       - ${DIDA_STATE_HOST}/clickhouse:/var/lib/clickhouse
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8123/ping || exit 1"]
       interval: 10s
@@ -201,7 +201,7 @@ services:
     # leaves another anonymous volume behind. The broker logs to stderr.
     tmpfs:
       - /mosquitto/log
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       # Liveness (auth is on, so a real MQTT ping would need creds): the broker
       # process must exist. Catches a crashed/exited broker so compose surfaces
@@ -246,7 +246,7 @@ services:
     depends_on:
       mosquitto:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       # z2m frontend on 8080 in-container (koenkk image ships busybox wget).
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/ >/dev/null 2>&1 || exit 1"]
@@ -277,7 +277,7 @@ services:
       ESPHOME_DASHBOARD_USE_PING: "true"
     volumes:
       - ${DIDA_STATE_HOST}/esphome:/config
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       # The dashboard is a python app, so python is the one interpreter the
       # image is guaranteed to ship (no curl, no busybox wget).
@@ -318,7 +318,7 @@ services:
     depends_on:
       mosquitto:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
 
   adapter-govee:
     # Owns the whole Govee path: the Settings → Adapters form for Govee creds
@@ -363,7 +363,7 @@ services:
         condition: service_healthy
       mosquitto:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-govee 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -409,7 +409,7 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_started
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_engine 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -452,7 +452,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_automation 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -495,7 +495,7 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_started
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_journal 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -552,7 +552,7 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_netmgr 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -629,7 +629,7 @@ services:
         condition: service_completed_successfully
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_runner 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -673,7 +673,7 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_lanprobe 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -787,7 +787,7 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_started
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(f\"http://127.0.0.1:${DIDA_API_PORT:-8090}/healthz\", timeout=3).read() else 1)' || exit 1"]
       interval: 15s
@@ -842,7 +842,7 @@ services:
       - ./ui/package.json:/app/package.json
     depends_on:
       - api
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       # vite dev serves the app on 5173 in-container. node is always present;
       # avoid a wget/curl dependency the slim node image may not carry.
@@ -880,7 +880,7 @@ services:
         condition: service_healthy
       mosquitto:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-mqtt 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -922,7 +922,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-denon 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -965,7 +965,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-heos 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1009,7 +1009,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-baba 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1052,7 +1052,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-frigate 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1098,7 +1098,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-cast 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1142,7 +1142,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-dlna 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1179,7 +1179,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-volumio 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1218,7 +1218,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-androidtv 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1256,7 +1256,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-opus 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1295,7 +1295,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-samsung 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1334,7 +1334,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-samsungtv 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1372,7 +1372,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-esphome 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1411,7 +1411,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-shelly 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1450,7 +1450,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-tuya 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1492,7 +1492,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-homekit 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1531,7 +1531,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-astro 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1568,7 +1568,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-virtual 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1607,7 +1607,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-calendar 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1646,7 +1646,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-contacts 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1685,7 +1685,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-notify 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1723,7 +1723,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-announce 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1767,7 +1767,7 @@ services:
         condition: service_healthy
       mosquitto:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-presence 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1805,7 +1805,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-unifi 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1856,7 +1856,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-cloudflare 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1890,7 +1890,7 @@ services:
     volumes:
       - ${DIDA_STATE_HOST}/cloudflared:/etc/cloudflared:ro
     <<: *dida-logging
-    restart: always
+    restart: ${DIDA_RESTART:-always}
 
   # Second connector on the SAME tunnel — Cloudflare balances across both, so the
   # adapter can rolling-restart them (one at a time) to apply a config change with
@@ -1907,7 +1907,7 @@ services:
     volumes:
       - ${DIDA_STATE_HOST}/cloudflared:/etc/cloudflared:ro
     <<: *dida-logging
-    restart: always
+    restart: ${DIDA_RESTART:-always}
 
   adapter-midea:
     # Midea AC over the LOCAL LAN protocol (msmart-ng) — no cloud at runtime.
@@ -1939,7 +1939,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-midea 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -1976,7 +1976,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-panasonic 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2015,7 +2015,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-ecowitt 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2052,7 +2052,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-solar 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2090,7 +2090,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-iammeter 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2129,7 +2129,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-peer 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2166,7 +2166,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-roidmi 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2203,7 +2203,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-dreame 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2244,7 +2244,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-landroid 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2284,7 +2284,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-smartthings 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2325,7 +2325,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-harmony 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2364,7 +2364,7 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_adapter-broadlink 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s
@@ -2395,7 +2395,7 @@ services:
       # Decompression-bomb guard (~64 MPx) for OpenCV image decode; paired with a
       # server-side pixel-count check in the planvision code.
       OPENCV_IO_MAX_IMAGE_PIXELS: "67108864"
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(\"http://127.0.0.1:8094/healthz\", timeout=3).read() else 1)' || exit 1"]
       interval: 15s
@@ -2451,7 +2451,7 @@ services:
         condition: service_completed_successfully
       api:
         condition: service_healthy
-    restart: unless-stopped
+    restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
       test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/dida_healthy_matter-bridge 2>/dev/null || echo 0) )) -lt 30"]
       interval: 15s

@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from dida_api import opus
+from dida_api import emergency, opus
 from dida_api.auth import AuthUser, current_user
 from dida_api.errors import Refusal
 from dida_api.permissions import require_control
@@ -49,6 +49,8 @@ async def status(request: Request, user: AuthUser = Depends(current_user)) -> di
     pool = request.app.state.pool
     if not await opus.configured(pool):
         return {"configured": False, "ok": False, "detail": "not configured"}
+    if emergency.holding():
+        return {"configured": True, "ok": False, "detail": "emergency"}
     try:
         await opus.stations(pool)
     except opus.OpusUnavailable as exc:
@@ -138,7 +140,10 @@ async def play(body: PlayIn, request: Request, user: AuthUser = Depends(current_
         except opus.OpusUnavailable as exc:
             raise _unavailable(exc) from exc
     try:
-        found = await opus.queue(pool, body.kind, body.id, body.prefer)
+        # On the emergency install a station still plays: its address is its own.
+        found = ({"tracks": [await opus.station(pool, body.id)]}
+                 if body.kind == "station" and emergency.holding()
+                 else await opus.queue(pool, body.kind, body.id, body.prefer))
     except opus.OpusUnavailable as exc:
         raise _unavailable(exc) from exc
     tracks = found.get("tracks") or []

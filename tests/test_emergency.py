@@ -1,0 +1,148 @@
+"""The emergency install takes the house over only when the house is really gone.
+
+Two DIDAs driving one house is the failure this guards against: both z2m talking to
+the one coordinator breaks the Zigbee network, and both rule engines fire on every
+event. So the takeover is a conjunction, and each of its parts is checked here by
+flipping it alone: the coordinator's socket is free, the house answers on none of
+its addresses, this host still reaches its witnesses, and no maintenance hold.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import subprocess
+import time
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+WATCH = ROOT / "deploy" / "emergency" / "watch.sh"
+PROD = ROOT / "deploy" / "prod.sh"
+UPGRADE = ROOT / "deploy" / "upgrade.sh"
+COMPOSE = ROOT / "docker-compose.yml"
+
+
+def _function(source: str, name: str) -> str:
+    match = re.search(rf"(?m)^{name}\(\) \{{.*\}}$", source) \
+        or re.search(rf"(?ms)^{name}\(\) \{{.*?^\}}\n", source)
+    assert match is not None, name
+    return match.group(0)
+
+
+HEALTHY = {"socket": 0, "house": False, "witness": True, "coordinator": True, "held": False}
+
+
+def _house_gone(tmp_path, **world) -> bool:
+    w = {**HEALTHY, **world}
+    state_host = tmp_path / "state"
+    (state_host / "zigbee2mqtt").mkdir(parents=True)
+    (state_host / "zigbee2mqtt" / "configuration.yaml").write_text(
+        "serial:\n  port: tcp://192.168.20.19:6638\n  adapter: zstack\n")
+    hold = tmp_path / "hold"
+    hold.mkdir()
+    if w["held"]:
+        (hold / "maintenance-until").write_text(str(int(time.time()) + 600))
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "curl").write_text(f"""#!/bin/sh
+for a; do url=$a; done
+case "$url" in
+  */api/healthz) [ {int(w["house"])} = 1 ] ;;
+  http://192.168.20.19/ha_sensors) [ {int(w["coordinator"])} = 1 ] && echo '{{"Sensors":{{"esp32_temp":"60","socket_uptime":{w["socket"]},"ram_usage":124}}}}' ;;
+  http://192.168.20.19/ha_info) [ {int(w["coordinator"])} = 1 ] ;;
+  *) exit 7 ;;
+esac
+""")
+    (bin_ / "timeout").write_text(f"#!/bin/sh\n[ {int(w['witness'])} = 1 ]\n")
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    source = WATCH.read_text()
+    body = "\n".join(_function(source, n) for n in
+                     ("coordinator", "socket_free", "house_answers", "witnesses_answer", "held", "house_gone"))
+    script = f"""set -uo pipefail
+PATH="{bin_}:$PATH"
+STATE="{hold}"
+STATE_HOST="{state_host}"
+HOUSE="192.168.1.100:5273 192.168.20.11:5273"
+WITNESSES="192.168.1.1:53 192.168.20.1:53"
+{body}
+house_gone
+"""
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
+    return run.returncode == 0
+
+
+def test_the_house_gone_with_every_condition_is_taken_over(tmp_path):
+    assert _house_gone(tmp_path)
+
+
+@pytest.mark.parametrize("flip", [
+    {"socket": 4970},          # the house's z2m is on the coordinator
+    {"house": True},           # the house answers on an address
+    {"witness": False},        # this host is the one cut off
+    {"coordinator": False},    # the coordinator does not answer at all
+    {"held": True},            # the house is being deployed or restarted
+])
+def test_any_one_condition_missing_keeps_the_emergency_install_still(tmp_path, flip):
+    assert not _house_gone(tmp_path, **flip)
+
+
+def test_an_expired_hold_no_longer_holds(tmp_path):
+    (tmp_path / "x").mkdir()
+    script = _function(WATCH.read_text(), "held") + f'\nSTATE="{tmp_path / "x"}"\n' \
+        f'echo {int(time.time()) - 5} > "$STATE/maintenance-until"\nheld'
+    assert subprocess.run(["bash", "-c", script]).returncode != 0
+
+
+def test_one_bad_reading_decides_nothing():
+    loop = WATCH.read_text().split("answered_since=\"\"\nwhile true; do", 1)[1]
+    assert re.search(r"for _ in 1 2 3; do\s+house_gone \|\| \{ gone=0; break; \}", loop)
+
+
+def test_a_house_whose_deploy_failed_does_not_pass_its_release_on_to_the_emergency_install(tmp_path):
+    source = PROD.read_text()
+    tail = source[source.index('house="$(inventory_rows'):source.index("if (( ${#background[@]} && ! DRY_RUN ))")]
+    helpers = "\n".join(_function(source, n) for n in ("inventory_rows", "emergency_rows", "is_emergency"))
+    inv = tmp_path / "hosts.conf"
+    inv.write_text("home root@h /p apk\ncabin b /p -\nspare root@s /p emergency\n")
+    script = f"""set -euo pipefail
+INVENTORY="{inv}"
+DRY_RUN=0
+foreground=(home); background=(cabin spare)
+emergency_hold() {{ echo "HOLD $1" >&2; }}
+deploy_one() {{ return $HOUSE_FAILS; }}
+{helpers}
+{tail}
+echo "BACKGROUND ${{background[*]}}"
+"""
+    failed = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                            env={"HOUSE_FAILS": "1", "PATH": "/usr/bin:/bin"})
+    assert "BACKGROUND cabin" in failed.stdout and "spare" not in failed.stdout, failed.stderr
+    fine = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                          env={"HOUSE_FAILS": "0", "PATH": "/usr/bin:/bin"})
+    assert "BACKGROUND cabin spare" in fine.stdout, fine.stderr
+    # Held before the house is touched, released after it, failed or not.
+    for run in (failed, fine):
+        holds = [ln for ln in run.stderr.splitlines() if ln.startswith("HOLD")]
+        assert len(holds) == 2 and holds[0] != "HOLD clear" and holds[1] == "HOLD clear", run.stderr
+
+
+def test_a_standing_by_install_only_builds():
+    source = UPGRADE.read_text()
+    branch = source[source.index("# ── 7a."):source.index("# ── 7. start and wait")]
+    assert "DIDA_EMERGENCY" in branch and "/run/dida-emergency/active" in branch
+    code = "\n".join(ln for ln in branch.splitlines() if not ln.lstrip().startswith("#"))
+    assert "docker compose up -d postgres" in code
+    assert re.search(r"up -d(?! postgres)", code) is None
+    assert "exit 0" in code
+
+
+def test_nothing_comes_back_by_itself_on_an_emergency_install():
+    """Docker restarts containers at boot by their policy; on a standing-by install
+    that would start its rules and its z2m beside the house's. Every policy goes
+    through DIDA_RESTART, which that install sets to "no"."""
+    policies = re.findall(r"(?m)^\s+restart:\s*(.+)$", COMPOSE.read_text())
+    assert policies
+    loose = [p for p in policies if "${DIDA_RESTART:-" not in p and p.strip() != '"no"']
+    assert loose == []

@@ -376,6 +376,24 @@ if ! ./deploy/pg-major.sh "$BACKUP_DIR"; then
   roll_back schema-untouched
 fi
 
+# ── 7a. an emergency install standing by ─────────────────────────────────────
+# It holds a copy of the house and must not act on it: started, its rules would fire
+# beside the house's and its z2m would talk over the house's to the one coordinator.
+# So a release only builds; deploy/emergency/watch.sh starts the stack on takeover.
+if [ "$(env_read DIDA_EMERGENCY)" = 1 ] && [ ! -e /run/dida-emergency/active ]; then
+  docker compose up -d postgres
+  for _ in $(seq 1 18); do
+    docker compose ps --status running --format '{{.Service}} {{.Status}}' | grep -q '^postgres .*(healthy)' && break
+    sleep 5
+  done
+  docker compose ps --status running --format '{{.Service}} {{.Status}}' | grep -q '^postgres .*(healthy)' \
+    || { echo "NOT HEALTHY: postgres of the standing-by emergency install"; exit 1; }
+  docker image prune -f >/dev/null
+  docker builder prune -f --keep-storage 10GB >/dev/null
+  echo "DEPLOY OK $(git rev-parse --short HEAD) — built, standing by for the house"
+  exit 0
+fi
+
 # ── 7. start and wait ────────────────────────────────────────────────────────
 echo "== starting =="
 # nats.conf is a bind mount, so a changed allow-list does not recreate the

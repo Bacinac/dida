@@ -1,0 +1,13 @@
+[Unit]
+Description=DIDA emergency install: take the house over when it is gone
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/mnt/docker/dida/deploy/emergency/watch.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

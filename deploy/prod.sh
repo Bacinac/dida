@@ -69,6 +69,25 @@ status_hosts() {
     done < <(inventory_rows)
 }
 
+emergency_rows() { inventory_rows | awk '("," $4 ",") ~ /,emergency,/'; }
+is_emergency() { emergency_rows | awk -v n="$1" '$1 == n { f = 1 } END { exit !f }'; }
+
+# While the house is being deployed its z2m lets go of the coordinator and its api
+# stops answering, which is everything an emergency install takes over on. The hold
+# carries a deadline, so a deploy that dies here cannot keep the house unguarded.
+emergency_hold() {
+    local until="$1" name ssh path flags
+    while read -r name ssh path flags; do
+        if [[ "$until" == clear ]]; then
+            ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$ssh" "rm -f /var/lib/dida-emergency/maintenance-until" \
+                || printf '\033[33m⚠ %s: could not clear its maintenance hold; it ends by itself at its deadline\033[0m\n' "$name" >&2
+        elif ! ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$ssh" \
+                "mkdir -p /var/lib/dida-emergency && echo $until > /var/lib/dida-emergency/maintenance-until"; then
+            printf '\033[33m⚠ %s: unreachable, so not told about this deploy; if it is alive it may take the house over while the house restarts\033[0m\n' "$name" >&2
+        fi
+    done < <(emergency_rows)
+}
+
 row_for() {
     local want="$1" name ssh path flags
     while read -r name ssh path flags; do
@@ -308,10 +327,37 @@ if (( DEPLOY_ALL && ${#TARGETS[@]} > 1 )); then
     background=("${TARGETS[@]:1}")
 fi
 
+house="$(inventory_rows | head -1 | awk '{print $1}')"
+held=0
+if (( ! DRY_RUN )) && [[ " ${foreground[*]} " == *" $house "* ]] && emergency_rows | grep -q .; then
+    emergency_hold $(( $(date +%s) + 5400 ))
+    held=1
+    trap 'emergency_hold clear' EXIT
+fi
+
 failed=()
 for t in "${foreground[@]}"; do
     deploy_one "$t" || failed+=("$t")
 done
+
+if (( held )); then
+    emergency_hold clear
+    trap - EXIT
+fi
+
+# An emergency install takes over when the house is gone, so it must never run code
+# the house has not survived: it follows only a house that deployed healthy.
+if (( ${#failed[@]} )) && [[ " ${failed[*]} " == *" $house "* ]]; then
+    kept=()
+    for t in "${background[@]}"; do
+        if is_emergency "$t"; then
+            printf '\033[33m⚠ %s: not deployed, because %s failed\033[0m\n' "$t" "$house" >&2
+        else
+            kept+=("$t")
+        fi
+    done
+    background=("${kept[@]}")
+fi
 
 if (( ${#background[@]} && ! DRY_RUN )); then
     log="$REPO_ROOT/.deploy.background.log"

@@ -1,0 +1,8 @@
+[Unit]
+Description=DIDA emergency install: copy the house, one way
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/mnt/docker/dida/deploy/emergency/sync.sh

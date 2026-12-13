@@ -139,7 +139,8 @@ def test_a_standing_by_install_only_builds():
 
     build = code("# ── 7a.", "# ── 7. start and wait")
     assert 'if [ -n "$STANDING_BY" ]' in build and "exit 0" in build
-    assert "docker compose pull --ignore-buildable" in build, "a takeover does not wait on the registry"
+    assert "docker compose config --images | grep -v '^dida/'" in build and 'docker pull -q "$image"' in build, \
+        "a takeover does not wait on the registry, and our own images are never asked of it"
     assert "docker compose up -d postgres" in build and re.search(r"up -d(?! postgres)", build) is None
 
     # Nothing runs there, so there is no snapshot to demand and a failed release

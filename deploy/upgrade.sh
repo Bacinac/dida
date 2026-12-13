@@ -398,6 +398,10 @@ fi
 # beside the house's and its z2m would talk over the house's to the one coordinator.
 # So a release only builds; deploy/emergency/watch.sh starts the stack on takeover.
 if [ -n "$STANDING_BY" ]; then
+  # A takeover must not wait on the registry: the images this install does not
+  # build (mosquitto, z2m, ...) are pulled now (13 Dec: the first takeover spent
+  # minutes pulling them).
+  docker compose pull --ignore-buildable --quiet || { echo "FAILED: the images a takeover needs did not pull"; exit 1; }
   docker compose up -d postgres
   for _ in $(seq 1 18); do
     docker compose ps --status running --format '{{.Service}} {{.Status}}' | grep -q '^postgres .*(healthy)' && break

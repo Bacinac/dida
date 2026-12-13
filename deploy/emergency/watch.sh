@@ -48,7 +48,7 @@ coordinator() {
 socket_free() {
   local ip body up
   ip="$(coordinator)"; [ -n "$ip" ] || return 1
-  body="$(curl -fsS -m 3 "http://$ip/ha_sensors")" || return 1
+  body="$(curl -fs -m 3 "http://$ip/ha_sensors")" || return 1
   up="$(printf '%s' "$body" | sed -n 's/.*"socket_uptime":\([0-9]*\).*/\1/p')"
   [ "$up" = 0 ]
 }
@@ -56,7 +56,7 @@ socket_free() {
 house_answers() {
   local a
   for a in $HOUSE; do
-    curl -fsS -m 3 -o /dev/null "http://$a/api/healthz" && return 0
+    curl -fs -m 3 -o /dev/null "http://$a/api/healthz" && return 0
   done
   return 1
 }
@@ -66,7 +66,7 @@ witnesses_answer() {
   for w in $WITNESSES; do
     timeout 3 bash -c "</dev/tcp/${w%:*}/${w##*:}" 2>/dev/null || return 1
   done
-  [ -n "$(coordinator)" ] && curl -fsS -m 3 -o /dev/null "http://$(coordinator)/ha_info"
+  [ -n "$(coordinator)" ] && curl -fs -m 3 -o /dev/null "http://$(coordinator)/ha_info"
 }
 
 held() {

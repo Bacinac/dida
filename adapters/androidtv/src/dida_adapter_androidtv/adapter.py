@@ -121,6 +121,7 @@ class AndroidTVAdapter:
         self._reach: bool | None = None  # last reachability we published (edge-trigger)
         self._has_volume = False
         self._app_ready = False              # the DIDA TV app is on the box and may draw
+        self._app_seen: int | None = None    # the artifact version last put to the box
         self._snapping = False               # debounce fast post-command snapshots
         self._snap_hash: str | None = None   # last screencap JPEG digest (art dedupe)
         self._snap_v = 0                      # cache-buster bumped only when the image changes
@@ -302,6 +303,7 @@ class AndroidTVAdapter:
         while self._connected:
             try:
                 await self._poll_once()
+                await self._follow_app()
                 fails = 0
                 self.status.ok(self._name)
             except asyncio.CancelledError:
@@ -574,6 +576,7 @@ class AndroidTVAdapter:
         so nothing lists it as a screen it is not."""
         try:
             want = tvapp.artifact_version()
+            self._app_seen = want
             have = tvapp.installed_version(await self._atv.adb_shell(tvapp.VERSION_QUERY) or "")
             if want is None and have is None:
                 log.warning("androidtv: no %s — %s takes no notifications", tvapp.APK, self._name)
@@ -593,6 +596,16 @@ class AndroidTVAdapter:
         except Exception:
             log.exception("androidtv: DIDA TV app not set up on %s", self._name)
             return False
+
+    async def _follow_app(self) -> None:
+        """A release that changes only the app leaves this container and its ADB
+        link as they are, so the artifact is watched while connected too."""
+        if tvapp.artifact_version() == self._app_seen:
+            return
+        ready = await self._ensure_app()
+        if ready != self._app_ready:
+            self._app_ready = ready
+            await self._announce()
 
     async def _frame_url(self, image: str) -> str | None:
         """Where the box fetches a notification's camera frame: the api's expiring

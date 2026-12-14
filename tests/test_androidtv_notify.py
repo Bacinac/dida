@@ -212,6 +212,21 @@ async def test_an_older_app_is_updated(artifact):
     assert len(a._atv.pushed) == 1
 
 
+async def test_a_release_of_the_app_alone_reaches_a_box_already_connected(artifact):
+    """Only the artifact changed, so nothing restarted the adapter: the box was
+    left on the old app, which is how a fix failed to arrive (2026-12-14)."""
+    a = _rig(shell={"dumpsys package": "versionCode=10100131 minSdk=26", "pm install": "Success"})
+    await a._ensure_app()
+    assert a._atv.pushed == []
+    await a._follow_app()
+    assert a._atv.pushed == []
+    artifact.with_name("tv.json").write_text(json.dumps({"versionCode": 10100140}))
+    await a._follow_app()
+    assert len(a._atv.pushed) == 1
+    await a._follow_app()
+    assert len(a._atv.pushed) == 1
+
+
 async def test_a_refused_install_leaves_the_box_without_a_screen(artifact):
     a = _rig(shell={"pm install": "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"}, ready=False)
     assert await a._ensure_app() is False

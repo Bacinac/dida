@@ -1,6 +1,7 @@
 package biz.boskovic.dida.tv
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -85,7 +86,16 @@ object Overlay {
         }
         wm.addView(card, params)
         shown = card
-        main.postDelayed({ if (mine == generation) remove(wm) }, note.seconds * 1000L)
+        val keeper = Intent(context, OverlayService::class.java)
+        context.startForegroundService(keeper)
+        // Stopped only by the card that is still the current one: a replaced
+        // card's service is the new card's too.
+        main.postDelayed({
+            if (mine == generation) {
+                remove(wm)
+                context.stopService(keeper)
+            }
+        }, note.seconds * 1000L)
 
         note.image?.let { url ->
             thread(name = "dida-tv-picture") {

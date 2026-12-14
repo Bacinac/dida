@@ -267,8 +267,10 @@ def test_only_the_adb_shell_can_put_text_on_the_screen():
     assert _open_receivers(manifest) == []
     root = ET.fromstring(manifest)
     assert {p.get(f"{ANDROID}name") for p in root.iter("uses-permission")} == {
-        "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.INTERNET"}
-    assert not list(root.iter("activity")) and not list(root.iter("service"))
+        "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.INTERNET",
+        "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_SPECIAL_USE"}
+    assert not list(root.iter("activity"))
+    assert [s.get(f"{ANDROID}exported") for s in root.iter("service")] == ["false"]
 
 
 def test_the_boundary_check_fires_on_an_open_receiver():

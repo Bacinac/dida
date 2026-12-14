@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- Cleartext: the picture comes from the house's own LAN address. -->
+    <application
+        android:label="@string/app_name"
+        android:icon="@drawable/ic_app"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true">
+
+        <!-- DUMP is held by the ADB shell and the system, never by an installed
+             app: only DIDA's adapter, over its ADB link, can put text on the screen. -->
+        <receiver
+            android:name=".NotifyReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="biz.boskovic.dida.tv.NOTIFY" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -38,12 +39,15 @@ from dida_core import (
     CommandRejected,
     EntityInfo,
     StateUpdate,
+    host_setting,
+    local_ip,
     set_reachable,
 )
 from dida_core.broker import BrokerError
 from home_core.tasks import spawn
 from PIL import Image
 
+from dida_adapter_androidtv import tvapp
 from dida_adapter_androidtv.mapping import (
     KEYCODE_ENTER,
     LAUNCHER_QUERY,
@@ -82,6 +86,9 @@ _BASE_CAPS = ["on_off", "media_transport", "source", "source_options", "media_ti
               "media_artist", "media_album", "media_art", "media_position", "media_duration",
               "channel", "text"]
 _VOLUME_CAPS = ["volume", "mute"]
+# Only with the DIDA TV app on the box: its screen then takes notifications.
+_NOTIFY_CAPS = ["notify_state", "notify_error"]
+_SNAP_PREFIX = "/api/snap/"
 _UNITS = {"volume": "%"}
 
 # adb_shell closes its socket when a read times out, while python-androidtv keeps the
@@ -112,6 +119,7 @@ class AndroidTVAdapter:
         self._connected = False
         self._reach: bool | None = None  # last reachability we published (edge-trigger)
         self._has_volume = False
+        self._app_ready = False              # the DIDA TV app is on the box and may draw
         self._snapping = False               # debounce fast post-command snapshots
         self._snap_hash: str | None = None   # last screencap JPEG digest (art dedupe)
         self._snap_v = 0                      # cache-buster bumped only when the image changes
@@ -283,6 +291,7 @@ class AndroidTVAdapter:
     async def _on_connected(self) -> None:
         self.status.ok(self._name)
         await self._pull_apps()      # sets self._apps from the device
+        self._app_ready = await self._ensure_app()
         await self._announce()       # publishes the entity + source_options
         with contextlib.suppress(Exception):
             await self._poll_once()  # seed state immediately
@@ -490,7 +499,8 @@ class AndroidTVAdapter:
 
     async def _announce(self) -> None:
         assert self._bus is not None and self._entity is not None
-        caps = _BASE_CAPS + (_VOLUME_CAPS if self._has_volume else [])
+        caps = (_BASE_CAPS + (_VOLUME_CAPS if self._has_volume else [])
+                + (_NOTIFY_CAPS if self._app_ready else []))
         await self._bus.publish_entity(EntityInfo(
             entity_id=self._entity, adapter=NAMESPACE, name=self._name, device_type="media",
             device=self._host, device_name=self._name, capabilities=caps,
@@ -528,6 +538,9 @@ class AndroidTVAdapter:
                 nav = NAV_KEYS.get(eid[len(self._entity) + 1:])
                 if nav:
                     await getattr(self._atv, nav[0])()
+            elif eid == self._entity and cap == cmd == "notify":
+                await self._notify(args)
+                return
             elif eid == self._entity:
                 await self._dispatch(cap, cmd, args)
             else:
@@ -544,6 +557,80 @@ class AndroidTVAdapter:
         spawn(self._snap_now(), log=log, name="androidtv snap")
         if cap != "press":
             spawn(self._poll_soon(), log=log, name="androidtv post-command poll")
+
+    # --- notifications on the screen (the DIDA TV app) ----------------------
+
+    async def _ensure_app(self) -> bool:
+        """Install or update the DIDA TV app from this install's artifact and let
+        it draw over other apps. False leaves the box without the notify
+        capabilities, so nothing lists it as a screen it is not."""
+        try:
+            want = tvapp.artifact_version()
+            have = tvapp.installed_version(await self._atv.adb_shell(tvapp.VERSION_QUERY) or "")
+            if want is None and have is None:
+                log.warning("androidtv: no %s — %s takes no notifications", tvapp.APK, self._name)
+                return False
+            if want is not None and (have is None or have < want):
+                await self._atv.adb_push(str(tvapp.APK), tvapp.DEVICE_APK)
+                out = await self._atv.adb_shell(tvapp.INSTALL) or ""
+                if "Success" not in out:
+                    log.error("androidtv: DIDA TV app %s not installed on %s: %s",
+                              want, self._name, out.strip()[-200:])
+                    return False
+                log.info("androidtv: DIDA TV app %s installed on %s (was %s)", want, self._name, have)
+            await self._atv.adb_shell(tvapp.ALLOW_OVERLAY)
+            return True
+        except _LINK_ERRORS:
+            raise
+        except Exception:
+            log.exception("androidtv: DIDA TV app not set up on %s", self._name)
+            return False
+
+    async def _frame_url(self, image: str) -> str | None:
+        """Where the box fetches a notification's camera frame: the api's expiring
+        link on the house's LAN leg, the public address where no LAN leg is
+        declared. A notification that loses its picture still goes out."""
+        if not image:
+            return None
+        if not image.startswith(_SNAP_PREFIX):
+            log.warning("androidtv: notification frame %r is not a snapshot link", image)
+            return None
+        try:
+            ip = await local_ip(self.broker)
+            if ip and not ip.startswith(("0.", "127.")):
+                base = f"http://{ip}:{os.environ.get('DIDA_UI_PORT', '5273').strip() or '5273'}"
+            else:
+                base = (await host_setting(self.broker, "app_url")).strip().rstrip("/")
+        except Exception as exc:
+            log.warning("androidtv: notification frame dropped: %s", exc, exc_info=True)
+            return None
+        return f"{base}{image}" if base else None
+
+    async def _publish_notify(self, state: str, error: str) -> None:
+        await self._publish(self._entity, "notify_state", state)
+        await self._publish(self._entity, "notify_error", error)
+
+    async def _notify(self, args: dict) -> None:
+        if not self._app_ready:
+            raise CommandRejected(f"the DIDA TV app is not on {self._name}")
+        message = str(args.get("message") or "")
+        if not message:
+            raise CommandRejected("notify needs a message")
+        await self._publish_notify("sending", "")
+        if self._last.get((self._entity, "on_off")) is False:
+            await self._publish_notify("failed", "asleep")
+            raise CommandRejected(f"notify to {self._name}: the screen is off")
+        image = await self._frame_url(str(args.get("image") or ""))
+        try:
+            out = await self._atv.adb_shell(tvapp.broadcast(message, str(args.get("title") or ""), image))
+        except _LINK_ERRORS:
+            await self._publish_notify("failed", "remote")
+            raise
+        code, word = tvapp.result(out or "")
+        if code != tvapp.SHOWN:
+            await self._publish_notify("failed", "remote")
+            raise CommandRejected(f"notify to {self._name}: not shown ({code}: {word})")
+        await self._publish_notify("shown", "")
 
     async def _dispatch(self, cap: str, cmd: str, args: dict) -> None:
         atv = self._atv

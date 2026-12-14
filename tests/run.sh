@@ -447,7 +447,7 @@ $RUN dida/adapter-presence:latest -c "$INSTALL; export PYTHONPATH=$CORE:/w/adapt
   python -m pytest -q --no-header --cov=dida_adapter_presence --cov-report= tests/test_presence_adapter.py"
 adapter_test smartthings tests/test_smartthings_reachability.py tests/test_smartthings_lifecycle.py
 adapter_test contacts
-adapter_test androidtv tests/test_androidtv_lifecycle.py
+adapter_test androidtv tests/test_androidtv_lifecycle.py tests/test_androidtv_notify.py
 adapter_test cast
 adapter_test dlna tests/test_dlna_lifecycle.py
 adapter_test harmony tests/test_harmony_notify.py tests/test_harmony_fixtures.py tests/test_harmony_config_events.py

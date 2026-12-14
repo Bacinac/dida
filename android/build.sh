@@ -101,13 +101,16 @@ fi
 
 "${RUN[@]}" gradle --no-daemon -q \
   -PversionCode="$CODE" -PversionName="v${BASE}.${COUNT}" -PdidaHost="$DIDA_HOST" \
-  :app:testDebugUnitTest :app:assembleRelease
+  :app:testDebugUnitTest :app:assembleRelease :tv:assembleRelease
 
+# The TV app (:tv, notifications over the picture) is installed on an Android TV
+# box by the androidtv adapter over ADB, which reads it from the same dist/.
 mkdir -p dist
-cp app/build/outputs/apk/release/app-release.apk dist/dida.apk
-SHA=$(sha256sum dist/dida.apk | cut -d' ' -f1)
-SIZE=$(stat -c%s dist/dida.apk)
-cat > dist/apk.json <<EOF
+meta() {  # <built apk> <dist apk> <dist json>
+  cp "$1" "dist/$2"
+  SHA=$(sha256sum "dist/$2" | cut -d' ' -f1)
+  SIZE=$(stat -c%s "dist/$2")
+  cat > "dist/$3" <<EOF
 {
   "versionCode": $CODE,
   "versionName": "v${BASE}.${COUNT}",
@@ -116,4 +119,7 @@ cat > dist/apk.json <<EOF
   "tree": "$TREE"
 }
 EOF
-echo "OK dist/dida.apk v${BASE}.${COUNT} ($SIZE bytes, android tree $TREE)"
+  echo "OK dist/$2 v${BASE}.${COUNT} ($SIZE bytes, android tree $TREE)"
+}
+meta app/build/outputs/apk/release/app-release.apk dida.apk apk.json
+meta tv/build/outputs/apk/release/tv-release.apk dida-tv.apk tv.json

@@ -192,7 +192,8 @@ ship_apk() {
     local ssh="$1" path="$2" m
     ensure_apk
     ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "mkdir -p '$path/android/dist'"
-    scp -q "$REPO_ROOT/android/dist/dida.apk" "$REPO_ROOT/android/dist/apk.json" "$ssh:$path/android/dist/"
+    scp -q "$REPO_ROOT/android/dist/dida.apk" "$REPO_ROOT/android/dist/apk.json" \
+        "$REPO_ROOT/android/dist/dida-tv.apk" "$REPO_ROOT/android/dist/tv.json" "$ssh:$path/android/dist/"
     # The car app ships when built (build.sh --auto); no tree-gate — its cadence
     # is manual until the Play internal track takes over distribution.
     for m in auto; do

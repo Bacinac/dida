@@ -1213,6 +1213,8 @@ services:
         volume:
           subpath: androidtv
       - androidtv_snap:/snap
+      # The DIDA TV app the adapter installs on the box (android/build.sh).
+      - ./android/dist:/apk:ro
     depends_on:
       keys:
         condition: service_completed_successfully

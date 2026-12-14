@@ -23,6 +23,7 @@ import pytest
 from adb_shell.exceptions import TcpTimeoutException
 from dida_adapter_androidtv import tvapp
 from dida_adapter_androidtv.adapter import AndroidTVAdapter
+from dida_adapter_androidtv.mapping import SCREEN_ENTITY
 from dida_core import Command, CommandRejected
 from dida_core.health import StatusReporter
 
@@ -87,7 +88,7 @@ def _rig(shell=None, fail=None, ready=True, screen_on=True):
 
 
 def _cmd(**args) -> Command:
-    return Command(entity_id=EID, capability="notify", command="notify", ts_ns=1, args=args)
+    return Command(entity_id=SCREEN_ENTITY, capability="notify", command="notify", ts_ns=1, args=args)
 
 
 def _payload(query: str) -> dict:
@@ -226,10 +227,28 @@ async def test_no_artifact_and_no_app_means_no_screen(tmp_path, monkeypatch):
 async def test_only_a_box_with_the_app_is_announced_as_a_screen():
     a = _rig(ready=False)
     await a._announce()
-    assert "notify_state" not in a._bus.entities[0].capabilities
+    assert SCREEN_ENTITY not in [e.entity_id for e in a._bus.entities]
     a = _rig(ready=True)
     await a._announce()
-    assert {"notify_state", "notify_error"} <= set(a._bus.entities[0].capabilities)
+    screen = next(e for e in a._bus.entities if e.entity_id == SCREEN_ENTITY)
+    assert screen.capabilities == ["notify_state", "notify_error"]
+    # The box itself is no notify target: notify's login may command only the screen.
+    box = next(e for e in a._bus.entities if e.entity_id == EID)
+    assert "notify_state" not in box.capabilities
+
+
+def test_the_screen_is_the_entity_notify_is_let_to_command():
+    from dida_core import identity
+    assert SCREEN_ENTITY in identity.COMMAND_ENTITIES["notify"]
+    assert EID not in identity.COMMAND_ENTITIES["notify"]
+
+
+async def test_the_screen_takes_nothing_but_a_notification():
+    a = _rig()
+    with pytest.raises(CommandRejected, match="takes only notify"):
+        await a.handle_command(Command(entity_id=SCREEN_ENTITY, capability="on_off",
+                                       command="turn_off", ts_ns=1, args={}))
+    assert a._atv.queries == []
 
 
 # --- the boundary --------------------------------------------------------------

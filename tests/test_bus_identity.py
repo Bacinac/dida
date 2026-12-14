@@ -127,11 +127,14 @@ def test_no_stream_swallows_a_liveness_request():
                     f"{subject} lands in stream {stream} ({pattern})"
 
 
-def test_notify_commands_the_remote_screens_and_nothing_else_of_the_hub():
-    """notify delivers to a Harmony remote's screen; the same login must not start
-    an activity on the hub or press its keys. That the six ids are the harmony
-    adapter's own remote entities is pinned in tests/test_harmony_notify.py."""
+def test_notify_commands_the_screens_and_nothing_else_of_their_devices():
+    """notify delivers to a Harmony remote's screen and an Android TV box's; the
+    same login must not start an activity on the hub or press its keys, nor power
+    the box off or launch an app on it. That the ids are those adapters' own screen
+    entities is pinned in tests/test_harmony_notify.py and test_androidtv_notify.py."""
     allowed = set(identity.permissions("notify")["publish"]["allow"])
     commands = {s for s in allowed if s.startswith("dida.command.")}
-    assert commands == {f"dida.command.harmony.harmony:hub_remote{n}" for n in range(1, 7)}
+    assert commands == {f"dida.command.harmony.harmony:hub_remote{n}" for n in range(1, 7)} | {
+        "dida.command.androidtv.androidtv:screen"}
     assert "dida.command.harmony.>" not in allowed
+    assert "dida.command.androidtv.>" not in allowed

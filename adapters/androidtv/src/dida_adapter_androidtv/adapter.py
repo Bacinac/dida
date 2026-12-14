@@ -54,6 +54,7 @@ from dida_adapter_androidtv.mapping import (
     LEANBACK_QUERY,
     NAMESPACE,
     NAV_KEYS,
+    SCREEN_ENTITY,
     TRANSPORT_METHODS,
     TRANSPORT_STATE,
     app_friendly,
@@ -86,7 +87,7 @@ _BASE_CAPS = ["on_off", "media_transport", "source", "source_options", "media_ti
               "media_artist", "media_album", "media_art", "media_position", "media_duration",
               "channel", "text"]
 _VOLUME_CAPS = ["volume", "mute"]
-# Only with the DIDA TV app on the box: its screen then takes notifications.
+# The screen entity's, announced only with the DIDA TV app on the box.
 _NOTIFY_CAPS = ["notify_state", "notify_error"]
 _SNAP_PREFIX = "/api/snap/"
 _UNITS = {"volume": "%"}
@@ -499,8 +500,7 @@ class AndroidTVAdapter:
 
     async def _announce(self) -> None:
         assert self._bus is not None and self._entity is not None
-        caps = (_BASE_CAPS + (_VOLUME_CAPS if self._has_volume else [])
-                + (_NOTIFY_CAPS if self._app_ready else []))
+        caps = _BASE_CAPS + (_VOLUME_CAPS if self._has_volume else [])
         await self._bus.publish_entity(EntityInfo(
             entity_id=self._entity, adapter=NAMESPACE, name=self._name, device_type="media",
             device=self._host, device_name=self._name, capabilities=caps,
@@ -510,6 +510,12 @@ class AndroidTVAdapter:
                 entity_id=f"{self._entity}_{suffix}", adapter=NAMESPACE,
                 name=f"{self._name} — {label}", device_type="button",
                 device=self._host, device_name=self._name, capabilities=["press"],
+            ))
+        if self._app_ready:
+            await self._bus.publish_entity(EntityInfo(
+                entity_id=SCREEN_ENTITY, adapter=NAMESPACE, name=f"{self._name} — Screen",
+                device_type="sensor", device=self._host, device_name=self._name,
+                capabilities=_NOTIFY_CAPS,
             ))
         await self._publish(self._entity, "source_options", app_options(self._apps))
 
@@ -538,7 +544,9 @@ class AndroidTVAdapter:
                 nav = NAV_KEYS.get(eid[len(self._entity) + 1:])
                 if nav:
                     await getattr(self._atv, nav[0])()
-            elif eid == self._entity and cap == cmd == "notify":
+            elif eid == SCREEN_ENTITY:
+                if not cap == cmd == "notify":
+                    raise CommandRejected(f"{eid} takes only notify, not {cap}/{cmd}")
                 await self._notify(args)
                 return
             elif eid == self._entity:
@@ -562,8 +570,8 @@ class AndroidTVAdapter:
 
     async def _ensure_app(self) -> bool:
         """Install or update the DIDA TV app from this install's artifact and let
-        it draw over other apps. False leaves the box without the notify
-        capabilities, so nothing lists it as a screen it is not."""
+        it draw over other apps. False leaves the box without its screen entity,
+        so nothing lists it as a screen it is not."""
         try:
             want = tvapp.artifact_version()
             have = tvapp.installed_version(await self._atv.adb_shell(tvapp.VERSION_QUERY) or "")
@@ -607,8 +615,8 @@ class AndroidTVAdapter:
         return f"{base}{image}" if base else None
 
     async def _publish_notify(self, state: str, error: str) -> None:
-        await self._publish(self._entity, "notify_state", state)
-        await self._publish(self._entity, "notify_error", error)
+        await self._publish(SCREEN_ENTITY, "notify_state", state)
+        await self._publish(SCREEN_ENTITY, "notify_error", error)
 
     async def _notify(self, args: dict) -> None:
         if not self._app_ready:

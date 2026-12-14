@@ -300,7 +300,7 @@ def test_notify_may_command_exactly_the_harmony_remotes():
     from dida_adapter_harmony.mapping import HUB_ENTITY, REMOTE_KEYS, REMOTE_SLOTS, button_entity
     from dida_core.identity import COMMAND_ENTITIES
 
-    granted = COMMAND_ENTITIES["notify"]
+    granted = {e for e in COMMAND_ENTITIES["notify"] if e.startswith("harmony:")}
     assert granted == {remote_entity(n) for n in REMOTE_SLOTS}
     assert HUB_ENTITY not in granted
     assert not granted & {button_entity(k) for k in REMOTE_KEYS}

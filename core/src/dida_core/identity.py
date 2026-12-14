@@ -75,10 +75,11 @@ COMMANDS: dict[str, frozenset[str]] = {
 }
 # Single devices a client may command, where its whole namespace would be too
 # much: notify puts a notification on the screen of a Harmony remote (one per hub
-# slot, dida_adapter_harmony.mapping.remote_entity) and may not touch the hub's
-# activities or keys.
+# slot, dida_adapter_harmony.mapping.remote_entity) and of an Android TV box
+# (dida_adapter_androidtv.mapping.SCREEN_ENTITY), and may not touch the hub's
+# activities or keys, nor the box's power, apps or keys.
 COMMAND_ENTITIES: dict[str, frozenset[str]] = {
-    "notify": frozenset(f"harmony:hub_remote{slot}" for slot in range(1, 7)),
+    "notify": frozenset(f"harmony:hub_remote{slot}" for slot in range(1, 7)) | {"androidtv:screen"},
 }
 # What a client asks of the core services beyond its broker.
 ASKS: dict[str, tuple[str, ...]] = {
@@ -98,7 +99,7 @@ HEARS: dict[str, tuple[str, ...]] = {
 # finds the remote screens it delivers to.
 READS: dict[str, frozenset[str]] = {
     "calendar": frozenset({"astro"}),
-    "notify": frozenset({"harmony", "presence"}),
+    "notify": frozenset({"androidtv", "harmony", "presence"}),
     "solar": frozenset({"astro"}),
     "unifi": frozenset({"presence"}),
 }

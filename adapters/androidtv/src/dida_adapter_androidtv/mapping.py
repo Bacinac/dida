@@ -15,6 +15,12 @@ NAMESPACE = "androidtv"
 _SLUG = re.compile(r"[^a-z0-9_-]+")
 
 
+# The box's screen as a notification target: an entity of its own with a fixed id,
+# so the notify adapter can be let to command it and nothing else of the box
+# (dida_core.identity.COMMAND_ENTITIES).
+SCREEN_ENTITY = f"{NAMESPACE}:screen"
+
+
 def entity_id(name: str) -> str:
     """Stable, subject-safe entity_id from the device name (e.g. 'Shield' →
     androidtv:shield)."""

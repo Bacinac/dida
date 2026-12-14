@@ -26,6 +26,11 @@ ALLOW_OVERLAY = f"appops set {PACKAGE} SYSTEM_ALERT_WINDOW allow"
 
 # NotifyReceiver's result codes. 0 is `am broadcast` with no receiver reached.
 SHOWN = 1
+# The app answers the moment the card is drawn. A box that then reaps the process
+# takes the card with it (it did, within a second, before the app held a
+# foreground service), so the card counts as shown only if the app outlives this.
+ALIVE_QUERY = f"pidof {PACKAGE}"
+SETTLE_S = 1.5
 SECONDS = 10
 
 _VERSION = re.compile(r"versionCode=(\d+)")

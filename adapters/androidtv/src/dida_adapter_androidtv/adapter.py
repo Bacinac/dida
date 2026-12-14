@@ -644,10 +644,14 @@ class AndroidTVAdapter:
         image = await self._frame_url(str(args.get("image") or ""))
         try:
             out = await self._atv.adb_shell(tvapp.broadcast(message, str(args.get("title") or ""), image))
+            code, word = tvapp.result(out or "")
+            if code == tvapp.SHOWN:
+                await asyncio.sleep(tvapp.SETTLE_S)
+                if not (await self._atv.adb_shell(tvapp.ALIVE_QUERY) or "").strip():
+                    code, word = 0, "the app was stopped right after drawing the card"
         except _LINK_ERRORS:
             await self._publish_notify("failed", "remote")
             raise
-        code, word = tvapp.result(out or "")
         if code != tvapp.SHOWN:
             await self._publish_notify("failed", "remote")
             raise CommandRejected(f"notify to {self._name}: not shown ({code}: {word})")

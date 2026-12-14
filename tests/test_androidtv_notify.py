@@ -96,7 +96,16 @@ def _payload(query: str) -> dict:
     return json.loads(base64.urlsafe_b64decode(word))
 
 
+def _sent(a) -> str:
+    return next(q for q in a._atv.queries if "am broadcast" in q)
+
+
 SHOWN = 'Broadcasting: Intent { act=x }\nBroadcast completed: result=1, data="shown"'
+
+
+@pytest.fixture(autouse=True)
+def _no_settle(monkeypatch):
+    monkeypatch.setattr(tvapp, "SETTLE_S", 0)
 
 
 # --- what travels to the app ----------------------------------------------------
@@ -123,11 +132,20 @@ def test_no_receiver_reached_reads_as_result_zero():
 # --- what the adapter decides ---------------------------------------------------
 
 async def test_shown_only_on_the_apps_own_word():
-    a = _rig(shell={"am broadcast": SHOWN})
+    a = _rig(shell={"am broadcast": SHOWN, "pidof": "4242"})
     await a.handle_command(_cmd(message="Perilica je gotova", title="DIDA"))
     assert a._bus.states == [("notify_state", "sending"), ("notify_error", ""), ("notify_state", "shown")]
-    sent = _payload(a._atv.queries[-1])
+    sent = _payload(_sent(a))
     assert sent["message"] == "Perilica je gotova" and sent["title"] == "DIDA"
+
+
+async def test_a_card_whose_app_was_reaped_is_not_shown():
+    """The app said shown and the box killed it half a second later, card and all:
+    three notifications reported as shown that nobody saw (2026-12-14)."""
+    a = _rig(shell={"am broadcast": SHOWN})
+    with pytest.raises(CommandRejected, match="stopped right after drawing"):
+        await a.handle_command(_cmd(message="x"))
+    assert a._bus.states[-2:] == [("notify_state", "failed"), ("notify_error", "remote")]
 
 
 async def test_an_app_that_may_not_draw_is_a_fault_not_a_delivery():
@@ -145,7 +163,7 @@ async def test_a_broadcast_nobody_received_is_not_shown():
 
 
 async def test_a_screen_that_is_off_is_asleep_and_gets_no_broadcast():
-    a = _rig(shell={"am broadcast": SHOWN}, screen_on=False)
+    a = _rig(shell={"am broadcast": SHOWN, "pidof": "4242"}, screen_on=False)
     with pytest.raises(CommandRejected, match="the screen is off"):
         await a.handle_command(_cmd(message="x"))
     assert a._bus.states[-2:] == [("notify_state", "failed"), ("notify_error", "asleep")]
@@ -167,17 +185,17 @@ async def test_a_box_without_the_app_refuses_instead_of_pretending():
 
 
 async def test_the_picture_is_fetched_from_the_lan_leg():
-    a = _rig(shell={"am broadcast": SHOWN})
+    a = _rig(shell={"am broadcast": SHOWN, "pidof": "4242"})
     a.broker = _Broker({"lan_ip": "192.168.1.100"})
     await a.handle_command(_cmd(message="Kapija", image="/api/snap/abc.jpg"))
-    assert _payload(a._atv.queries[-1])["image"] == "http://192.168.1.100:5273/api/snap/abc.jpg"
+    assert _payload(_sent(a))["image"] == "http://192.168.1.100:5273/api/snap/abc.jpg"
 
 
 async def test_a_link_that_is_not_a_snapshot_never_reaches_the_box():
-    a = _rig(shell={"am broadcast": SHOWN})
+    a = _rig(shell={"am broadcast": SHOWN, "pidof": "4242"})
     a.broker = _Broker({"lan_ip": "192.168.1.100"})
     await a.handle_command(_cmd(message="Kapija", image="http://elsewhere/x.jpg"))
-    assert "image" not in _payload(a._atv.queries[-1])
+    assert "image" not in _payload(_sent(a))
 
 
 # --- install -------------------------------------------------------------------

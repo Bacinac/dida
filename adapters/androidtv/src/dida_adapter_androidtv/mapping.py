@@ -19,6 +19,9 @@ _SLUG = re.compile(r"[^a-z0-9_-]+")
 # so the notify adapter can be let to command it and nothing else of the box
 # (dida_core.identity.COMMAND_ENTITIES).
 SCREEN_ENTITY = f"{NAMESPACE}:screen"
+# The box's second picture, an entity of its own: notify may command the screen,
+# and a notification's login must not be able to start a camera in the corner.
+CORNER_ENTITY = f"{NAMESPACE}:corner"
 
 
 def entity_id(name: str) -> str:

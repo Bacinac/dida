@@ -26,6 +26,8 @@ def test_validate_state_accepts_legitimate_values():
         ("media_queue", '{"items":[],"current":0}'),
         ("media_queue", ""),  # "" = cleared (wire convention for blanking metadata)
         ("temperature", 21.5), ("brightness", 100),
+        ("corner", "baba:gate"), ("corner", "opus:movie:7"), ("corner", ""),
+        ("corner_state", "playing"), ("corner_error", "asleep"), ("corner_sound", True),
     ]:
         validate_state(cap, val)
 
@@ -37,6 +39,9 @@ def test_validate_state_rejects_bad_values():
         ("media_transport", "playing_ad"), ("color_rgb", "banana"),
         ("color_rgb", "#12"), ("enum_options", "not json{"),
         ("media_queue", "{bad"), ("notify", "x"), ("press", "x"),
+        # a corner names a source; an address with a credential in it is not one
+        ("corner", "http://user:pw@192.0.2.1/api/stream.mp4"), ("corner", "baba:gate x"),
+        ("corner", "baba:" + "g" * 200), ("corner_state", "buffering"), ("corner_error", "boom"),
     ]:
         with pytest.raises(CapabilityError):
             validate_state(cap, val)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dida_core import prepare_command
 
-from dida_api import opus, radio_tuner
+from dida_api import clip, opus, radio_tuner
 from dida_api.auth import AuthUser
 from dida_api.errors import Refusal
 from dida_api.permissions import require_control
@@ -19,6 +19,8 @@ async def dispatch_command(pool, bus, user: AuthUser | None, entity_id: str,
                            capability: str, command: str, args: dict | None, *, source: str) -> None:
     if user is not None:
         await require_visible_control(pool, user, entity_id, capability)
+        if capability == "corner" and command == "show":
+            await clip.require_viewable(pool, user, str((args or {}).get("source") or ""))
     target = None
     if entity_id == radio_tuner.TUNER:
         target = await radio_tuner.resolve_target(pool)

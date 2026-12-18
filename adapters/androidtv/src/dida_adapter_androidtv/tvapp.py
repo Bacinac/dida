@@ -64,6 +64,27 @@ def broadcast(message: str, title: str = "", image: str | None = None) -> str:
             f"-n {PACKAGE}/.NotifyReceiver --es payload {payload}")
 
 
+def corner(order: dict[str, object]) -> str:
+    """The shell line that hands the corner player one order: play, sound, close
+    or status. Its answer carries the corner's state as JSON (`corner_status`)."""
+    payload = base64.urlsafe_b64encode(json.dumps(order).encode()).decode()
+    return (f"am broadcast --include-stopped-packages -a {PACKAGE}.CORNER "
+            f"-n {PACKAGE}/.NotifyReceiver --es payload {payload}")
+
+
+# What the app's player says, as the corner_state the house reads.
+CORNER_STATES = {"buffering": "starting", "playing": "playing"}
+
+
+def corner_status(word: str) -> dict:
+    """The app's word on its corner, {} when it said something that is not one."""
+    try:
+        said = json.loads(word or "")
+    except ValueError:
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
 def result(output: str) -> tuple[int, str]:
     """(result code, the app's word) out of `am broadcast`'s report."""
     match = _RESULT.search(output or "")

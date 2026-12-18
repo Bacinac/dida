@@ -1,7 +1,7 @@
 package biz.boskovic.dida.tv
 
+import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -30,8 +30,11 @@ import kotlin.concurrent.thread
  * and no touch, so the remote keeps driving the app underneath. One card at a
  * time: a new notification replaces the one on screen.
  */
+// The card is built on the application context and lives as long as the process.
+@SuppressLint("StaticFieldLeak")
 object Overlay {
     private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
+    private const val KEEPER = "card"
     private val main = Handler(Looper.getMainLooper())
     private var shown: View? = null
     private var generation = 0
@@ -86,14 +89,13 @@ object Overlay {
         }
         wm.addView(card, params)
         shown = card
-        val keeper = Intent(context, OverlayService::class.java)
-        context.startForegroundService(keeper)
-        // Stopped only by the card that is still the current one: a replaced
-        // card's service is the new card's too.
+        Keeper.hold(context, KEEPER)
+        // Released only by the card that is still the current one: a replaced
+        // card's hold is the new card's too.
         main.postDelayed({
             if (mine == generation) {
                 remove(wm)
-                context.stopService(keeper)
+                Keeper.release(context, KEEPER)
             }
         }, note.seconds * 1000L)
 
@@ -141,6 +143,7 @@ object Overlay {
         null
     }
 
-    private fun Context.dp(value: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 }
+
+internal fun Context.dp(value: Int): Int =
+    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()

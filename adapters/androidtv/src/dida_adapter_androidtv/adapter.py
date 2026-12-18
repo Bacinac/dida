@@ -44,11 +44,13 @@ from dida_core import (
     set_reachable,
 )
 from dida_core.broker import BrokerError
+from dida_core.capabilities import CapabilityError, validate_state
 from home_core.tasks import spawn
 from PIL import Image
 
 from dida_adapter_androidtv import tvapp
 from dida_adapter_androidtv.mapping import (
+    CORNER_ENTITY,
     KEYCODE_ENTER,
     LAUNCHER_QUERY,
     LEANBACK_QUERY,
@@ -89,6 +91,7 @@ _BASE_CAPS = ["on_off", "media_transport", "source", "source_options", "media_ti
 _VOLUME_CAPS = ["volume", "mute"]
 # The screen entity's, announced only with the DIDA TV app on the box.
 _NOTIFY_CAPS = ["notify_state", "notify_error"]
+_CORNER_CAPS = ["corner", "corner_state", "corner_error", "corner_sound"]
 _SNAP_PREFIX = "/api/snap/"
 _UNITS = {"volume": "%"}
 
@@ -122,6 +125,7 @@ class AndroidTVAdapter:
         self._has_volume = False
         self._app_ready = False              # the DIDA TV app is on the box and may draw
         self._app_seen: int | None = None    # the artifact version last put to the box
+        self._corner = ""                    # the source playing in the box's corner, "" = nothing
         self._snapping = False               # debounce fast post-command snapshots
         self._snap_hash: str | None = None   # last screencap JPEG digest (art dedupe)
         self._snap_v = 0                      # cache-buster bumped only when the image changes
@@ -295,6 +299,8 @@ class AndroidTVAdapter:
         await self._pull_apps()      # sets self._apps from the device
         self._app_ready = await self._ensure_app()
         await self._announce()       # publishes the entity + source_options
+        if self._app_ready:
+            await self._adopt_corner()
         with contextlib.suppress(Exception):
             await self._poll_once()  # seed state immediately
 
@@ -304,6 +310,7 @@ class AndroidTVAdapter:
             try:
                 await self._poll_once()
                 await self._follow_app()
+                await self._follow_corner()
                 fails = 0
                 self.status.ok(self._name)
             except asyncio.CancelledError:
@@ -519,6 +526,15 @@ class AndroidTVAdapter:
                 device_type="sensor", device=self._host, device_name=self._name,
                 capabilities=_NOTIFY_CAPS,
             ))
+            await self._bus.publish_entity(EntityInfo(
+                entity_id=CORNER_ENTITY, adapter=NAMESPACE, name=f"{self._name} — Corner",
+                device_type="sensor", device=self._host, device_name=self._name,
+                capabilities=_CORNER_CAPS,
+            ))
+            for cap, value in (("corner", self._corner), ("corner_state", "idle"),
+                               ("corner_error", ""), ("corner_sound", False)):
+                if (CORNER_ENTITY, cap) not in self._last:
+                    await self._publish(CORNER_ENTITY, cap, value)
         await self._publish(self._entity, "source_options", app_options(self._apps))
 
     async def _publish(self, eid: str | None, cap: str, value: object) -> None:
@@ -550,6 +566,9 @@ class AndroidTVAdapter:
                 if not cap == cmd == "notify":
                     raise CommandRejected(f"{eid} takes only notify, not {cap}/{cmd}")
                 await self._notify(args)
+                return
+            elif eid == CORNER_ENTITY:
+                await self._corner_command(cap, cmd, args)
                 return
             elif eid == self._entity:
                 await self._dispatch(cap, cmd, args)
@@ -617,15 +636,19 @@ class AndroidTVAdapter:
             log.warning("androidtv: notification frame %r is not a snapshot link", image)
             return None
         try:
-            ip = await local_ip(self.broker)
-            if ip and not ip.startswith(("0.", "127.")):
-                base = f"http://{ip}:{os.environ.get('DIDA_UI_PORT', '5273').strip() or '5273'}"
-            else:
-                base = (await host_setting(self.broker, "app_url")).strip().rstrip("/")
+            base = await self._house_base()
         except Exception as exc:
             log.warning("androidtv: notification frame dropped: %s", exc, exc_info=True)
             return None
         return f"{base}{image}" if base else None
+
+    async def _house_base(self) -> str:
+        """Where the box reaches the api: the house's LAN leg, the public address
+        where no LAN leg is declared."""
+        ip = await local_ip(self.broker)
+        if ip and not ip.startswith(("0.", "127.")):
+            return f"http://{ip}:{os.environ.get('DIDA_UI_PORT', '5273').strip() or '5273'}"
+        return (await host_setting(self.broker, "app_url")).strip().rstrip("/")
 
     async def _publish_notify(self, state: str, error: str) -> None:
         await self._publish(SCREEN_ENTITY, "notify_state", state)
@@ -659,6 +682,105 @@ class AndroidTVAdapter:
             await self._publish_notify("failed", "remote")
             raise CommandRejected(f"notify to {self._name}: not shown ({code}: {word})")
         await self._publish_notify("shown", "")
+
+    # --- the corner: a camera or a film over whatever is playing ------------
+
+    async def _publish_corner(self, source: str, state: str, error: str = "") -> None:
+        self._corner = source
+        await self._publish(CORNER_ENTITY, "corner", source)
+        await self._publish(CORNER_ENTITY, "corner_state", state)
+        await self._publish(CORNER_ENTITY, "corner_error", error)
+
+    async def _corner_order(self, order: dict) -> tuple[int, dict]:
+        code, word = tvapp.result(await self._atv.adb_shell(tvapp.corner(order)) or "")
+        return code, tvapp.corner_status(word)
+
+    async def _corner_command(self, cap: str, cmd: str, args: dict) -> None:
+        if not self._app_ready:
+            raise CommandRejected(f"the DIDA TV app is not on {self._name}")
+        if cap == "corner" and cmd == "show":
+            await self._corner_show(str(args.get("source") or ""))
+        elif cap == "corner" and cmd == "close":
+            await self._corner_order({"op": "close"})
+            await self._publish_corner("", "idle")
+        elif cap == "corner_sound" and cmd == "set_corner_sound":
+            if not self._corner:
+                raise CommandRejected(f"nothing is in the corner of {self._name}")
+            on = args.get("value") is True
+            code, _said = await self._corner_order({"op": "sound", "on": on})
+            if code != tvapp.SHOWN:
+                raise CommandRejected(f"the corner of {self._name} did not take the sound ({code})")
+            await self._publish(CORNER_ENTITY, "corner_sound", on)
+        else:
+            raise CommandRejected(f"{CORNER_ENTITY} takes no {cap}/{cmd}")
+
+    async def _corner_show(self, source: str) -> None:
+        try:
+            validate_state("corner", source)
+        except CapabilityError as exc:
+            raise CommandRejected(str(exc)) from exc
+        if not source:
+            raise CommandRejected("show needs a source")
+        if self._last.get((self._entity, "on_off")) is False:
+            await self._publish_corner(self._corner, "failed", "asleep")
+            log.info("androidtv: %s not put in the corner of %s, the screen is off", source, self._name)
+            return
+        await self._publish_corner(self._corner, "starting")
+        try:
+            path = str(await self.broker.call("clip", source=source) or "")
+            base = await self._house_base()
+        except BrokerError as exc:
+            await self._publish_corner(self._corner, "failed", "source")
+            raise CommandRejected(f"no stream for {source}: {exc}") from exc
+        if not path or not base:
+            await self._publish_corner(self._corner, "failed", "source")
+            raise CommandRejected(f"no address the box can fetch {source} from")
+        # A corner starts silent every time: its sound is asked for on its own,
+        # so the programme underneath is never drowned by surprise.
+        order = {"op": "play", "url": f"{base}{path}", "live": not source.startswith("opus:"), "sound": False}
+        try:
+            code, _said = await self._corner_order(order)
+        except _LINK_ERRORS:
+            await self._publish_corner("", "failed", "remote")
+            raise
+        await self._publish(CORNER_ENTITY, "corner_sound", False)
+        if code != tvapp.SHOWN:
+            await self._publish_corner("", "failed", "remote")
+            raise CommandRejected(f"corner on {self._name}: not taken ({code})")
+        await self._publish_corner(source, "starting")
+        log.info("androidtv: %s in the corner of %s", source, self._name)
+
+    async def _follow_corner(self) -> None:
+        """What the box's player says now: playing, still starting, or gone. A
+        corner the box dropped is a failure the house sees, not a silent idle."""
+        if not self._corner or not self._app_ready:
+            return
+        if self._last.get((self._entity, "on_off")) is False:
+            await self._corner_order({"op": "close"})
+            await self._publish_corner("", "idle")
+            return
+        code, said = await self._corner_order({"op": "status"})
+        state = said.get("state")
+        if code != tvapp.SHOWN or state == "idle":
+            log.warning("androidtv: the corner of %s is gone (%s, %s)", self._name, code, said)
+            await self._publish_corner("", "failed", "remote")
+        elif state == "error":
+            log.warning("androidtv: %s in the corner of %s failed: %s", self._corner, self._name, said.get("error"))
+            await self._publish_corner("", "failed", "source")
+        elif state == "ended":
+            await self._publish_corner("", "idle")
+        else:
+            await self._publish_corner(self._corner, tvapp.CORNER_STATES.get(str(state), "starting"))
+
+    async def _adopt_corner(self) -> None:
+        """A corner left playing by an earlier run of this adapter names a source
+        nobody here knows, so it is closed rather than shown as nothing."""
+        if self._corner:
+            return
+        _code, said = await self._corner_order({"op": "status"})
+        if said.get("state") in tvapp.CORNER_STATES:
+            log.info("androidtv: closing a corner on %s that this run did not open", self._name)
+            await self._corner_order({"op": "close"})
 
     async def _dispatch(self, cap: str, cmd: str, args: dict) -> None:
         atv = self._atv

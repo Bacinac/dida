@@ -26,6 +26,9 @@ android {
         // targetSdk stays below 37: API 37 makes local-network access a runtime
         // permission, and a notification's picture is fetched from the house's LAN.
         disable += "OldTargetApi"
+        // A screen of nothing: the app only draws over other apps when DIDA's adapter
+        // asks, and has no activity for the launcher to show.
+        disable += "MissingLeanbackLauncher"
     }
 
     signingConfigs {
@@ -42,6 +45,11 @@ android {
     }
 
     buildTypes {
+        // A debug build installs beside the released app on the real box, so a
+        // trial never replaces what the adapter installed and follows.
+        debug {
+            applicationIdSuffix = ".probe"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -60,4 +68,8 @@ kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
+}
+
+dependencies {
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
 }

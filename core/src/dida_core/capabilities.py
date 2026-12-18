@@ -113,6 +113,20 @@ class CapabilityKind(StrEnum):
     # updating; `remote`: the device refused or dropped it; `hub`: its bridge did).
     NOTIFY_STATE = "notify_state"
     NOTIFY_ERROR = "notify_error"
+    # RW, on a screen that can play a second picture over whatever it shows: what
+    # is in its corner, as the source it was asked for ("" = nothing). A source is
+    # a camera entity (`baba:<id>`) or an OPUS film (`opus:movie:<id>`). Commands:
+    # `show` {source}, `close`. The screen fetches the stream only through the
+    # api's expiring link, never with the camera's or OPUS's credentials.
+    CORNER = "corner"
+    # READ: what became of it. `failed` comes with CORNER_ERROR: `asleep` (the
+    # screen is off), `source` (the stream could not be had or played), `remote`
+    # (the screen refused or dropped it); "" otherwise.
+    CORNER_STATE = "corner_state"
+    CORNER_ERROR = "corner_error"
+    # RW: whether the corner is heard. Off unless asked, so the picture underneath
+    # keeps the sound.
+    CORNER_SOUND = "corner_sound"
     # WRITE-only, on a Harmony remote: the automation hands it {item key: on|off|unknown}
     # for its Home items, from each item's entity's on_off, so a lit item shows on screen.
     HOUSE_STATE = "house_state"
@@ -487,6 +501,24 @@ CAPABILITIES: dict[CapabilityKind, CapabilitySpec] = {
     CapabilityKind.NOTIFY_ERROR: CapabilitySpec(
         CapabilityKind.NOTIFY_ERROR, ValueType.STRING, Access.READ,
         choices=("", "asleep", "out_of_range", "busy", "remote", "hub"),
+    ),
+    CapabilityKind.CORNER: CapabilitySpec(
+        CapabilityKind.CORNER, ValueType.STRING, Access.READ_WRITE,
+        commands=("show", "close"),
+        pattern=r"|[a-z][a-z0-9_-]*:[A-Za-z0-9_.:-]{1,160}",
+        max_len=200,
+    ),
+    CapabilityKind.CORNER_STATE: CapabilitySpec(
+        CapabilityKind.CORNER_STATE, ValueType.STRING, Access.READ,
+        choices=("idle", "starting", "playing", "failed"),
+    ),
+    CapabilityKind.CORNER_ERROR: CapabilitySpec(
+        CapabilityKind.CORNER_ERROR, ValueType.STRING, Access.READ,
+        choices=("", "asleep", "source", "remote"),
+    ),
+    CapabilityKind.CORNER_SOUND: CapabilitySpec(
+        CapabilityKind.CORNER_SOUND, ValueType.BOOL, Access.READ_WRITE,
+        commands=("set_corner_sound",),
     ),
     CapabilityKind.HOUSE_STATE: CapabilitySpec(
         CapabilityKind.HOUSE_STATE, ValueType.STRING, Access.WRITE,

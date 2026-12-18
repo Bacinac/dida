@@ -47,6 +47,7 @@ from dida_api import (  # routers
     adapters,
     automations,
     camera,
+    clip,
     computed_helpers,
     devices,
     entities,
@@ -233,6 +234,7 @@ app.include_router(devices.router)  # device list / label+room edit / remove
 app.include_router(entities.router)  # entity + area (room) topology
 app.include_router(entry.router)  # /entry access surface (gates + door lock)
 app.include_router(camera.router)  # /cameras — go2rtc stream proxy (snapshot + mp4)
+app.include_router(clip.router)  # /clip — a screen's expiring link to a camera or an OPUS film
 app.include_router(photos.router)  # OPUS photographs — wall-panel screensaver slideshow
 app.include_router(panel.router)  # wall-panel telemetry (/panel/event) + display config
 app.include_router(androidtv_router)  # androidtv live screen snapshots (screencap)

@@ -64,15 +64,21 @@ async def configured(pool) -> bool:
     return bool(await base(pool)) and bool(await stored_api_key(pool, "opus_token"))
 
 
+async def house_token(pool) -> str:
+    """The household's service token, for a request made on this side only."""
+    if emergency.holding():
+        raise OpusAway("OPUS is not reachable from the emergency install")
+    token = await stored_api_key(pool, "opus_token") or ""
+    if not await base(pool) or not token:
+        raise OpusUnavailable("OPUS is not configured — set the player's address and token in Settings → Network")
+    return token
+
+
 async def _http(pool) -> httpx.AsyncClient:
     """One connection pool per (address, token), rebuilt when either changes."""
     global _client, _client_for
-    if emergency.holding():
-        raise OpusAway("OPUS is not reachable from the emergency install")
+    token = await house_token(pool)
     url = await base(pool)
-    token = await stored_api_key(pool, "opus_token") or ""
-    if not url or not token:
-        raise OpusUnavailable("OPUS is not configured — set the player's address and token in Settings → Network")
     if _client is None or _client_for != (url, token):
         if _client is not None:
             await _client.aclose()

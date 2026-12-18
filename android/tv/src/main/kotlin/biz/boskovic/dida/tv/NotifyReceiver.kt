@@ -9,10 +9,10 @@ import android.util.Log
 import org.json.JSONObject
 
 /**
- * One notification from DIDA, sent by its androidtv adapter as an ordered
- * broadcast over ADB. The result code is the adapter's only evidence of what
- * happened, so every outcome sets one; 0 is what `am broadcast` reports when
- * nothing received it.
+ * One order from DIDA, sent by its androidtv adapter as an ordered broadcast over
+ * ADB: a notification card, or the corner player. The result code is the
+ * adapter's only evidence of what happened, so every outcome sets one; 0 is what
+ * `am broadcast` reports when nothing received it.
  */
 class NotifyReceiver : BroadcastReceiver() {
 
@@ -22,8 +22,22 @@ class NotifyReceiver : BroadcastReceiver() {
             answer(NO_OVERLAY, "overlay permission not granted")
             return
         }
+        val json = try {
+            decode(intent.getStringExtra(EXTRA_PAYLOAD))
+        } catch (e: Exception) {
+            Log.w(TAG, "bad payload", e)
+            answer(BAD_PAYLOAD, e.toString())
+            return
+        }
+        when (intent.action) {
+            ACTION_CORNER -> corner(app, json)
+            else -> notify(app, json)
+        }
+    }
+
+    private fun notify(app: Context, json: JSONObject) {
         val note = try {
-            parse(intent.getStringExtra(EXTRA_PAYLOAD))
+            note(json)
         } catch (e: Exception) {
             Log.w(TAG, "bad payload", e)
             answer(BAD_PAYLOAD, e.toString())
@@ -38,6 +52,29 @@ class NotifyReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun corner(app: Context, json: JSONObject) {
+        try {
+            when (val op = json.getString("op")) {
+                "play" -> Corner.play(app, clip(json))
+                "sound" -> Corner.sound(json.getBoolean("on"))
+                "close" -> Corner.close(app)
+                "status" -> Unit
+                else -> throw IllegalArgumentException("unknown op $op")
+            }
+        } catch (e: IllegalArgumentException) {
+            answer(BAD_PAYLOAD, e.toString())
+            return
+        } catch (e: org.json.JSONException) {
+            answer(BAD_PAYLOAD, e.toString())
+            return
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "corner refused", e)
+            answer(FAILED, e.toString())
+            return
+        }
+        answer(SHOWN, Corner.status())
+    }
+
     private fun answer(code: Int, data: String) {
         if (isOrderedBroadcast) {
             resultCode = code
@@ -45,9 +82,22 @@ class NotifyReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun parse(payload: String?): Note {
+    private fun decode(payload: String?): JSONObject {
         requireNotNull(payload) { "no payload" }
-        val json = JSONObject(String(Base64.decode(payload, Base64.URL_SAFE), Charsets.UTF_8))
+        return JSONObject(String(Base64.decode(payload, Base64.URL_SAFE), Charsets.UTF_8))
+    }
+
+    private fun clip(json: JSONObject): Clip {
+        val url = json.getString("url")
+        require(url.startsWith("http://") || url.startsWith("https://")) { "not a web address" }
+        return Clip(
+            url = url,
+            live = json.getBoolean("live"),
+            sound = json.optBoolean("sound", false),
+        )
+    }
+
+    private fun note(json: JSONObject): Note {
         val message = json.getString("message")
         require(message.isNotBlank()) { "empty message" }
         return Note(
@@ -61,6 +111,7 @@ class NotifyReceiver : BroadcastReceiver() {
     companion object {
         const val TAG = "DidaTv"
         const val EXTRA_PAYLOAD = "payload"
+        const val ACTION_CORNER = "biz.boskovic.dida.tv.CORNER"
         const val SHOWN = 1
         const val NO_OVERLAY = 2
         const val BAD_PAYLOAD = 3

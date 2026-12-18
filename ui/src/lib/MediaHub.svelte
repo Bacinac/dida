@@ -10,6 +10,7 @@
   // space (a floorplan room). Admins curate the sources inline (no settings page).
   import { api, type OpusTvItem, type OpusTvLink } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
+  import CornerControl from "#lib/CornerControl.svelte";
   import { ICONS } from "#lib/deviceIcons.js";
   import { errMsg } from "#lib/errors.js";
   import { Button, Dialog, Picks, i18n, toasts } from "#lib/kit/index.js";
@@ -396,6 +397,10 @@
           {/if}
         </div>
       {/if}
+      {#if selected?.active && transportTarget?.adapter === "androidtv"}
+        <CornerControl box={transportTarget} />
+      {/if}
+
 
       <!-- Browse launcher: the shelf / stations selector for a player source.
            Picking one powers the source's route on (e.g. the patio zone) AND opens

@@ -14,6 +14,7 @@ export type CapabilityKind =
   | "boolean" | "enum" | "number" | "time" | "press" | "fan_speed" | "mower" | "mower_error" | "vacuum"
   | "vacuum_mode"
   | "hvac_mode" | "fan_mode" | "target_temperature" | "announce" | "notify" | "notify_state" | "notify_error"
+  | "corner" | "corner_state" | "corner_error" | "corner_sound"
   | "temperature" | "humidity" | "illuminance" | "pm25" | "voc_index" | "power" | "energy"
   | "pressure" | "wind_speed" | "wind_gust" | "wind_direction" | "dew_point"
   | "solar_radiation" | "uv_index" | "rain_rate" | "rain_daily"
@@ -64,6 +65,10 @@ export const CAP_META: Record<CapabilityKind, CapMeta> = {
   notify:      { control: "event" },  // command-only push (ntfy / web push); targets never carry state
   notify_state: { control: "sensor" },  // a screen's last notification: sending / shown / failed
   notify_error: { control: "sensor" },  // why the last failed one did not arrive, as a code (asleep, out_of_range, busy, remote, hub)
+  corner:       { control: "sensor" },  // what a screen plays in its corner, driven from the media page
+  corner_state: { control: "sensor" },  // idle / starting / playing / failed
+  corner_error: { control: "sensor" },  // why the corner failed, as a code (asleep, source, remote)
+  corner_sound: { control: "binary" },  // whether the corner is heard; switched on the media page
   brightness:  { control: "slider", unit: "%", min: 0, max: 100, step: 1, cmd: "set_brightness" },
   color_temp:  { control: "slider", unit: "K", min: 1700, max: 6535, step: 50, cmd: "set_color_temp" },
   color_rgb:   { control: "color" },
@@ -374,6 +379,7 @@ export const COMMANDS: Partial<Record<CapabilityKind, CommandOpt[]>> = {
   target_temperature: [{ command: "set_temperature", value: "number" }],
   announce: [{ command: "say", value: "text", argKey: "text" }],
   notify: [{ command: "notify", value: "text", argKey: "message" }],
+  corner: [{ command: "show", value: "text", argKey: "source" }, { command: "close" }],
   open_close: [
     { command: "open" }, { command: "close" }, { command: "stop" },
     { command: "set_position", value: "number" },

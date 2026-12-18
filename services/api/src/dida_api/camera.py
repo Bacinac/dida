@@ -690,7 +690,12 @@ async def camera_mp4(
     url = _upstream(desc, "mp4") if desc else None
     if not url:
         raise Refusal(404, "camera.not_found")
-    pool = request.app.state.pool
+    return await stream_mp4(request.app.state.pool, desc, url)
+
+
+async def stream_mp4(pool, desc: dict, url: str) -> StreamingResponse:
+    """A camera's live fragmented MP4, fetched with its location's credentials on
+    this side. Shared by the logged-in viewer and a screen's expiring link."""
     headers = await _auth_headers(desc, url, pool)
     client = httpx.AsyncClient(timeout=httpx.Timeout(None, connect=8.0))
     try:

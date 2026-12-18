@@ -96,6 +96,12 @@ const families = {
 		where: 'SERVE_VALUES in adapters/cloudflare/src/dida_adapter_cloudflare/adapter.py',
 		members: () => quotedIn(ROOT, 'adapters/cloudflare/src/dida_adapter_cloudflare/adapter.py', /SERVE_VALUES = \(([^)]*)\)/)
 	},
+	'media.cornerError': {
+		where: '_publish_corner(…, "failed", <reason>) in adapters/androidtv/src/dida_adapter_androidtv/adapter.py',
+		members: () => [
+			...new Set(all('adapters/androidtv/src/dida_adapter_androidtv/adapter.py', /_publish_corner\([^)]*"failed",\s*"(\w+)"\)/g))
+		]
+	},
 	'esphome.err': {
 		where: '_classify_error in adapters/esphome/src/dida_adapter_esphome/adapter.py',
 		members: () => [

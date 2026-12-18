@@ -38,6 +38,8 @@ from dida_core.identity import ADAPTERS, CLIENTS, readable
 from dida_core.people import store_book
 from home_core.tasks import spawn
 
+from dida_api import clip
+
 log = logging.getLogger("dida.api.broker")
 
 # app_settings an adapter may read. Anyone: plain facts about this host. Named
@@ -334,6 +336,15 @@ async def _media_output(ctx: Ctx, adapter: str, entity_id: str, probe_url: str,
         entity_id, probe_url, dac, link)
 
 
+async def _clip(ctx: Ctx, adapter: str, source: str) -> str:
+    """The expiring link a screen plays a corner from. The adapter learns only a
+    path; the camera's and OPUS's credentials stay with the api."""
+    try:
+        return await clip.mint(ctx.pool, ctx.secret, source)
+    except clip.ClipRefused as exc:
+        raise Refused(str(exc)) from exc
+
+
 _VOICED = "e.diagnostic = false AND e.voice_effective"
 
 
@@ -402,6 +413,7 @@ OPS: dict[str, tuple[Handler, frozenset[str] | None]] = {
     "push_prune": (_push_prune, frozenset({"notify"})),
     "push_ok": (_push_ok, frozenset({"notify"})),
     "voice": (_voice, frozenset({"matter-bridge"})),
+    "clip": (_clip, frozenset({"androidtv"})),
 }
 
 

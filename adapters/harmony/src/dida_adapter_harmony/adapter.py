@@ -583,6 +583,11 @@ class HarmonyAdapter:
         if state != "shown":
             reason = notify_reason(error, await self._remote_charging(slot))
             await self._publish_notify(slot, state, reason)
+            # A remote asleep is where it usually is, not a fault: the verdict says
+            # so, and a raise would put command_failed in front of everyone.
+            if reason == "asleep":
+                log.info("harmony: notification %s not shown, remote %s is asleep", nid, slot)
+                return
             raise CommandRejected(f"notify to remote {slot}: {reason} ({error})")
         await self._publish_notify(slot, state, "")
         log.info("harmony: notification %s shown on remote %s", nid, slot)

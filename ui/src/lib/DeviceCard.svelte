@@ -1,35 +1,32 @@
 <script lang="ts">
-  // Device-centric card: ONE physical device (all entities sharing a device_key,
-  // or the derived adapter:node group). Its facets are split by role into clear
-  // sections — HERO controls (actuators / climate / media), a compact READINGS
-  // strip (live sensors), and a collapsed DIAGNOSTICS block (technical fields the
+  // The inside of a device's row: ONE physical device (all entities sharing a
+  // device_key, or the derived adapter:node group). Its facets are split by role
+  // — HERO controls (actuators / climate / media), READINGS one under another
+  // (each opens its graph), and folded SETTINGS and DIAGNOSTICS (technical fields the
   // user opted back in). One shared shell; the hero adapts to the device type.
   import CapabilityControl from "#lib/CapabilityControl.svelte";
   import MediaPlayer from "#lib/MediaPlayer.svelte";
   import ClimateCard from "#lib/ClimateCard.svelte";
   import Remote from "#lib/Remote.svelte";
-  import DeviceIcon from "#lib/DeviceIcon.svelte";
   import Sparkline from "#lib/Sparkline.svelte";
-  import { capRank, capLabel, capMeta, isActuator, deviceType, formatValue, OPTION_CAPS, type DeviceType } from "#lib/capabilities.js";
+  import { adapterLabel, capRank, capLabel, capMeta, isActuator, deviceType, formatValue, DEVICE_TYPES, OPTION_CAPS, typeLabel, type DeviceType } from "#lib/capabilities.js";
   import { isMediaPlayer, MEDIA_CAPS } from "#lib/media.js";
   import { isRemote, remoteButtonIds } from "#lib/remote.js";
   import { isClimate, CLIMATE_CAPS } from "#lib/climate.js";
   import { t } from "#lib/i18n/index.js";
-  import { Button, Tag } from "#lib/kit/index.js";
-  import { clock } from "#lib/dt.js";
+  import { Button, Input, OpenForm, Pairs, Row, Select } from "#lib/kit/index.js";
   import { devices, type CapState, type Device } from "#lib/store.svelte.js";
   import { areaExempt } from "#lib/devices.js";
   import { auth } from "#lib/auth.svelte.js";
   import type { Area } from "#lib/api.js";
 
-  let { members, name, deviceKey, areas = [], onassign, ondetail, oncollapse, spark, type: unitType }: {
+  let { members, name, deviceKey, areas = [], onassign, ondetail, spark, type: unitType }: {
     members: Device[];
     name: string;
     deviceKey: string;   // group key (device_key, or the entity_id for ungrouped) — the rename target
     areas?: Area[];
     onassign?: (entityId: string, areaId: number | null) => void;
     ondetail?: (entityId: string) => void;   // open the per-device detail panel
-    oncollapse?: () => void; // the card was opened from a folded row; its heading folds it back
     spark?: number[];    // shape of this device's main reading over the last day
     type?: DeviceType;   // resolved device type (respects the user's type override); falls back to caps-derived
   } = $props();
@@ -96,16 +93,8 @@
   const areaId = $derived(members.find((m) => m.areaId != null)?.areaId ?? null);
   const lastSeen = $derived(Math.max(0, ...members.map((m) => m.lastSeen)));
 
-  // Reachability is device-level, so every member carries the same verdict — read
-  // the first. `unreachable` is what the card dims and badges: the adapter has said
-  // the hardware is not there, which is a different fact from a stale reading and
-  // the one that stops a person chasing a light that is simply unplugged.
+  // Reachability is device-level; what is last-known while it is away dims.
   const unreachable = $derived(members.length > 0 && members.some((m) => !m.reachable));
-  const downSince = $derived(Math.max(0, ...members.map((m) => (m.reachable ? 0 : m.reachableSince))));
-  const downLabel = $derived(
-    downSince ? clock(downSince) : "",
-  );
-  const heldSince = $derived(Math.max(0, ...members.map((m) => m.manualSince)));
 
   // When a card groups several entities that each carry their OWN name — a heating
   // controller's per-room facets, an ESPHome node's many sensors — the capability
@@ -166,85 +155,46 @@
     return t("ago.d", { n: Math.round(h / 24) });
   }
 
-  let showDiag = $state(false);
-  let showSettings = $state(false);
   const assignAll = (a: number | null) => { for (const m of members) onassign?.(m.entityId, a); };
+  const cmp = (a: string, b: string) => a.localeCompare(b, "hr", { sensitivity: "base" });
+  const typeOptions = DEVICE_TYPES.map((ty) => ({ value: ty, label: typeLabel(ty) })).sort((a, b) => cmp(a.label, b.label));
+  const roomOptions = $derived(areas.map((a) => ({ value: String(a.id), label: devices.roomLabel(a) })).sort((a, b) => cmp(a.label, b.label)));
+  const kind = $derived.by(() => {
+    const kinds = new Set(members.map((m) => m.deviceType).filter(Boolean));
+    return kinds.size === 1 ? [...kinds][0] as string : "";
+  });
 
-  // Inline device rename (sets the user label; blank clears → auto name). Works
-  // for any device, incl. ungrouped cast/dlna where the entity_id IS the key.
+  // A blank name clears the label back to the adapter's own.
   let renaming = $state(false);
-  let renameVal = $state("");
-  function focusEl(node: HTMLInputElement) { node.focus(); node.select(); }
-  function startRename() { renameVal = name; renaming = true; }
-  async function commitRename() {
-    if (!renaming) return;      // guard: Enter then blur must not fire twice
-    renaming = false;
-    const v = renameVal.trim();
-    if (v !== name) await devices.renameDevice(deviceKey, v || null);
-  }
+  let draft = $state("");
+  $effect(() => {
+    if (renaming) draft = name;
+  });
 </script>
 
-<div
-  class="flex flex-col rounded-lg border bg-dida-panel p-3 transition-opacity {unreachable
-    ? 'border-dida-warn/40'
-    : 'border-dida-border'}">
-  <div class="mb-2 flex items-start justify-between gap-2">
-    <div class="flex min-w-0 items-center gap-2">
-      {#if oncollapse && !renaming}
-        <button type="button" aria-expanded="true" title={t("common.collapse")} onclick={oncollapse}
-          class="tap flex min-w-0 items-center gap-2 text-left">
-          <span class="rotate-90 text-xl leading-none text-dida-text-muted">›</span>
-          <DeviceIcon {type} class="size-4 shrink-0 text-dida-text-muted" />
-          <h3 class="line-clamp-2 min-w-0 break-words font-semibold leading-tight">{name}</h3>
-        </button>
-      {:else}
-        <DeviceIcon {type} class="size-4 shrink-0 text-dida-text-muted" />
+{#if auth.isAdmin}
+  <div class="flex flex-wrap items-end gap-2">
+    <OpenForm label={t("common.rename")} size="small" bind:open={renaming} dirty={draft.trim() !== name}
+      onsave={() => devices.renameDevice(deviceKey, draft.trim() || null)}>
+      <Input id="device-name-{deviceKey}" bind:value={draft} />
+    </OpenForm>
+    {#if !renaming}
+      <Select id="device-kind-{deviceKey}" value={kind} options={typeOptions} placeholder={t("adapters.deviceType")}
+        onchange={(v) => devices.setDeviceType(deviceKey, v)} />
+      {#if !roomExempt}
+        <Select id="device-room-{deviceKey}" value={String(areaId ?? "")} options={roomOptions} none={t("adapters.noRoom")}
+          onchange={(v) => assignAll(v ? Number(v) : null)} />
       {/if}
-      {#if renaming}
-        <input
-          value={renameVal}
-          oninput={(e) => (renameVal = e.currentTarget.value)}
-          onkeydown={(e) => { if (e.key === "Enter") commitRename(); if (e.key === "Escape") renaming = false; }}
-          onblur={commitRename}
-          use:focusEl
-          aria-label={t("common.rename")}
-          class="min-w-0 flex-1 font-semibold"
-        />
-      {:else}
-        {#if !oncollapse}
-          <h3 class="line-clamp-2 min-w-0 break-words font-semibold leading-tight" title={name}>{name}</h3>
-        {/if}
-        {#if auth.isAdmin}
-          <Button size="small" label={t("common.rename")} title={t("common.rename")} onclick={startRename}>✎</Button>
-        {/if}
-        {#if spark && spark.length > 1}
-          <Sparkline values={spark} />
-        {/if}
-        {#if ondetail}
-          <Button size="small" label={t("detail.title")} title={t("detail.title")} onclick={() => ondetail?.(members[0].entityId)}>ⓘ</Button>
-        {/if}
-      {/if}
-    </div>
-    <div class="flex shrink-0 items-center gap-1">
-      {#if heldSince}
-        <Tag tone="busy" title={t("card.manualSince", { t: clock(heldSince) })}>{t("card.manual")}</Tag>
-      {/if}
-      {#if unreachable}
-        <Tag tone="warn" title={downLabel ? t("card.unreachableSince", { t: downLabel }) : t("card.unreachable")}>
-          {t("card.unreachable")}{downLabel ? ` · ${downLabel}` : ""}
-        </Tag>
-      {/if}
-    </div>
+    {/if}
+    {#if spark && spark.length > 1}<Sparkline values={spark} />{/if}
   </div>
+{/if}
 
-  <!-- The whole value/control body dims when the device is unreachable: every
-       reading below is last-known, not live. The header badge and the footer's
-       "seen" age stay full-opacity so the signal and its timestamp read clearly. -->
-  <div class={unreachable ? "opacity-45 transition-opacity" : "contents"}>
-  <!-- HERO: primary controls -->
+<!-- every value below is last-known while the device is unreachable -->
+<div class={unreachable ? "flex flex-col gap-2 opacity-45" : "flex flex-col gap-2"}>
   {#if climateMember}<ClimateCard device={climateMember} />{/if}
-  {#if mediaMember}<div class="mb-2"><MediaPlayer device={mediaMember} compact /></div>{/if}
-  {#if remoteMode}<div class="mb-2"><Remote {members} /></div>{/if}
+  {#if mediaMember}<MediaPlayer device={mediaMember} compact />{/if}
+  {#if remoteMode}<Remote {members} />{/if}
   {#if controls.length}
     <div class="divide-y divide-dida-border/60">
       {#each controls as f (f.entity.entityId + f.cap)}
@@ -263,22 +213,22 @@
     </div>
   {/if}
 
-  <!-- READINGS: live sensor values as a compact chip strip -->
   {#if metrics.length}
-    <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 border-t border-dida-border/60 pt-2">
+    <div class="flex flex-col">
       {#each metrics as f (f.entity.entityId + f.cap)}
-        <span class="flex items-baseline gap-1">
-          <span class="text-xs text-dida-text-muted">{facetLabel(f.entity, f.cap)}</span>
-          <span class="font-mono text-m tabular-nums">
-            {typeof f.cs.value === "number" ? formatValue(f.cap, f.cs.value) : f.cs.value}<span class="text-dida-text-faint">{unitOf(f)}</span>
-          </span>
-        </span>
+        <Row name={facetLabel(f.entity, f.cap)}>
+          {#snippet value()}
+            <Button tone="quiet" size="small" label={`${t("detail.title")}: ${facetLabel(f.entity, f.cap)}`}
+              onclick={() => ondetail?.(f.entity.entityId)}
+            ><span class="tabular-nums">{typeof f.cs.value === "number" ? formatValue(f.cap, f.cs.value) : f.cs.value}{unitOf(f)}</span></Button>
+          {/snippet}
+        </Row>
       {/each}
     </div>
   {/if}
 
   {#if otherReadings.length}
-    <div class="mt-1 divide-y divide-dida-border/60">
+    <div class="divide-y divide-dida-border/60">
       {#each otherReadings as f (f.entity.entityId + f.cap)}
         <CapabilityControl entityId={f.entity.entityId} capability={f.cap} cs={f.cs}
           name={facetPrefix(f.entity) ? facetLabel(f.entity, f.cap) : undefined} />
@@ -287,67 +237,35 @@
   {/if}
 
   {#if !controls.length && !metrics.length && !otherReadings.length && !settings.length && !diagnostics.length && !climateMember && !mediaMember && !remoteMode}
-    <p class="py-2 text-s text-dida-text-faint">{t("card.noReadings")}</p>
+    <p class="text-s text-dida-text-faint">{t("card.noReadings")}</p>
   {/if}
 
-  <!-- SETTINGS: writable configuration knobs, collapsed -->
   {#if settings.length}
-    <button
-      onclick={() => (showSettings = !showSettings)}
-      class="tap mt-2 flex items-center gap-1 border-t border-dida-border/60 pt-2 text-left text-s font-medium text-dida-text-muted hover:text-dida-text"
-    >
-      <span class="inline-block w-3">{showSettings ? "▾" : "▸"}</span>
-      {t("devices.settings")} <span class="text-dida-text-faint">· {settings.length}</span>
-    </button>
-    {#if showSettings}
+    <Row name={t("devices.settings")}>
+      {#snippet value()}<span class="text-s text-dida-text-faint">{settings.length}</span>{/snippet}
       <div class="divide-y divide-dida-border/60">
         {#each settings as f (f.entity.entityId + f.cap)}
-          <CapabilityControl
-            entityId={f.entity.entityId}
-            capability={f.cap}
-            cs={f.cs}
+          <CapabilityControl entityId={f.entity.entityId} capability={f.cap} cs={f.cs}
             name={facetPrefix(f.entity) ? facetLabel(f.entity, f.cap) : undefined}
-            options={optionsFor(f)}
-            range={rangeFor(f)}
-          />
+            options={optionsFor(f)} range={rangeFor(f)} />
         {/each}
       </div>
-    {/if}
+    </Row>
   {/if}
-
-  <!-- DIAGNOSTICS: technical fields, collapsed -->
   {#if diagnostics.length}
-    <button
-      onclick={() => (showDiag = !showDiag)}
-      class="tap mt-2 flex items-center gap-1 border-t border-dida-border/60 pt-2 text-left text-s font-medium text-dida-text-muted hover:text-dida-text"
-    >
-      <span class="inline-block w-3">{showDiag ? "▾" : "▸"}</span>
-      {t("devices.diagnostics")} <span class="text-dida-text-faint">· {diagnostics.length}</span>
-    </button>
-    {#if showDiag}
+    <Row name={t("devices.diagnostics")}>
+      {#snippet value()}<span class="text-s text-dida-text-faint">{diagnostics.length}</span>{/snippet}
       <div class="divide-y divide-dida-border/60">
         {#each diagnostics as f (f.entity.entityId + f.cap)}
           <CapabilityControl entityId={f.entity.entityId} capability={f.cap} cs={f.cs}
             name={facetPrefix(f.entity) ? facetLabel(f.entity, f.cap) : undefined} />
         {/each}
       </div>
-    {/if}
+    </Row>
   {/if}
-
-  </div>
-
-  <div class="mt-2 flex items-center justify-between gap-2">
-    {#if auth.isAdmin && !roomExempt}
-      <select
-        value={areaId ?? ""}
-        onchange={(e) => assignAll(e.currentTarget.value ? Number(e.currentTarget.value) : null)}
-        class="text-dida-text-muted"
-        aria-label={t("card.room")}
-      >
-        <option value="">{t("card.room")}</option>
-        {#each areas as a (a.id)}<option value={a.id}>{devices.roomLabel(a)}</option>{/each}
-      </select>
-    {/if}
-    <span class="ml-auto text-right text-xs text-dida-text-faint">{adapters.join(", ")} · {t("card.seen", { ago: ago(lastSeen) })}</span>
-  </div>
 </div>
+
+<Pairs pairs={[
+  { label: t("devices.adapter"), value: adapters.map(adapterLabel).join(", ") },
+  { label: t("devices.seen"), value: ago(lastSeen) },
+]} />

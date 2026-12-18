@@ -38,7 +38,7 @@ class ConfigField:
 
     key: str
     label: str
-    type: str = "text"          # text | number | password | bool | select | textarea | entity
+    type: str = "text"          # text | number | password | bool | select | textarea | entity | records
     secret: bool = False        # stored encrypted, masked in the UI
     default: str = ""
     placeholder: str = ""
@@ -52,6 +52,12 @@ class ConfigField:
     # multi-mode adapter (e.g. frigate: remote-viewer vs local-MQTT) separate its
     # fields so it's obvious which set to fill.
     group: str = ""
+    # For `records` fields: what one record holds, each part a field of its own.
+    # The list is stored as one JSON array, encrypted when any part is secret, and
+    # edited record by record, so nobody types JSON and no secret goes back out.
+    items: tuple[ConfigField, ...] = ()
+    # On a part of a record: the record cannot exist without it (its address).
+    required: bool = False
 
 
 
@@ -75,10 +81,7 @@ ADAPTER_CONFIG: dict[str, list[ConfigField]] = {
     # translates its authoritative state into capabilities; cameras come from
     # go2rtc as entities carrying a stream descriptor, pulled through DIDA's proxy.
     # A house and a holiday home each run their own BABA, so this is a LIST of
-    # installs, edited through the per-location editor in Settings → Adapters (the
-    # raw JSON field stays hidden there). Encrypted: every entry holds a peer key
-    # and a go2rtc password. Per location:
-    #   name, nats_url, go2rtc, go2rtc_user, go2rtc_password, api_url, peer_key
+    # installs: three planes on one box, three credentials.
     # NO defaults for any host: the old ones (127.0.0.1 loopback, 192.0.2.200)
     # outlived the topology that made them true — .200 is decommissioned — so they
     # would have quietly pointed a fresh install at a dead host instead of saying
@@ -87,8 +90,17 @@ ADAPTER_CONFIG: dict[str, list[ConfigField]] = {
     # No tuning knobs here BY DESIGN: motion cooldown, occupancy hysteresis and
     # track staleness are BABA's — it has the frames. DIDA mirrors its state.
     "baba": [
-        ConfigField("sites", "Locations (JSON)", type="textarea", secret=True,
-                    help="One entry per BABA install. Edit these through the location cards above rather than by hand."),
+        ConfigField("sites", "Locations", type="records", secret=True, items=(
+            ConfigField("name", "Name"),
+            ConfigField("nats_url", "NATS address", required=True, placeholder="nats://baba.example:4222"),
+            ConfigField("nats_user", "NATS user"),
+            ConfigField("nats_password", "NATS password", type="password", secret=True),
+            ConfigField("go2rtc", "go2rtc address", placeholder="http://baba.example:11984"),
+            ConfigField("go2rtc_user", "go2rtc user"),
+            ConfigField("go2rtc_password", "go2rtc password", type="password", secret=True),
+            ConfigField("api_url", "API address", placeholder="http://baba.example:8080"),
+            ConfigField("peer_key", "Peer key", type="password", secret=True),
+        )),
     ],
     "solar": [
         ConfigField("url", "Inverter URL (local JSON)", placeholder="http://192.0.2.16:8484/getdevdata.cgi?device=2&sn=RG...",
@@ -148,15 +160,19 @@ ADAPTER_CONFIG: dict[str, list[ConfigField]] = {
         ConfigField("password", "MQTT password", type="password", secret=True),
         ConfigField("topic_prefix", "Topic prefix", default="zigbee2mqtt"),
     ],
-    # One Frigate adapter, many locations. `sites` is a JSON list (encrypted — it
-    # holds per-site passwords), each: {name, url, user, password, go2rtc, and,
-    # for a LOCAL Frigate, mqtt_url/mqtt_user/mqtt_password/topic_prefix}. Every
-    # camera lives in the single `frigate:<cam>` namespace and carries the site's
-    # name as a `site` label the UI groups by. Add/remove is live.
+    # One Frigate adapter, many locations. A LOCAL Frigate's site may also carry
+    # mqtt_url/mqtt_user/mqtt_password/topic_prefix for live events; the record
+    # editor keeps parts it does not show. Every camera lives in the single
+    # `frigate:<cam>` namespace and carries the site's name as a `site` label the
+    # UI groups by. Add/remove is live.
     "frigate": [
-        ConfigField("sites", "Sites (JSON)", type="textarea", secret=True,
-                    placeholder='[{"name": "Cabin", "url": "https://cabin-frigate.example", "user": "dida", "password": "…", "go2rtc": ""}]',
-                    help="One Frigate per site: name, url (port 8971 if it asks for a login), user, password, optional go2rtc. For a LOCAL Frigate add mqtt_url as well, for live events. The cameras of all sites share one list, told apart by the `site` label."),
+        ConfigField("sites", "Locations", type="records", secret=True, items=(
+            ConfigField("name", "Name"),
+            ConfigField("url", "Frigate address", required=True, placeholder="https://frigate.example:8971"),
+            ConfigField("user", "User"),
+            ConfigField("password", "Password", type="password", secret=True),
+            ConfigField("go2rtc", "go2rtc address"),
+        )),
         ConfigField("config_refresh_s", "Roster refresh (s)", type="number", default="300",
                     help="How often each site's /api/config is read again (a new camera or zone appears without a restart)."),
         ConfigField("track_ttl_s", "Event staleness threshold (s)", type="number", default="600",
@@ -299,9 +315,12 @@ ADAPTER_CONFIG: dict[str, list[ConfigField]] = {
                     help="A birth date changes about never; once a day, off-peak, is plenty."),
     ],
     "esphome": [
-        ConfigField("config", "Nodes (JSON array)", type="textarea", secret=True,
-                    placeholder='[{"name": "Room", "host": "192.0.2.51", "noise_psk": "base64psk=", "password": ""}]',
-                    help="ESPHome nodes: name, host, noise_psk (or password). Add/remove is live."),
+        ConfigField("config", "Nodes", type="records", secret=True, items=(
+            ConfigField("name", "Name"),
+            ConfigField("host", "Address", required=True, placeholder="192.0.2.51"),
+            ConfigField("noise_psk", "Encryption key", type="password", secret=True),
+            ConfigField("password", "Password", type="password", secret=True),
+        )),
     ],
     # Cast devices are auto-discovered (mDNS) — no per-device config. These two
     # fields drive the living-room WALL PANEL: which Cast screen shows the DIDA

@@ -2,7 +2,7 @@
   // The Elite's Home screen: house actions, each a DIDA entity switched on a press.
   // The hub keeps an item's key, label, icon and hold; the entity and its command stay
   // in DIDA (harmony_house), which does the work when the press arrives.
-  import { Button, Tag, Toggle } from "#lib/kit/index.js";
+  import { Input, Menu, State, Toggle, type MenuItem } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { devices, type Device } from "#lib/store.svelte.js";
   import EntityPicker, { pickerItem } from "#lib/EntityPicker.svelte";
@@ -42,6 +42,12 @@
   }
 
   let adding = $state("");
+
+  const rowMenu = (i: number): MenuItem[] => [
+    { label: t("remote.keys.up"), disabled: i === 0, onpick: () => move(i, i - 1) },
+    { label: t("remote.keys.down"), disabled: i === house.length - 1, onpick: () => move(i, i + 1) },
+    { label: t("common.delete"), danger: true, onpick: () => list().splice(i, 1) },
+  ];
 </script>
 
 <div class="grid gap-2">
@@ -50,19 +56,15 @@
       <div class="min-w-48 flex-1">
         <EntityPicker value={x.entity ?? ""} {items} onchange={(id) => setEntity(i, id)} />
       </div>
-      <input bind:value={x.label} maxlength="39" class="w-36" placeholder={t("remote.keys.label")} aria-label={t("remote.keys.label")} />
+      <Input bind:value={x.label} maxlength={39} chars={16} placeholder={t("remote.keys.label")} label={t("remote.keys.label")} />
       <IconField {hub} bind:value={x.icon} name={x.label} />
       <span class="flex items-center gap-1 text-s">
         <Toggle size="small" checked={!!x.hold} label={t("remote.keys.hold")} onclick={() => (x.hold = x.hold ? undefined : true)} />
         {t("remote.keys.hold")}
       </span>
-      {#if !x.label.trim()}<Tag tone="err">{t("remote.keys.needsLabel")}</Tag>{/if}
-      {#if !x.entity || !switchable.some((d) => d.entityId === x.entity)}<Tag tone="err">{t("remote.house.needsEntity")}</Tag>{/if}
-      <div class="ml-auto flex gap-1">
-        <Button size="small" disabled={i === 0} label={t("remote.keys.up")} title={t("remote.keys.up")} onclick={() => move(i, i - 1)}>↑</Button>
-        <Button size="small" disabled={i === house.length - 1} label={t("remote.keys.down")} title={t("remote.keys.down")} onclick={() => move(i, i + 1)}>↓</Button>
-        <Button size="small" tone="danger" label={t("common.delete")} title={t("common.delete")} onclick={() => list().splice(i, 1)}>✕</Button>
-      </div>
+      {#if !x.label.trim()}<State is="fault">{t("remote.keys.needsLabel")}</State>{/if}
+      {#if !x.entity || !switchable.some((d) => d.entityId === x.entity)}<State is="fault">{t("remote.house.needsEntity")}</State>{/if}
+      <div class="ml-auto"><Menu items={rowMenu(i)} label={x.label} /></div>
     </div>
   {:else}
     <p class="text-s text-dida-text-faint">{t("remote.house.empty")}</p>

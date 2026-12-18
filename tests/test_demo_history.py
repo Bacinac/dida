@@ -286,7 +286,7 @@ def _scrub_module(tmp_path: Path, monkeypatch):
     repo = Path(__file__).parents[1]
     (tmp_path / "scripts").mkdir()
     (tmp_path / "demo").mkdir()
-    for name in ("refresh-demo-data.py", "demo-privacy-gate.py", "demo_history.py", "history_partitions.py"):
+    for name in ("refresh-demo-data.py", "demo-privacy-gate.py", "demo_history.py", "demo_records.py", "history_partitions.py"):
         shutil.copy(repo / "scripts" / name, tmp_path / "scripts" / name)
     shutil.copy(repo / "demo/anon.example.json", tmp_path / "demo/anon.json")
     monkeypatch.syspath_prepend(str(tmp_path / "scripts"))
@@ -344,9 +344,15 @@ async def test_demo_scrub_keeps_config_addresses_real_and_the_recording_clean(tm
     assert node not in next(iter(state.values())) and mac not in next(iter(state.values()))
 
     recording = tmp_path / "fixtures.json"
-    recording.write_text(json.dumps({"/settings": settings, "/adapters": config, "/state": state}))
+    adapters: dict[str, list[dict]] = {}
+    for name, value in config.items():
+        adapter, key = name.split("/", 1)
+        adapters.setdefault(adapter, []).append({"key": key, "type": "text", "value": value})
+    listing = [{"adapter": a, "fields": f} for a, f in adapters.items()]
+    recording.write_text(json.dumps({"/settings": settings, "/adapters": listing, "/state": state}))
     gate = [sys.executable, str(tmp_path / "scripts/demo-privacy-gate.py"), str(recording)]
-    assert subprocess.run(gate, capture_output=True).returncode == 1, "the gate must refuse the raw recording"
+    raw = subprocess.run(gate, capture_output=True, text=True)
+    assert raw.returncode == 1 and "Traceback" not in raw.stderr, "the gate must refuse the raw recording"
     scrub.scrub_fixtures(recording)
     published = recording.read_text()
     assert subprocess.run(gate, capture_output=True, text=True).returncode == 0

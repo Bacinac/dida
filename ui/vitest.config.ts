@@ -13,6 +13,9 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Node's own localStorage is a stub that warns on first touch unless given a file;
+    // these tests model a page with no storage, which the kit's `stored` already handles.
+    execArgv: ["--no-experimental-webstorage"],
     include: ["src/**/*.test.ts"],
     restoreMocks: true,
   },

@@ -162,10 +162,10 @@ async def test_a_broadcast_nobody_received_is_not_shown():
     assert ("notify_state", "shown") not in a._bus.states
 
 
-async def test_a_screen_that_is_off_is_asleep_and_gets_no_broadcast():
+async def test_a_screen_that_is_off_is_asleep_not_a_fault_and_gets_no_broadcast():
+    """A rejected command becomes command_failed in the journal and a red toast."""
     a = _rig(shell={"am broadcast": SHOWN, "pidof": "4242"}, screen_on=False)
-    with pytest.raises(CommandRejected, match="the screen is off"):
-        await a.handle_command(_cmd(message="x"))
+    await a.handle_command(_cmd(message="x"))
     assert a._bus.states[-2:] == [("notify_state", "failed"), ("notify_error", "asleep")]
     assert not any("am broadcast" in q for q in a._atv.queries)
 

@@ -136,16 +136,21 @@ async def _failure(monkeypatch, error, status):
     a = _adapter(_Hub(_accepted(), _failed(error), status), monkeypatch)
     with pytest.raises(CommandRejected, match="notify to remote 1") as rejected:
         await a.handle_command(_cmd(message="Alarm"))
+    return _verdict(a), str(rejected.value)
+
+
+def _verdict(a):
     eid = remote_entity(1)
     assert a._bus.states[-2][:2] == (eid, "notify_state") and a._bus.states[-2][2] == "failed"
     assert a._bus.states[-1][:2] == (eid, "notify_error")
-    return a._bus.states[-1][2], str(rejected.value)
+    return a._bus.states[-1][2]
 
 
-async def test_a_silent_remote_on_battery_is_asleep(monkeypatch):
-    reason, rejected = await _failure(monkeypatch, NO_ANSWER, _rf_status(charging=False))
-    assert reason == "asleep"
-    assert "the remote did not answer" in rejected, "the hub's sentence stays in the refusal"
+async def test_a_silent_remote_on_battery_is_asleep_not_a_fault(monkeypatch):
+    """A rejected command becomes command_failed in the journal and a red toast."""
+    a = _adapter(_Hub(_accepted(), _failed(NO_ANSWER), _rf_status(charging=False)), monkeypatch)
+    await a.handle_command(_cmd(message="Alarm"))
+    assert _verdict(a) == "asleep"
 
 
 async def test_a_silent_remote_on_its_cradle_is_out_of_range(monkeypatch):
@@ -155,8 +160,9 @@ async def test_a_silent_remote_on_its_cradle_is_out_of_range(monkeypatch):
 
 
 async def test_a_silent_remote_is_taken_as_on_battery_when_rf_status_is_unreadable(monkeypatch):
-    reason, _ = await _failure(monkeypatch, NO_ANSWER, None)
-    assert reason == "asleep"
+    a = _adapter(_Hub(_accepted(), _failed(NO_ANSWER), None), monkeypatch)
+    await a.handle_command(_cmd(message="Alarm"))
+    assert _verdict(a) == "asleep"
 
 
 @pytest.mark.parametrize(("error", "code"), [

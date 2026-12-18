@@ -25,7 +25,8 @@ const CAPS = 'core/src/dida_core/capabilities.py';
 const UI_CAPS = 'ui/src/lib/capabilities.ts';
 const choices = (kind) => () => quotedIn(ROOT, CAPS, new RegExp(`CapabilityKind\\.${kind}: CapabilitySpec\\([\\s\\S]*?choices=\\(([^)]*)\\)`));
 const HEATING = 'ui/src/lib/heating.ts';
-const ADAPTERS_PAGE = 'ui/src/routes/settings/adapters/+page.svelte';
+const FIELD_ROWS = 'ui/src/routes/settings/adapters/FieldRows.svelte';
+const ADAPTER_DEVICES = 'ui/src/routes/settings/adapters/adapterDevices.ts';
 const DEVICES_PAGE = 'ui/src/routes/settings/devices/+page.svelte';
 
 const API = 'services/api/src/dida_api';
@@ -160,8 +161,22 @@ const families = {
 		members: () => quotedIn(ROOT, 'ui/src/lib/push.svelte.ts', /export type PushStatus =([^;]*);/)
 	},
 	fields: {
-		where: `the entity groups in ${ADAPTERS_PAGE}`,
-		members: () => quotedIn(ROOT, ADAPTERS_PAGE, /return \((\["controls"[^\]]*\]) as const\)/)
+		where: `the entity groups in ${FIELD_ROWS}`,
+		members: () => quotedIn(ROOT, FIELD_ROWS, /return \((\["controls"[^\]]*\]) as const\)/)
+	},
+	// every adapter package, and the namespaces the services publish themselves
+	adapter: {
+		where: 'the packages under adapters/, _COMPUTED_NS in services/api/src/dida_api/computed_helpers.py and the heating loop',
+		members: () => [
+			...readdirSync(join(ROOT, 'adapters'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name),
+			...quotedIn(ROOT, `${API}/computed_helpers.py`, /_COMPUTED_NS = \(([^)]*)\)/),
+			...all('services/automation/src/dida_automation/heating.py', /adapter="(\w+)"/g)
+		]
+	},
+	'adapters.count': {
+		where: `Noun in ${ADAPTER_DEVICES}`,
+		members: () =>
+			quotedIn(ROOT, ADAPTER_DEVICES, /type Noun = ([^;]*);/).flatMap((n) => ['one', 'few', 'many'].map((f) => `${n}.${f}`))
 	},
 	'devices.elsewhere': {
 		where: `ELSEWHERE in ${DEVICES_PAGE}`,

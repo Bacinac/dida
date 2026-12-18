@@ -323,7 +323,7 @@ docker run --rm --network "$NET" $APPENV $CHENV -e UV_CACHE_DIR=/uvcache -v dida
   -c "$INSTALL; export PYTHONPATH=$PP_ENGINE:/w/services/api/src COVERAGE_FILE=/w/$COVN/.coverage.eng; \
       python -m pytest -q --no-header --cov=dida_engine --cov-report= \
         tests/test_engine_service.py tests/test_engine_projection.py tests/test_engine_lifecycle.py tests/test_history_writer.py tests/test_history_schema_fault.py tests/test_history_retry.py \
-        tests/test_device_rename.py tests/test_engine_reachability.py tests/test_day_rollup.py tests/test_demo_history.py tests/test_history_maintenance.py tests/test_demo_visual.py tests/test_demo_recorder.py"
+        tests/test_device_rename.py tests/test_engine_reachability.py tests/test_day_rollup.py tests/test_demo_history.py tests/test_history_maintenance.py tests/test_demo_visual.py tests/test_demo_recorder.py tests/test_demo_records.py"
 docker run --rm --network "$NET" $APPENV -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
   -e DIDA_SECRET_KEY="$SECRET" \
   -v "$ROOT:/w" -w /w --entrypoint sh dida/api:latest \

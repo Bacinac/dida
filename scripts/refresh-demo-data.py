@@ -35,6 +35,7 @@ import uuid
 from pathlib import Path
 
 from demo_history import HistoryRollbackError, replace_history
+from demo_records import stand_in_records
 
 
 def _load_anon() -> dict:
@@ -815,9 +816,12 @@ def scrub_fixtures(path: Path) -> None:
     the privacy gate refuses — private IPs and real MACs — because everything
     else in the fixtures is already the DB scrub's output, and re-mapping those
     would break their agreement with snapshot filenames and floorplan configs.
+    Adapter records are the exception: typed by hand, they are rebuilt whole as
+    stand-ins (demo_records), and the gate refuses any other value in them.
     The persisted ip_map keeps one stand-in per host across both passes."""
     fixtures = json.loads(path.read_text())
     dropped = _drop_named_events(fixtures)
+    records = stand_in_records(fixtures)
     text = json.dumps(fixtures)
     doc_re = re.compile(r"\b(?:" + "|".join(n.replace(".", r"\.") for n in DOC_NETS)
                         + r")\.\d{1,3}\b")
@@ -844,7 +848,7 @@ def scrub_fixtures(path: Path) -> None:
     for uip in set(UIP_RE.findall(text)):
         if IP_RE.search(uip.replace("_", ".")):
             repl[uip] = doc(uip.replace("_", ".")).replace(".", "_")
-    if not repl and not dropped:
+    if not repl and not dropped and not records:
         print("fixtures carry no live identifiers")
         return
     for old, new in sorted(repl.items(), key=lambda kv: len(kv[0]), reverse=True):
@@ -852,7 +856,8 @@ def scrub_fixtures(path: Path) -> None:
     path.write_text(text)
     _A["ip_map"] = doc.map
     remember()
-    print(f"fixture identifiers scrubbed: {len(repl)}; events naming a person dropped: {dropped}")
+    print(f"fixture identifiers scrubbed: {len(repl)}; events naming a person dropped: {dropped}; "
+          f"adapter records stood in: {records}")
 
 
 def verify() -> int:

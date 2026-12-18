@@ -448,30 +448,12 @@ export function typeLabel(type: string): string {
   return t(`devtype.${type}` as MessageKey);
 }
 
-// Adapter source labels — proper nouns, not translated.
-const ADAPTER_LABELS: Record<string, string> = {
-  esphome: "ESPHome",
-  mqtt: "MQTT",
-  ha: "Home Assistant",
-  shelly: "Shelly",
-  tuya: "Tuya",
-  dlna: "DLNA",
-  heos: "HEOS",
-  volumio: "Volumio",
-  denon: "Denon/Marantz",
-  announce: "Announce",
-  androidtv: "Android TV",
-  samsung: "Samsung appliances",
-  samsungtv: "Samsung TV",
-  smartthings: "SmartThings",
-  homekit: "HomeKit",
-  govee: "Govee",
-  broadlink: "Broadlink",
-  unifi: "UniFi",
-};
-
+/** An adapter's name as a person reads it, from the catalogue; an id the
+    catalogue does not know is shown as itself, never blank. */
 export function adapterLabel(adapter: string): string {
-  return ADAPTER_LABELS[adapter] ?? adapter;
+  const key = `adapter.${adapter}`;
+  const word = t(key as MessageKey);
+  return word !== key ? word : adapter;
 }
 
 /** The scalar kind a capability's value takes — drives the right form input. */

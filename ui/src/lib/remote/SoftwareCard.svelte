@@ -3,7 +3,7 @@
   // install. The hub fetches and checks the package itself; DIDA gives it the URL and
   // follows the state it reports until the update has ended.
   import { onDestroy, onMount } from "svelte";
-  import { Button, Card, Notice, Tag, dialog, toasts } from "#lib/kit/index.js";
+  import { Button, Card, Notice, Pairs, State, dialog, toasts, type Pair } from "#lib/kit/index.js";
   import { api, type HubUpdate, type HubUpdateBlock } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -21,6 +21,21 @@
 
   const phase = $derived(info?.hub.update_state ?? "idle");
   const following = $derived(busy || !!info?.hub.updating);
+  // Shown only when there is something to do or to watch: a newer package, an
+  // update under way or failed, a hub that cannot boot, a package or a read gone wrong.
+  const wanted = $derived(
+    !!error || following || (!!info && (!info.blocked || phase !== "idle" || info.hub.kernel_incomplete || !!info.package_error)),
+  );
+  const pairs = $derived.by((): Pair[] => {
+    if (!info) return [];
+    const p: Pair[] = [
+      { label: t("remote.sw.running"), value: info.hub.current_version ?? "—" },
+      { label: t("remote.sw.package"), value: info.package?.version ?? "—" },
+    ];
+    if (phase === "running" && info.hub.update_step) p.push({ label: t("remote.sw.step"), value: info.hub.update_step });
+    if (phase === "restarting" && info.hub.update_target) p.push({ label: t("remote.sw.target"), value: info.hub.update_target });
+    return p;
+  });
 
   async function read(): Promise<void> {
     const before = info?.hub;
@@ -79,12 +94,6 @@
     }
   }
 
-  const phaseTone = (s: string) => (s === "failed" ? "err" : s === "idle" ? "fact" : "warn");
-  const phaseLabel = (p: string) =>
-    p === "running" ? t("remote.sw.state.running")
-    : p === "restarting" ? t("remote.sw.state.restarting")
-    : p === "failed" ? t("remote.sw.state.failed")
-    : t("remote.sw.state.idle");
   const blockedLabel = (b: HubUpdateBlock) =>
     ({
       installed: t("remote.sw.blocked.installed"),
@@ -97,28 +106,18 @@
     })[b];
 </script>
 
+{#if wanted}
 <Card title={t("remote.sw.title")}>
   {#snippet actions()}
-    {#if info}<Tag tone={phaseTone(phase)}>{phaseLabel(phase)}</Tag>{/if}
+    {#if phase === "running"}<State is="attention">{t("remote.sw.state.running")}</State>
+    {:else if phase === "restarting"}<State is="attention">{t("remote.sw.state.restarting")}</State>
+    {:else if phase === "failed"}<State is="fault">{t("remote.sw.state.failed")}</State>{/if}
   {/snippet}
   {#if error}
     <Notice tone="err"><p>{error}</p></Notice>
   {:else if info}
     <div class="grid gap-3">
-      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-m">
-        <dt class="text-dida-text-faint">{t("remote.sw.running")}</dt>
-        <dd>{info.hub.current_version ?? "—"}</dd>
-        <dt class="text-dida-text-faint">{t("remote.sw.package")}</dt>
-        <dd>{info.package?.version ?? "—"}</dd>
-        {#if phase === "running" && info.hub.update_step}
-          <dt class="text-dida-text-faint">{t("remote.sw.step")}</dt>
-          <dd class="break-words">{info.hub.update_step}</dd>
-        {/if}
-        {#if phase === "restarting" && info.hub.update_target}
-          <dt class="text-dida-text-faint">{t("remote.sw.target")}</dt>
-          <dd>{info.hub.update_target}</dd>
-        {/if}
-      </dl>
+      <Pairs {pairs} />
       {#if phase === "failed" && info.hub.update_error}
         <Notice tone="err"><p class="break-words">{info.hub.update_error}</p></Notice>
       {/if}
@@ -135,7 +134,6 @@
         {/if}
       </div>
     </div>
-  {:else}
-    <p class="text-m text-dida-text-faint">{t("remote.loading")}</p>
   {/if}
 </Card>
+{/if}

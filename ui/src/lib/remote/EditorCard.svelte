@@ -1,7 +1,7 @@
 <script lang="ts">
   // One editor for everything the Elite shows: the activities screen, an activity's or a
   // device's keys and screen buttons, or Home. The preview beside it shows the same screen.
-  import { Card, SaveButton, toasts } from "#lib/kit/index.js";
+  import { Card, SaveButton, Select, toasts, type Option } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import type { HubPage } from "./hub.svelte.js";
@@ -16,12 +16,21 @@
   } = $props();
 
   let saving = $state(false);
+  let open = $state(false);
 
   const LAYOUTS: { v: string; k: MessageKey }[] = [
     { v: "grid", k: "remote.scr.grid" }, { v: "list", k: "remote.scr.list" }, { v: "carousel", k: "remote.scr.carousel" },
   ];
 
-  const devices = $derived([...hub.devices].sort((a, b) => a.name.localeCompare(b.name, "hr")));
+  const devices = $derived([...hub.devices].sort((a, b) => a.name.localeCompare(b.name, "hr", { sensitivity: "base" })));
+  // Activities keep the hub's display order: that is the order the remote shows them in.
+  const targets = $derived<Option[]>([
+    { value: "activities", label: t("remote.screen.activities") },
+    { value: "house", label: t("remote.screen.house") },
+    ...hub.kept.map((a) => ({ value: `activities/${a.id}`, label: a.name, group: t("remote.screen.commands") })),
+    ...devices.map((d) => ({ value: `devices/${d.id}`, label: d.name, group: t("remote.keys.devices") })),
+  ]);
+  const layouts = $derived<Option[]>(LAYOUTS.map((l) => ({ value: l.v, label: t(l.k) })));
   const blocked = $derived(
     hub.activities.some((a) => !a.name.trim())
       || (hub.mappingEdit?.house ?? []).some((x) => !x.label.trim() || !x.entity)
@@ -41,26 +50,15 @@
   }
 </script>
 
-<Card title={t("remote.editor.title")}>
+<Card title={t("remote.editor.title")} collapsible ontoggle={(o) => (open = o)}>
   {#snippet actions()}
-    <SaveButton size="small" dirty={hub.dirty} {saving} {blocked} onclick={save} />
+    {#if open || hub.dirty}<SaveButton size="small" dirty={hub.dirty} {saving} {blocked} onclick={save} />{/if}
   {/snippet}
   <div class="grid gap-4">
     <div class="flex flex-wrap items-center gap-2">
-      <select bind:value={target} class="w-full max-w-xs" aria-label={t("remote.editor.target")}>
-        <option value="activities">{t("remote.screen.activities")}</option>
-        <option value="house">{t("remote.screen.house")}</option>
-        <optgroup label={t("remote.screen.commands")}>
-          {#each hub.kept as a (a.id)}<option value={`activities/${a.id}`}>{a.name}</option>{/each}
-        </optgroup>
-        <optgroup label={t("remote.keys.devices")}>
-          {#each devices as d (d.id)}<option value={`devices/${d.id}`}>{d.name}</option>{/each}
-        </optgroup>
-      </select>
+      <Select bind:value={target} options={targets} label={t("remote.editor.target")} />
       {#if (target === "activities" || target === "house") && hub.screenEdit}
-        <select bind:value={hub.screenEdit.layout} aria-label={t("remote.scr.layout")}>
-          {#each LAYOUTS as l (l.v)}<option value={l.v}>{t(l.k)}</option>{/each}
-        </select>
+        <Select bind:value={hub.screenEdit.layout} options={layouts} label={t("remote.scr.layout")} />
       {/if}
     </div>
 

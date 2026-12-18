@@ -46,6 +46,13 @@ class StubBus:
         pass
 
 
+async def _records(c, adapter: str, field: str) -> list[dict]:
+    """A records field's list, as Settings → Adapters reads it."""
+    [cfg] = [a for a in (await c.get("/adapters")).json() if a["adapter"] == adapter]
+    [f] = [f for f in cfg["fields"] if f["key"] == field]
+    return f["records"]
+
+
 async def _cleanup(pool):
     await pool.execute("DELETE FROM adapter_config WHERE adapter = 'mqtt'")
     await pool.execute("DELETE FROM users WHERE username = 'adpadmin'")
@@ -166,18 +173,18 @@ async def test_baba_location_crud_and_camera_cleanup():
 
         for name, host, key in (("Kuća", "198.51.100.11", "HOMEKEY"), ("Cabin", "cabin.example", "FARKEY")):
             r = await c.put(
-                f"/adapters/baba/sites/{name}",
-                json={"name": name, "nats_url": f"nats://{host}:4222",
-                      "go2rtc": f"http://{host}:11984", "go2rtc_user": "baba",
-                      "go2rtc_password": "g2pw", "api_url": f"http://{host}:8080",
-                      "peer_key": key},
+                f"/adapters/baba/records/sites/{name}",
+                json={"values": {"name": name, "nats_url": f"nats://{host}:4222",
+                                 "go2rtc": f"http://{host}:11984", "go2rtc_user": "baba",
+                                 "go2rtc_password": "g2pw", "api_url": f"http://{host}:8080",
+                                 "peer_key": key}},
             )
             assert r.status_code == 200, f"added {name}"
 
-        sites = {s["name"]: s for s in (await c.get("/adapters/baba/sites")).json()["sites"]}
+        sites = {s["values"]["name"]: s for s in await _records(c, "baba", "sites")}
         assert set(sites) == {"Kuća", "Cabin"}
-        assert sites["Cabin"]["has_peer_key"] and sites["Cabin"]["has_go2rtc_password"]
-        assert "peer_key" not in sites["Cabin"], "a secret never leaves the server, not even to an admin"
+        assert {"peer_key", "go2rtc_password"} <= set(sites["Cabin"]["set"])
+        assert "peer_key" not in sites["Cabin"]["values"], "a secret never leaves the server, not even to an admin"
         stored = await pool.fetchval("SELECT value FROM adapter_config WHERE adapter='baba' AND key='sites'")
         assert "FARKEY" not in stored, "the location list is encrypted at rest"
 
@@ -193,11 +200,11 @@ async def test_baba_location_crud_and_camera_cleanup():
                 "ON CONFLICT (entity_id, capability) DO UPDATE SET value = EXCLUDED.value",
                 eid, json.dumps({"stream": "x", "site": site}))
 
-        r = await c.delete("/adapters/baba/sites/cabin")
+        r = await c.delete("/adapters/baba/records/sites/cabin")
         assert r.status_code == 200
-        assert r.json()["removed_cameras"] == 1, "the removed location's camera went with it"
+        assert r.json()["removed_entities"] == 1, "the removed location's camera went with it"
 
-        left = [row["name"] for row in (await c.get("/adapters/baba/sites")).json()["sites"]]
+        left = [row["values"]["name"] for row in await _records(c, "baba", "sites")]
         assert left == ["Kuća"]
         survivors = [r["entity_id"] for r in await pool.fetch(
             "SELECT entity_id FROM entities WHERE entity_id LIKE 'baba:loc-%'")]
@@ -235,22 +242,23 @@ async def test_baba_nats_credentials_have_their_own_masked_fields():
         r = await c.post("/auth/login", json={"username": "natsadmin", "password": "adminpw12"})
         assert r.status_code == 200
 
-        r = await c.put("/adapters/baba/sites/new", json={"nats_url": "nats://dida:S3CRET@198.51.100.11:4222"})
+        r = await c.put("/adapters/baba/records/sites/new",
+                        json={"values": {"nats_url": "nats://dida:S3CRET@198.51.100.11:4222"}})
         assert r.status_code == 400
 
-        r = await c.put("/adapters/baba/sites/new", json={
-            "nats_url": "nats://198.51.100.11:4222", "nats_user": "dida", "nats_password": "S3CRET"})
+        r = await c.put("/adapters/baba/records/sites/new", json={"values": {
+            "nats_url": "nats://198.51.100.11:4222", "nats_user": "dida", "nats_password": "S3CRET"}})
         assert r.status_code == 200
-        [site] = (await c.get("/adapters/baba/sites")).json()["sites"]
-        assert site["name"] == "198.51.100.11"
-        assert site["nats_user"] == "dida" and site["has_nats_password"]
+        [site] = await _records(c, "baba", "sites")
+        assert site["values"]["name"] == "198.51.100.11"
+        assert site["values"]["nats_user"] == "dida" and "nats_password" in site["set"]
         assert "S3CRET" not in json.dumps(site)
 
-        r = await c.put(f"/adapters/baba/sites/{site['key']}", json={
-            "name": "Kuća", "nats_url": "nats://198.51.100.11:4222", "nats_user": "dida"})
+        r = await c.put(f"/adapters/baba/records/sites/{site['key']}", json={"values": {
+            "name": "Kuća", "nats_url": "nats://198.51.100.11:4222", "nats_user": "dida", "nats_password": ""}})
         assert r.status_code == 200
-        [site] = (await c.get("/adapters/baba/sites")).json()["sites"]
-        assert site["has_nats_password"], "a blank password on edit keeps the stored one"
+        [site] = await _records(c, "baba", "sites")
+        assert "nats_password" in site["set"], "a blank password on edit keeps the stored one"
 
     key = os.environ["DIDA_SECRET_KEY"]
     legacy = [{"name": "Cabin", "nats_url": "wss://dida:p%40ss@cabin.example/nats"}]
@@ -276,6 +284,76 @@ class _CloudflareNC(_StubNC):
         if subject == "dida.cloudflare.ctl":
             return SimpleNamespace(data=json.dumps({"ok": True}).encode())
         return await super().request(subject, payload, timeout=timeout)
+
+
+async def test_records_never_send_a_secret_back():
+    """Every list of locations and nodes is edited part by part, and the page that
+    lists them gets its plain parts and only WHICH secrets are set. A password,
+    peer key or encryption key that came back to the browser would sit in every
+    admin's page source. A records field no longer takes a JSON blob through the
+    plain config path either: that was the way around the masking."""
+    from dida_core import ADAPTER_CONFIG
+
+    pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
+    await apply_migrations(pool, "db/migrations")
+    lists = [(a, f) for a, fs in ADAPTER_CONFIG.items() for f in fs if f.type == "records"]
+    assert {a for a, _ in lists} >= {"frigate", "baba", "esphome"}
+
+    async def clean():
+        for a, _ in lists:
+            await pool.execute("DELETE FROM adapter_config WHERE adapter = $1", a)
+        await pool.execute("DELETE FROM entities WHERE entity_id = 'esphome:hall-node'")
+        await pool.execute("DELETE FROM users WHERE username = 'recadmin'")
+
+    await clean()
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('recadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
+    )
+    appmod.app.state.pool = pool
+    appmod.app.state.secret_key = "adapters-records-test-secret-0123456789abcdef"
+    appmod.app.state.bus = StubBus()
+
+    async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        r = await c.post("/auth/login", json={"username": "recadmin", "password": "adminpw12"})
+        assert r.status_code == 200
+
+        planted: list[str] = []
+        for a, f in lists:
+            values = {}
+            for i in f.items:
+                if i.secret:
+                    values[i.key] = f"LEAK-{a}-{i.key}"
+                    planted.append(values[i.key])
+                elif i.required:
+                    values[i.key] = "hall.example" if a == "esphome" else "http://hall.example"
+            values["name"] = "Hall node" if a == "esphome" else "Hall"
+            r = await c.put(f"/adapters/{a}/records/{f.key}/new", json={"values": values})
+            assert r.status_code == 200, (a, r.text)
+        assert planted, "a records field without a secret part would make this test prove nothing"
+
+        page = (await c.get("/adapters")).text
+        for secret in planted:
+            assert secret not in page, f"{secret} went back to the browser"
+        for a, f in lists:
+            [rec] = await _records(c, a, f.key)
+            assert set(rec["set"]) == {i.key for i in f.items if i.secret}, a
+
+        r = await c.put("/adapters/frigate/config", json={"values": {"sites": "[]"}})
+        assert r.status_code == 400 and r.json()["detail"] == "record.one_by_one"
+
+        r = await c.put("/adapters/esphome/records/config/new", json={"values": {"name": "No address"}})
+        assert r.status_code == 400 and r.json()["detail"] == "record.address_required"
+
+        # a removed node takes its fields with it
+        await pool.execute(
+            "INSERT INTO entities (entity_id, adapter, device_key) VALUES ('esphome:hall-node', 'esphome', 'hall_node')")
+        r = await c.delete("/adapters/esphome/records/config/hall_node")
+        assert r.json() == {"removed": 1, "removed_entities": 1}
+        assert await _records(c, "esphome", "config") == []
+
+    await clean()
+    await pool.close()
 
 
 async def test_cloudflare_route_removal_takes_its_entity():

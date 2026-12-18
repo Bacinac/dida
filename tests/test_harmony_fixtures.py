@@ -65,6 +65,14 @@ def test_slot_map_fixture_routes_keys_of_the_running_activity():
     assert all(dev and cmd for dev, cmd in media.values()), "only device_cmd bindings count (no poweroff)"
 
 
+def test_only_the_canonical_minus_one_entry_is_the_fallback():
+    """Our hub knows the fallback map only as "-1"; a "default" key is nobody's."""
+    rf = load("sample_config/remote_slot1_map.json")["activities"]
+    assert "-1" not in rf and "default" not in rf
+    assert build_button_map({**rf, "default": rf["11"]}, "99") == {}
+    assert build_button_map({**rf, "-1": rf["11"]}, "99") == build_button_map(rf, "11") != {}
+
+
 async def test_snapshot_frame_publishes_the_running_activity_and_seeds_the_config_version():
     a, bus = _adapter()
     snap = load("snapshot.json")

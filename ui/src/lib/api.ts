@@ -1385,50 +1385,23 @@ export const api = {
       body: JSON.stringify({ set: d.set ?? {}, appendCsv: d.appendCsv ?? {}, appendJson: d.appendJson ?? {} }),
     }).then(jsonOrThrow),
 
-  // ESPHome nodes as cards (secrets masked) — the UI edits the node list here.
-  esphomeNodes: (): Promise<{ nodes: EsphomeNode[]; adapter_up: boolean }> =>
+  // One record of a list field (Frigate and BABA locations, ESPHome nodes): a part
+  // left out keeps what is stored, and so does a blank secret.
+  saveRecord: (adapter: string, field: string, key: string, values: Record<string, string>): Promise<{ key: string }> =>
+    request(`/adapters/${adapter}/records/${field}/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ values }),
+    }).then(jsonOrThrow),
+  // Removing a location drops its cameras and a node its fields — the only path
+  // that does, since an adapter's roster prune never crosses locations.
+  removeRecord: (adapter: string, field: string, key: string): Promise<{ removed: number; removed_entities: number }> =>
+    request(`/adapters/${adapter}/records/${field}/${encodeURIComponent(key)}`, {
+      method: "DELETE",
+    }).then(jsonOrThrow),
+  // Each ESPHome node's live connection, by its key.
+  esphomeNodes: (): Promise<{ nodes: Record<string, NodeLink>; adapter_up: boolean }> =>
     request(`/adapters/esphome/nodes`).then(jsonOrThrow),
-  esphomeEditNode: (key: string, body: NodeEdit): Promise<{ ok: boolean; key: string }> =>
-    request(`/adapters/esphome/nodes/${encodeURIComponent(key)}`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }).then(jsonOrThrow),
-  esphomeRemoveNode: (key: string): Promise<{ ok: boolean; removed: number }> =>
-    request(`/adapters/esphome/nodes/${encodeURIComponent(key)}`, {
-      method: "DELETE",
-    }).then(jsonOrThrow),
-
-  // Frigate locations (one adapter, many NVRs) as cards — password masked. Each
-  // site's cameras are grouped under it in the UI by descriptor `site`.
-  frigateSites: (): Promise<{ sites: FrigateSite[] }> =>
-    request(`/adapters/frigate/sites`).then(jsonOrThrow),
-  frigateSaveSite: (key: string, body: FrigateSiteEdit): Promise<{ ok: boolean; key: string }> =>
-    request(`/adapters/frigate/sites/${encodeURIComponent(key)}`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }).then(jsonOrThrow),
-  frigateRemoveSite: (key: string): Promise<{ ok: boolean; removed_sites: number; removed_cameras: number }> =>
-    request(`/adapters/frigate/sites/${encodeURIComponent(key)}`, {
-      method: "DELETE",
-    }).then(jsonOrThrow),
-
-  // BABA installs, same card-per-location shape. Removing one drops its cameras —
-  // it is the only path that does, since the adapter's roster prune never crosses
-  // locations.
-  babaSites: (): Promise<{ sites: BabaSite[] }> =>
-    request(`/adapters/baba/sites`).then(jsonOrThrow),
-  babaSaveSite: (key: string, body: BabaSiteEdit): Promise<{ ok: boolean; key: string }> =>
-    request(`/adapters/baba/sites/${encodeURIComponent(key)}`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }).then(jsonOrThrow),
-  babaRemoveSite: (key: string): Promise<{ ok: boolean; removed_sites: number; removed_cameras: number }> =>
-    request(`/adapters/baba/sites/${encodeURIComponent(key)}`, {
-      method: "DELETE",
-    }).then(jsonOrThrow),
 
   // Cloudflare tunnel ingress: the locally-managed config.yml is the source of
   // truth; every write is validated + backed up + hot-reloaded adapter-side.
@@ -2102,15 +2075,24 @@ export interface SlideshowPhoto {
 export interface AdapterField {
   key: string;
   label: string;
-  type: string; // text | number | password | bool | select | entity
+  type: string; // text | number | password | bool | select | textarea | entity | records
   secret: boolean;
   placeholder: string;
   help: string;
   options: string[];
   entity_cap: string; // for type "entity": restrict the picker to this capability ("" = any)
   group: string;      // optional section heading; contiguous same-group fields render under one subheading
-  value: string;      // plain value ("" for secrets)
+  value: string;      // plain value ("" for secrets and records)
   configured: boolean;
+  required: boolean;  // on a part of a record: the record cannot exist without it
+  items?: AdapterField[];       // on a records field: the parts of one record
+  records?: AdapterRecord[];    // on a records field: the stored list
+}
+// One stored record: its plain parts, and which of its secrets are set.
+export interface AdapterRecord {
+  key: string;
+  values: Record<string, string>;
+  set: string[];
 }
 export interface AdapterStatus {
   state: "idle" | "connecting" | "ok" | "error";
@@ -2145,23 +2127,10 @@ export interface DiscoveredDevice {
   appendCsv?: Record<string, string>;
   appendJson?: Record<string, Record<string, unknown>>;
 }
-export interface EsphomeNode {
-  name: string | null;
-  host: string;
-  key: string;        // device_key the adapter uses (slug of name-or-host)
-  has_psk: boolean;
-  has_password: boolean;
-  // Live connection status from the adapter (null if the adapter isn't answering).
-  state?: "connecting" | "online" | "offline" | "error" | null;
-  code?: "encryption" | "unresolved" | "unreachable" | "error" | null; // error reason code
-  reason?: string | null;   // raw adapter message (shown on hover)
-  entities?: number | null; // entity count when online
-}
-export interface NodeEdit {
-  name?: string;
-  host?: string;
-  noise_psk?: string;
-  password?: string;
+export interface NodeLink {
+  state: "connecting" | "online" | "offline" | "error" | null;
+  code: "encryption" | "unresolved" | "unreachable" | "error" | null;
+  reason: string | null;   // the adapter's own message
 }
 export interface CfTunnelState {
   mode: "source" | "tunnel" | "none";
@@ -2195,44 +2164,6 @@ export interface ZigbeeMap {
   ts_ns: number;
   error: string;
   map: { nodes: ZigbeeNode[]; links: ZigbeeLink[] } | null;
-}
-export interface FrigateSite {
-  key: string;          // slug of the location name (stable id for edit/remove)
-  name: string;
-  url: string;
-  user: string;
-  go2rtc: string;
-  has_password: boolean;
-}
-export interface FrigateSiteEdit {
-  name: string;
-  url: string;
-  user: string;
-  password?: string;    // blank on edit keeps the stored one
-  go2rtc: string;
-}
-export interface BabaSite {
-  key: string;          // slug of the location name (stable id for edit/remove)
-  name: string;
-  nats_url: string;     // the state plane — a location cannot exist without it
-  nats_user: string;
-  go2rtc: string;       // media plane
-  go2rtc_user: string;
-  api_url: string;      // archive plane (events + clips); blank = live view only
-  has_nats_password: boolean;
-  has_go2rtc_password: boolean;
-  has_peer_key: boolean;
-}
-export interface BabaSiteEdit {
-  name: string;
-  nats_url: string;
-  nats_user: string;
-  nats_password?: string;    // blank on edit keeps the stored one
-  go2rtc: string;
-  go2rtc_user: string;
-  go2rtc_password?: string;  // blank on edit keeps the stored one
-  api_url: string;
-  peer_key?: string;
 }
 export type CloudflareServe = "both" | "lan" | "wan";
 export interface CloudflareRoute {
@@ -2277,6 +2208,7 @@ export interface DeviceMeta {
 export interface RemovedDevice {
   key: string;
   adapter: string | null;
+  name: string | null;
   removed_at: string;
 }
 export interface HomekitDevice {

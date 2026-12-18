@@ -2,7 +2,9 @@
   import { browser } from "$app/env";
   import { devices } from "#lib/store.svelte.js";
   import { api } from "#lib/api.js";
-  import { Button, Card, Notice, i18n, keep, recall } from "#lib/kit/index.js";
+  import { Button, Card, Input, Notice, OpenForm, Row, i18n, keep, recall, toasts } from "#lib/kit/index.js";
+  import { errMsg } from "#lib/errors.js";
+  import { isDevice } from "../adapters/adapterDevices.js";
   import { t } from "#lib/i18n/index.js";
   import { dateTime } from "#lib/dt.js";
   import { auth } from "#lib/auth.svelte.js";
@@ -242,12 +244,31 @@
       busy = false;
     }
   }
-  async function addRoom() {
-    if (!newRoom.trim()) return;
-    await api.createArea(newRoom.trim());
+  async function addRoom(): Promise<boolean> {
+    try {
+      await api.createArea(newRoom.trim());
+    } catch (e) {
+      toasts.error(errMsg(e));
+      return false;
+    }
     newRoom = "";
     await devices.load();
+    return true;
   }
+  // A calendar or a tunnel route is listed here for its fields, and its
+  // adapter would only publish it again: only a device is removed.
+  async function remove(key: string) {
+    try {
+      await api.deleteDevice(key);
+    } catch (e) {
+      toasts.error(errMsg(e));
+      return;
+    }
+    await devices.load();
+    await loadRemoved();
+  }
+  const menuOf = (u: DeviceUnit) =>
+    auth.isAdmin && u.adapters.every(isDevice) ? [{ label: t("common.remove"), danger: true, onpick: () => remove(u.key) }] : [];
 
   // Removed devices are invisible everywhere else by construction — their updates
   // are dropped before they reach the registry — so a device that refuses to come
@@ -294,13 +315,10 @@
   {/if}
 
   {#if auth.isAdmin}
-    <div class="mb-3 flex flex-wrap items-center gap-2">
-      <input
-        bind:value={newRoom} placeholder={t("devices.newRoom")}
-        onkeydown={(e) => e.key === "Enter" && addRoom()}
-       
-      />
-      <Button onclick={addRoom}>{t("devices.addRoom")}</Button>
+    <div class="mb-3">
+      <OpenForm label={t("devices.addRoom")} dirty={newRoom.trim() !== ""} onsave={addRoom} oncancel={() => (newRoom = "")}>
+        <Input id="new-room" bind:value={newRoom} placeholder={t("devices.newRoom")} />
+      </OpenForm>
     </div>
   {/if}
 
@@ -330,16 +348,13 @@
               {/if}
             </span>
           {/snippet}
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div class="flex flex-col">
             {#each s.units as u (u.key)}
-              {#if openKey === u.key}
-                <div class="col-span-full">
-                  <DeviceCard members={u.members} name={u.name} deviceKey={u.key} type={u.type} {areas} onassign={assign}
-                    ondetail={(id) => (detailId = id)} oncollapse={() => (openKey = null)} spark={sparks[sparkKeyFor(u)]} />
-                </div>
-              {:else}
-                <DeviceRow members={u.members} name={u.name} type={u.type} onopen={() => (openKey = u.key)} />
-              {/if}
+              <DeviceRow members={u.members} name={u.name} type={u.type} menu={menuOf(u)}
+                open={openKey === u.key} ontoggle={(o) => (openKey = o ? u.key : null)}>
+                <DeviceCard members={u.members} name={u.name} deviceKey={u.key} type={u.type} {areas} onassign={assign}
+                  ondetail={(id) => (detailId = id)} spark={sparks[sparkKeyFor(u)]} />
+              </DeviceRow>
             {/each}
           </div>
         </Card>
@@ -353,26 +368,21 @@
 {/if}
 
 {#if removed.length > 0}
-  <section class="mb-6">
-    <h2 class="mb-1 {SECTION_TITLE_CLASS}">
-      {t("devices.removed.title")} <span class="font-normal text-dida-text-faint">· {removed.length}</span>
-    </h2>
-    <p class="mb-2 text-m text-dida-text-faint">{t("devices.removed.hint")}</p>
-    <div class="divide-y divide-dida-border rounded-lg border border-dida-border">
+  <Card title={t("devices.removed.title")}>
+    <div class="flex flex-col">
       {#each removed as r (r.key)}
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-m">
-          <span class="font-mono">{r.key}</span>
-          {#if r.adapter}<span class="text-dida-text-faint">{adapterLabel(r.adapter)}</span>{/if}
-          <span class="ml-auto text-s text-dida-text-faint">
-            {dateTime(r.removed_at)}
-          </span>
-          <Button size="small" disabled={restoring === r.key} onclick={() => restore(r.key)}>
-            {restoring === r.key ? t("devices.removed.restoring") : t("devices.removed.restore")}
-          </Button>
-        </div>
+        <Row name={r.name ?? r.key}>
+          {#snippet value()}
+            {#if r.adapter}<span class="text-s text-dida-text-faint">{adapterLabel(r.adapter)}</span>{/if}
+            <span class="text-s text-dida-text-faint">{dateTime(r.removed_at)}</span>
+            <Button size="small" disabled={restoring === r.key} onclick={() => restore(r.key)}>
+              {restoring === r.key ? t("devices.removed.restoring") : t("devices.removed.restore")}
+            </Button>
+          {/snippet}
+        </Row>
       {/each}
     </div>
-  </section>
+  </Card>
 {/if}
 
 <DeviceDetail entityId={detailId} onclose={() => (detailId = null)} />

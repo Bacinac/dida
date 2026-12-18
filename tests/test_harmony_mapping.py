@@ -6,9 +6,9 @@ Run inside the harmony adapter image (dida_adapter_harmony installed):
 
 Covers activity_options (the `GET /api/activities` parse: Display-Order sorting,
 PowerOff-leads-the-list, ids as the options and names as their labels) and build_button_map (the per-activity
-`GET /api/rf-mapping` resolution: REMOTE_KEYS priority candidates, the "-1" then
-"default" fallback the hub itself applies, str(activity_id) matching, and that
-only plain device_cmd bindings count).
+`GET /api/rf-mapping` resolution: REMOTE_KEYS priority candidates, the "-1"
+fallback the hub itself applies, str(activity_id) matching, and that only plain
+device_cmd bindings count).
 """
 from dida_adapter_harmony.mapping import (
     POWER_OFF,
@@ -72,7 +72,6 @@ def test_build_button_map():
             "Activity": {"action": "start_activity", "activityId": "4"},
         },
         "-1": {"VolumeMute": _cmd("dev-avr", "Mute")},
-        "default": {"Menu": _cmd("dev-tv", "Menu")},
     }
 
     m = build_button_map(rf_activities, "3")
@@ -87,14 +86,8 @@ def test_build_button_map():
     # activity_id is matched via str(), so an int id finds the string-keyed entry.
     assert build_button_map(rf_activities, 3) == m, "activity_id matched by str()"
 
-    # unknown activity -> hub falls back to '-1', then 'default'.
     fb = build_button_map(rf_activities, 999)
     assert fb == {"mute": ("dev-avr", "Mute")}, "unknown activity falls back to the '-1' entry"
-
-    # no '-1' entry either -> 'default'.
-    assert build_button_map({"default": {"Menu": _cmd("dev-tv", "Menu")}}, 999) == {
-        "menu": ("dev-tv", "Menu")
-    }, "with no activity and no '-1', the 'default' entry applies"
 
     assert build_button_map({}, "3") == {}, "no entries at all -> empty map"
     assert build_button_map(None, "3") == {}, "missing rf-mapping -> empty map"

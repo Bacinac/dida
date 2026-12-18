@@ -1,7 +1,7 @@
 <script lang="ts">
   // The remote's own settings: how its screen looks, when it sleeps, what wakes it.
   import { onMount } from "svelte";
-  import { Card, SaveButton, formatNumber, toasts } from "#lib/kit/index.js";
+  import { Card, Field, SaveButton, Select, Toggle, formatNumber, toasts, type Option } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import type { HubPage } from "./hub.svelte.js";
@@ -10,6 +10,7 @@
 
   let themes = $state<{ id: string; name: string }[]>([]);
   let saving = $state(false);
+  let open = $state(false);
 
   onMount(async () => {
     try {
@@ -42,8 +43,17 @@
     { f: "capButtonsEnabled", k: "remote.scr.capButtons" },
   ];
 
-  const num = (e: Event) => Number((e.currentTarget as HTMLSelectElement).value);
   const hour = (h: number) => `${String(h).padStart(2, "0")}:00`;
+  const opts = <T,>(list: T[], v: (x: T) => number | string, l: (x: T) => string): Option[] =>
+    list.map((x) => ({ value: String(v(x)), label: l(x) }));
+
+  const themeOptions = $derived(opts(themes, (x) => x.id, (x) => x.name));
+  const languageOptions = opts(LANGUAGES, (l) => l.v, (l) => l.n);
+  const levelOptions = opts([1, 2, 3, 4, 5], (b) => b, (b) => t("remote.scr.level", { n: formatNumber(b) }));
+  const timeoutOptions = opts(TIMEOUTS, (s) => s, (s) => t("remote.scr.seconds", { n: formatNumber(s) }));
+  const backlightOptions = opts(BACKLIGHT, (b) => b.v, (b) => t(b.k));
+  const hourOptions = opts(HOURS, (h) => h, hour);
+  const touchOptions = opts(TOUCH, (s) => s.v, (s) => t(s.k));
 
   async function save() {
     saving = true;
@@ -57,65 +67,42 @@
   }
 </script>
 
-<Card title={t("remote.scr.title")}>
+<Card title={t("remote.scr.title")} collapsible ontoggle={(o) => (open = o)}>
   {#snippet actions()}
-    <SaveButton size="small" dirty={hub.screenDirty} {saving} onclick={save} />
+    {#if open || hub.screenDirty}<SaveButton size="small" dirty={hub.screenDirty} {saving} onclick={save} />{/if}
   {/snippet}
   <div class="grid gap-3 text-m sm:grid-cols-2">
-      <label class="grid gap-1">
-        <span class="text-s text-dida-text-faint">{t("remote.scr.theme")}</span>
-        <select bind:value={cfg.theme} class="w-full max-w-xs">
-          {#if cfg.theme && !themes.some((x) => x.id === cfg.theme)}<option value={cfg.theme}>{cfg.theme}</option>{/if}
-          {#each themes as th (th.id)}<option value={th.id}>{th.name}</option>{/each}
-        </select>
-      </label>
-      <label class="grid gap-1">
-        <span class="text-s text-dida-text-faint">{t("remote.scr.language")}</span>
-        <select bind:value={cfg.language} class="w-full max-w-xs">
-          {#each LANGUAGES as l (l.v)}<option value={l.v}>{l.n}</option>{/each}
-        </select>
-      </label>
-      <label class="grid gap-1">
-        <span class="text-s text-dida-text-faint">{t("remote.scr.brightness")}</span>
-        <select value={cfg.brightness} onchange={(e) => (cfg.brightness = num(e))} class="w-full max-w-xs">
-          {#each [1, 2, 3, 4, 5] as b (b)}<option value={b}>{t("remote.scr.level", { n: formatNumber(b) })}</option>{/each}
-        </select>
-      </label>
-      <label class="grid gap-1">
-        <span class="text-s text-dida-text-faint">{t("remote.scr.timeout")}</span>
-        <select value={cfg.timeout} onchange={(e) => (cfg.timeout = num(e))} class="w-full max-w-xs">
-          {#each TIMEOUTS as s (s)}<option value={s}>{t("remote.scr.seconds", { n: formatNumber(s) })}</option>{/each}
-        </select>
-      </label>
-      <label class="grid gap-1">
-        <span class="text-s text-dida-text-faint">{t("remote.scr.backlight")}</span>
-        <select value={cfg.btnBacklight} onchange={(e) => (cfg.btnBacklight = num(e))} class="w-full max-w-xs">
-          {#each BACKLIGHT as b (b.v)}<option value={b.v}>{t(b.k)}</option>{/each}
-        </select>
-      </label>
-      <div class="grid gap-1">
-        <span class="text-s text-dida-text-faint">{t("remote.scr.night")}</span>
-        <div class="flex items-center gap-2">
-          <select value={cfg.nightStart} onchange={(e) => (cfg.nightStart = num(e))} aria-label={t("remote.scr.nightStart")}>
-            {#each HOURS as h (h)}<option value={h}>{hour(h)}</option>{/each}
-          </select>
-          <span>–</span>
-          <select value={cfg.nightEnd} onchange={(e) => (cfg.nightEnd = num(e))} aria-label={t("remote.scr.nightEnd")}>
-            {#each HOURS as h (h)}<option value={h}>{hour(h)}</option>{/each}
-          </select>
-        </div>
+    <Field id="scr-theme" label={t("remote.scr.theme")}>
+      <Select id="scr-theme" bind:value={cfg.theme} options={themeOptions} wide />
+    </Field>
+    <Field id="scr-language" label={t("remote.scr.language")}>
+      <Select id="scr-language" bind:value={() => String(cfg.language ?? ""), (v) => (cfg.language = v)} options={languageOptions} wide />
+    </Field>
+    <Field id="scr-brightness" label={t("remote.scr.brightness")}>
+      <Select id="scr-brightness" value={String(cfg.brightness)} options={levelOptions} wide onchange={(v) => (cfg.brightness = Number(v))} />
+    </Field>
+    <Field id="scr-timeout" label={t("remote.scr.timeout")}>
+      <Select id="scr-timeout" value={String(cfg.timeout)} options={timeoutOptions} wide onchange={(v) => (cfg.timeout = Number(v))} />
+    </Field>
+    <Field id="scr-backlight" label={t("remote.scr.backlight")}>
+      <Select id="scr-backlight" value={String(cfg.btnBacklight)} options={backlightOptions} wide onchange={(v) => (cfg.btnBacklight = Number(v))} />
+    </Field>
+    <Field label={t("remote.scr.night")}>
+      <div class="flex items-center gap-2">
+        <Select value={String(cfg.nightStart)} options={hourOptions} label={t("remote.scr.nightStart")} onchange={(v) => (cfg.nightStart = Number(v))} />
+        <span>–</span>
+        <Select value={String(cfg.nightEnd)} options={hourOptions} label={t("remote.scr.nightEnd")} onchange={(v) => (cfg.nightEnd = Number(v))} />
       </div>
-      <label class="grid gap-1">
-        <span class="text-s text-dida-text-faint">{t("remote.scr.touchSens")}</span>
-        <select value={cfg.touchSensitivity} onchange={(e) => (cfg.touchSensitivity = num(e))} disabled={!cfg.touchEnabled} class="w-full max-w-xs">
-          {#each TOUCH as s (s.v)}<option value={s.v}>{t(s.k)}</option>{/each}
-        </select>
-      </label>
-      {#each TOGGLES as tg (tg.f)}
-        <label class="tap flex items-center gap-2">
-          <input type="checkbox" class="size-4 accent-dida-accent" checked={!!cfg[tg.f]} onchange={(e) => (cfg[tg.f] = e.currentTarget.checked)} />
-          {t(tg.k)}
-        </label>
-      {/each}
+    </Field>
+    <Field id="scr-touch" label={t("remote.scr.touchSens")}>
+      <Select id="scr-touch" value={String(cfg.touchSensitivity)} options={touchOptions} wide disabled={!cfg.touchEnabled}
+        onchange={(v) => (cfg.touchSensitivity = Number(v))} />
+    </Field>
+    {#each TOGGLES as tg (tg.f)}
+      <span class="flex items-center gap-2">
+        <Toggle size="small" checked={!!cfg[tg.f]} label={t(tg.k)} onclick={() => (cfg[tg.f] = !cfg[tg.f])} />
+        {t(tg.k)}
+      </span>
+    {/each}
   </div>
 </Card>

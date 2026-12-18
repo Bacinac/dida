@@ -2,7 +2,7 @@
   // What each key and on-screen button does in one activity (or on one device's own
   // page of the remote): the hard keys on the remote's body, the screen beside it. A key
   // the hub sends nothing for still reaches DIDA as a press, so a rule can do the work.
-  import { Button, Tag, Toggle } from "#lib/kit/index.js";
+  import { Button, Input, Menu, Select, State, Toggle, type MenuItem, type Option } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import type { HubPage } from "./hub.svelte.js";
   import { HUB_ENTITY, ruleLink } from "./links.js";
@@ -18,6 +18,16 @@
   } = $props();
 
   let key = $state("");
+
+  const rowMenu = (i: number): MenuItem[] => [
+    { label: t("remote.keys.up"), disabled: i === 0, onpick: () => moveScreenButton(i, i - 1) },
+    { label: t("remote.keys.down"), disabled: i === screenButtons.length - 1, onpick: () => moveScreenButton(i, i + 1) },
+    { label: t("common.delete"), danger: true, onpick: () => removeScreenButton(i) },
+  ];
+  const screenLayouts = $derived<Option[]>([
+    { value: "list", label: t("remote.scr.list") },
+    { value: "grid", label: t("remote.scr.grid") },
+  ]);
   let dragFrom = $state<number | null>(null);
 
   const section = $derived(target.split("/")[0] as "activities" | "devices");
@@ -114,14 +124,8 @@
           <span class="font-semibold">{keyFace(key)}</span>
           <span class="font-mono text-s text-dida-text-faint">{key}</span>
         </div>
-        <select
-          value={chosen ? (chosen.action === "device_cmd" ? "device_cmd" : chosen.action) : ""}
-          onchange={(e) => setKey(e.currentTarget.value)} class="w-full max-w-xs" aria-label={t("remote.keys.does")}
-        >
-          <option value="">{t("remote.keys.toDida")}</option>
-          <option value="device_cmd">{t("remote.keys.hubCommand")}</option>
-          {#if chosen && chosen.action !== "device_cmd"}<option value={chosen.action}>{chosen.action}</option>{/if}
-        </select>
+        <Select value={chosen?.action ?? ""} label={t("remote.keys.does")} onchange={setKey}
+          options={[{ value: "", label: t("remote.keys.toDida") }, { value: "device_cmd", label: t("remote.keys.hubCommand") }]} />
         {#if chosen?.action === "device_cmd"}
           <div class="flex flex-wrap gap-2"><ActionFields action={chosen} devices={hub.devices} {own} /></div>
         {/if}
@@ -136,11 +140,8 @@
       <div class="flex flex-wrap items-center gap-2">
         <span class="font-semibold">{t("remote.keys.screen")}</span>
         {#if hub.screenEdit}
-          <select value={hub.screenEdit.screenLayout ?? "list"} onchange={(e) => setScreenLayout(e.currentTarget.value)}
-            aria-label={t("remote.scr.screenLayout")}>
-            <option value="list">{t("remote.scr.list")}</option>
-            <option value="grid">{t("remote.scr.grid")}</option>
-          </select>
+          <Select value={hub.screenEdit.screenLayout ?? "list"} options={screenLayouts} label={t("remote.scr.screenLayout")}
+            onchange={setScreenLayout} />
         {/if}
         <div class="ml-auto">
           <Button size="small" disabled={!hub.devices.length} onclick={addScreenButton}>{t("remote.keys.addScreen")}</Button>
@@ -157,23 +158,19 @@
         >
           <div class="flex flex-wrap items-center gap-2">
             <span class="cursor-grab text-dida-text-faint" aria-hidden="true">☰</span>
-            <input bind:value={s.label} class="w-28" placeholder={t("remote.keys.label")} aria-label={t("remote.keys.label")} />
+            <Input bind:value={s.label} chars={12} placeholder={t("remote.keys.label")} label={t("remote.keys.label")} />
             <IconField {hub} bind:value={s.icon} name={s.label} />
             <span class="flex items-center gap-1 text-s">
               <Toggle size="small" checked={!!s.hold} label={t("remote.keys.hold")} onclick={() => (s.hold = s.hold ? undefined : true)} />
               {t("remote.keys.hold")}
             </span>
-            {#if !s.label.trim()}<Tag tone="err">{t("remote.keys.needsLabel")}</Tag>{/if}
+            {#if !s.label.trim()}<State is="fault">{t("remote.keys.needsLabel")}</State>{/if}
             {#if s.action === "device_cmd"}
               <ActionFields action={s} devices={hub.devices} {own} />
             {:else}
               <span class="text-s text-dida-text-faint">{s.action}</span>
             {/if}
-            <div class="ml-auto flex gap-1">
-              <Button size="small" disabled={i === 0} label={t("remote.keys.up")} title={t("remote.keys.up")} onclick={() => moveScreenButton(i, i - 1)}>↑</Button>
-              <Button size="small" disabled={i === screenButtons.length - 1} label={t("remote.keys.down")} title={t("remote.keys.down")} onclick={() => moveScreenButton(i, i + 1)}>↓</Button>
-              <Button size="small" tone="danger" label={t("common.delete")} title={t("common.delete")} onclick={() => removeScreenButton(i)}>✕</Button>
-            </div>
+            <div class="ml-auto"><Menu items={rowMenu(i)} label={s.label} /></div>
           </div>
         </div>
       {:else}

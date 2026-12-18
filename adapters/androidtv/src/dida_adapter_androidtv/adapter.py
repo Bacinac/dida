@@ -639,8 +639,11 @@ class AndroidTVAdapter:
             raise CommandRejected("notify needs a message")
         await self._publish_notify("sending", "")
         if self._last.get((self._entity, "on_off")) is False:
+            # A screen that is off is where it usually is, not a fault: the verdict
+            # says asleep, and a raise would put command_failed in front of everyone.
             await self._publish_notify("failed", "asleep")
-            raise CommandRejected(f"notify to {self._name}: the screen is off")
+            log.info("androidtv: notification not shown on %s, the screen is off", self._name)
+            return
         image = await self._frame_url(str(args.get("image") or ""))
         try:
             out = await self._atv.adb_shell(tvapp.broadcast(message, str(args.get("title") or ""), image))

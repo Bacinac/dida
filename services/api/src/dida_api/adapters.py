@@ -15,7 +15,6 @@ import ipaddress
 import json
 import logging
 import os
-import re
 from urllib.parse import urlsplit
 
 from dida_core import (
@@ -27,7 +26,7 @@ from dida_core import (
     status_subject,
     subnet_hosts,
 )
-from dida_core.adapter_config import DISCOVERABLE
+from dida_core.adapter_config import DISCOVERABLE, ConfigField
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
@@ -103,6 +102,20 @@ async def _scan_subnets(request: Request) -> list[str]:
     return scanned
 
 
+def _field_out(f: ConfigField, value: str, configured: bool) -> dict:
+    """A field as the form draws it; a `records` field brings the parts of one
+    record the same way, so a list of locations is a form like any other."""
+    out = {
+        "key": f.key, "label": f.label, "type": f.type, "secret": f.secret,
+        "placeholder": f.placeholder, "help": f.help, "options": list(f.options),
+        "entity_cap": f.entity_cap, "group": f.group, "value": value,
+        "configured": configured, "required": f.required,
+    }
+    if f.type == "records":
+        out["items"] = [_field_out(i, "", False) for i in f.items]
+    return out
+
+
 @router.get("")
 async def list_adapter_config(request: Request, _admin: AuthUser = Depends(require_admin)) -> list[dict]:
     """Config schema + current values for every UI-configurable adapter. Secret
@@ -125,13 +138,12 @@ async def list_adapter_config(request: Request, _admin: AuthUser = Depends(requi
         db = by_adapter.get(adapter, {})
         fout = []
         for f in fields_for(adapter):
-            value = "" if f.secret else (db.get(f.key) or f.default)
-            fout.append({
-                "key": f.key, "label": f.label, "type": f.type, "secret": f.secret,
-                "placeholder": f.placeholder, "help": f.help, "options": list(f.options),
-                "entity_cap": f.entity_cap, "group": f.group, "value": value,
-                "configured": f.key in db,
-            })
+            out_f = _field_out(f, "" if f.secret or f.type == "records" else (db.get(f.key) or f.default), f.key in db)
+            if f.type == "records":
+                out_f["records"] = [
+                    _record_out(adapter, f, d) for d in _records_of(f, db.get(f.key))
+                ]
+            fout.append(out_f)
         out.append({
             "adapter": adapter, "fields": fout,
             "discoverable": adapter in DISCOVERABLE,
@@ -250,6 +262,8 @@ async def put_adapter_config(
         f = fields.get(key)
         if f is None:
             continue
+        if f.type == "records":
+            raise Refusal(400, "record.one_by_one")
         val = (raw or "").strip()
         if f.secret:
             if val:
@@ -355,169 +369,90 @@ async def add_discovered(
     return {"ok": True}
 
 
-# --- ESPHome node management (device-centric UI, no raw JSON) ------------
-# The node list is the encrypted `config` array; the UI edits it through these
-# so a user never touches JSON. `key` mirrors the adapter's device_key (slug of
-# name-or-host) so the UI can line a node up with its registry fields.
-_ESPHOME_SLUG = re.compile(r"[^a-z0-9_-]+")
+# --- Records: lists of locations and nodes ----------------------------------
+# A `records` field (Frigate and BABA locations, ESPHome nodes) is a list kept
+# as one JSON array, encrypted because its parts hold passwords. Its parts are
+# the form; these routes key a record, mask its secrets and apply one edit, so
+# nobody types JSON and no secret goes back to the browser. A record's KEY is
+# the slug of its name, or of its address when it has none: for ESPHome that is
+# the adapter's device_key, which lets the page line a node up with its fields.
+# Renaming one re-keys it, which is why an edit names the old key.
 
 
-def _esphome_key(name_or_host: str) -> str:
-    return _ESPHOME_SLUG.sub("_", name_or_host.strip().lower()).strip("_") or "dev"
+def _records_field(adapter: str, field: str) -> ConfigField:
+    f = next((f for f in fields_for(adapter) if f.key == field), None)
+    if f is None or f.type != "records":
+        raise Refusal(404, "record.unknown")
+    return f
 
 
-async def _esphome_nodes_raw(request: Request) -> list[dict]:
-    row = await request.app.state.pool.fetchrow(
-        "SELECT value FROM adapter_config WHERE adapter = 'esphome' AND key = 'config'"
-    )
-    if not row:
-        return []
-    try:
-        arr = json.loads(decrypt_secret(_adapter_secret(), row["value"]))
-    except (json.JSONDecodeError, TypeError):
-        return []
-    return [d for d in arr if isinstance(d, dict) and d.get("host")] if isinstance(arr, list) else []
+def _record_key(adapter: str, f: ConfigField, d: dict) -> str:
+    address = next(i.key for i in f.items if i.required)
+    return slug(str(d.get("name", "") or d.get(address, "")), default="dev" if adapter == "esphome" else "site")
 
 
-async def _esphome_status(request: Request) -> dict:
-    """Live per-node liveness from the adapter (connecting/online/offline/error),
-    keyed by device_key. Empty if the adapter isn't answering (then the UI shows
-    the adapter itself as down rather than guessing per node)."""
-    try:
-        resp = await request.app.state.bus.nc.request(
-            "dida.esphome.ctl", json.dumps({"action": "status"}).encode(), timeout=3
-        )
-        return json.loads(resp.data).get("nodes", {}) or {}
-    except Exception:
-        log.debug("esphome node list not answered", exc_info=True)
-        return {}
-
-
-@router.get("/esphome/nodes")
-async def esphome_nodes(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
-    """Configured ESPHome nodes (secrets masked) + live connection status, so the
-    UI lists them as cards that show WHY a node isn't up (fail loud, not a silent
-    perpetual 'Connecting…')."""
-    status = await _esphome_status(request)
-    out = []
-    for d in await _esphome_nodes_raw(request):
-        host = str(d.get("host", ""))
-        name = str(d.get("name", "") or "")
-        key = _esphome_key(name or host)
-        st = status.get(key) or {}
-        out.append({
-            "name": name or None, "host": host, "key": key,
-            "has_psk": bool(d.get("noise_psk")), "has_password": bool(d.get("password")),
-            "state": st.get("state"), "code": st.get("code"),
-            "reason": st.get("reason"), "entities": st.get("entities"),
-        })
-    return {"nodes": out, "adapter_up": bool(status)}
-
-
-@router.delete("/esphome/nodes/{key}")
-async def esphome_remove_node(key: str, request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
-    """Remove one node from the config and drop its registry entities."""
-    pool = request.app.state.pool
-    nodes = await _esphome_nodes_raw(request)
-    kept = [d for d in nodes if _esphome_key(str(d.get("name", "") or d.get("host", ""))) != key]
-    val = encrypt_secret(_adapter_secret(), json.dumps(kept, indent=2))
-    await pool.execute(
-        "INSERT INTO adapter_config (adapter, key, value) VALUES ('esphome', 'config', $1) "
-        "ON CONFLICT (adapter, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", val
-    )
-    # current_state cascades on entity delete.
-    await pool.execute(
-        "DELETE FROM entities WHERE adapter = 'esphome' AND device_key = $1", key
-    )
-    return {"ok": True, "removed": len(nodes) - len(kept)}
-
-
-class NodeEdit(BaseModel):
-    """Editable connection params. Only fields present are applied; an empty
-    string clears the field, absent keeps it (so an untouched secret is kept)."""
-
-    name: str | None = None
-    host: str | None = None
-    noise_psk: str | None = None
-    password: str | None = None
-
-
-@router.put("/esphome/nodes/{key}")
-async def esphome_edit_node(
-    key: str, body: NodeEdit, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
-    """Edit one node's connection (host / noise_psk / password / name) in place —
-    no remove+re-add. The adapter's supervise loop notices the changed signature
-    and reconnects the node with the new params."""
-    pool = request.app.state.pool
-    nodes = await _esphome_nodes_raw(request)
-    target = next(
-        (d for d in nodes
-         if _esphome_key(str(d.get("name", "") or d.get("host", ""))) == key), None
-    )
-    if target is None:
-        raise Refusal(404, "node.unknown")
-    fields = body.model_dump(exclude_unset=True)
-    for f in ("name", "host", "noise_psk", "password"):
-        if f in fields:
-            target[f] = (fields[f] or "").strip()
-    if not str(target.get("host", "")).strip():
-        raise Refusal(400, "host.required")
-    new_key = _esphome_key(str(target.get("name", "") or target.get("host", "")))
-    val = encrypt_secret(_adapter_secret(), json.dumps(nodes, indent=2))
-    await pool.execute(
-        "INSERT INTO adapter_config (adapter, key, value) VALUES ('esphome', 'config', $1) "
-        "ON CONFLICT (adapter, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", val
-    )
-    # If the identity slug changed (name/host edit), the node re-keys on reconnect;
-    # drop the old registry entities so no ghost card lingers.
-    if new_key != key:
-        await pool.execute(
-            "DELETE FROM entities WHERE adapter = 'esphome' AND device_key = $1", key
-        )
-    return {"ok": True, "key": new_key}
-
-
-# --- Locations (sites) ---------------------------------------------------
-# Both vision adapters serve several installs at once — Frigate NVRs and BABA
-# boxes alike — so each keeps a LIST of locations in one encrypted `sites` blob
-# (like the esphome node list). These are the per-location editors: add/edit/
-# remove a location, with that location's cameras grouped under it in the UI
-# (the client matches a camera's descriptor `site` to the location name).
-#
-# The storage, keying and camera-cleanup are shared below; what differs is only
-# each adapter's field list, which stays explicit in its own routes. A location's
-# KEY is derived from its name, so renaming one re-keys it — the editor sends the
-# old key and writes the new name in place, which is why upsert matches on key.
-
-
-def _site_key(name: str) -> str:
-    return slug(name, default="site")
-
-
-async def _sites_raw(request: Request, adapter: str, required: str) -> list[dict]:
-    """The adapter's stored locations. `required` is the field a location cannot
-    exist without (its address), so a half-written entry is dropped rather than
+def _records_of(f: ConfigField, stored: str | None) -> list[dict]:
+    """The stored list. A record without its address is dropped rather than
     resurfaced as a location pointing nowhere."""
-    row = await request.app.state.pool.fetchrow(
-        "SELECT value FROM adapter_config WHERE adapter = $1 AND key = 'sites'", adapter
-    )
-    if not row:
+    if not stored:
         return []
     try:
-        arr = json.loads(decrypt_secret(_adapter_secret(), row["value"]))
+        arr = json.loads(decrypt_secret(_adapter_secret(), stored) if f.secret else stored)
     except (json.JSONDecodeError, TypeError, ValueError):
         return []
-    return [d for d in arr if isinstance(d, dict) and d.get(required)] if isinstance(arr, list) else []
+    address = next(i.key for i in f.items if i.required)
+    return [d for d in arr if isinstance(d, dict) and d.get(address)] if isinstance(arr, list) else []
 
 
-async def _save_sites(request: Request, adapter: str, sites: list[dict]) -> None:
-    val = encrypt_secret(_adapter_secret(), json.dumps(sites, indent=2))
-    await request.app.state.pool.execute(
-        "INSERT INTO adapter_config (adapter, key, value) VALUES ($1, 'sites', $2) "
-        "ON CONFLICT (adapter, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
-        adapter, val
+def _record_out(adapter: str, f: ConfigField, d: dict) -> dict:
+    """One record for the browser: its plain parts, and of its secrets only
+    which ones are set."""
+    return {
+        "key": _record_key(adapter, f, d),
+        "values": {i.key: str(d.get(i.key, "") or "") for i in f.items if not i.secret},
+        "set": [i.key for i in f.items if i.secret and d.get(i.key)],
+    }
+
+
+async def _records_raw(request: Request, adapter: str, f: ConfigField) -> list[dict]:
+    stored = await request.app.state.pool.fetchval(
+        "SELECT value FROM adapter_config WHERE adapter = $1 AND key = $2", adapter, f.key
     )
+    return _records_of(f, stored)
+
+
+async def _save_records(request: Request, adapter: str, f: ConfigField, records: list[dict]) -> None:
+    text = json.dumps(records, indent=2)
+    await request.app.state.pool.execute(
+        "INSERT INTO adapter_config (adapter, key, value) VALUES ($1, $2, $3) "
+        "ON CONFLICT (adapter, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+        adapter, f.key, encrypt_secret(_adapter_secret(), text) if f.secret else text,
+    )
+
+
+def _baba_site(rec: dict) -> None:
+    # A password inside the URL is shown back in the form and can become the
+    # location's name; it has its own masked field.
+    url = urlsplit(rec["nats_url"])
+    if url.username is not None:
+        raise Refusal(400, "nats.credentials_in_address")
+    rec["api_url"] = str(rec.get("api_url", "")).rstrip("/")
+    rec["name"] = rec.get("name") or url.hostname or "BABA"
+
+
+def _frigate_site(rec: dict) -> None:
+    # the camera descriptors carry the site's name; a nameless one is its address
+    rec["name"] = rec.get("name") or rec["url"]
+
+
+_RECORD_RULES = {("baba", "sites"): _baba_site, ("frigate", "sites"): _frigate_site}
+
+
+async def _drop_esphome_node(pool, key: str) -> int:
+    # current_state cascades on entity delete
+    return int((await pool.execute(
+        "DELETE FROM entities WHERE adapter = 'esphome' AND device_key = $1", key
+    )).split()[-1])
 
 
 async def _drop_site_cameras(pool, name: str) -> int:
@@ -543,152 +478,97 @@ async def _drop_site_cameras(pool, name: str) -> int:
     return len(rows)
 
 
-@router.get("/frigate/sites")
-async def frigate_sites(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
-    """Configured Frigate locations (password masked) so the UI lists them as
-    cards, each with its own setup + the cameras that report from it."""
-    out = []
-    for d in await _sites_raw(request, "frigate", "url"):
-        name = str(d.get("name", "") or "")
-        out.append({
-            "key": _site_key(name or str(d.get("url", ""))),
-            "name": name,
-            "url": str(d.get("url", "")),
-            "user": str(d.get("user", "")),
-            "go2rtc": str(d.get("go2rtc", "")),
-            "has_password": bool(d.get("password")),
-        })
-    return {"sites": out}
+async def _record_gone(pool, adapter: str, key: str, rec: dict) -> int:
+    """What reported from a record goes with it: a node's fields, a location's
+    cameras. Removing a location is the ONLY path that deletes a BABA install's
+    entities: the adapter's own roster prune never crosses locations, precisely
+    so one house cannot wipe another's."""
+    if adapter == "esphome":
+        return await _drop_esphome_node(pool, key)
+    return await _drop_site_cameras(pool, str(rec.get("name", "") or ""))
 
 
-class SiteEdit(BaseModel):
-    """Add or edit one location. A blank password on edit keeps the stored one."""
+class RecordIn(BaseModel):
+    """One record's parts. A part left out keeps what is stored; a blank secret
+    keeps the stored one too, so an edit never has to know a password."""
 
-    name: str = ""
-    url: str = ""
-    user: str = ""
-    password: str | None = None
-    go2rtc: str = ""
+    values: dict[str, str] = Field(default_factory=dict)
 
 
-@router.put("/frigate/sites/{key}")
-async def frigate_save_site(
-    key: str, body: SiteEdit, request: Request, _admin: AuthUser = Depends(require_admin)
+@router.put("/{adapter}/records/{field}/{key}")
+async def save_record(
+    adapter: str, field: str, key: str, body: RecordIn, request: Request,
+    _admin: AuthUser = Depends(require_admin),
 ) -> dict:
-    """Upsert a location by key. `key` == "" (or an unknown key) adds a new one;
-    an existing key edits in place. The adapter's refresh loop picks it up live."""
-    url = body.url.strip()
-    if not url:
-        raise Refusal(400, "url.required")
-    name = body.name.strip() or url
-    sites = await _sites_raw(request, "frigate", "url")
-    target = next((d for d in sites if _site_key(str(d.get("name", "") or d.get("url", ""))) == key), None)
+    """Add or edit one record. An unknown key adds a new one; an existing key
+    edits it in place, and the adapter picks it up live."""
+    f = _records_field(adapter, field)
+    records = await _records_raw(request, adapter, f)
+    target = next((d for d in records if _record_key(adapter, f, d) == key), None)
+    rec = dict(target or {})
+    for i in f.items:
+        if i.key not in body.values:
+            continue
+        val = body.values[i.key].strip()
+        if val or not i.secret:
+            rec[i.key] = val
+    if not all(rec.get(i.key) for i in f.items if i.required):
+        raise Refusal(400, "record.address_required")
+    rule = _RECORD_RULES.get((adapter, field))
+    if rule:
+        rule(rec)
     if target is None:
-        target = {}
-        sites.append(target)
-    target["name"] = name
-    target["url"] = url
-    target["user"] = body.user.strip()
-    target["go2rtc"] = body.go2rtc.strip()
-    if body.password:                      # blank keeps the existing secret
-        target["password"] = body.password
-    await _save_sites(request, "frigate", sites)
-    return {"ok": True, "key": _site_key(name)}
+        records.append(rec)
+    else:
+        records[records.index(target)] = rec
+    await _save_records(request, adapter, f, records)
+    new_key = _record_key(adapter, f, rec)
+    # a renamed node re-keys on reconnect; no ghost card may linger under the old one
+    if adapter == "esphome" and target is not None and new_key != key:
+        await _drop_esphome_node(request.app.state.pool, key)
+    return {"key": new_key}
 
 
-@router.delete("/frigate/sites/{key}")
-async def frigate_remove_site(key: str, request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
-    """Remove a location + drop the cameras that reported from it (registry +
-    current_state), so no ghost tiles linger."""
-    pool = request.app.state.pool
-    sites = await _sites_raw(request, "frigate", "url")
-    gone = [d for d in sites if _site_key(str(d.get("name", "") or d.get("url", ""))) == key]
-    kept = [d for d in sites if _site_key(str(d.get("name", "") or d.get("url", ""))) != key]
-    await _save_sites(request, "frigate", kept)
-    removed_cams = 0
-    for site in gone:
-        removed_cams += await _drop_site_cameras(pool, str(site.get("name", "") or ""))
-    return {"ok": True, "removed_sites": len(gone), "removed_cameras": removed_cams}
-
-
-# --- BABA locations (sites) ----------------------------------------------
-# Same editor for BABA installs. A location is {name, nats_url, nats_user,
-# nats_password, go2rtc, go2rtc_user, go2rtc_password, api_url, peer_key}: the
-# state plane (NATS), the media plane (go2rtc, basic auth) and the archive plane
-# (BABA's REST API, peer key) — three planes on one box, three credentials.
-
-
-@router.get("/baba/sites")
-async def baba_sites(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
-    """Configured BABA installs, secrets masked to a has/hasn't flag."""
-    out = []
-    for d in await _sites_raw(request, "baba", "nats_url"):
-        name = str(d.get("name", "") or "")
-        out.append({
-            "key": _site_key(name or str(d.get("nats_url", ""))),
-            "name": name,
-            "nats_url": str(d.get("nats_url", "")),
-            "nats_user": str(d.get("nats_user", "")),
-            "has_nats_password": bool(d.get("nats_password")),
-            "go2rtc": str(d.get("go2rtc", "")),
-            "go2rtc_user": str(d.get("go2rtc_user", "")),
-            "api_url": str(d.get("api_url", "")),
-            "has_go2rtc_password": bool(d.get("go2rtc_password")),
-            "has_peer_key": bool(d.get("peer_key")),
-        })
-    return {"sites": out}
-
-
-class BabaSiteEdit(BaseModel):
-    """Add or edit one BABA install. A blank secret on edit keeps the stored one."""
-
-    name: str = ""
-    nats_url: str = ""
-    nats_user: str = ""
-    nats_password: str | None = None
-    go2rtc: str = ""
-    go2rtc_user: str = ""
-    go2rtc_password: str | None = None
-    api_url: str = ""
-    peer_key: str | None = None
-
-
-@router.put("/baba/sites/{key}")
-async def baba_save_site(
-    key: str, body: BabaSiteEdit, request: Request, _admin: AuthUser = Depends(require_admin)
+@router.delete("/{adapter}/records/{field}/{key}")
+async def remove_record(
+    adapter: str, field: str, key: str, request: Request, _admin: AuthUser = Depends(require_admin)
 ) -> dict:
-    """Upsert a location by key. `key` == "" (or an unknown key) adds a new one;
-    an existing key edits in place. The adapter's supervise loop picks it up live
-    and reconnects ONLY this location."""
-    nats_url = body.nats_url.strip()
-    if not nats_url:
-        raise Refusal(400, "nats.address_required")
-    # A password inside the URL is shown back in the form and can become the
-    # location's name; it has its own masked field.
-    if urlsplit(nats_url).username is not None:
-        raise Refusal(400, "nats.credentials_in_address")
-    name = body.name.strip() or urlsplit(nats_url).hostname or "BABA"
-    sites = await _sites_raw(request, "baba", "nats_url")
-    target = next(
-        (d for d in sites if _site_key(str(d.get("name", "") or d.get("nats_url", ""))) == key), None
-    )
-    if target is None:
-        target = {}
-        sites.append(target)
-    target["name"] = name
-    target["nats_url"] = nats_url
-    target["nats_user"] = body.nats_user.strip()
-    target["go2rtc"] = body.go2rtc.strip()
-    target["go2rtc_user"] = body.go2rtc_user.strip()
-    target["api_url"] = body.api_url.strip().rstrip("/")
-    if body.nats_password:                 # blank keeps the existing secret
-        target["nats_password"] = body.nats_password
-    if body.go2rtc_password:
-        target["go2rtc_password"] = body.go2rtc_password
-    if body.peer_key:
-        target["peer_key"] = body.peer_key
-    await _save_sites(request, "baba", sites)
-    return {"ok": True, "key": _site_key(name)}
+    """Remove one record and what reported from it, so no ghost tiles linger."""
+    f = _records_field(adapter, field)
+    records = await _records_raw(request, adapter, f)
+    gone = [d for d in records if _record_key(adapter, f, d) == key]
+    await _save_records(request, adapter, f, [d for d in records if d not in gone])
+    removed = 0
+    for rec in gone:
+        removed += await _record_gone(request.app.state.pool, adapter, key, rec)
+    return {"removed": len(gone), "removed_entities": removed}
+
+
+async def _esphome_status(request: Request) -> dict:
+    """Live per-node liveness from the adapter (connecting/online/offline/error),
+    keyed by device_key. Empty if the adapter isn't answering (then the UI shows
+    the adapter itself as down rather than guessing per node)."""
+    try:
+        resp = await request.app.state.bus.nc.request(
+            "dida.esphome.ctl", json.dumps({"action": "status"}).encode(), timeout=3
+        )
+        return json.loads(resp.data).get("nodes", {}) or {}
+    except Exception:
+        log.debug("esphome node list not answered", exc_info=True)
+        return {}
+
+
+@router.get("/esphome/nodes")
+async def esphome_nodes(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+    """Each node's live connection by its key, so a node shows WHY it isn't up
+    (fail loud, not a silent perpetual 'Connecting…'). The nodes themselves are
+    the adapter's `config` records."""
+    status = await _esphome_status(request)
+    return {
+        "nodes": {k: {"state": v.get("state"), "code": v.get("code"), "reason": v.get("reason")}
+                  for k, v in status.items() if isinstance(v, dict)},
+        "adapter_up": bool(status),
+    }
 
 
 async def lift_baba_nats_credentials(pool) -> None:
@@ -720,22 +600,6 @@ async def lift_baba_nats_credentials(pool) -> None:
             encrypt_secret(_adapter_secret(), json.dumps(sites, indent=2)),
         )
         log.info("baba: NATS credentials moved out of the URL for %s", ", ".join(moved))
-
-
-@router.delete("/baba/sites/{key}")
-async def baba_remove_site(key: str, request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
-    """Remove a location + drop the cameras that reported from it. This is the ONLY
-    path that deletes a BABA install's entities: the adapter's own roster prune
-    never crosses locations, precisely so one house cannot wipe another's."""
-    pool = request.app.state.pool
-    sites = await _sites_raw(request, "baba", "nats_url")
-    gone = [d for d in sites if _site_key(str(d.get("name", "") or d.get("nats_url", ""))) == key]
-    kept = [d for d in sites if _site_key(str(d.get("name", "") or d.get("nats_url", ""))) != key]
-    await _save_sites(request, "baba", kept)
-    removed_cams = 0
-    for site in gone:
-        removed_cams += await _drop_site_cameras(pool, str(site.get("name", "") or ""))
-    return {"ok": True, "removed_sites": len(gone), "removed_cameras": removed_cams}
 
 
 # --- Tuya cloud onboarding ----------------------------------------------

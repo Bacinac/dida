@@ -131,6 +131,8 @@ async def test_devices_crud():
         r = await c.get("/devices/removed")
         assert r.status_code == 200
         assert [d["key"] for d in r.json() if d["key"] == "zztest:device"] == ["zztest:device"]
+        gone = next(d for d in r.json() if d["key"] == "zztest:device")
+        assert gone["name"] == "My Lamp", "the list names it as it was named when removed"
 
         r = await c.delete("/devices/removed/zztest:device")
         assert r.status_code == 204

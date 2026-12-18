@@ -23,6 +23,8 @@ import re
 import sys
 import unicodedata
 
+from demo_records import record_leaks
+
 
 def _load_anon() -> dict:
     """Real people/places to refuse — gitignored (see demo/anon.example.json).
@@ -108,6 +110,8 @@ def main() -> int:
         data = json.load(fh)
     for key, value in data.items():
         walk(value, key)
+    if leaks := record_leaks(data):
+        hits.setdefault("/adapters", set()).update(leaks)
     if hits:
         print("REFUSING: personal names or places in fixtures:",
               {k: sorted(v) for k, v in hits.items()}, file=sys.stderr)

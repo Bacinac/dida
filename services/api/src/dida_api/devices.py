@@ -89,7 +89,7 @@ async def removed_devices(request: Request, _admin: AuthUser = Depends(require_a
     """Devices someone removed, newest first. Without this the block list is
     invisible: a device that refuses to come back looks like a broken adapter."""
     rows = await request.app.state.pool.fetch(
-        "SELECT key, adapter, removed_at FROM removed_devices ORDER BY removed_at DESC"
+        "SELECT key, adapter, name, removed_at FROM removed_devices ORDER BY removed_at DESC"
     )
     return [dict(r) for r in rows]
 
@@ -124,10 +124,17 @@ async def delete_device(key: str, request: Request, _admin: AuthUser = Depends(r
     adapter = await pool.fetchval(
         "SELECT adapter FROM entities WHERE device_key = $1 OR entity_id = $1 LIMIT 1", key
     )
+    name = await pool.fetchval(
+        "SELECT COALESCE("
+        " (SELECT COALESCE(label, name) FROM devices WHERE device_key = $1),"
+        " (SELECT name FROM entities WHERE device_key = $1 OR entity_id = $1"
+        "  ORDER BY entity_id = $1 DESC, entity_id LIMIT 1))",
+        key,
+    )
     await pool.execute(
-        "INSERT INTO removed_devices (key, adapter) VALUES ($1, $2) "
-        "ON CONFLICT (key) DO UPDATE SET adapter = EXCLUDED.adapter, removed_at = now()",
-        key, adapter,
+        "INSERT INTO removed_devices (key, adapter, name) VALUES ($1, $2, $3) "
+        "ON CONFLICT (key) DO UPDATE SET adapter = EXCLUDED.adapter, name = EXCLUDED.name, removed_at = now()",
+        key, adapter, name,
     )
     # Tell the engine to start dropping this key BEFORE we delete, so an in-flight
     # re-publish can't resurrect the rows we're about to remove.

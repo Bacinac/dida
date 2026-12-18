@@ -1,6 +1,6 @@
 <script lang="ts">
   // The hub and its remotes as they are, what DIDA holds to send them, and Send.
-  import { Button, Card, Tag, dialog, formatNumber, toasts } from "#lib/kit/index.js";
+  import { Button, Card, Menu, Pairs, Row, State, dialog, formatNumber, toasts } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
   import type { HubDiffItem } from "#lib/api.js";
@@ -43,74 +43,77 @@
       toasts.success(t("remote.status.sent", { n: formatNumber(n) }));
     });
   }
-
-  async function discardAll() {
-    const ok = await dialog.confirm({
-      title: t("remote.status.discardTitle"),
-      message: t("remote.status.discardMsg", { n: formatNumber(items.length) }),
-      confirmLabel: t("remote.status.discard"),
-      danger: true,
-    });
-    if (ok) await run(() => hub.discardAll());
-  }
 </script>
 
 <Card title={t("remote.status.title")}>
   {#snippet actions()}
-    <Tag tone={status.hub.ok ? "ok" : "err"}>{status.hub.ok ? t("remote.status.online") : t("remote.status.offline")}</Tag>
+    {#if !status.hub.ok}<State is="fault">{t("remote.status.offline")}</State>{/if}
   {/snippet}
   <div class="grid gap-3">
-    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-m">
-      <dt class="text-dida-text-faint">{t("remote.status.hub")}</dt>
-      <dd>{status.hub.hub_name} · {status.hub.ip}</dd>
-      <dt class="text-dida-text-faint">{t("remote.status.version")}</dt>
-      <dd>{status.hub.version} · {status.hub.firmware}</dd>
-    </dl>
+    <Pairs pairs={[
+      { label: t("remote.status.hub"), value: `${status.hub.hub_name} · ${status.hub.ip}` },
+      { label: t("remote.status.version"), value: `${status.hub.version} · ${status.hub.firmware}` },
+    ]} />
 
-    {#each hub.slots as s (s.slot)}
-      <div class="flex flex-wrap items-center gap-2 border-t border-dida-border pt-2 text-m">
-        <span class="font-semibold">{s.name || s.model_name || t("remote.status.slot", { n: formatNumber(s.slot) })}</span>
-        <span class="text-dida-text-faint">{s.sw_version}</span>
-        <Tag tone={s.battery.percent < 20 ? "warn" : "fact"}>
-          {t("remote.status.battery", { n: formatNumber(s.battery.percent) })}{s.battery.charging ? ` · ${t("remote.status.charging")}` : ""}
-        </Tag>
-        <Tag tone={s.in_sync ? "ok" : "warn"}>{s.in_sync ? t("remote.status.inSync") : t("remote.status.outOfSync")}</Tag>
-      </div>
-    {:else}
-      <p class="text-m text-dida-text-faint">{t("remote.status.noRemote")}</p>
-    {/each}
+    <div>
+      {#each hub.slots as s (s.slot)}
+        {@const low = s.battery.percent < 20 && !s.battery.charging}
+        <Row name={s.name || s.model_name || t("remote.status.slot", { n: formatNumber(s.slot) })}>
+          {#snippet state()}
+            {#if low}<State is="attention">{t("remote.status.battery", { n: formatNumber(s.battery.percent) })}</State>{/if}
+            {#if !s.in_sync}<State is="attention">{t("remote.status.outOfSync")}</State>{/if}
+          {/snippet}
+          {#snippet value()}
+            {#if !low}
+              <span class="text-dida-text-faint">
+                {t("remote.status.battery", { n: formatNumber(s.battery.percent) })}{s.battery.charging ? ` · ${t("remote.status.charging")}` : ""}
+              </span>
+            {/if}
+          {/snippet}
+          <Pairs pairs={[{ label: t("remote.status.software"), value: s.sw_version }]} />
+        </Row>
+      {:else}
+        <p class="text-m text-dida-text-faint">{t("remote.status.noRemote")}</p>
+      {/each}
+    </div>
 
     <div class="grid gap-2 border-t border-dida-border pt-2">
       {#if items.length}
         <p class="text-m">{t("remote.status.changes", { n: formatNumber(items.length) })}</p>
-        <ul class="grid gap-1">
+        <div>
           {#each items as i (`${i.kind}/${i.ref}`)}
-            <li class="flex flex-wrap items-center gap-2 text-m">
-              <span>{i.label}</span>
-              {#if i.status === "conflict"}
-                <Tag tone="err" title={t("remote.status.conflictHint")}>{t("remote.status.conflict")}</Tag>
-                <Button size="small" disabled={busy} onclick={() => run(() => hub.discard(i.kind, i.ref))}>{t("remote.status.discardOne")}</Button>
-              {:else if i.kind === "activity_delete"}
-                <Tag tone="warn">{t("remote.acts.toDelete")}</Tag>
-              {:else if i.fields.length}
-                <span class="text-s text-dida-text-faint">{i.fields.join(", ")}</span>
-              {/if}
-              {#if stillNamed(i).length}
-                <span class="w-full text-s text-dida-warn">{t("remote.status.stillNamed", { rules: stillNamed(i).join(", ") })}</span>
-              {/if}
-            </li>
+            {@const named = stillNamed(i)}
+            <Row name={i.label}
+              menu={i.status === "conflict"
+                ? [{ label: t("remote.status.discardOne"), danger: true, disabled: busy, onpick: () => run(() => hub.discard(i.kind, i.ref)) }]
+                : undefined}>
+              {#snippet state()}
+                {#if i.status === "conflict"}
+                  <State is="fault">{t("remote.status.conflict")}</State>
+                {:else if i.kind === "activity_delete"}
+                  <State is="attention">{t("remote.acts.toDelete")}</State>
+                {/if}
+                {#if named.length}<State is="attention">{t("remote.status.stillNamed", { rules: named.join(", ") })}</State>{/if}
+              {/snippet}
+              {#snippet value()}
+                {#if i.status !== "conflict" && i.kind !== "activity_delete" && i.fields.length}
+                  <span class="truncate text-s text-dida-text-faint">{i.fields.join(", ")}</span>
+                {/if}
+              {/snippet}
+            </Row>
           {/each}
-        </ul>
+        </div>
       {:else}
         <p class="text-m text-dida-text-faint">{hub.diff?.sync_pending ? t("remote.status.syncPending") : t("remote.status.noChanges")}</p>
       {/if}
       {#if hub.dirty}
         <p class="text-s text-dida-text-faint">{t("remote.status.unsaved")}</p>
       {/if}
-      <div class="flex flex-wrap gap-2">
+      <div class="flex items-center gap-2">
         <Button tone="primary" disabled={busy || !hub.canSend || hub.dirty} onclick={send}>{t("remote.status.send")}</Button>
         {#if items.length}
-          <Button tone="danger" disabled={busy} onclick={discardAll}>{t("remote.status.discard")}</Button>
+          <Menu label={t("remote.status.title")}
+            items={[{ label: t("remote.status.discard"), danger: true, disabled: busy, onpick: () => run(() => hub.discardAll()) }]} />
         {/if}
       </div>
     </div>

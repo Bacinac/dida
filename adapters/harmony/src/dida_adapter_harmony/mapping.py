@@ -160,14 +160,13 @@ def build_button_map(rf_activities: dict, activity_id: object) -> dict[str, tupl
     """suffix -> (deviceId, device command) for the running activity, from the
     per-activity map of `GET /api/rf-mapping` (its `activities` object).
 
-    Falls back to the map's "-1" then "default" entry, exactly as the hub does
-    for a key the activity leaves unmapped. A key absent from all of them is not
+    Falls back to the map's "-1" entry, exactly as the hub does for a key the
+    activity leaves unmapped. A key absent from all of them is not
     in the result (its press is a no-op). Only plain `device_cmd` bindings are
     taken — layer toggles and activity-start keys are not remote presses."""
     entry = (
         (rf_activities or {}).get(str(activity_id))
         or (rf_activities or {}).get("-1")
-        or (rf_activities or {}).get("default")
         or {}
     )
     out: dict[str, tuple[str, str]] = {}

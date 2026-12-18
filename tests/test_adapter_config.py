@@ -127,3 +127,22 @@ def test_a_corrected_value_warns_again_if_it_is_wrong_again(caplog):
         c._values["port"] = "64X4"
         c.int("port", 6444)
     assert len(caplog.records) == 2
+
+
+# ── a list of locations or nodes is a schema, not a JSON field ──
+
+
+def test_every_records_field_is_a_form():
+    from dida_core import ADAPTER_CONFIG
+
+    lists = [(a, f) for a, fs in ADAPTER_CONFIG.items() for f in fs if f.type == "records"]
+    assert {a for a, _ in lists} >= {"frigate", "baba", "esphome"}
+    for a, f in lists:
+        assert f.items, f"{a}.{f.key} has no parts to draw"
+        assert [i.key for i in f.items if i.required], f"{a}.{f.key} has no address to key a record by"
+        assert f.items[0].key == "name", f"{a}.{f.key} is keyed by its name first"
+        for i in f.items:
+            assert not i.items, f"{a}.{f.key}.{i.key}: a record does not nest"
+            assert (i.type == "password") == i.secret, f"{a}.{f.key}.{i.key}: a password is secret and only it"
+        if any(i.secret for i in f.items):
+            assert f.secret, f"{a}.{f.key} holds a secret part, so it is encrypted at rest"

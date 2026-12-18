@@ -2,7 +2,7 @@
   // An icon for the remote: one of the remote's keywords, which it draws in its theme,
   // an icon from the Phosphor or Material Symbols set, or (for an activity) a PNG of
   // its own. A set icon's image waits as an icon draft until Send, like an upload.
-  import { Button, Dialog, Picks, formatNumber, toasts, type Pick } from "#lib/kit/index.js";
+  import { Button, Dialog, Input, Picks, formatNumber, toasts, type Pick } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import type { HubPage } from "./hub.svelte.js";
@@ -91,7 +91,7 @@
       {/snippet}
     </Picks>
   {/if}
-  <input type="search" bind:value={query} class="mt-3 w-full" placeholder={t("remote.iconPick.search")} aria-label={t("remote.iconPick.search")} autocomplete="off" />
+  <div class="mt-3"><Input type="search" bind:value={query} wide placeholder={t("remote.iconPick.search")} label={t("remote.iconPick.search")} autocomplete="off" /></div>
   {#if found.length}
     <div class="mt-2 grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-1">
       {#each found as icon (icon.ref)}

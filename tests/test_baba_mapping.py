@@ -635,6 +635,15 @@ def test_the_descriptor_offers_the_detector_ring_as_a_still():
     assert "still" not in json.loads(_descriptor("http://g:1984", "gate"))
 
 
+def test_the_descriptor_points_the_event_feed_at_the_visits():
+    """Visits are what BABA's own Activity feed shows, and the one feed that
+    filters by class, identity and time window."""
+    from dida_adapter_baba.adapter import _descriptor
+
+    desc = json.loads(_descriptor("http://g:1984", "gate", "http://b:8080", "cam-uuid", "Kuća"))
+    assert desc["events"] == "http://b:8080/sightings"
+
+
 # --- a location that went quiet --------------------------------------------------
 
 @pytest.mark.asyncio

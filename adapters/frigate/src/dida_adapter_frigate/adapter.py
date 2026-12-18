@@ -57,31 +57,12 @@ from dida_core import (
     validate_command,
 )
 from dida_core.frigate_sites import camera_key, parse_sites, site_key
+from dida_core.object_classes import object_class
 from home_core.tasks import spawn
 
 log = logging.getLogger("dida.adapter.frigate")
 
 NAMESPACE = "frigate"
-
-# Frigate's open COCO-ish label set → DIDA's closed `object_class` choices. The
-# engine rejects anything outside ("person","vehicle","animal","other","none"),
-# so fold at the boundary exactly like baba does.
-_VEHICLE = {"car", "motorcycle", "motorbike", "bus", "truck", "bicycle"}
-_ANIMAL = {"cat", "dog", "bird", "horse", "sheep", "cow", "bear"}
-
-
-def _object_class(label: str | None) -> str:
-    if not label:
-        return "other"
-    c = label.strip().lower()
-    if c == "person":
-        return "person"
-    if c in _VEHICLE:
-        return "vehicle"
-    if c in _ANIMAL:
-        return "animal"
-    return "other"
-
 
 # Frigate's controllable per-camera features are DISCOVERED, not hardcoded: any
 # `<cam>/<feature>/state` topic becomes a controllable entity (on_off for ON/OFF,
@@ -349,7 +330,7 @@ class FrigateAdapter:
         if etype in ("new", "update"):
             self._events[event_key] = (ckey, set(after.get("current_zones") or []))
             self._event_ts[event_key] = time.time_ns()
-            self._pub(device, "object_class", _object_class(after.get("label")),
+            self._pub(device, "object_class", object_class(after.get("label")),
                       name=self._camera_name(site_name, cam), device=device)
             self._sync_zones(site_name, cam)
         elif etype == "end":

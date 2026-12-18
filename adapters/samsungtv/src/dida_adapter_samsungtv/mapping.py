@@ -80,3 +80,8 @@ def broadcast_for(ip: str, route_table: str) -> str | None:
         if target in net and (best is None or net.prefixlen > best.prefixlen):
             best = net
     return str(best.broadcast_address) if best else None
+
+
+# The TV's HDMI inputs as `source` values; each is the remote key KEY_<value>. The
+# TV does not say which input it shows, so `source` is set, never reported.
+INPUTS = ("HDMI1", "HDMI2", "HDMI3", "HDMI4")

@@ -742,9 +742,18 @@ export const api = {
 
   // Recent recorded detections behind a camera's live badge (newest first). A
   // camera without an events feed just returns []. `label` filters by object class.
-  cameraEvents: (entityId: string, label = ""): Promise<{ events: CameraEvent[] }> =>
-    request(`/camera/${encodeURIComponent(entityId)}/events?limit=8${label ? `&label=${encodeURIComponent(label)}` : ""}`)
-      .then(jsonOrThrow),
+  // Recorded detections, newest first: `kind` is person | vehicle | animal, `person`
+  // an archive identity, `until` an epoch-seconds bound for the older page.
+  cameraEvents: (
+    entityId: string,
+    f: { kind?: string; person?: string; until?: number; limit?: number } = {},
+  ): Promise<{ events: CameraEvent[] }> => {
+    const q = new URLSearchParams({ limit: String(f.limit ?? 60) });
+    if (f.kind) q.set("kind", f.kind);
+    if (f.person) q.set("person", f.person);
+    if (f.until != null) q.set("until", String(f.until));
+    return request(`/camera/${encodeURIComponent(entityId)}/events?${q}`).then(jsonOrThrow);
+  },
 
   // --- automations ---
   listAutomations: (): Promise<Automation[]> =>

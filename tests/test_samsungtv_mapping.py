@@ -28,7 +28,7 @@ from dida_adapter_samsungtv.mapping import (
     magic_packet,
     stated_power,
 )
-from dida_core import Command, ReachabilityEvent
+from dida_core import Command, CommandRejected, ReachabilityEvent
 from dida_core.health import StatusReporter
 
 HOUSE_ROUTES = """Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT
@@ -219,7 +219,7 @@ async def test_the_tv_is_announced_with_its_device_id_as_native_key():
     a = _rig([TV_2018])
     await a._poll()
     assert [(e.entity_id, e.native_key, e.capabilities) for e in a._bus.entities][-1] == (
-        "samsungtv:living_room_tv", "71c6a766-0747-4bb3-83a8-50963b964cfa", ["on_off"])
+        "samsungtv:living_room_tv", "71c6a766-0747-4bb3-83a8-50963b964cfa", ["on_off", "source"])
 
 
 async def test_switching_off_never_reads_as_unreachable():
@@ -250,31 +250,31 @@ async def test_the_first_time_it_is_on_without_a_token_the_tv_is_asked_once():
     assert len(asked) == 2, "once per power-on, not once per poll"
 
 
-def _command(cmd: str) -> Command:
-    return Command(entity_id="samsungtv:living_room_tv", capability="on_off", command=cmd, ts_ns=1)
+def _command(cmd: str, capability: str = "on_off", **args) -> Command:
+    return Command(entity_id="samsungtv:living_room_tv", capability=capability, command=cmd, ts_ns=1, args=args)
 
 
-async def _commanded(on: bool, cmd: str) -> list[str]:
+async def _commanded(on: bool, cmd: str, capability: str = "on_off", **args) -> list[str]:
     a = _rig([])
     a._entity, a._on = "samsungtv:living_room_tv", on
     sent: list[str] = []
 
-    async def power_key():
-        sent.append("power_key")
+    async def key(name):
+        sent.append(name)
 
-    a._power_key = power_key
+    a._key = key
     a._send_wake = lambda: sent.append("wake")
 
     async def settle():
         pass
 
     a._settle = settle
-    await a.handle_command(_command(cmd))
+    await a.handle_command(_command(cmd, capability, **args))
     return sent
 
 
 async def test_turn_off_presses_power_only_when_the_tv_is_on():
-    assert await _commanded(True, "turn_off") == ["power_key"]
+    assert await _commanded(True, "turn_off") == ["KEY_POWER"]
     assert await _commanded(False, "turn_off") == []
 
 
@@ -284,8 +284,24 @@ async def test_turn_on_wakes_only_when_the_tv_is_off():
 
 
 async def test_toggle_resolves_from_the_last_known_power():
-    assert await _commanded(True, "toggle") == ["power_key"]
+    assert await _commanded(True, "toggle") == ["KEY_POWER"]
     assert await _commanded(False, "toggle") == ["wake"]
+
+
+async def test_an_hdmi_input_is_its_remote_key():
+    assert await _commanded(True, "set_source", "source", value="HDMI2") == ["KEY_HDMI2"]
+
+
+@pytest.mark.parametrize(("cmd", "value"), [("set_source", "HDMI5"), ("set_source", ""), ("set_source", "KEY_POWER"),
+                                            ("turn_on", "HDMI2")])
+async def test_an_input_the_tv_does_not_have_is_refused_and_nothing_is_pressed(cmd, value):
+    with pytest.raises(CommandRejected, match="set_source with one of"):
+        await _commanded(True, cmd, "source", value=value)
+
+
+async def test_an_input_on_a_tv_that_is_off_is_refused():
+    with pytest.raises(CommandRejected, match="the TV is off"):
+        await _commanded(False, "set_source", "source", value="HDMI2")
 
 
 async def test_a_wake_without_a_learned_mac_fails_loud():
@@ -327,6 +343,6 @@ async def test_the_power_key_waits_for_the_channel_before_pressing(monkeypatch):
         await real_sleep(0)
 
     monkeypatch.setattr(mod.asyncio, "sleep", sleep)
-    await a._power_key()
+    await a._key("KEY_POWER")
     assert log == ["listen", ("sleep", mod._KEY_READY), ("send", 1, mod._KEY_HOLD_OPEN), "close"]
     assert mod._KEY_READY >= 2

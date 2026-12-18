@@ -235,7 +235,7 @@ def _descriptor(go2rtc: str, name: str, api_url: str = "", baba_id: str = "",
             # that fails or returns a flat grey frame when a wall asks for
             # every camera at once.
             still=f"{api_url}/cameras/{baba_id}/live.jpg?boxes=false",
-            events=f"{api_url}/events",
+            events=f"{api_url}/sightings",
             thumbs=f"{api_url}/thumbnails",
             clip=f"{api_url}/recordings/cameras/{baba_id}/clip",
             auth="baba",

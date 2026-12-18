@@ -12,9 +12,10 @@ ENTITY's own `camera` capability descriptor (the JSON each adapter publishes:
 source, keyed by entity_id (identity is the entity_id, never the display name).
 
 Endpoints, all plain HTTP (tunnel-robust — unlike WebRTC's UDP):
-- /camera/{entity_id}/snapshot — one JPEG, for the grid tiles (polled).
+- /camera/{entity_id}/snapshot — one JPEG for a grid tile; the next frame, from a
+                                 source with a frame clock.
 - /camera/{entity_id}/mp4      — the camera's own stream as fragmented MP4 (MSE), live.
-- /camera/{entity_id}/events   — recent recorded detections (the archive's evidence).
+- /camera/{entity_id}/events   — recorded detections (the archive's evidence), filtered.
 - /camera/{entity_id}/event/{event_id}/snapshot — one recorded event's frame.
 """
 
@@ -26,8 +27,9 @@ import logging
 import re
 import secrets
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -35,6 +37,7 @@ from dida_core import AdapterConfig, set_app_setting
 from dida_core.baba_sites import BabaSite, site_of
 from dida_core.baba_sites import parse_sites as parse_baba_sites
 from dida_core.frigate_sites import parse_sites as parse_frigate_sites
+from dida_core.object_classes import KINDS
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -53,7 +56,6 @@ _ENTITY_RE = re.compile(r"^[a-zA-Z0-9_:.-]{1,128}$")
 # A Frigate event id ("1783598029.368621-1tr8dm") — caller-supplied, so pin its
 # shape before it ever reaches the upstream URL (no slash/host smuggling).
 _EVENT_ID_RE = re.compile(r"^[0-9]+\.[0-9]+-[a-zA-Z0-9]+$")
-_LABEL_RE = re.compile(r"^[a-z_]{1,32}$")  # object class filter (person, car, …)
 # A BABA track thumbnail filename ("<uuid>.jpg") — bare name, no path separators,
 # and no leading dot, so it cannot be a dot-segment either.
 _THUMB_RE = re.compile(r"^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,159}$")
@@ -313,6 +315,13 @@ async def _guard(request: Request, entity_id: str, user: AuthUser) -> None:
         raise Refusal(404, "camera.not_found")  # don't confirm a hidden camera's existence
 
 
+# The longest a tile may ask a source to hold its answer for a newer frame;
+# BABA refuses more. The upstream timeout is this plus the ordinary one.
+_WAIT_MAX_S = 5.0
+# What a frame-clocked source says about the frame it served.
+_FRAME_HEADERS = ("x-frame-seq", "x-frame-age-ms")
+
+
 async def _fetch_upstream(desc: dict, url: str, pool, *, timeout_s: float = 8.0) -> httpx.Response:
     """One authenticated GET at an upstream, retrying once with a fresh login on a
     401/403. Shared by the proxied tile and the snapshot a notification carries."""
@@ -338,10 +347,12 @@ async def _proxy_image(desc: dict, url: str, pool, *, timeout_s: float = 8.0) ->
     r = await _fetch_upstream(desc, url, pool, timeout_s=timeout_s)
     if r.status_code >= 400:
         raise Refusal(404, "camera.no_frame")
+    headers = {"cache-control": "no-store"}
+    headers.update({k: r.headers[k] for k in _FRAME_HEADERS if k in r.headers})
     return Response(
         content=r.content,
         media_type=r.headers.get("content-type", "image/jpeg"),
-        headers={"cache-control": "no-store"},
+        headers=headers,
     )
 
 
@@ -452,50 +463,107 @@ async def serve_snapshot(name: str) -> Response:
                     headers={"cache-control": "private, max-age=3600"})
 
 
+def _next_frame_url(url: str, after: int, wait: float) -> str:
+    return f"{url}{'&' if '?' in url else '?'}after={after}&wait={wait:g}"
+
+
 @router.get("/camera/{entity_id}/snapshot")
 async def camera_snapshot(
     entity_id: str, request: Request, user: AuthUser = Depends(current_user),
     w: int | None = Query(None, ge=160, le=1920),
+    after: int | None = Query(None, ge=-1),
+    wait: float = Query(0.0, ge=0.0, le=_WAIT_MAX_S),
 ) -> Response:
-    """One JPEG frame for a grid tile. Cheap; the UI polls it every few seconds so
-    the wall stays live without N simultaneous video streams hammering the source.
-    `w` asks the source for that pixel width — what a tile actually renders — so a
-    polled wall doesn't pull full-resolution frames it will paint at a quarter size."""
+    """One JPEG frame for a grid tile. `w` asks the source for that pixel width —
+    what a tile actually renders — so a polled wall doesn't pull full-resolution
+    frames it will paint at a quarter size.
+
+    A source with a frame clock (BABA's detector still) names each frame in
+    `X-Frame-Seq` and its age in `X-Frame-Age-Ms`, both passed through. A tile
+    that holds frame `after` is answered with the next one as soon as the
+    detector makes it, or 204 when none comes within `wait` seconds — so the
+    wall follows the detector's own rate and the source never encodes the same
+    frame twice. A source without one (go2rtc, Frigate) ignores both and the
+    tile keeps its own rhythm."""
     await _guard(request, entity_id, user)
     desc = await _camera_descriptor(request, entity_id)
     url = _snapshot_url(desc, w) if desc else None
     if not url:
         raise Refusal(404, "camera.not_found")
-    return await _proxy_image(desc, url, request.app.state.pool)
+    pool = request.app.state.pool
+    if after is None or url != _upstream(desc, "still"):
+        return await _proxy_image(desc, url, pool)
+    r = await _fetch_upstream(desc, _next_frame_url(url, after, wait), pool, timeout_s=8.0 + wait)
+    if r.status_code >= 400:
+        raise Refusal(404, "camera.no_frame")
+    headers = {"cache-control": "no-store"}
+    headers.update({k: r.headers[k] for k in _FRAME_HEADERS if k in r.headers})
+    if r.status_code == 204:
+        return Response(status_code=204, headers=headers)
+    return Response(content=r.content, media_type=r.headers.get("content-type", "image/jpeg"),
+                    headers=headers)
+
+
+# An identity in the archive (BABA's global_id, the tail of a DIDA person entity
+# `baba:<camera>:person:<gid>`) — caller-supplied, so pinned before it is sent.
+_IDENTITY_RE = re.compile(r"^[0-9a-fA-F-]{32,36}$")
+EventKind = Literal["", "person", "vehicle", "animal"]
+
+
+def _baba_event_params(desc: dict, labels: list[str], person: str, since: float | None,
+                       until: float | None, limit: int) -> list[tuple[str, str | int]]:
+    """Visits, as BABA's own Activity feed shows them: tracks of one thing
+    clustered, each with its crop, class, identity and recording window."""
+    params: list[tuple[str, str | int]] = [("camera_id", desc["baba_id"]), ("limit", limit)]
+    params += [("class_name", c) for c in labels]
+    if person:
+        params.append(("identity", person))
+    if since is not None:
+        params.append(("since", datetime.fromtimestamp(since, UTC).isoformat()))
+    if until is not None:
+        params.append(("until", datetime.fromtimestamp(until, UTC).isoformat()))
+    return params
+
+
+def _frigate_event_params(desc: dict, labels: list[str], person: str, since: float | None,
+                          until: float | None, limit: int) -> list[tuple[str, str | int | float]]:
+    params: list[tuple[str, str | int | float]] = [("camera", desc["stream"]), ("limit", limit)]
+    if labels:
+        params.append(("labels", ",".join(labels)))
+    if since is not None:
+        params.append(("after", since))
+    if until is not None:
+        params.append(("before", until))
+    return params
 
 
 @router.get("/camera/{entity_id}/events")
 async def camera_events(
     entity_id: str, request: Request, user: AuthUser = Depends(current_user),
-    label: str = "", limit: int = 8,
+    kind: EventKind = "", person: str = "",
+    since: float | None = Query(None, ge=0), until: float | None = Query(None, ge=0),
+    limit: int = Query(60, ge=1, le=200),
 ) -> dict:
-    """Recent recorded detections for a camera (newest first) — the evidence behind
-    a live badge. Proxies the source's events feed (Frigate) with its server-side
-    login; a camera without an `events` descriptor just returns an empty list, so
-    the UI can ask uniformly. Each item carries the base64 `thumbnail` Frigate
-    already ships, so a filmstrip renders with no extra round-trips."""
+    """Recorded detections of a camera, newest first, in an epoch window — the
+    archive's evidence, filtered by what was seen (`kind`) and who (`person`, an
+    identity of an archive that recognises people). Proxies the source's own feed
+    with its server-side login; a camera without an `events` descriptor answers an
+    empty list, so the UI can ask uniformly. Older pages come from `until` = the
+    oldest start already shown."""
     await _guard(request, entity_id, user)
+    if person and not _IDENTITY_RE.match(person):
+        raise Refusal(400, "camera.invalid_person")
     desc = await _camera_descriptor(request, entity_id)
     base = _upstream(desc, "events") if desc else None
     if not base or not desc.get("stream"):
         return {"events": []}
-    lim = max(1, min(int(limit), 24))
-    pool = request.app.state.pool
     baba = bool(desc.get("baba_id"))
-    # BABA: ask for finalized tracks (complete "visits"), not the raw zone/park
-    # event log — visits are 1:1 with a detection crop (thumbnail), a class and a
-    # precise recording window, which is exactly what a wall filmstrip shows.
-    params: dict[str, object] = (
-        {"camera_id": desc["baba_id"], "kind": "track_finalized", "limit": lim} if baba
-        else {"camera": desc["stream"], "limit": lim}
-    )
-    if label and _LABEL_RE.match(label) and not baba:
-        params["label"] = label  # BABA filters by class below (its param is `kind`)
+    if person and not baba:
+        raise Refusal(400, "camera.no_identities")
+    labels = sorted(KINDS[kind]) if kind else []
+    params = (_baba_event_params if baba else _frigate_event_params)(
+        desc, labels, person, since, until, limit)
+    pool = request.app.state.pool
     headers = await _auth_headers(desc, base, pool)
     async with httpx.AsyncClient(timeout=httpx.Timeout(8.0)) as client:
         try:
@@ -507,13 +575,14 @@ async def camera_events(
             log.warning("camera: events of %s failed", base, exc_info=True)
             raise Refusal(502, "camera.source_unavailable") from None
     if r.status_code >= 400:
-        return {"events": []}
+        log.warning("camera: events of %s answered %s", base, r.status_code)
+        raise Refusal(502, "camera.source_unavailable")
     try:
         raw = r.json()
     except ValueError:
-        return {"events": []}
+        raise Refusal(502, "camera.source_unavailable") from None
     if baba:
-        return {"events": _map_baba_events(raw, desc, label)}
+        return {"events": _map_baba_sightings(raw, desc)}
     keep = ("id", "camera", "label", "sub_label", "start_time", "end_time",
             "has_snapshot", "has_clip", "top_score")
     events = [
@@ -538,39 +607,44 @@ def _iso_epoch(iso: object) -> float | None:
 _CLIP_CAP_S = 120.0
 
 
-def _map_baba_events(raw: object, desc: dict, label: str) -> list[dict]:
-    """BABA's event rows → the wall's event shape (the one Frigate set). Clip
-    bounds ride along (epoch seconds, padded for detector warm-up) so the UI can
-    request the recorded clip without knowing whose archive is behind the proxy."""
+def _thumb_name(path: object) -> str:
+    """The file name of a BABA track thumbnail, which the proxy serves from the
+    archive's thumbnails directory; a crop (another directory) is none of those."""
+    parent, _, name = str(path or "").rpartition("/")
+    return name if parent.rpartition("/")[2] == "thumbnails" else ""
+
+
+def _map_baba_sightings(raw: object, desc: dict) -> list[dict]:
+    """BABA's visits → the wall's event shape (the one Frigate set). Clip bounds
+    ride along (epoch seconds, padded for detector warm-up) so the UI can request
+    the recorded clip without knowing whose archive is behind the proxy."""
     out: list[dict] = []
     for e in raw if isinstance(raw, list) else []:
         if not isinstance(e, dict) or not e.get("id"):
             continue
-        track = e.get("track") or {}
         rec = e.get("recording") or {}
-        payload = e.get("payload") if isinstance(e.get("payload"), dict) else {}
-        cls = str(track.get("class_name") or payload.get("class_name") or "")
-        if label and _LABEL_RE.match(label) and cls != label:
+        start = _iso_epoch(rec.get("start_at")) or _iso_epoch(e.get("started_at"))
+        if start is None:
             continue
-        start = _iso_epoch(rec.get("start_at")) or _iso_epoch(e.get("at"))
-        end = _iso_epoch(rec.get("end_at")) or start
-        thumb = str(track.get("thumbnail_path") or "").rsplit("/", 1)[-1]
+        end = _iso_epoch(rec.get("end_at")) or _iso_epoch(e.get("ended_at")) or start
+        thumb = _thumb_name(e.get("thumbnail_path"))
+        who = e.get("identity") if isinstance(e.get("identity"), dict) else {}
         out.append({
             "id": str(e["id"]),
             "camera": desc.get("stream"),
-            "label": cls or str(e.get("kind") or ""),
-            "sub_label": str(e.get("kind") or ""),
+            "label": str(e.get("class_name") or ""),
+            "sub_label": str(who.get("name") or "") or None,
             "start_time": start,
             "end_time": end,
             "has_snapshot": bool(thumb),
             "thumb": thumb,
-            "has_clip": bool(rec) and start is not None,
-            "clip_start": (start - 3.0) if (rec and start is not None) else None,
-            # Capped: a long-lived event (a car parked in view for 35 minutes)
+            "has_clip": bool(rec),
+            "clip_start": (start - 3.0) if rec else None,
+            # Capped: a long-lived visit (a car parked in view for 35 minutes)
             # would otherwise ask for its WHOLE span, trip the /clip window clamp
             # and play nothing at all. The evidence is the beginning — the moment
             # the thing arrived — so the clip is the first two minutes, not none.
-            "clip_end": min(end + 2.0, start - 3.0 + _CLIP_CAP_S) if (rec and end is not None) else None,
+            "clip_end": min(end + 2.0, start - 3.0 + _CLIP_CAP_S) if rec else None,
         })
     return out
 

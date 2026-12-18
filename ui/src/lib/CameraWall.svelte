@@ -6,8 +6,8 @@
   //
   // Video is pulled from DIDA's OWN proxy (/api/camera/<id>/…), never straight from
   // the source — so it rides DIDA's tunnel, is gated by DIDA login, and needs no
-  // camera-subnet exposure. Grid tiles poll a cheap snapshot; the solo view opens
-  // one live stream.
+  // camera-subnet exposure. Grid tiles follow the detector's frames; the solo view
+  // opens one live stream.
   //
   // Layout: a responsive grid of 16:9 cells. Every camera occupies a whole number
   // of cells (colSpan × rowSpan), so the frame shows COMPLETE (object-contain — no
@@ -18,13 +18,13 @@
   import { devices } from "#lib/store.svelte.js";
   import { tr } from "#lib/translations.svelte.js";
   import { auth } from "#lib/auth.svelte.js";
-  import { api, type CameraEvent } from "#lib/api.js";
+  import { api } from "#lib/api.js";
   import { Button, PageActions, Tag, toasts } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
-  import { dateTime } from "#lib/dt.js";
   import { sceneLit } from "#lib/capabilities.js";
   import { errMsg } from "#lib/errors.js";
-  import CameraSnap from "#lib/CameraSnap.svelte";
+  import CameraLiveTile from "#lib/CameraLiveTile.svelte";
+  import CameraEvents from "#lib/CameraEvents.svelte";
   import LiveVideo from "#lib/LiveVideo.svelte";
 
   // The sister NVR's address is deployment-specific — hardcoding one owner's
@@ -44,8 +44,8 @@
     lamp: Lamp | null;
   }
 
-  // One shared poll tick — cache-busts snapshots AND (referenced below) expires
-  // stale detections so a days-old "vehicle"/motion doesn't linger on a tile.
+  // A shared tick that expires stale detections, so a days-old "vehicle"/motion
+  // doesn't linger on a tile.
   let tick = $state(0);
   const FRESH_MS = 180_000;
   const cameras = $derived.by<Cam[]>(() => {
@@ -166,13 +166,7 @@
   function isActive(c: Cam): boolean {
     return c.motion || c.count > 0 || c.zones.some((z) => z.on) || c.scenes.some((s) => /open|otvor/i.test(s.state));
   }
-  const trClass = (c: string) => {
-    const key = `objclass.${c.trim()}`;
-    const tr = t(key as Parameters<typeof t>[0]);
-    return tr !== key ? tr : c.trim();
-  };
 
-  // Snapshot poll (tick declared above): the interval drives the cache-bust.
   let timer: ReturnType<typeof setInterval> | null = null;
 
   // ── Responsive 16:9 grid. `cols` cells across (by width); a 1×1 tile is one
@@ -196,11 +190,9 @@
   function onFsChange() { wall = !!document.fullscreenElement; }
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === "ArrowRight" && evCam) { evIdx = Math.min(evIdx + 1, evList.length - 1); return; }
-    if (e.key === "ArrowLeft" && evCam) { evIdx = Math.max(evIdx - 1, 0); return; }
-    if (e.key !== "Escape") return;
-    if (evCam) closeEvents();
-    else if (solo) solo = null;
+    // The event grid owns the keys while it is open.
+    if (evCam || e.key !== "Escape") return;
+    if (solo) solo = null;
   }
   onMount(() => {
     timer = setInterval(() => { if (!document.hidden && !solo && !evCam) tick += 1; }, 2500);
@@ -214,58 +206,22 @@
     window.removeEventListener("keydown", onKey);
   });
 
-  // Key the proxy by entity_id (identity is the entity_id, never the display name).
   // Tiles ask for a tile-sized frame: at full resolution a remote site's uplink
-  // goes entirely on snapshots the grid paints a quarter size, leaving nothing
-  // for the recorded clip the viewer actually opened.
+  // goes entirely on frames the grid paints a quarter size, leaving nothing for
+  // the recorded clip the viewer actually opened.
   const TILE_W = 640;
-  const snap = (id: string) => `/api/camera/${encodeURIComponent(id)}/snapshot?w=${TILE_W}&t=${tick}`;
 
   let solo = $state<Cam | null>(null);
 
-  // ── recorded-event viewer: tap a detection badge → the archive's evidence frames.
+  // ── recorded events: tap a detection badge → the archive's evidence. Opened on
+  // people when the camera sees someone, which is what the badge was about.
   let evCam = $state<Cam | null>(null);
-  let evList = $state<CameraEvent[]>([]);
-  let evIdx = $state(0);
-  let evLoading = $state(false);
-  const evCur = $derived<CameraEvent | null>(evList[evIdx] ?? null);
-  let evPlay = $state(false); // current event shown as its recorded clip (video), not the still
-  let evErr = $state<"" | "failed" | "empty">("");  // clip failed / archive has nothing — never a dead 0:00 player
-  // BABA events carry `thumb` (possibly "" when the track has no crop — many zone
-  // events don't); Frigate events don't have the key at all. An empty BABA thumb
-  // must NOT fall through to the Frigate snapshot route (its id shape 400s) — it
-  // gets a transparent pixel and the ▶ clip button carries the evidence.
-  const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-  const evImg = (cam: Cam, e: CameraEvent, thumb = false): string =>
-    e.thumb != null
-      ? (e.thumb ? `/api/camera/${encodeURIComponent(cam.id)}/thumb/${encodeURIComponent(e.thumb)}` : BLANK)
-      : `/api/camera/${encodeURIComponent(cam.id)}/event/${encodeURIComponent(e.id)}/snapshot${thumb ? "?thumb=1" : ""}`;
-  const evClip = (cam: Cam, e: CameraEvent): string =>
-    `/api/camera/${encodeURIComponent(cam.id)}/clip?start=${e.clip_start}&end=${e.clip_end}`;
-  const evHasClip = (e: CameraEvent | null): boolean =>
-    !!e && !!e.has_clip && typeof e.clip_start === "number" && typeof e.clip_end === "number";
-  function evTime(sec: number): string {
-    return dateTime(sec * 1000, true);
+  let evKind = $state<"" | "person">("");
+  function openEvents(c: Cam) {
+    evKind = c.count > 0 || c.people.length > 0 ? "person" : "";
+    evCam = c;
   }
-  // Selecting an event (filmstrip tap, arrows, initial load) IS the play gesture:
-  // a visit with a clip starts playing immediately — the still is only for visits
-  // whose recording didn't survive (retention).
-  $effect(() => { void evIdx; evPlay = evHasClip(evList[evIdx] ?? null); evErr = ""; });
-  async function openEvents(c: Cam) {
-    evCam = c; evList = []; evIdx = 0; evPlay = false; evLoading = true;
-    const label = c.count > 0 ? "person" : "";
-    try {
-      // Coalesce: a 200 whose body isn't the expected shape would leave evList
-      // undefined, and the very next line of the template reads .length — the
-      // render throws and the dialog is stuck on its spinner with no error.
-      evList = (await api.cameraEvents(c.id, label)).events ?? [];
-    } catch (e) {
-      toasts.error(errMsg(e));
-    } finally {
-      evLoading = false;
-    }
-  }
-  const closeEvents = () => { evCam = null; evList = []; evIdx = 0; evPlay = false; };
+  const closeEvents = () => { evCam = null; };
 </script>
 
 <!-- Identity badges only. The raw COUNTERS (person_count 👤 + object_class) were
@@ -339,7 +295,8 @@
           <!-- One column (phone): the tile takes the FRAME's own aspect — a panorama
                is a short wide strip, a portrait doorbell a tall one; no letterboxing.
                Multi-column keeps the 16:9 cell packing (admin-arranged wall). -->
-          <CameraSnap src={snap(c.id)} alt={c.name} class={cols === 1 && !wall ? "block h-auto w-full" : "size-full object-contain"} />
+          <CameraLiveTile entityId={c.id} width={TILE_W} paused={!!solo || !!evCam} alt={c.name}
+            class={cols === 1 && !wall ? "block h-auto w-full" : "size-full object-contain"} />
 
           {#if !editMode}
             <button type="button" onclick={() => (solo = c)} aria-label={c.name}
@@ -447,71 +404,8 @@
     </div>
   {/if}
 
-  <!-- Recorded-event viewer: the evidence behind a live detection. -->
+  <!-- Recorded events: the evidence behind a live detection. -->
   {#if evCam}
-    {@const c = evCam}
-    <div class="fixed inset-0 z-[60] flex flex-col bg-black/95 p-3 sm:p-6" role="dialog" aria-modal="true">
-      <div class="mb-2 flex items-center gap-3">
-        <span class="text-l font-semibold text-white">{c.name}</span>
-        {#if c.site}
-          <Tag onpicture>📍 {c.site}</Tag>
-        {/if}
-        <span class="text-s text-white/60">{t("cameras.recordedEvents")}</span>
-        <button type="button" onclick={closeEvents} aria-label={t("common.close")}
-          class="tap ml-auto rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">✕</button>
-      </div>
-
-      {#if evLoading}
-        <div class="flex flex-1 items-center justify-center text-white/70">{t("common.loading")}</div>
-      {:else if !evList.length}
-        <div class="flex flex-1 items-center justify-center text-center text-white/70">{t("cameras.noEvents")}</div>
-      {:else if evCur}
-        <div class="relative flex min-h-0 flex-1 items-center justify-center">
-          <img src={evImg(c, evCur, true)} alt="" aria-hidden="true"
-            class="absolute inset-0 size-full rounded-lg object-contain blur-lg" />
-          {#if evPlay && evHasClip(evCur)}
-            {#if evErr}
-              <p class="absolute inset-x-0 top-1/2 z-10 -translate-y-1/2 text-center text-m text-dida-warn">
-                {evErr === "empty" ? t("cameras.clipEmpty") : t("cameras.clipFailed")}</p>
-            {/if}
-            <!-- svelte-ignore a11y_media_has_caption -- a camera clip has no caption track to offer; there is nothing to add here, only something to invent -->
-            <!-- An archive with no segments for the window answers 200 with a VALID
-                 empty MP4 (zero-length, no tracks) — it loads fine and sits at 0:00,
-                 so the honest signal is metadata duration 0, not onerror. -->
-            <video src={evClip(c, evCur)} controls autoplay playsinline
-              onerror={() => (evErr = "failed")}
-              onloadedmetadata={(e) => { const d = e.currentTarget.duration; if (!d || isNaN(d)) evErr = "empty"; }}
-              class="relative max-h-full max-w-full rounded-lg bg-black"></video>
-          {:else}
-            <img src={evImg(c, evCur)} alt={trClass(evCur.label)} class="relative max-h-full max-w-full rounded-lg object-contain" />
-          {/if}
-          {#if evIdx > 0}
-            <button type="button" onclick={() => (evIdx -= 1)} aria-label={t("cameras.prevEvent")}
-              class="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/60 px-3 py-2 text-xl text-white hover:bg-black/80">‹</button>
-          {/if}
-          {#if evIdx < evList.length - 1}
-            <button type="button" onclick={() => (evIdx += 1)} aria-label={t("cameras.nextEvent")}
-              class="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/60 px-3 py-2 text-xl text-white hover:bg-black/80">›</button>
-          {/if}
-          <div class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-black/80 to-transparent px-3 pb-2 pt-8 text-m text-white">
-            <span class="rounded-full bg-black/70 px-2 py-0.5 font-semibold">{trClass(evCur.label)}</span>
-            <span class="tabular-nums">{evTime(evCur.start_time)}</span>
-            {#if typeof evCur.top_score === "number"}
-              <span class="text-white/70">{Math.round(evCur.top_score * 100)}%</span>
-            {/if}
-            <span class="ml-auto text-s text-white/50">{evIdx + 1}/{evList.length}</span>
-          </div>
-        </div>
-
-        <div class="mt-2 flex shrink-0 gap-1.5 overflow-x-auto pb-1">
-          {#each evList as e, i (e.id)}
-            <button type="button" onclick={() => (evIdx = i)} aria-label={evTime(e.start_time)}
-              class="relative h-14 w-20 shrink-0 overflow-hidden rounded border-2 {i === evIdx ? 'border-dida-accent' : 'border-transparent opacity-60 hover:opacity-100'}">
-              <img src={evImg(c, e, true)} alt={trClass(e.label)} class="size-full bg-white/5 object-cover" loading="lazy" />
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </div>
+    <CameraEvents id={evCam.id} name={evCam.name} site={evCam.site} kind={evKind} onclose={closeEvents} />
   {/if}
 </div>

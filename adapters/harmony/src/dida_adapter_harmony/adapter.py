@@ -27,6 +27,7 @@ from dida_adapter_harmony import notify as notify_pictures
 from dida_adapter_harmony.mapping import (
     HUB_ENTITY,
     NAMESPACE,
+    NOTIFY_REASONS,
     NOTIFY_TEXT_MAX,
     NOTIFY_TITLE_MAX,
     POWER_OFF,
@@ -35,11 +36,9 @@ from dida_adapter_harmony.mapping import (
     build_button_map,
     button_entity,
     fit_folded,
-    notify_reason,
     remote_entity,
     remote_slot,
     screen_slots,
-    slot_charging,
 )
 
 log = logging.getLogger("dida.adapter.harmony")
@@ -579,9 +578,8 @@ class HarmonyAdapter:
             # 404 "no such route", stock v3.1.2 the RF status with 200 (API.md 7).
             raise CommandRejected(f"hub firmware has no notifications (HTTP {r.status_code}, no id)")
         await self._publish_notify(slot, "sending", "")
-        state, error = await self._notify_outcome(path, nid)
+        state, reason, error = await self._notify_outcome(path, nid)
         if state != "shown":
-            reason = notify_reason(error, await self._remote_charging(slot))
             await self._publish_notify(slot, state, reason)
             # A remote asleep is where it usually is, not a fault: the verdict says
             # so, and a raise would put command_failed in front of everyone.
@@ -606,35 +604,31 @@ class HarmonyAdapter:
         if r.status_code != 200:
             raise CommandRejected(f"house_state to remote {slot}: {_json(r).get('error') or f'HTTP {r.status_code}'}")
 
-    async def _remote_charging(self, slot: int) -> bool:
-        """Read when a notification failed. With RF status unreadable the remote
-        counts as on battery, its usual place, and the miss is logged."""
-        assert self._client is not None
-        try:
-            return slot_charging(await self._get(self._client, "/api/rf/status"), slot)
-        except (httpx.HTTPError, ValueError) as exc:
-            log.warning("harmony: RF status unreadable, remote %s taken as on battery: %s", slot, exc)
-            return False
-
-    async def _notify_outcome(self, path: str, nid: int) -> tuple[str, str]:
+    async def _notify_outcome(self, path: str, nid: int) -> tuple[str, str, str]:
+        """The hub's verdict as (state, reason code, sentence). A failed verdict
+        whose code DIDA does not know is the hub's fault, never sleep."""
         deadline = time.monotonic() + NOTIFY_WAIT_S
         while time.monotonic() < deadline:
             await asyncio.sleep(NOTIFY_POLL_S)
             if self._client is None:
-                return "failed", "hub disconnected while the notification was sent"
+                return "failed", "hub", "hub disconnected while the notification was sent"
             try:
                 cur = await self._get(self._client, path)
             except (httpx.HTTPError, ValueError) as exc:
                 log.warning("harmony: notify state unreadable, asking again: %s", exc)
                 continue
             if cur.get("id") != nid:
-                return "failed", "the hub lost track of the notification"
+                return "failed", "hub", "the hub lost track of the notification"
             state = cur.get("state")
             if state == "shown":
-                return "shown", ""
+                return "shown", "", ""
             if state == "failed":
-                return "failed", str(cur.get("error") or "the remote did not take it")
-        return "failed", f"no verdict from the hub within {NOTIFY_WAIT_S:.0f} s"
+                code = cur.get("code")
+                error = str(cur.get("error") or "the remote did not take it")
+                if code not in NOTIFY_REASONS:
+                    return "failed", "hub", f"unknown code {code!r}: {error}"
+                return "failed", code, error
+        return "failed", "hub", f"no verdict from the hub within {NOTIFY_WAIT_S:.0f} s"
 
     async def _notify_icon(self) -> bytes:
         if self._icon is None:

@@ -80,12 +80,11 @@ def _cmd(slot=1, capability="notify", command="notify", **args) -> Command:
 
 class _Hub:
     """POST answers `post`; each GET of the notification answers the next of
-    `states`, a GET of RF status answers `status`."""
+    `states`."""
 
-    def __init__(self, post, states=(), status=None):
+    def __init__(self, post, states=()):
         self.post = post
         self.states = list(states)
-        self.status = status
         self.bodies = []
         self.paths = []
 
@@ -94,8 +93,6 @@ class _Hub:
         if request.method == "POST":
             self.bodies.append(json.loads(request.content))
             return self.post
-        if request.url.path == "/api/rf/status":
-            return httpx.Response(200, json=self.status) if self.status else httpx.Response(502)
         return httpx.Response(200, json=self.states.pop(0))
 
 
@@ -119,21 +116,19 @@ async def test_a_shown_notification_sends_only_hub_fields_and_publishes_the_verd
                              (eid, "notify_state", "shown"), (eid, "notify_error", "")]
 
 
-# The hub's own sentence for a remote that never acked the first frame (rf_notify.c).
-NO_ANSWER = "the remote did not answer (asleep, out of range, or without notifications)"
+# The hub's own sentence for a remote on battery that never acked the first frame (rf_notify.c).
+NO_ANSWER = "the remote on battery did not answer (asleep)"
 
 
-def _failed(error):
-    return [{"ok": True, "slot": 1, "id": 7, "state": "failed", "error": error}]
+def _failed(code, error="a sentence for the log"):
+    out = {"ok": True, "slot": 1, "id": 7, "state": "failed", "error": error}
+    if code is not None:
+        out["code"] = code
+    return [out]
 
 
-def _rf_status(charging):
-    return {"ok": True, "slots": [{"slot": 1, "active": True, "has_screen": True,
-                                   "battery": {"percent": 80, "charging": charging}}]}
-
-
-async def _failure(monkeypatch, error, status):
-    a = _adapter(_Hub(_accepted(), _failed(error), status), monkeypatch)
+async def _failure(monkeypatch, code, error="a sentence for the log"):
+    a = _adapter(_Hub(_accepted(), _failed(code, error)), monkeypatch)
     with pytest.raises(CommandRejected, match="notify to remote 1") as rejected:
         await a.handle_command(_cmd(message="Alarm"))
     return _verdict(a), str(rejected.value)
@@ -146,37 +141,26 @@ def _verdict(a):
     return a._bus.states[-1][2]
 
 
-async def test_a_silent_remote_on_battery_is_asleep_not_a_fault(monkeypatch):
+async def test_a_remote_asleep_is_not_a_fault(monkeypatch):
     """A rejected command becomes command_failed in the journal and a red toast."""
-    a = _adapter(_Hub(_accepted(), _failed(NO_ANSWER), _rf_status(charging=False)), monkeypatch)
+    hub = _Hub(_accepted(), _failed("asleep", NO_ANSWER))
+    a = _adapter(hub, monkeypatch)
     await a.handle_command(_cmd(message="Alarm"))
     assert _verdict(a) == "asleep"
+    assert ("GET", "/api/rf/status", "") not in hub.paths, "the hub's code decides, not RF status"
 
 
-async def test_a_silent_remote_on_its_cradle_is_out_of_range(monkeypatch):
-    """A powered remote never suspends, so its silence is not sleep."""
-    reason, _ = await _failure(monkeypatch, NO_ANSWER, _rf_status(charging=True))
-    assert reason == "out_of_range"
+@pytest.mark.parametrize("code", ["out_of_range", "busy", "remote", "hub"])
+async def test_every_other_code_is_refused_with_it(monkeypatch, code):
+    reason, rejected = await _failure(monkeypatch, code)
+    assert reason == code and f"{code} (a sentence for the log)" in rejected
 
 
-async def test_a_silent_remote_is_taken_as_on_battery_when_rf_status_is_unreadable(monkeypatch):
-    a = _adapter(_Hub(_accepted(), _failed(NO_ANSWER), None), monkeypatch)
-    await a.handle_command(_cmd(message="Alarm"))
-    assert _verdict(a) == "asleep"
-
-
-@pytest.mark.parametrize(("error", "code"), [
-    ("the remote is updating or syncing its config", "busy"),
-    ("the remote refused it as malformed", "remote"),
-    ("the remote could not store it", "remote"),
-    ("the remote stopped taking the body", "remote"),
-    ("the remote did not confirm the notification", "remote"),
-    ("worker not started", "hub"),
-    ("out of memory", "hub"),
-])
-async def test_a_fault_is_never_reported_as_sleep(monkeypatch, error, code):
-    reason, _ = await _failure(monkeypatch, error, _rf_status(charging=False))
-    assert reason == code
+@pytest.mark.parametrize("code", [None, "dozing", ""])
+async def test_a_verdict_without_a_known_code_is_the_hubs_fault_never_sleep(monkeypatch, code):
+    """The sentence is for a log: one that says asleep is not read as a code."""
+    reason, rejected = await _failure(monkeypatch, code, NO_ANSWER)
+    assert reason == "hub" and "unknown code" in rejected
 
 
 def test_every_reason_code_passes_the_core_and_a_sentence_does_not():

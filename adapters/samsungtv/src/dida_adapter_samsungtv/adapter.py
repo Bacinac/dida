@@ -34,6 +34,7 @@ from dida_core.broker import BrokerError
 from home_core.tasks import spawn
 
 from dida_adapter_samsungtv.mapping import (
+    INPUTS,
     NAMESPACE,
     broadcast_for,
     entity_id,
@@ -228,7 +229,7 @@ class SamsungTVAdapter:
         if sig == self._announced:
             return
         await self._bus.publish_entity(EntityInfo(
-            entity_id=self._entity, adapter=NAMESPACE, capabilities=["on_off"], name=self._name,
+            entity_id=self._entity, adapter=NAMESPACE, capabilities=["on_off", "source"], name=self._name,
             device=self._entity, device_name=self._name, device_type="media",
             native_key=self._device.get("duid"),
         ))
@@ -280,7 +281,7 @@ class SamsungTVAdapter:
             with contextlib.suppress(Exception):
                 await remote.close()
 
-    async def _power_key(self) -> None:
+    async def _key(self, key: str) -> None:
         from samsungtvws.exceptions import UnauthorizedError
         from samsungtvws.remote import SendRemoteKey
 
@@ -292,7 +293,7 @@ class SamsungTVAdapter:
                 self._refused = True
                 raise
             await asyncio.sleep(_KEY_READY)
-            await remote.send_command(SendRemoteKey.click("KEY_POWER"), key_press_delay=_KEY_HOLD_OPEN)
+            await remote.send_command(SendRemoteKey.click(key), key_press_delay=_KEY_HOLD_OPEN)
         finally:
             with contextlib.suppress(Exception):
                 await remote.close()
@@ -313,8 +314,11 @@ class SamsungTVAdapter:
                 sock.sendto(packet, (self._host, port))
 
     async def handle_command(self, command: Command) -> None:
-        if command.entity_id != self._entity or command.capability != "on_off":
-            raise CommandRejected(f"only {self._entity} on_off is controllable")
+        if command.entity_id != self._entity or command.capability not in ("on_off", "source"):
+            raise CommandRejected(f"only {self._entity} on_off and source are controllable")
+        if command.capability == "source":
+            await self._set_input(command)
+            return
         cmd = command.command
         if cmd == "toggle":
             cmd = "turn_off" if self._on else "turn_on"
@@ -322,7 +326,7 @@ class SamsungTVAdapter:
             if cmd == "turn_off":
                 if not self._on:
                     return
-                await self._power_key()
+                await self._key("KEY_POWER")
             elif cmd == "turn_on":
                 if self._on:
                     return
@@ -335,6 +339,18 @@ class SamsungTVAdapter:
             raise CommandRejected(f"{cmd} failed: {exc}") from exc
         log.info("samsungtv: %s sent (%s)", cmd, command.source or "?")
         spawn(self._settle(), log=log, name="samsungtv settle")
+
+    async def _set_input(self, command: Command) -> None:
+        value = str(command.args.get("value", ""))
+        if command.command != "set_source" or value not in INPUTS:
+            raise CommandRejected(f"source takes set_source with one of {', '.join(INPUTS)}, not {command.command} {value!r}")
+        if not self._on:
+            raise CommandRejected(f"the TV is off: {value} not selected")
+        try:
+            await self._key(f"KEY_{value}")
+        except Exception as exc:
+            raise CommandRejected(f"set_source {value} failed: {exc}") from exc
+        log.info("samsungtv: %s selected (%s)", value, command.source or "?")
 
     async def _settle(self) -> None:
         for delay in _SETTLE_POLLS:

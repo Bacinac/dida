@@ -6,6 +6,7 @@ requires-python = ">=3.15"
 dependencies = [
     "msgspec>=0.19",
     "nats-py>=2.9",
+    "pillow>=13",  # dida_core.frigate_frames: the api proxy and the frigate adapter
     "uvloop>=0.21",  # service runtime (dida_core.run_service)
     "cryptography>=49",  # floor = the version already shipped: `uv lock --upgrade`
                      # resolved it DOWNWARD (49 -> 48.0.1) with a >=43 bound, and a

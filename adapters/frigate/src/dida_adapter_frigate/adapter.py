@@ -53,9 +53,12 @@ from dida_core import (
     CommandRejected,
     EntityInfo,
     StateUpdate,
+    forget_reachable,
+    set_reachable,
     slug,
     validate_command,
 )
+from dida_core.frigate_frames import is_no_frames_card
 from dida_core.frigate_sites import camera_key, parse_sites, site_key
 from dida_core.object_classes import object_class
 from home_core.tasks import spawn
@@ -151,6 +154,7 @@ class FrigateAdapter:
         self._events: dict[tuple[str, str], tuple[str, set[str]]] = {}
         self._event_ts: dict[tuple[str, str], int] = {}
         self._last: dict[tuple[str, str], object] = {}  # (entity, cap) -> last published (dedup)
+        self._picture: dict[str, bool] = {}  # cslug -> last reachability verdict from its frame
 
     # ---- config -------------------------------------------------------------
 
@@ -163,6 +167,9 @@ class FrigateAdapter:
     def _refresh_s(self) -> int:
         return self._cfg.int("config_refresh_s", 300) if self._cfg else 300
 
+    def _frame_check_s(self) -> int:
+        return self._cfg.int("frame_check_s", 30) if self._cfg else 30
+
     # ---- lifecycle ----------------------------------------------------------
 
     async def start(self, bus: Bus) -> None:
@@ -172,6 +179,7 @@ class FrigateAdapter:
         await self.broker.call("frigate_migrate")
         spawn(self._config_refresh_loop(), log=log, name="frigate config refresh")
         spawn(self._sweep_loop(), log=log, name="frigate stale sweeper")
+        spawn(self._frame_loop(), log=log, name="frigate frame check")
         await self._mqtt_supervise()
 
     async def _mqtt_supervise(self) -> None:
@@ -467,6 +475,8 @@ class FrigateAdapter:
         self._authed.pop(name, None)
         gone = {cslug for cslug, s in self._cam_site.items() if s == name}
         for cslug in gone:
+            self._picture.pop(cslug, None)
+            forget_reachable(f"{NAMESPACE}:{cslug}", NAMESPACE)
             self._cam_site.pop(cslug, None)
             self._cam_name.pop(cslug, None)
             self._known_cameras.discard(cslug)
@@ -542,21 +552,70 @@ class FrigateAdapter:
             log.warning("frigate[%s]: login error: %s", site["name"], exc, exc_info=True)
             return False
 
-    async def _fetch_config(self, site: dict) -> dict | None:
-        """GET /api/config, logging in first (and re-logging on a 401) when the site
-        has credentials (the authenticated :8971 port)."""
-        url = f"{site['url'].rstrip('/')}/api/config"
+    async def _get(self, site: dict, path: str) -> tuple[int, bytes]:
+        """GET a path of the site's API, logging in first (and re-logging on a 401)
+        when the site has credentials (the authenticated :8971 port)."""
+        url = f"{site['url'].rstrip('/')}{path}"
         auth = bool(site["user"] and site["password"])
         if auth and not self._authed.get(site["name"]):
             await self._login(site)
-        async with self._session(site).get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
-            if resp.status == 401 and auth:
-                await self._login(site)
-                async with self._session(site).get(url, timeout=aiohttp.ClientTimeout(total=10)) as r2:
-                    r2.raise_for_status()
-                    return await r2.json(content_type=None)
-            resp.raise_for_status()
-            return await resp.json(content_type=None)
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with self._session(site).get(url, timeout=timeout) as resp:
+            if resp.status != 401 or not auth:
+                return resp.status, await resp.read()
+        await self._login(site)
+        async with self._session(site).get(url, timeout=timeout) as resp:
+            return resp.status, await resp.read()
+
+    async def _fetch_config(self, site: dict) -> dict | None:
+        status, body = await self._get(site, "/api/config")
+        if status != 200:
+            raise RuntimeError(f"/api/config answered HTTP {status}")
+        return json.loads(body)
+
+    # ---- is there a picture -------------------------------------------------
+
+    async def _frame_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self._frame_check_s())
+            try:
+                await self._check_frames()
+            except Exception:
+                log.exception("frigate: frame check failed")
+
+    async def _check_frames(self) -> None:
+        """Ask each camera for its latest frame and call it unreachable while Frigate
+        answers with its no-frames card: a stuck detect pipeline keeps the roster,
+        the stream and HTTP 200 alive, so only the picture tells."""
+        sites = {s["name"]: s for s in self._sites()}
+        for cslug, site_name in list(self._cam_site.items()):
+            site = sites.get(site_name)
+            cam = self._cam_name.get(cslug)
+            if site is None or cam is None:
+                continue
+            try:
+                status, body = await self._get(site, f"/api/{cam}/latest.jpg?height=36")
+            except (aiohttp.ClientError, TimeoutError) as exc:
+                # The site itself is down: the roster refresh already says so on the badge.
+                log.warning("frigate[%s]: frame check of %s failed: %s", site_name, cam, exc)
+                continue
+            if status == 200:
+                await self._set_picture(site_name, cam, not is_no_frames_card(body))
+            elif status == 500:
+                # latest.jpg's own "Unable to get valid frame" (no card to fall back on).
+                await self._set_picture(site_name, cam, False)
+            else:
+                log.warning("frigate[%s]: frame check of %s answered HTTP %s", site_name, cam, status)
+
+    async def _set_picture(self, site_name: str, cam: str, picture: bool) -> None:
+        cslug = camera_key(site_name, cam)
+        if self._picture.get(cslug) is picture or self._bus is None:
+            return
+        self._picture[cslug] = picture
+        detail = "" if picture else f"{self._camera_name(site_name, cam)}: Frigate has no picture from the camera"
+        if not picture:
+            log.warning("frigate[%s]: %s", site_name, detail)
+        await set_reachable(self._bus, f"{NAMESPACE}:{cslug}", NAMESPACE, picture, detail=detail)
 
     # ---- staleness sweep ----------------------------------------------------
 

@@ -6,6 +6,7 @@
   // the same frame encoded twice. A source without one (go2rtc, Frigate) is asked
   // on a fixed rhythm. A frame is swapped in only once decoded, so a slow request
   // never blanks the tile; past STALE_MS the tile dims and says how old it is.
+  // A camera the api says has no picture (`camera.no_picture`) blanks the tile and says so.
   // Out of view, behind an overlay or in a hidden tab, it asks nothing.
   import { t } from "#lib/i18n/index.js";
   import { Tag } from "#lib/kit/index.js";
@@ -26,6 +27,7 @@
   // When the frame on screen was taken, on this clock: receipt minus the age the
   // source reported (a source without a clock: receipt).
   let takenAt = $state(0);
+  let noPicture = $state(false);
   let now = $state(Date.now());
 
   const active = $derived(inView && pageShown && !paused);
@@ -75,7 +77,11 @@
           if (age !== null) takenAt = Date.now() - age;
           continue;
         }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          if (body?.detail === "camera.no_picture") noPicture = true;
+          throw new Error(`HTTP ${res.status}`);
+        }
         const url = URL.createObjectURL(await res.blob());
         const img = new Image();
         img.src = url;
@@ -87,6 +93,7 @@
         }
         if (signal.aborted) { URL.revokeObjectURL(url); return; }
         swap(url);
+        noPicture = false;
         takenAt = Date.now() - (age ?? 0);
         seq = res.headers.get("x-frame-seq");
         if (seq === null) pause = PACE_MS;
@@ -110,7 +117,12 @@
 </script>
 
 <span bind:this={el} hidden></span>
-{#if shown}
+{#if noPicture}
+  <div class="{klass} aspect-video bg-black"></div>
+  <div class="pointer-events-none absolute left-1/2 top-1/2 z-[6] -translate-x-1/2 -translate-y-1/2">
+    <Tag onpicture tone="err">{t("cameras.noPicture")}</Tag>
+  </div>
+{:else if shown}
   <img src={shown} {alt} draggable="false" class="{klass} transition-opacity {stale ? 'opacity-50' : ''}" />
   {#if stale}
     <div class="pointer-events-none absolute left-1/2 top-1/2 z-[6] -translate-x-1/2 -translate-y-1/2">

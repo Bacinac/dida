@@ -36,6 +36,7 @@ import httpx
 from dida_core import AdapterConfig, set_app_setting
 from dida_core.baba_sites import BabaSite, site_of
 from dida_core.baba_sites import parse_sites as parse_baba_sites
+from dida_core.frigate_frames import is_no_frames_card
 from dida_core.frigate_sites import parse_sites as parse_frigate_sites
 from dida_core.object_classes import KINDS
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -484,14 +485,23 @@ async def camera_snapshot(
     detector makes it, or 204 when none comes within `wait` seconds — so the
     wall follows the detector's own rate and the source never encodes the same
     frame twice. A source without one (go2rtc, Frigate) ignores both and the
-    tile keeps its own rhythm."""
+    tile keeps its own rhythm.
+
+    Frigate answers a camera whose pipeline has stopped with HTTP 200 and its
+    no-frames card; that is refused as 503 `camera.no_picture`, never shown as
+    the camera's picture."""
     await _guard(request, entity_id, user)
     desc = await _camera_descriptor(request, entity_id)
     url = _snapshot_url(desc, w) if desc else None
     if not url:
         raise Refusal(404, "camera.not_found")
     pool = request.app.state.pool
-    if after is None or url != _upstream(desc, "still"):
+    if url != _upstream(desc, "still"):
+        frame = await _proxy_image(desc, url, pool)
+        if await asyncio.to_thread(is_no_frames_card, bytes(frame.body)):
+            raise Refusal(503, "camera.no_picture")
+        return frame
+    if after is None:
         return await _proxy_image(desc, url, pool)
     r = await _fetch_upstream(desc, _next_frame_url(url, after, wait), pool, timeout_s=8.0 + wait)
     if r.status_code >= 400:

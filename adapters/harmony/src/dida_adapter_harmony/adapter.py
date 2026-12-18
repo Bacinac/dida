@@ -138,9 +138,12 @@ class HarmonyAdapter:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self.status.error(str(exc) or "poll failed")
-                await self._publish_reach(False, str(exc) or "poll failed")
-                log.warning("harmony: poll failed: %s (reconnecting)", exc, exc_info=True)
+                why = str(exc) or type(exc).__name__
+                self.status.error(why)
+                await self._publish_reach(False, why)
+                # an unreachable hub (its own restart) needs no stack; anything else does
+                log.warning("harmony: poll failed: %s (reconnecting)", why,
+                            exc_info=not isinstance(exc, (httpx.TransportError, aiohttp.ClientConnectionError)))
                 await self._close_client()
             await asyncio.sleep(self._cfg.int("poll_seconds", 15) if self._cfg else 15)
 

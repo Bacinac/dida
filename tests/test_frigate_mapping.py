@@ -15,11 +15,15 @@ per-topic helpers directly: routing is half the logic, and a test that calls
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from dida_adapter_frigate.adapter import FrigateAdapter
 from dida_core.frigate_sites import parse_sites
+from PIL import Image
 
 
 def test_site_names_cannot_collapse_to_the_same_camera_namespace():
@@ -34,6 +38,10 @@ class StubBus:
     def __init__(self) -> None:
         self.states: list[tuple[str, str, object]] = []
         self.entities: list[object] = []
+        self.reach: list[tuple[str, bool, str]] = []
+
+    async def publish_reachability(self, event) -> None:
+        self.reach.append((event.device_key, event.reachable, event.detail))
 
     async def publish_state(self, update) -> None:
         self.states.append((update.entity_id, update.capability, update.value))
@@ -199,7 +207,6 @@ def test_a_learned_camera_id_is_still_shown_as_a_name(adapter):
 
 
 async def test_identical_camera_and_event_names_are_isolated_by_site(adapter):
-    from types import SimpleNamespace
 
     from dida_core import Command
 
@@ -254,3 +261,34 @@ async def test_same_named_cameras_keep_separate_descriptors_and_native_keys(adap
     assert descriptors["frigate:cabin:front"]["snapshot"].startswith("http://cabin.test/")
     cameras = [entity for entity in adapter._bus.entities if "camera" in entity.capabilities]
     assert len({camera.native_key for camera in cameras}) == 2
+
+
+async def test_a_camera_frigate_answers_with_its_no_frames_card_is_unreachable(adapter, monkeypatch):
+    """A stuck detect pipeline keeps Frigate's roster, stream and HTTP 200 alive and
+    serves its no-frames card as the latest frame; only the picture tells."""
+    card = (Path(__file__).parent / "fixtures" / "frigate_no_frames_h36.jpg").read_bytes()
+    buf = io.BytesIO()
+    Image.linear_gradient("L").resize((64, 36)).save(buf, "JPEG")
+    frame = buf.getvalue()
+    site = {"name": "North", "url": "http://nvr.test", "go2rtc": "", "user": "", "password": ""}
+    adapter._cfg = SimpleNamespace(get=lambda key, default=None: json.dumps([site]) if key == "sites" else default)
+    adapter._register_camera("North", "terrace", cam_name="terrace")
+    served: dict[str, object] = {"status": 200, "body": card}
+    asked: list[str] = []
+
+    async def get(_site, path):
+        asked.append(path)
+        return served["status"], served["body"]
+
+    monkeypatch.setattr(adapter, "_get", get)
+    await adapter._check_frames()
+    assert asked == ["/api/terrace/latest.jpg?height=36"]
+    assert adapter._bus.reach == [("frigate:north:terrace", False, "Terrace: Frigate has no picture from the camera")]
+    await adapter._check_frames()
+    assert len(adapter._bus.reach) == 1, "a verdict is said on a change, not on every check"
+    served["body"] = frame
+    await adapter._check_frames()
+    assert adapter._bus.reach[-1] == ("frigate:north:terrace", True, "")
+    served["status"] = 500
+    await adapter._check_frames()
+    assert adapter._bus.reach[-1][:2] == ("frigate:north:terrace", False)

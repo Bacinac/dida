@@ -281,6 +281,10 @@ class _Bus:
         self.states: dict[str, object] = {}
         self.entities: list = []
         self.reach: list = []
+        self.journal: list = []
+
+    async def publish_journal(self, event) -> None:
+        self.journal.append(event)
 
     async def publish_state(self, update) -> None:
         # The appliance's own readings by capability, a setting's as `<setting>/<capability>`.
@@ -379,6 +383,37 @@ async def test_a_connected_washer_is_announced_and_its_state_published(rig):
     assert rig._bus.reach[-1].reachable is True
     assert json.loads(rig.broker.kept["_devices"]) == {"192.0.2.25": {"di": DEVICE_ID, "kind": "washer"}}
     await rig._drop(washer)
+
+
+async def test_washer_records_the_full_selection_even_without_smart_control(rig):
+    a = adapter.Appliance("192.0.2.25")
+    a.entity = entity_id(DEVICE_ID)
+    a.kind = "washer"
+    a.res = _washer()
+    await rig._record_selection(a)
+    assert not rig._bus.journal
+    a.res["/power/0"]["value"] = True
+    await rig._record_selection(a)
+    first, = rig._bus.journal
+    assert first.kind == "washer_programme" and first.entity_id == a.entity
+    assert json.loads(first.data) == {
+        "course": "Table_02_Course_1C", "table": "Table_02", "state": "stop",
+        "temperature": "40", "spin": "1400", "rinse": "2", "smart_control": False,
+        "remaining_seconds": 9840, "delay_seconds": 0, "detergentLevel": "0", "softenerLevel": "0",
+    }
+    course = "/st/washercourse/vs/0"
+    changed = {"x.com.samsung.da.st.washerMode": "Table_02_Course_02"}
+    rig._take_push(a, course, cbor2.dumps(changed))
+    assert a.wake.is_set() and len(rig._bus.journal) == 1
+    a.res[course].update(changed)
+    await rig._record_selection(a)
+    a.res[STATE].update(RUNNING)
+    await rig._record_selection(a)
+    a.res[STATE]["x.com.samsung.da.remainingTime"] = "00:40:30"
+    await rig._record_selection(a)
+    assert [(json.loads(e.data)["course"], json.loads(e.data)["state"]) for e in rig._bus.journal] == [
+        ("Table_02_Course_1C", "stop"), ("Table_02_Course_02", "stop"), ("Table_02_Course_02", "run"),
+    ]
 
 
 async def test_a_refused_certificate_is_an_error_and_publishes_nothing(rig, monkeypatch):

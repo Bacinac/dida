@@ -34,6 +34,8 @@ _REMOTE_VS = "/remotectrl/vs/0"
 _ENERGY_VS = "/energy/consumption/vs/0"
 _SETINFO = "/wm/setinfo/vs/0"
 _WASHER_VS = "/washer/vs/0"
+_COURSE = "/st/washercourse/vs/0"
+WASHER_PATHS = (("washer", "vs", "0"), ("st", "washercourse", "vs", "0"))
 
 _F_POWER = "x.com.samsung.da.power"
 _F_STATE = "x.com.samsung.da.state"
@@ -230,6 +232,22 @@ def settings(res: dict[str, dict]) -> list[Setting]:
         if field in rep and isinstance(options, list) and options:
             out.append(Setting(key, name, str(rep[field]), tuple(str(o) for o in options)))
     return out
+
+
+def washer_selection(res: dict[str, dict]) -> dict | None:
+    if _WASHER_VS not in res or _on(res) is False:
+        return None
+    course = res.get(_COURSE, {})
+    washer = res[_WASHER_VS]
+    return {
+        "course": course.get("x.com.samsung.da.st.washerMode"),
+        "table": course.get("x.com.samsung.da.st.courseTable"),
+        "state": machine_state(res),
+        **{key: washer.get(field) for key, (_, field, _) in _SETTINGS.items()},
+        **{key: washer[f"x.com.samsung.da.{key}"] for key in (
+            "detergentLevel", "softenerLevel", "eco", "bubbleSoak", "intensive", "preWash", "superSpeed",
+        ) if f"x.com.samsung.da.{key}" in washer},
+    }
 
 
 def has_delay(res: dict[str, dict]) -> bool:

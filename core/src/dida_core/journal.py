@@ -34,6 +34,7 @@ JournalKind = Literal[
     "health_recovered", "manual_override",
     "manual_released", "offline", "online", "pairing", "pairing_failed", "removed", "restored",
     "state_restored", "validation_rejected", "vehicle_arrived", "vehicle_left", "vlan_down", "vlan_up",
+    "washer_programme",
 ]
 
 _MAX_MESSAGE = 2000   # a runaway exception string must not become a 10 MB row

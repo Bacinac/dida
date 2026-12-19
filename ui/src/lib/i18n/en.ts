@@ -1946,6 +1946,7 @@ export const en = {
 	'detail.event.health_recovered': 'health recovered',
 	'detail.event.pairing': 'pairing',
 	'detail.event.pairing_failed': 'pairing failed',
+	'detail.event.washer_programme': 'washer programme',
 	'detail.event.vehicle_arrived': 'vehicle arrived',
 	'detail.event.vehicle_left': 'vehicle left',
 	'detail.event.vlan_down': 'VLAN down',

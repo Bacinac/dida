@@ -28,6 +28,7 @@ from dida_core import (
     CommandRejected,
     EntityInfo,
     StateUpdate,
+    emit_journal,
     forget_reachable,
     set_reachable,
 )
@@ -43,6 +44,7 @@ from dida_adapter_samsung.mapping import (
     NAMESPACE,
     OBSERVE_PATHS,
     SEED_PATH,
+    WASHER_PATHS,
     Refused,
     Write,
     delay_for,
@@ -61,6 +63,7 @@ from dida_adapter_samsung.mapping import (
     settings,
     title,
     took,
+    washer_selection,
     write_for,
 )
 
@@ -173,6 +176,7 @@ class Appliance:
         self.announced: tuple | None = None
         self.state: dict[str, object] = {}
         self.settings: set[str] = set()
+        self.selection: dict | None = None
         # The delay as a person set it; the appliance itself holds only a countdown.
         self.delay_mode = DELAY_OFF
         self.delay_at: int | None = None
@@ -301,9 +305,12 @@ class SamsungAdapter:
                 self._identify(a, {"di": described["di"], "kind": kind(described.get("rt"))})
                 await self._remember(a)
                 await asyncio.to_thread(a.link.observe, OBSERVE_PATHS)
+                if a.kind == "washer":
+                    await asyncio.to_thread(a.link.observe, WASHER_PATHS)
                 retry = _RETRY_FIRST
                 while True:
                     a.res = flatten(await asyncio.to_thread(a.link.read, SEED_PATH))
+                    await self._record_selection(a)
                     await self._project(a)
                     await self._reach(a, True)
                     a.misses, a.error = 0, ""
@@ -346,8 +353,28 @@ class SamsungAdapter:
             return
         if not isinstance(rep, dict) or not a.res:
             return
+        path = tuple(href.strip("/").split("/"))
+        if a.kind == "washer" and path in WASHER_PATHS:
+            a.wake.set()
+            return
+        if a.kind == "washer" and path in (("operational", "state", "vs", "0"), ("power", "vs", "0")):
+            a.wake.set()
         a.res["/" + href.strip("/")] = rep
         spawn(self._project(a), log=log, name=f"samsung push {a.host}")
+
+    async def _record_selection(self, a: Appliance) -> None:
+        # A push covers just one resource. Pair the course and settings only from a full read.
+        selected = washer_selection(a.res)
+        if selected == a.selection:
+            return
+        a.selection = selected
+        if selected is not None:
+            await emit_journal(
+                self._bus, "washer_programme", entity_id=a.entity, device_key=a.entity,
+                source=f"adapter:{NAMESPACE}", message=selected["course"] or "",
+                data={**selected, "remaining_seconds": programme(a.res), "delay_seconds": delay_left(a.res),
+                      "smart_control": remote_control(a.res)},
+            )
 
     async def _project(self, a: Appliance) -> None:
         assert self._bus is not None

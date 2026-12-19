@@ -1946,6 +1946,7 @@ export const hr = {
 	'detail.event.health_recovered': 'kvar otklonjen',
 	'detail.event.pairing': 'uparivanje',
 	'detail.event.pairing_failed': 'uparivanje nije uspjelo',
+	'detail.event.washer_programme': 'program perilice',
 	'detail.event.vehicle_arrived': 'vozilo stiglo',
 	'detail.event.vehicle_left': 'vozilo otišlo',
 	'detail.event.vlan_down': 'VLAN pao',

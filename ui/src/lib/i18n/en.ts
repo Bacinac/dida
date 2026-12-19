@@ -676,6 +676,7 @@ export const en = {
 	'remote.scr.touch': 'Touch screen',
 	'remote.scr.gyro': 'Wake on motion',
 	'remote.scr.confirm': 'Confirm before starting an activity',
+	'remote.scr.confirmOff': 'Confirm before powering off with the Off button',
 	'remote.scr.capButtons': 'Touch keys beside the screen',
 	'remote.devs.title': 'IR devices',
 	'remote.devs.commands': 'commands: {n}',

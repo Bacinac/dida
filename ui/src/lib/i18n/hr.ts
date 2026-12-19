@@ -676,6 +676,7 @@ export const hr = {
 	'remote.scr.touch': 'Ekran na dodir',
 	'remote.scr.gyro': 'Buđenje pomakom',
 	'remote.scr.confirm': 'Potvrda prije pokretanja aktivnosti',
+	'remote.scr.confirmOff': 'Potvrda prije gašenja tipkom Off',
 	'remote.scr.capButtons': 'Tipke na dodir uz ekran',
 	'remote.devs.title': 'IR uređaji',
 	'remote.devs.commands': 'naredbi: {n}',

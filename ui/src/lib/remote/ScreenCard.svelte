@@ -5,6 +5,7 @@
   import { errMsg } from "#lib/errors.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import type { HubPage } from "./hub.svelte.js";
+  import { RENDER_BUILD } from "./renderer.js";
 
   let { hub }: { hub: HubPage } = $props();
 
@@ -14,7 +15,7 @@
 
   onMount(async () => {
     try {
-      const r = await fetch("/remote-render/themes/index.json");
+      const r = await fetch(`/remote-render/themes/index.json?v=${RENDER_BUILD}`);
       if (!r.ok) throw new Error(`themes/index.json: HTTP ${r.status}`);
       themes = await r.json();
     } catch (e) {
@@ -40,6 +41,7 @@
     { f: "touchEnabled", k: "remote.scr.touch" },
     { f: "gyroEnabled", k: "remote.scr.gyro" },
     { f: "confirmActivity", k: "remote.scr.confirm" },
+    { f: "confirmOff", k: "remote.scr.confirmOff" },
     { f: "capButtonsEnabled", k: "remote.scr.capButtons" },
   ];
 

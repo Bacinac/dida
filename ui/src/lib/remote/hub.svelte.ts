@@ -6,7 +6,7 @@ import { api, type HubActivitiesDoc, type HubActivityRules, type HubDiff, type H
 import { errMsg } from "#lib/errors.js";
 import type { HubActivity, HubDevice, HubMapping, HubRemoteConfig, HubScreenConfig } from "./renderer.js";
 
-export const OFF_ACTIVITY = "-1";
+const OFF_ACTIVITY = "-1";
 const NEW_PREFIX = "new-";
 export const isNewActivity = (id: string) => id.startsWith(NEW_PREFIX);
 /** The file the hub keeps an activity's icon under. */

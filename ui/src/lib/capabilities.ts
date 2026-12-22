@@ -359,7 +359,7 @@ export interface CommandOpt {
   argKey?: string;
 }
 
-export const COMMANDS: Partial<Record<CapabilityKind, CommandOpt[]>> = {
+const COMMANDS: Partial<Record<CapabilityKind, CommandOpt[]>> = {
   on_off: [{ command: "turn_on" }, { command: "turn_off" }, { command: "toggle" }],
   boolean: [{ command: "turn_on" }, { command: "turn_off" }, { command: "toggle" }],
   mower: [{ command: "start" }, { command: "pause" }, { command: "dock" }],

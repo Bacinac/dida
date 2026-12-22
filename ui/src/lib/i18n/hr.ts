@@ -1174,6 +1174,7 @@ export const hr = {
 	'alerts.rule.backup_stale': 'Backup zastario',
 	'alerts.rule.emergency_holding': 'Kuću vodi hitna DIDA',
 	'alerts.rule.emergency_copy_stale': 'Kopija za hitnu DIDA-u zastarjela',
+	'alerts.rule.installation_behind': 'Instalacija zaostaje za kućom',
 	'alerts.rule.disk_low': 'Malo prostora na disku',
 	'alerts.rule.device_unreachable': 'Uređaj nedostupan',
 	'alerts.rule.alert_unrouted': 'Uzbune nemaju primatelja',

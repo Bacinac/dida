@@ -50,6 +50,7 @@ from dida_api import (  # routers
     clip,
     computed_helpers,
     devices,
+    emergency,
     entities,
     entry,
     floors,
@@ -264,7 +265,10 @@ app.add_middleware(
 @app.get("/healthz")
 async def healthz() -> dict:
     # Unauthenticated on purpose — container healthcheck + tunnel origin probe.
-    return {"ok": True}
+    # `ok` stays true on a half takeover: it says the api answers, and Caddy keeps
+    # the emergency install as the house's upstream only while it does.
+    held = emergency.takeover()
+    return {"ok": True} if held is None else {"ok": True, "emergency": held}
 
 
 # Fallback when revision.json is absent (fresh checkout before the hooks ran).

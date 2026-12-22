@@ -265,6 +265,27 @@ async def test_a_watched_api_goes_red_after_two_misses_and_clears_on_one_answer(
     assert a._session.urls == ["https://example.net/api/healthz"] * 3
 
 
+async def test_a_house_held_half_by_its_emergency_install_goes_red():
+    """The house fell and its emergency install answers in its place with part of its
+    stack down: this installation is the one whose alert still reaches someone."""
+    half = {"ok": True, "emergency": {"whole": False, "down": ["engine", "adapter-notify"]}}
+    a, site = _watcher(_Resp(200, half), _Resp(200, half))
+    await a._watch_once(site)
+    assert a.status.state == "ok", "one reading is a blip, as a miss is"
+    await a._watch_once(site)
+    assert a.status.state == "error"
+    assert a.status.detail == "Home: emergency install holding it, not running: engine, adapter-notify"
+
+
+async def test_a_house_held_whole_by_its_emergency_install_stays_green_and_says_so():
+    whole = {"ok": True, "emergency": {"whole": True, "down": []}}
+    a, site = _watcher(_Resp(200, whole), _Resp(200, {"ok": True}))
+    await a._watch_once(site)
+    assert a.status.state == "ok" and a.status.detail == "Home: emergency install holding it"
+    await a._watch_once(site)
+    assert a.status.detail == "Home: API answering", "the house is back"
+
+
 async def test_a_page_in_front_of_the_api_is_not_the_api():
     """A tunnel or proxy can answer 200 with its own page while the api behind it is
     dead; only the api's own {"ok": true} counts."""

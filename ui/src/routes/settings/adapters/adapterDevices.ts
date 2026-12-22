@@ -37,7 +37,7 @@ const NOUNS: Record<string, Noun> = {
 };
 const NOT_DEVICES = new Set<Noun>(["calendar", "route", "destination", "speaker", "person", "item"]);
 
-export const nounOf = (adapter: string): Noun => NOUNS[adapter] ?? "device";
+const nounOf = (adapter: string): Noun => NOUNS[adapter] ?? "device";
 export const isDevice = (adapter: string): boolean => !NOT_DEVICES.has(nounOf(adapter));
 
 export const counted = (noun: Noun, n: number): string =>

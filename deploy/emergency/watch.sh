@@ -11,6 +11,12 @@
 #      is not the one cut off;
 #   4. no maintenance hold: deploy/prod.sh and a planned restart of the house write
 #      /var/lib/dida-emergency/maintenance-until (epoch seconds) before they start.
+# While it holds the house it keeps every service of the stack running: DIDA_RESTART
+# is `no` here, so it is this loop that starts again whatever did not come up or died,
+# and it writes its verdict (whole, or which services are down) where the api reads it
+# for /healthz. The house's other installation watches that /healthz through the
+# house's public address, so a takeover that failed or stands half done is reported
+# by a stack that is not this one.
 # It hands back once the house has answered for HANDBACK_AFTER seconds straight.
 #
 # Nothing it does goes back to the house: what happens here is dropped on handback,
@@ -34,7 +40,9 @@ need() { local v; v="$(env_read "$1")"; [ -n "$v" ] || { echo "FATAL: $1 is not 
 HOUSE="$(need DIDA_EMERGENCY_HOUSE)"            # house addresses, e.g. "192.0.2.10:5273 198.51.100.10:5273"
 WITNESSES="$(need DIDA_EMERGENCY_WITNESSES)"    # host:port that must answer, e.g. "192.0.2.1:53 198.51.100.1:53"
 STATE_HOST="$(need DIDA_STATE_HOST)"
+VERDICT="$(need DIDA_BACKUP_HOST)/emergency-takeover.json"
 HANDBACK_AFTER=60
+RETRY_AFTER=30
 
 say() { echo "$(TZ=Europe/Zagreb date '+%F %T') $*"; }
 
@@ -91,16 +99,61 @@ take_over() {
   exec 9>"$RUN/lock"; flock 9
   touch "$RUN/active"
   say "taking the house over"
-  # The takeover's notice is the emergency_holding alert its own api raises.
-  docker compose up -d --remove-orphans || say "FAILED to take the house over"
+  docker compose up -d --remove-orphans || say "FAILED to bring the whole stack up; retrying every ${RETRY_AFTER} s"
+  last_up="$(date +%s)"
   flock -u 9
+}
+
+# The services that should run and do not: no container, never started, exited with
+# an error, or running unhealthy. A one-shot (keys) that exited 0 is done, not down.
+stack_down() {
+  local want ps svc state code health
+  want="$(docker compose config --services)" || { echo compose; return; }
+  ps="$(docker compose ps -a --format '{{.Service}}|{{.State}}|{{.ExitCode}}|{{.Health}}')" || { echo compose; return; }
+  for svc in $want; do
+    IFS='|' read -r _ state code health <<< "$(grep -m1 "^$svc|" <<< "$ps")"
+    case "$state" in
+      running) [ "$health" = unhealthy ] && echo "$svc" ;;
+      exited) [ "$code" = 0 ] || echo "$svc" ;;
+      *) echo "$svc" ;;
+    esac
+  done
+}
+
+write_verdict() {
+  local down="$1" list
+  list="$(printf '%s\n' "$down" | sed '/^$/d; s/.*/"&"/' | paste -sd, -)"
+  printf '{"whole": %s, "down": [%s], "at": %s}\n' \
+    "$([ -z "$down" ] && echo true || echo false)" "$list" "$(date +%s)" > "$VERDICT.tmp" \
+    && mv -f "$VERDICT.tmp" "$VERDICT"
+}
+
+# Run on every round while holding: starts again what is not running (every
+# RETRY_AFTER seconds, so a compose that keeps failing is not hammered) and tells
+# the api what stands.
+keep_whole() {
+  local down
+  down="$(stack_down)"
+  if [ "$down" != "${last_down-}" ]; then
+    if [ -n "$down" ]; then say "down while holding the house: $(paste -sd' ' <<< "$down")"
+    else say "the whole stack runs"; fi
+    last_down="$down"
+  fi
+  write_verdict "$down"
+  if [ -n "$down" ] && [ $(( $(date +%s) - ${last_up:-0} )) -ge "$RETRY_AFTER" ]; then
+    exec 9>"$RUN/lock"; flock 9
+    docker compose up -d --remove-orphans >/dev/null 2>&1 || say "FAILED again to bring the stack up"
+    last_up="$(date +%s)"
+    flock -u 9
+  fi
 }
 
 hand_back() {
   exec 9>"$RUN/lock"; flock 9
   say "the house answers again; handing back"
   stand_by
-  rm -f "$RUN/active"
+  rm -f "$RUN/active" "$VERDICT"
+  last_down=""
   flock -u 9
 }
 
@@ -108,6 +161,7 @@ hand_back() {
 # (DIDA_RESTART=no), and whatever ran before the boot is put to rest first.
 if [ ! -e "$RUN/active" ]; then
   stand_by
+  rm -f "$VERDICT"
   say "standing by for the house ($HOUSE)"
 fi
 
@@ -121,6 +175,7 @@ while true; do
     done
     [ "$gone" = 1 ] && take_over
   else
+    keep_whole
     if house_answers; then
       answered_since="${answered_since:-$(date +%s)}"
       [ $(( $(date +%s) - answered_since )) -ge "$HANDBACK_AFTER" ] && { hand_back; answered_since=""; }

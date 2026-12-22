@@ -318,3 +318,64 @@ async def test_a_tombstone_written_by_the_api_is_picked_up_without_a_restart(mon
         await pool.close()
         await bus.close()
         await _stop(service)
+
+
+class _AuditHistory:
+    def __init__(self):
+        self.rows = []
+
+    async def insert_command(self, entity_id, capability, command, source, args, ts_ns):
+        self.rows.append((entity_id, capability, args))
+
+
+async def test_a_resent_house_state_is_recorded_only_when_it_changed():
+    """The automation service resends each remote's house_state every minute; on
+    production that was 30 % of command_history. A change is still recorded, a
+    repeat is not, and any other command is recorded every time."""
+    from dida_core import Command
+    from dida_engine.__main__ import Engine
+
+    history = _AuditHistory()
+    engine = Engine(None, None, history)
+
+    def house(slot, lamp):
+        return Command(entity_id=f"harmony:hub_remote{slot}", capability="house_state",
+                       command="house_state", ts_ns=time.time_ns(), args={"lamp": lamp},
+                       source="harmony-home")
+
+    turn_on = Command(entity_id="mqtt:lamp", capability="on_off", command="turn_on",
+                      ts_ns=time.time_ns(), source="user:ivo")
+    for cmd in (house(1, "off"), house(1, "off"), house(2, "off"), house(1, "on"),
+                house(1, "on"), turn_on, turn_on):
+        await engine.on_command(cmd)
+    assert history.rows == [
+        ("harmony:hub_remote1", "house_state", {"lamp": "off"}),
+        ("harmony:hub_remote2", "house_state", {"lamp": "off"}),
+        ("harmony:hub_remote1", "house_state", {"lamp": "on"}),
+        ("mqtt:lamp", "on_off", {}),
+        ("mqtt:lamp", "on_off", {}),
+    ]
+
+
+async def test_a_house_state_whose_audit_write_failed_is_recorded_on_redelivery():
+    """A failed insert naks and the command redelivers; it must not count as recorded."""
+    from dida_core import Command
+    from dida_engine.__main__ import Engine
+
+    class _Flaky(_AuditHistory):
+        fail = True
+
+        async def insert_command(self, *a):
+            if self.fail:
+                self.fail = False
+                raise RuntimeError("clickhouse down")
+            await super().insert_command(*a)
+
+    history = _Flaky()
+    engine = Engine(None, None, history)
+    cmd = Command(entity_id="harmony:hub_remote1", capability="house_state", command="house_state",
+                  ts_ns=time.time_ns(), args={"lamp": "on"}, source="harmony-home")
+    with pytest.raises(RuntimeError):
+        await engine.on_command(cmd)
+    await engine.on_command(cmd)
+    assert history.rows == [("harmony:hub_remote1", "house_state", {"lamp": "on"})]

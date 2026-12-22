@@ -28,24 +28,16 @@ from __future__ import annotations
 
 import datetime
 import json
-import logging
-import os
-import urllib.parse
-from urllib.parse import urlsplit
 
-import httpx
-from dida_core import host_setting
-from dida_core.adapter_config import decrypt_secret, encrypt_secret, house_timezone
+from dida_core.adapter_config import house_timezone
 from dida_core.people import age_turning, birthday_offset, plain, read_export, store_book
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
+from dida_api.adapter_oauth import client_config, client_ready, consent_url, finish_consent, forget
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.errors import Refusal
-from dida_api.oauth import consume_state, issue_state
-
-log = logging.getLogger("dida.api.contacts")
 
 router = APIRouter(prefix="/contacts", tags=["contacts"])
 
@@ -74,44 +66,15 @@ _SCOPE = " ".join((
 _MAX_EXPORT = 8 * 1024 * 1024
 
 
-def _secret() -> str:
-    secret = os.environ.get("DIDA_SECRET_KEY", "").strip()
-    if not secret:
-        raise Refusal(500, "secret_key.unset")
-    return secret
-
-
 async def _cfg(request: Request) -> dict:
-    rows = await request.app.state.pool.fetch(
-        "SELECT key, value FROM adapter_config WHERE adapter = 'contacts'"
-    )
-    d = {r["key"]: r["value"] for r in rows}
-    secret = _secret()
-    client_secret = (
-        decrypt_secret(secret, d["client_secret"], adapter="contacts", key="client_secret")
-        if d.get("client_secret") else ""
-    )
-    redirect_uri = (d.get("redirect_uri") or "").strip()
-    if not redirect_uri:
-        base = (await host_setting(request.app.state.pool, "app_url")).rstrip("/")
-        redirect_uri = f"{base}/api/contacts/callback" if base else ""
+    d, cfg = await client_config(request, "contacts")
     return {
+        **cfg,
         "source": d.get("source") or "google",
         "ponistra_url": (d.get("ponistra_url") or "").strip(),
         "ponistra_signed": bool(d.get("ponistra_url") and d.get("ponistra_email")
                                 and d.get("ponistra_password")),
-        "client_id": (d.get("client_id") or "").strip(),
-        "client_secret": client_secret,
-        "redirect_uri": redirect_uri,
-        "connected": "_oauth" in d,
     }
-
-
-async def _app_origin(pool, redirect_uri: str) -> str:
-    p = urlsplit(redirect_uri)
-    if p.scheme and p.netloc:
-        return f"{p.scheme}://{p.netloc}"
-    return (await host_setting(pool, "app_url")).rstrip("/")
 
 
 @router.get("/status")
@@ -130,7 +93,7 @@ async def status(request: Request, _admin: AuthUser = Depends(require_admin)) ->
         "source": cfg["source"],
         "ponistra_url": cfg["ponistra_url"],
         "configured": cfg["ponistra_signed"] if ponistra else
-            bool(cfg["client_id"] and cfg["client_secret"] and cfg["redirect_uri"]),
+            client_ready(cfg),
         "connected": cfg["ponistra_signed"] if ponistra else cfg["connected"],
         "redirect_uri": cfg["redirect_uri"],
         "people": await pool.fetchval("SELECT count(*) FROM people"),
@@ -141,69 +104,32 @@ async def status(request: Request, _admin: AuthUser = Depends(require_admin)) ->
 
 @router.get("/login")
 async def login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
-    cfg = await _cfg(request)
-    if not (cfg["client_id"] and cfg["client_secret"] and cfg["redirect_uri"]):
-        raise Refusal(503, "oauth.client_required")
-    state = await issue_state(request, _admin, "contacts")
-    params = {
-        "client_id": cfg["client_id"], "response_type": "code",
-        "redirect_uri": cfg["redirect_uri"], "scope": _SCOPE, "state": state,
+    return await consent_url(
+        request, _admin, "contacts", authorize=_CONSENT, scope=_SCOPE,
+        not_ready=Refusal(503, "oauth.client_required"),
         # Both, or Google hands back an access token and no way to ask again.
-        "access_type": "offline", "prompt": "consent",
-    }
-    return {"url": f"{_CONSENT}?{urllib.parse.urlencode(params)}"}
+        extra={"access_type": "offline", "prompt": "consent"},
+    )
 
 
 @router.get("/callback")
 async def callback(
     request: Request, code: str | None = None, state: str | None = None, error: str | None = None
 ) -> RedirectResponse:
-    cfg = await _cfg(request)
-    origin = await _app_origin(request.app.state.pool, cfg["redirect_uri"])
-
-    def back(result: str, reason: str = "") -> RedirectResponse:
-        q = f"contacts={result}" + (f"&reason={urllib.parse.quote(reason)}" if reason else "")
-        return RedirectResponse(f"{origin}/settings/adapters?{q}")
-
-    if error:
-        return back("error", error)
-    if not (cfg["client_id"] and cfg["client_secret"] and cfg["redirect_uri"]) or not code or not state:
-        return back("error", "config")
-    if not await consume_state(request, "contacts", state):
-        return back("error", "state")
-
-    async with httpx.AsyncClient(timeout=20) as cx:
-        r = await cx.post(_TOKEN, data={
-            "grant_type": "authorization_code", "code": code,
-            "redirect_uri": cfg["redirect_uri"],
-            "client_id": cfg["client_id"], "client_secret": cfg["client_secret"],
-        })
-    if r.status_code != 200:
-        log.warning("contacts code exchange failed: %s %s", r.status_code, r.text[:200])
-        return back("error", "token")
-    tok = r.json()
-    if not tok.get("refresh_token"):
-        # Without it the grant is a one-hour access token and no way to ask again —
-        # which is the same end state as never connecting, reached an hour later.
-        log.warning("contacts token response has no refresh_token: %s", sorted(tok))
-        return back("error", "offline")
-    await request.app.state.pool.execute(
-        "INSERT INTO adapter_config (adapter, key, value) VALUES ('contacts', '_oauth', $1) "
-        "ON CONFLICT (adapter, key) DO UPDATE SET value = EXCLUDED.value",
-        encrypt_secret(_secret(), json.dumps({"refresh_token": tok["refresh_token"]})),
+    # Without a refresh token the grant is a one-hour access token and no way to ask
+    # again — the same end state as never connecting, reached an hour later.
+    return await finish_consent(
+        request, "contacts", code=code, state=state, error=error,
+        token_url=_TOKEN, client_auth="body", required=("refresh_token",), missing="offline",
+        keep=lambda tok: {"refresh_token": tok["refresh_token"]},
     )
-    log.info("contacts: connected — refresh token stored")
-    return back("connected")
 
 
 @router.post("/disconnect")
 async def disconnect(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     """Forget the token. The people stay: they were read, they are still the
     household, and a birth date does not stop being true."""
-    await request.app.state.pool.execute(
-        "DELETE FROM adapter_config WHERE adapter = 'contacts' AND key = '_oauth'"
-    )
-    return {"ok": True}
+    return await forget(request, "contacts")
 
 
 @router.post("/import")

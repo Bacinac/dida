@@ -66,7 +66,7 @@ export function locationLabel(location: string): string {
 
 /** Clock time of a past moment: "09:28" when it's today, "8.7. 09:28" on an
  *  earlier day — the actual time the person was last at a place, not "X ago". */
-export function atTimeLabel(ms: number, now: number): string {
+function atTimeLabel(ms: number, now: number): string {
   const sameDay = new Date(now).toDateString() === new Date(ms).toDateString();
   return sameDay ? clock(ms) : shortDateTime(ms);
 }

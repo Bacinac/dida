@@ -1,0 +1,7 @@
+# Pillow has no fixed release (13.0.0 is its latest). The flaw is in ImageMath, which
+# no code here imports; Pillow only decodes and resizes images. The date forces a fresh
+# look at upstream.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+effectiveUntil = 2027-01-22
+reason = "Pillow ImageMath division crash; ImageMath is not used, no fixed release upstream"

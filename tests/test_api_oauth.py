@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 import dida_api.app as appmod
 import jwt
 import pytest
-from dida_api import contacts, oauth, smartthings
+from dida_api import adapter_oauth, oauth
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from home_core.auth import hash_password
 from httpx import ASGITransport, AsyncClient
@@ -27,11 +27,9 @@ async def oauth_flow(monkeypatch):
     exchanges = []
     writes = []
 
-    def configure(integration):
-        async def cfg(request):
-            return {"client_id": "client", "client_secret": "secret", "connected": False,
+    async def client_config(request, integration):
+        return {}, {"client_id": "client", "client_secret": "secret", "connected": False,
                     "redirect_uri": f"https://dida.example/api/{integration}/callback"}
-        return cfg
 
     class TokenClient:
         def __init__(self, **kwargs):
@@ -50,11 +48,10 @@ async def oauth_flow(monkeypatch):
                 "json": lambda self: {"refresh_token": "refresh", "access_token": "access"},
             })()
 
-    for integration, module in (("contacts", contacts), ("smartthings", smartthings)):
-        monkeypatch.setattr(module, "_cfg", configure(integration))
-        monkeypatch.setattr(module, "encrypt_secret", lambda secret, blob: writes.append(json.loads(blob)) or "encrypted")
+    monkeypatch.setattr(adapter_oauth, "client_config", client_config)
+    monkeypatch.setattr(adapter_oauth, "encrypt_secret", lambda secret, blob: writes.append(json.loads(blob)) or "encrypted")
     monkeypatch.setenv("DIDA_SECRET_KEY", "0123456789abcdef0123456789abcdef")
-    monkeypatch.setattr(smartthings.httpx, "AsyncClient", TokenClient)
+    monkeypatch.setattr(adapter_oauth.httpx, "AsyncClient", TokenClient)
     yield pool, exchanges, writes
     await pool.execute("DELETE FROM adapter_config WHERE adapter IN ('contacts', 'smartthings') AND key = '_oauth'")
     await pool.execute("DELETE FROM users WHERE username IN ('oauthadmin', 'oauthguest')")

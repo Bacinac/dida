@@ -10,12 +10,13 @@ import json
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import ClassVar
 
 import dida_api.alerts as alerts
 from dida_api.alerts import Evaluator, Msg, _disk_free_pct
 
 _SQL = "".join(Path(f"db/migrations/{m}.sql").read_text()
-               for m in ("0106_alert_messages_hr", "0114_emergency_alerts"))
+               for m in ("0106_alert_messages_hr", "0114_emergency_alerts", "0117_installation_behind"))
 # The Croatian the migrations seed, as the translations table will hold it.
 HR = {k.replace("''", "'"): v.replace("''", "'") for k, v in
       re.findall(r"\('((?:[^']|'')*)',\s*'hr',\s*'((?:[^']|'')*)'\)", _SQL)}
@@ -583,6 +584,112 @@ async def test_an_emergency_copy_that_stopped_coming_is_raised(monkeypatch, tmp_
     when = time.time() - 2 * 3600
     os.utime(marker, (when, when))
     assert await active() == [True], "two hours without a copy"
+
+
+class _Versions:
+    """httpx.AsyncClient that answers /version per site, or fails for a None one."""
+    answers: ClassVar[dict] = {}
+    asked: ClassVar[list] = []
+
+    def __init__(self, **_):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+    async def get(self, url):
+        import httpx
+        _Versions.asked.append(url)
+        body = _Versions.answers[url.removesuffix("/version")]
+        if body is None:
+            raise httpx.ConnectError("refused")
+        return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+
+
+def _behind(monkeypatch, tmp_path, *, own=142, age_h=3.0, emergency=None, peers=None):
+    import os
+    import time
+
+    rev = tmp_path / "revision.json"
+    rev.write_text(json.dumps({"version": f"1.0.{own}", "count": own, "sha": "6b2bc05c"}))
+    os.utime(rev, (time.time() - age_h * 3600,) * 2)
+    monkeypatch.setattr(alerts, "REVISION_FILE", str(rev))
+    monkeypatch.setattr(alerts, "_BACKUP_DIR", str(tmp_path))
+    monkeypatch.delenv("DIDA_EMERGENCY", raising=False)
+    if emergency is not None:
+        (tmp_path / "emergency-copied").write_text(f"{emergency} 1.0.{emergency}\n")
+    peers = peers or {}
+    sites = [{"name": n, "api_url": u, "watch": True} for n, (u, _b) in peers.items()]
+
+    async def config(_pool, adapter, _secret):
+        assert adapter == "peer"
+        return {"sites": json.dumps(sites)}
+
+    monkeypatch.setattr(alerts, "read_adapter_config", config)
+    _Versions.answers = {u: b for u, b in peers.values()}
+    _Versions.asked = []
+    monkeypatch.setattr(alerts.httpx, "AsyncClient", _Versions)
+    _patch_gather(monkeypatch, _snapshot())
+    app = StubApp()
+    app.state.secret_key = "k"
+    return Evaluator(app)
+
+
+RULE_BEHIND = {"installation_behind": {"severity": "critical", "threshold": 2, "hold_s": 0}}
+
+
+async def _behind_conds(ev):
+    return {s: (a, v, m.render(HR, "hr")) for k, s, a, v, m in await ev._conditions(RULE_BEHIND)}
+
+
+async def test_an_installation_behind_the_house_is_raised(monkeypatch, tmp_path):
+    """22 Dec: the house ran v1.0.142, a peer and the emergency install v1.0.141, and
+    nothing said so."""
+    ev = _behind(monkeypatch, tmp_path, emergency=141,
+                 peers={"Cabin": ("https://cabin.example/api", {"version": "1.0.141", "count": 141})})
+    conds = await _behind_conds(ev)
+    assert conds["emergency"][:2] == (True, 1.0)
+    assert conds["Cabin"][0] is True
+    assert conds["Cabin"][2] == "Cabin još vrti 1.0.141, a ova kuća već 3 h vrti 1.0.142"
+
+
+async def test_an_installation_is_not_behind_while_the_release_runs(monkeypatch, tmp_path):
+    """The house is released first and the others after it, in the background."""
+    ev = _behind(monkeypatch, tmp_path, age_h=0.5, emergency=141,
+                 peers={"Cabin": ("https://cabin.example/api", {"version": "1.0.141", "count": 141})})
+    assert {s: a for s, (a, _v, _m) in (await _behind_conds(ev)).items()} == {"emergency": False, "Cabin": False}
+
+
+async def test_an_installation_on_the_house_release_or_ahead_is_quiet(monkeypatch, tmp_path):
+    ev = _behind(monkeypatch, tmp_path, emergency=142,
+                 peers={"Kuća": ("https://house.example/api", {"version": "1.0.143", "count": 143})})
+    conds = await _behind_conds(ev)
+    assert conds["emergency"][0] is False and conds["Kuća"][0] is False
+    assert conds["emergency"][2] == "emergency vrti isto izdanje kao ova kuća, 1.0.142"
+
+
+async def test_a_peer_that_does_not_answer_is_not_called_behind(monkeypatch, tmp_path):
+    """Its silence is adapter_offline's to report; a lag guessed from it would be a
+    second alert for the same fault."""
+    ev = _behind(monkeypatch, tmp_path, peers={"Cabin": ("https://cabin.example/api", None)})
+    assert await _behind_conds(ev) == {}
+
+
+async def test_a_peer_is_asked_once_in_five_minutes(monkeypatch, tmp_path):
+    ev = _behind(monkeypatch, tmp_path,
+                 peers={"Cabin": ("https://cabin.example/api", {"version": "1.0.141", "count": 141})})
+    await _behind_conds(ev)
+    await _behind_conds(ev)
+    assert _Versions.asked == ["https://cabin.example/api/version"]
+
+
+async def test_an_install_without_a_release_stamp_says_nothing(monkeypatch, tmp_path):
+    ev = _behind(monkeypatch, tmp_path, emergency=141)
+    monkeypatch.setattr(alerts, "REVISION_FILE", str(tmp_path / "missing.json"))
+    assert await _behind_conds(ev) == {}
 
 
 def _templates() -> set[str]:

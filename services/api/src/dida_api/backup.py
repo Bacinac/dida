@@ -36,7 +36,7 @@ import tempfile
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from dida_core import set_app_setting
+from dida_core import house_timezone, set_app_setting
 from dida_core.db import pg_password
 from dida_core.db_roles import grant
 from dida_core.history_access import RECOVERY_KEY, HistoryBusyError, HistoryRecoveryRequiredError
@@ -92,8 +92,17 @@ async def _pg_dump_to(path: str) -> None:
         raise RuntimeError(f"pg_dump failed (rc={rc}): {err.decode(errors='replace')[:300]}")
 
 
+async def _house_now(pool) -> datetime:
+    return datetime.now(await house_timezone(pool))
+
+
+def _stamp(now: datetime) -> str:
+    """The time in a backup's file name, `now` being the house's wall clock."""
+    return now.strftime("%Y%m%d-%H%M")
+
+
 @router.get("/system/backup")
-async def download_backup(_admin: AuthUser = Depends(require_admin)) -> StreamingResponse:
+async def download_backup(request: Request, _admin: AuthUser = Depends(require_admin)) -> StreamingResponse:
     """Stream a `pg_dump -Fc` archive of the whole database as a file download.
 
     Dumped to a temp file first (not piped) so a pg_dump failure is a clean 500
@@ -107,8 +116,7 @@ async def download_backup(_admin: AuthUser = Depends(require_admin)) -> Streamin
         log.error("%s", exc)
         raise Refusal(500, "backup.failed") from exc
 
-    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
-    filename = f"dida-backup-{stamp}.dump"
+    filename = f"dida-backup-{_stamp(await _house_now(request.app.state.pool))}.dump"
 
     def _iter():
         with open(path, "rb") as f:
@@ -299,7 +307,7 @@ def _unpack_history(archive: str, tmpdir: str) -> list[str]:
 
 
 @router.get("/system/backup/history")
-async def download_history_backup(_admin: AuthUser = Depends(require_admin)) -> StreamingResponse:
+async def download_history_backup(request: Request, _admin: AuthUser = Depends(require_admin)) -> StreamingResponse:
     """A `.tar.gz` of a FORMAT Native dump of all three history tables + a manifest."""
     fd, archive = tempfile.mkstemp(prefix="dida-hist-", suffix=".tar.gz")
     os.close(fd)
@@ -308,7 +316,7 @@ async def download_history_backup(_admin: AuthUser = Depends(require_admin)) -> 
     except Exception:
         _cleanup(archive)
         raise
-    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+    stamp = _stamp(await _house_now(request.app.state.pool))
 
     def _iter():
         with open(archive, "rb") as f:
@@ -441,17 +449,20 @@ async def _load_schedule(pool) -> dict:
 
 
 def _due_slot(job: dict, now: datetime) -> datetime:
-    """The most recent scheduled instant <= now for a job. Due when last_run is
-    before this (so a slot fires once, and a missed slot catches up on next tick)."""
+    """The most recent scheduled instant <= now for a job, `now` being the house's
+    wall clock (`_house_now`). Due when last_run is before this (so a slot fires
+    once, and a missed slot catches up on next tick)."""
     # The replace() is inside the try because an out-of-range hour raises there,
     # not at the int(): this runs before anything is written, for both kinds, on
     # every tick, so one bad stored field would stop backups rather than degrade
-    # them.
+    # them. fold=0 pins the slot to the first pass of the hour the clocks repeat in
+    # autumn; inheriting now's fold=1 there would make the slot one hour later than
+    # the run that already happened and fire it a second time.
     try:
         hh, mm = (int(x) for x in str(job.get("time", "03:00")).split(":"))
-        slot = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        slot = now.replace(hour=hh, minute=mm, second=0, microsecond=0, fold=0)
     except (ValueError, TypeError):
-        slot = now.replace(hour=3, minute=0, second=0, microsecond=0)
+        slot = now.replace(hour=3, minute=0, second=0, microsecond=0, fold=0)
     if job.get("freq") == "weekly":
         try:
             wd = int(job.get("weekday", 0)) % 7
@@ -480,12 +491,13 @@ def _prune_kind(kind: str, keep: int) -> None:
             log.warning("backup: old %s not pruned", n, exc_info=True)
 
 
-async def _run_kind(kind: str, keep: int) -> str:
+
+
+async def _run_kind(kind: str, keep: int, now: datetime) -> str:
     """Write one backup (config or history) to _BACKUP_DIR, prune that kind, return
-    the filename."""
+    the filename, stamped with `now` (the house's wall clock)."""
     await asyncio.to_thread(os.makedirs, _BACKUP_DIR, exist_ok=True)
-    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
-    name = f"dida-{kind}-{stamp}{_SUFFIX[kind]}"
+    name = f"dida-{kind}-{_stamp(now)}{_SUFFIX[kind]}"
     path = os.path.join(_BACKUP_DIR, name)
     if kind == "config":
         await _pg_dump_to(path)
@@ -515,7 +527,7 @@ def _list_files() -> list[dict]:
 async def _maybe_run(app) -> None:
     pool = app.state.pool
     sched = await _load_schedule(pool)
-    now = datetime.now(UTC)
+    now = await _house_now(pool)
     changed = False
     for kind in _KINDS:
         job = sched[kind]
@@ -528,7 +540,7 @@ async def _maybe_run(app) -> None:
         if last_run is not None and last_run >= _due_slot(job, now):
             continue
         try:
-            name = await _run_kind(kind, int(job.get("keep", 7) or 7))
+            name = await _run_kind(kind, int(job.get("keep", 7) or 7), now)
         except Exception:
             log.exception("scheduled %s backup failed", kind)
             continue
@@ -569,8 +581,9 @@ class ScheduleIn(BaseModel):
 
 @router.get("/system/backup/schedule")
 async def get_schedule(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
-    sched = await _load_schedule(request.app.state.pool)
-    now = datetime.now(UTC)
+    pool = request.app.state.pool
+    sched = await _load_schedule(pool)
+    now = await _house_now(pool)
     out: dict = {}
     for kind in _KINDS:
         job = dict(sched[kind])
@@ -606,8 +619,10 @@ def list_backups(_admin: AuthUser = Depends(require_admin)) -> list[dict]:
 @router.post("/system/backup/run")
 async def run_backup_now(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     """Run BOTH backups NOW (a manual full snapshot), each pruned by its own keep."""
-    sched = await _load_schedule(request.app.state.pool)
-    created = [await _run_kind(kind, int(sched[kind].get("keep", 7) or 7)) for kind in _KINDS]
+    pool = request.app.state.pool
+    sched = await _load_schedule(pool)
+    now = await _house_now(pool)
+    created = [await _run_kind(kind, int(sched[kind].get("keep", 7) or 7), now) for kind in _KINDS]
     return {"created": created}
 
 

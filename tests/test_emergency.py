@@ -180,9 +180,10 @@ def _serve(tmp_path, command: str) -> subprocess.CompletedProcess:
 def test_a_restored_copy_is_marked_where_the_house_api_reads_it(tmp_path):
     """The house's emergency_copy_stale alert reads /backups/emergency-copied; the
     emergency install's key may set that mark and nothing else beside the copy."""
-    assert _serve(tmp_path, "copied").returncode == 0
+    assert _serve(tmp_path, "copied 142 1.0.142").returncode == 0
     marker = tmp_path / "backups" / "emergency-copied"
     assert marker.exists() and time.time() - marker.stat().st_mtime < 60
+    assert marker.read_text() == "142 1.0.142\n", "installation_behind reads the release it names"
     alerts = (ROOT / "services" / "api" / "src" / "dida_api" / "alerts.py").read_text()
     assert 'os.path.join(_BACKUP_DIR, "emergency-copied")' in alerts, "the api reads the same mark"
 
@@ -190,6 +191,150 @@ def test_a_restored_copy_is_marked_where_the_house_api_reads_it(tmp_path):
 def test_the_emergency_key_can_do_nothing_else(tmp_path):
     done = _serve(tmp_path, "sh -c id")
     assert done.returncode == 2 and "refused" in done.stderr
+
+
+@pytest.mark.parametrize("command", ["copied", "copied 142", "copied 142 1.0.142; id", "copied x 1.0.142"])
+def test_a_copy_mark_names_a_release_and_nothing_else(tmp_path, command):
+    done = _serve(tmp_path, command)
+    assert done.returncode == 2 and "refused" in done.stderr
+    assert not (tmp_path / "backups" / "emergency-copied").exists()
+
+
+def test_the_copy_reports_the_release_it_would_take_the_house_over_with():
+    sync = (ROOT / "deploy" / "emergency" / "sync.sh").read_text()
+    assert 'dida-house "copied $release"' in sync and 'release="$count $version"' in sync
+
+
+# --- holding the house: the stack is kept whole and its verdict written -----
+
+def _holding(tmp_path, compose_states: list[str], up_fails: int = 0, rounds: int = 1):
+    """keep_whole() of watch.sh against a stand-in `docker`. `compose_states` is what
+    `compose ps` shows before the first `up` and after each one (the last repeats);
+    the first `up_fails` calls of `up` fail."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    states = tmp_path / "states"
+    states.mkdir()
+    for i, rows in enumerate(compose_states):
+        (states / str(i)).write_text(rows)
+    (tmp_path / "ups").write_text("0")
+    (bin_ / "docker").write_text(f"""#!/bin/bash
+ups=$(cat {tmp_path}/ups)
+case "$*" in
+  "compose config --services") printf 'keys\napi\nengine\nadapter-notify\n' ;;
+  "compose ps -a --format"*)
+    f={states}/$ups; [ -e "$f" ] || f=$(ls {states} | sort -n | tail -1 | sed 's|^|{states}/|')
+    cat "$f" ;;
+  "compose up -d --remove-orphans")
+    echo $((ups + 1)) > {tmp_path}/ups
+    [ "$ups" -ge {up_fails} ] ;;
+  *) exit 99 ;;
+esac
+""")
+    (bin_ / "docker").chmod(0o755)
+    (bin_ / "flock").write_text("#!/bin/sh\n")
+    (bin_ / "flock").chmod(0o755)
+    source = WATCH.read_text()
+    body = "\n".join(_function(source, n) for n in ("say", "stack_down", "write_verdict", "keep_whole"))
+    script = f"""set -uo pipefail
+PATH="{bin_}:$PATH"
+RUN="{tmp_path}"
+VERDICT="{tmp_path}/emergency-takeover.json"
+RETRY_AFTER=0
+last_up=0
+{body}
+for _ in $(seq {rounds}); do keep_whole; done
+"""
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0, run.stderr
+    import json
+    return json.loads((tmp_path / "emergency-takeover.json").read_text()), int((tmp_path / "ups").read_text()), run.stdout
+
+
+WHOLE = "keys|exited|0|\napi|running|0|healthy\nengine|running|0|healthy\nadapter-notify|running|0|\n"
+
+
+def test_a_whole_stack_is_left_alone(tmp_path):
+    verdict, ups, _ = _holding(tmp_path, [WHOLE], rounds=3)
+    assert verdict["whole"] is True and verdict["down"] == [] and ups == 0
+
+
+def test_a_failed_takeover_is_tried_again_until_the_stack_is_whole(tmp_path):
+    """22 Dec: one `compose up` that failed left the house without a DIDA and nobody
+    told. Now each round starts again what does not run, until all of it does."""
+    half = "keys|exited|0|\napi|running|0|healthy\n"
+    verdict, ups, out = _holding(tmp_path, [half, half, half, WHOLE], up_fails=2, rounds=4)
+    assert ups == 3, "tried again after each failure, and no more once whole"
+    assert verdict == {"whole": True, "down": [], "at": verdict["at"]}
+    assert "down while holding the house: engine adapter-notify" in out and "the whole stack runs" in out
+
+
+@pytest.mark.parametrize("rows,down", [
+    ("keys|exited|0|\napi|running|0|healthy\nengine|exited|1|\nadapter-notify|running|0|\n", ["engine"]),
+    ("keys|exited|0|\napi|running|0|healthy\nengine|running|0|unhealthy\nadapter-notify|running|0|\n", ["engine"]),
+    ("keys|exited|0|\napi|running|0|healthy\nengine|created|0|\nadapter-notify|running|0|\n", ["engine"]),
+    ("keys|exited|0|\napi|running|0|healthy\nengine|running|0|starting\n", ["adapter-notify"]),
+    ("keys|exited|1|\napi|running|0|healthy\nengine|running|0|\nadapter-notify|running|0|\n", ["keys"]),
+])
+def test_what_does_not_run_is_named_down(tmp_path, rows, down):
+    verdict, _, _ = _holding(tmp_path, [rows], up_fails=99)
+    assert verdict["whole"] is False and verdict["down"] == down
+
+
+def test_the_hold_keeps_the_stack_whole_every_round_and_hands_back_clean():
+    source = WATCH.read_text()
+    loop = source.split('answered_since=""\nwhile true; do', 1)[1]
+    assert re.search(r"else\n\s+keep_whole\n\s+if house_answers", loop)
+    assert 'rm -f "$RUN/active" "$VERDICT"' in _function(source, "hand_back")
+    assert 'VERDICT="$(need DIDA_BACKUP_HOST)/emergency-takeover.json"' in source
+
+
+def _healthz(monkeypatch, tmp_path, verdict: str | None, *, emergency: bool = True, age: float = 0):
+    import asyncio
+    import os
+
+    from dida_api import app as api_app
+    from dida_api import emergency as em
+
+    path = tmp_path / "emergency-takeover.json"
+    if verdict is not None:
+        path.write_text(verdict.replace("AT", str(int(time.time() - age))))
+    monkeypatch.setattr(em, "VERDICT", str(path))
+    if emergency:
+        monkeypatch.setenv("DIDA_EMERGENCY", "1")
+    else:
+        monkeypatch.delenv("DIDA_EMERGENCY", raising=False)
+    assert os.path.basename(em.VERDICT) == "emergency-takeover.json"
+    return asyncio.run(api_app.healthz())
+
+
+def test_the_house_healthz_keeps_its_shape(monkeypatch, tmp_path):
+    """Caddy, deploy/upgrade.sh and the peer watch read it as it is."""
+    assert _healthz(monkeypatch, tmp_path, '{"whole": false, "down": ["engine"], "at": AT}',
+                    emergency=False) == {"ok": True}
+
+
+def test_the_emergency_healthz_says_how_whole_the_takeover_is(monkeypatch, tmp_path):
+    whole = _healthz(monkeypatch, tmp_path, '{"whole": true, "down": [], "at": AT}')
+    assert whole == {"ok": True, "emergency": {"whole": True, "down": []}}
+    half = _healthz(monkeypatch, tmp_path, '{"whole": false, "down": ["engine"], "at": AT}')
+    assert half == {"ok": True, "emergency": {"whole": False, "down": ["engine"]}}, "ok: Caddy keeps it"
+
+
+def test_a_watcher_that_stopped_is_a_takeover_not_whole(monkeypatch, tmp_path):
+    """Nothing starts a dead service again once watch.sh stops, so its silence is
+    itself a part down."""
+    gone = _healthz(monkeypatch, tmp_path, None)
+    assert gone == {"ok": True, "emergency": {"whole": False, "down": ["emergency-watch"]}}
+    stale = _healthz(monkeypatch, tmp_path, '{"whole": true, "down": [], "at": AT}', age=300)
+    assert stale == {"ok": True, "emergency": {"whole": False, "down": ["emergency-watch"]}}
+
+
+def test_the_api_reads_the_verdict_where_the_watcher_writes_it():
+    api = COMPOSE.read_text().split("\n  api:\n", 1)[1].split("\n  ui:\n", 1)[0]
+    assert "${DIDA_BACKUP_HOST}:/backups" in api
+    from dida_api import emergency as em
+    assert em.VERDICT == "/backups/emergency-takeover.json"
 
 
 def test_the_api_of_the_emergency_install_knows_it_is_one():

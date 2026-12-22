@@ -20,7 +20,7 @@ export function houseKey(entityId: string, taken: string[]): string {
 }
 
 /** A helper an automation resets (virtual:…) is turned on; anything else toggles. */
-export const houseCommand = (d: Device): "turn_on" | "toggle" => (d.adapter === "virtual" ? "turn_on" : "toggle");
+const houseCommand = (d: Device): "turn_on" | "toggle" => (d.adapter === "virtual" ? "turn_on" : "toggle");
 
 /** The item for entity `d`; `was` keeps its key, label and icon when the entity is changed. */
 export function houseItem(d: Device, taken: string[], was?: HubHouseItem): HubHouseItem {

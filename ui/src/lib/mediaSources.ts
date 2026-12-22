@@ -51,7 +51,7 @@ export function deriveSources(): MediaSource[] {
 }
 
 /** The saved source list for one area (space). Empty until the user configures it. */
-export function areaSources(areaId: number): MediaSource[] {
+function areaSources(areaId: number): MediaSource[] {
   const area = devices.areas.find((a) => a.id === areaId) ?? null;
   return area?.media_config?.sources ?? [];
 }

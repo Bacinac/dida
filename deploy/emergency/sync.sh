@@ -88,5 +88,11 @@ if [ "$(env_read COMPOSE_PROFILES)" != "$profiles" ]; then
 fi
 
 touch "$STATE/synced"
-ssh -o BatchMode=yes -o ConnectTimeout=15 dida-house copied || fail "the house did not hear of the copy"
+# The release this install would take the house over with, for the house's
+# installation_behind alert: what deploy/upgrade.sh stamped once its build succeeded.
+count="$(sed -n 's/.*"count": *\([0-9]*\).*/\1/p' revision.json 2>/dev/null)"
+version="$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' revision.json 2>/dev/null)"
+[ -n "$count" ] && [ -n "$version" ] || fail "revision.json names no release"
+release="$count $version"
+ssh -o BatchMode=yes -o ConnectTimeout=15 dida-house "copied $release" || fail "the house did not hear of the copy"
 echo "copied the house at $(TZ=Europe/Zagreb date '+%F %T')"

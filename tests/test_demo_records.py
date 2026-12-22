@@ -3,6 +3,7 @@ the privacy gate refuses any value the stand-in would not have written."""
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -41,9 +42,15 @@ TYPED = _fixtures(
 
 
 def _gate(fixtures: dict, tmp_path: Path) -> subprocess.CompletedProcess:
+    """The gate beside the public example mapping: the real demo/anon.json is gitignored."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "demo").mkdir()
+    for name in ("demo-privacy-gate.py", "demo_records.py"):
+        shutil.copy(ROOT / "scripts" / name, tmp_path / "scripts" / name)
+    shutil.copy(ROOT / "demo/anon.example.json", tmp_path / "demo/anon.json")
     f = tmp_path / "api-fixtures.json"
     f.write_text(json.dumps(fixtures))
-    return subprocess.run([sys.executable, str(ROOT / "scripts/demo-privacy-gate.py"), str(f)],
+    return subprocess.run([sys.executable, str(tmp_path / "scripts/demo-privacy-gate.py"), str(f)],
                           capture_output=True, text=True, check=False)
 
 

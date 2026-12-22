@@ -409,7 +409,7 @@ async def test_scheduler_maybe_run_and_run_kind():
         for stamp in ("20200101-0000", "20200102-0000"):
             with open(os.path.join(tmpdir, f"dida-config-{stamp}.dump"), "wb") as f:
                 f.write(b"old")
-        newest = await backup._run_kind("config", 1)
+        newest = await backup._run_kind("config", 1, await backup._house_now(pool))
         remaining = sorted(n for n in os.listdir(tmpdir) if n.startswith("dida-config-"))
         assert remaining == [newest], "prune kept exactly the newest config backup"
 

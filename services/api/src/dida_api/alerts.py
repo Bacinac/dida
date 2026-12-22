@@ -39,7 +39,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import asyncpg
+import httpx
 from dida_core import app_setting, prepare_command, set_app_setting, slug
+from dida_core.adapter_config import read_adapter_config
 from dida_core.heating import validate_settings
 from dida_core.liveness import LIVENESS_SERVICES, STALE_AFTER_S, liveness_subject
 from fastapi import APIRouter, Depends, Request
@@ -169,6 +171,36 @@ def _emergency_conditions(rules: dict[str, dict]) -> list[tuple[str, str, bool, 
     return out
 
 
+REVISION_FILE = os.environ.get("DIDA_REVISION_FILE", "/app/revision.json")
+#: Seconds a peer's answer to /version is kept, so a check every POLL_S does not
+#: ask the other house every half minute.
+PEER_VERSION_TTL_S = 300
+
+
+def _own_release() -> tuple[int, str, float] | None:
+    """This install's release (count, version) and hours since it was stamped, or
+    None when it has none (a checkout the hooks never stamped). deploy/upgrade.sh
+    writes revision.json once the build succeeded, just before the stack comes up."""
+    try:
+        with open(REVISION_FILE, encoding="utf-8") as fh:
+            rev = json.load(fh)
+        age_h = max(0.0, (time.time() - os.stat(REVISION_FILE).st_mtime) / 3600.0)
+        return int(rev["count"]), str(rev["version"]), age_h
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _emergency_release() -> tuple[int, str] | None:
+    """The release the emergency install runs, as its last copy reported it
+    (deploy/emergency/sync.sh → serve.sh `copied <count> <version>`)."""
+    try:
+        with open(os.path.join(_BACKUP_DIR, "emergency-copied"), encoding="utf-8") as fh:
+            count, version = fh.read().split()
+        return int(count), version
+    except (OSError, ValueError):
+        return None
+
+
 def _disk_free_pct(path: str) -> float | None:
     """Percent of the filesystem at `path` that is free, or None if it can't be
     stat'd. In the API container /state is a subdir of DIDA_STATE_HOST, the one
@@ -267,6 +299,7 @@ class Evaluator:
         self._active: dict[tuple[str, str], dict] = {}      # (key, scope) -> live alert record
         self._last_dropped: int | None = None               # baseline for the buffer_drop edge
         self._silences: dict[tuple[str, str], datetime | None] = {}  # (key, scope) -> until (None = until resolved)
+        self._peer_versions: dict[str, tuple[float, tuple[int, str] | None]] = {}  # api_url -> (asked at, release)
 
     async def _rules(self) -> dict[str, dict]:
         rows = await self.app.state.pool.fetch(
@@ -367,6 +400,7 @@ class Evaluator:
 
         if "service_down" in rules:
             out += await self._service_down()
+        out += await self._installation_behind(rules)
         if "heating_fault" in rules:
             out += await self._heating_fault()
         if "baba_health" in rules:
@@ -474,6 +508,63 @@ class Evaluator:
             out.append(("heating_fault", "boiler", enabled and not known, 0.0 if known else 1.0,
                         Msg("Heating: the boiler does not report its state — no decision on firing it"
                             if not known else "Heating: the boiler reports its state")))
+        return out
+
+    async def _peer_releases(self) -> dict[str, tuple[int, str]]:
+        """Each DIDA location of the peer adapter (mirrored or watched) → the release
+        its /version names. A location that does not answer is left out: that is
+        adapter_offline's to say, and a guess here would be a second alert for it."""
+        try:
+            cfg = await read_adapter_config(self.app.state.pool, "peer", self.app.state.secret_key)
+            sites = json.loads(cfg.get("sites") or "[]")
+        except Exception:
+            log.debug("peer locations not read", exc_info=True)
+            return {}
+        out: dict[str, tuple[int, str]] = {}
+        now = time.monotonic()
+        for site in sites if isinstance(sites, list) else []:
+            if not isinstance(site, dict):
+                continue
+            name = str(site.get("name", "")).strip()
+            url = str(site.get("api_url", "")).strip().rstrip("/")
+            if not name or not url:
+                continue
+            at, release = self._peer_versions.get(url, (None, None))
+            if at is None or now - at > PEER_VERSION_TTL_S:
+                release = None
+                try:
+                    async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+                        body = (await client.get(f"{url}/version")).raise_for_status().json()
+                    release = (int(body["count"]), str(body["version"]))
+                except Exception:
+                    log.debug("peer %s: /version not answered", name, exc_info=True)
+                self._peer_versions[url] = (now, release)
+            if release is not None:
+                out[name] = release
+        return out
+
+    async def _installation_behind(self, rules: dict[str, dict]) -> list[tuple[str, str, bool, float, Msg]]:
+        """Each other installation this house knows (its emergency install, its peer
+        locations) that runs an older release than this house, once this house's own
+        has run longer than a release of all of them takes. An installation ahead of
+        this one is not behind; this one is, and says so where it runs."""
+        own = _own_release() if "installation_behind" in rules else None
+        if own is None:
+            return []
+        hours = rules["installation_behind"]["threshold"] or 2
+        count, version, age_h = own
+        others = await self._peer_releases()
+        theirs = _emergency_release()
+        if theirs is not None and not emergency.holding():
+            others["emergency"] = theirs
+        out = []
+        for name, (their_count, their_version) in sorted(others.items()):
+            behind = their_count < count
+            out.append(("installation_behind", name, behind and age_h > hours, float(max(0, count - their_count)),
+                        Msg("{name} still runs {theirs} while this house has run {ours} for {hours} h",
+                            {"name": name, "theirs": their_version, "ours": version, "hours": round(age_h)})
+                        if behind else Msg("{name} runs this house's release {ours}",
+                                           {"name": name, "ours": their_version})))
         return out
 
     async def _baba_health(self) -> list[tuple[str, str, bool, float, Msg]]:

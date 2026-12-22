@@ -16,6 +16,7 @@ from dida_core import (
     ENGINE_EVENTS_SUBJECT,
     Bus,
     CapabilityError,
+    CapabilityKind,
     Command,
     EntityInfo,
     ReachabilityEvent,
@@ -289,6 +290,8 @@ class Engine:
         self._beats: dict[str, float] = {}
         self._alive: dict[str, bool] = {}
         self._started = time.monotonic()
+        # entity_id -> args of the house_state last written to command_history.
+        self._house_state_recorded: dict[str, dict] = {}
 
     async def load_removed(self) -> None:
         rows = await self._pool.fetch("SELECT key FROM removed_devices")
@@ -587,11 +590,22 @@ class Engine:
         back-fills audit rows and can never re-run a command. The insert is
         synchronous and may raise: the consumer then naks and redelivers (the row
         is idempotent via the dedup window), so the audit trail is not lost on a
-        crash the way a buffered write was."""
+        crash the way a buffered write was.
+
+        A house_state is recorded only when it differs from the last one recorded
+        for that remote: the automation service resends it every minute so a
+        restarted hub catches up, and those repeats would otherwise be most of
+        the trail."""
+        args = dict(command.args)
+        house_state = command.capability == CapabilityKind.HOUSE_STATE
+        if house_state and self._house_state_recorded.get(command.entity_id) == args:
+            return
         await self._history.insert_command(
             command.entity_id, command.capability, command.command,
-            command.source, dict(command.args), command.ts_ns,
+            command.source, args, command.ts_ns,
         )
+        if house_state:
+            self._house_state_recorded[command.entity_id] = args
 
     async def _rename_device(self, old_key: str, new_key: str, adapter: str) -> bool:
         """The same physical device came back under a different name. Move it.

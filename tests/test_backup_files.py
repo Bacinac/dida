@@ -11,19 +11,24 @@ downloaded.
 The scheduler half is about a quieter failure. `_due_slot` runs before anything
 is written, on every tick, for both kinds — so one malformed field in the stored
 schedule doesn't degrade backups, it stops them, and the only trace is a log line
-in a service nobody reads until they need the backup that isn't there.
+in a service nobody reads until they need the backup that isn't there. And the
+slot is the house's wall clock: the time field in Settings → Backup is read as
+local time, so a slot computed in UTC fires an hour late in winter, two in
+summer, and moves a weekly job near midnight onto the neighbouring day.
 """
 
 from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from dida_api import backup as mod
 
 GOOD = "dida-config-20260808-0300.dump"
 GOOD_HISTORY = "dida-history-20260808-0300.tar.gz"
+ZAGREB = ZoneInfo("Europe/Zagreb")
 
 
 # --- the name is the whole defence --------------------------------------------
@@ -62,7 +67,7 @@ async def test_what_is_written_is_what_can_be_fetched(monkeypatch, tmp_path):
     monkeypatch.setattr(mod, "_pg_dump_to", _write)
     monkeypatch.setattr(mod, "_ch_tar_to", _write)
     for kind in mod._KINDS:
-        name = await mod._run_kind(kind, keep=10)
+        name = await mod._run_kind(kind, keep=10, now=datetime.now(ZAGREB))
         assert mod._NAME_RE.match(name), f"{kind}: wrote {name!r}, which the reader refuses"
 
 
@@ -196,6 +201,103 @@ def test_a_malformed_schedule_falls_back_instead_of_stopping_every_backup(job):
 
 def test_the_fallback_is_the_documented_default_hour():
     assert mod._due_slot({"time": "garbage"}, _at(2026, 8, 8, 4, 0)) == _at(2026, 8, 8, 3, 0)
+
+
+def test_a_slot_in_the_house_zone_is_that_zone_s_wall_clock():
+    """03:00 in Zagreb in December is 02:00 UTC, and in August 01:00 UTC."""
+    winter = mod._due_slot({"freq": "daily", "time": "03:00"}, datetime(2026, 12, 22, 3, 5, tzinfo=ZAGREB))
+    summer = mod._due_slot({"freq": "daily", "time": "03:00"}, datetime(2026, 8, 8, 3, 5, tzinfo=ZAGREB))
+    assert winter.timestamp() == datetime(2026, 12, 22, 2, 0, tzinfo=UTC).timestamp()
+    assert summer.timestamp() == datetime(2026, 8, 8, 1, 0, tzinfo=UTC).timestamp()
+
+
+def test_a_weekly_slot_near_midnight_stays_on_the_house_s_day():
+    """Monday 00:30 in Zagreb is Sunday 23:30 UTC; in UTC the slot would be Sunday's."""
+    now = datetime(2026, 12, 21, 0, 45, tzinfo=ZAGREB)  # Monday
+    slot = mod._due_slot({"freq": "weekly", "weekday": 0, "time": "00:30"}, now)
+    assert slot.weekday() == 0
+    assert slot.timestamp() == datetime(2026, 12, 20, 23, 30, tzinfo=UTC).timestamp()
+
+
+def test_the_hour_the_clocks_repeat_fires_its_slot_once():
+    """On 2026-10-25 Zagreb runs 02:00–03:00 twice. A 02:30 job that ran in the
+    first pass must not be due again in the second."""
+    job = {"freq": "daily", "time": "02:30"}
+    first = datetime(2026, 10, 25, 2, 40, tzinfo=ZAGREB)
+    second = datetime(2026, 10, 25, 2, 40, fold=1, tzinfo=ZAGREB)
+    assert second.timestamp() - first.timestamp() == 3600
+    ran_at = first.astimezone(UTC)
+    assert ran_at >= mod._due_slot(job, second), "the second pass of 02:30 is due again"
+
+
+class _App:
+    class state:
+        pool = object()
+
+
+class _Request:
+    app = _App
+
+
+async def test_the_scheduler_runs_on_the_house_clock(monkeypatch, store):
+    """Production's 03:00 job ran at 04:06 local on 2026-12-22. Here the last run is
+    04:10 local the day before, and the house clock reads 03:05: the local slot
+    (03:00 today) is due, the UTC one (03:00 UTC yesterday) is not, and the file
+    carries the local time."""
+    sched = {"config": {"enabled": True, "freq": "daily", "time": "03:00", "weekday": 0, "keep": 14,
+                        "last_run": "2026-12-21T03:10:00+00:00"},
+             "history": {"enabled": False}}
+    saved: list[str] = []
+
+    async def _load(_pool):
+        return sched
+
+    async def _save(_pool, _key, value):
+        saved.append(value)
+
+    async def _now(_pool):
+        return datetime(2026, 12, 22, 3, 5, tzinfo=ZAGREB)
+
+    async def _write(path):
+        with open(path, "wb") as f:
+            f.write(b"x")
+
+    monkeypatch.setattr(mod, "_load_schedule", _load)
+    monkeypatch.setattr(mod, "set_app_setting", _save)
+    monkeypatch.setattr(mod, "_house_now", _now)
+    monkeypatch.setattr(mod, "_pg_dump_to", _write)
+    await mod._maybe_run(_App())
+    assert [p.name for p in store.iterdir()] == ["dida-config-20261222-0305.dump"]
+    assert len(saved) == 1 and sched["config"]["last_run"] == "2026-12-22T03:05:00+01:00"
+
+
+@pytest.mark.parametrize(("endpoint", "dump", "name"), [
+    ("download_backup", "_pg_dump_to", "dida-backup-20261222-0305.dump"),
+    ("download_history_backup", "_ch_tar_to", "dida-history-20261222-0305.tar.gz"),
+])
+async def test_a_downloaded_backup_is_named_by_the_house_clock(monkeypatch, endpoint, dump, name):
+    async def _now(_pool):
+        return datetime(2026, 12, 22, 3, 5, tzinfo=ZAGREB)
+
+    async def _write(path):
+        with open(path, "wb") as f:
+            f.write(b"x")
+
+    monkeypatch.setattr(mod, "_house_now", _now)
+    monkeypatch.setattr(mod, dump, _write)
+    response = await getattr(mod, endpoint)(_Request(), None)
+    assert response.headers["content-disposition"] == f'attachment; filename="{name}"'
+    await response.background()
+
+
+async def test_house_now_reads_the_house_zone(monkeypatch):
+    async def _tz(_pool):
+        return ZoneInfo("America/Lima")
+
+    monkeypatch.setattr(mod, "house_timezone", _tz)
+    now = await mod._house_now(object())
+    assert now.tzinfo == ZoneInfo("America/Lima")
+    assert now.utcoffset().total_seconds() == -5 * 3600
 
 
 # --- the mount ----------------------------------------------------------------

@@ -12,7 +12,7 @@ export interface SetIcon {
   words: string;
 }
 
-export const SET_ICON_PX = 70; // HERO_ICON in remote_ui_activity.c, the largest the Elite draws
+const SET_ICON_PX = 70; // HERO_ICON in remote_ui_activity.c, the largest the Elite draws
 
 const REF = /^(ph|ms)-[a-z0-9_-]+$/;
 export const isSetRef = (icon: string | undefined): icon is string => !!icon && REF.test(icon);

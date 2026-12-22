@@ -24,6 +24,7 @@ import urllib.parse
 
 import jwt
 import pytest
+from dida_api import adapter_oauth
 from dida_api import smartthings as mod
 from dida_api.auth import AuthUser
 from dida_api.oauth import _signing_key
@@ -83,7 +84,7 @@ def configured(monkeypatch):
     """A fully set-up adapter: client creds present, redirect explicit."""
     def _dec(secret, blob, adapter=None, key=None):
         return "client-secret"
-    monkeypatch.setattr(mod, "decrypt_secret", _dec)
+    monkeypatch.setattr(adapter_oauth, "decrypt_secret", _dec)
     return _Pool({"client_id": "cid", "client_secret": "enc",
                   "redirect_uri": "https://dida.example/api/smartthings/callback"})
 
@@ -105,7 +106,7 @@ def _token_post(monkeypatch, resp):
         async def post(self, url, data=None, auth=None):
             seen["url"], seen["data"], seen["auth"] = url, data or {}, auth
             return resp
-    monkeypatch.setattr(mod.httpx, "AsyncClient", _CX)
+    monkeypatch.setattr(adapter_oauth.httpx, "AsyncClient", _CX)
     return seen
 
 
@@ -128,14 +129,14 @@ def test_the_flow_refuses_when_there_is_no_encryption_key(monkeypatch):
     connecting at all, and it would look like success."""
     monkeypatch.setenv("DIDA_SECRET_KEY", "")
     with pytest.raises(HTTPException) as e:
-        mod._secret()
+        adapter_oauth.secret_key()
     assert e.value.status_code == 500
 
 
 def test_a_whitespace_key_counts_as_no_key(monkeypatch):
     monkeypatch.setenv("DIDA_SECRET_KEY", "   ")
     with pytest.raises(HTTPException):
-        mod._secret()
+        adapter_oauth.secret_key()
 
 
 # --- the state is the whole gate ------------------------------------------------
@@ -206,7 +207,7 @@ async def test_the_redirect_origin_comes_from_stored_config_not_the_request(conf
 async def test_the_landing_origin_matches_the_origin_the_browser_is_already_on(configured):
     """The redirect_uri is the tunnel; sending the browser to a LAN app_url here
     would drop the user on a host their phone cannot reach."""
-    origin = await mod._app_origin(configured, "https://tunnel.example/api/smartthings/callback")
+    origin = await adapter_oauth._app_origin(configured, "https://tunnel.example/api/smartthings/callback")
     assert origin == "https://tunnel.example"
 
 
@@ -214,21 +215,21 @@ async def test_a_missing_redirect_falls_back_to_the_configured_app_url(monkeypat
     """Only for the error-before-config case — there is no origin to inherit yet."""
     async def _host_setting(pool, key):
         return "https://fallback.example/" if key == "app_url" else ""
-    monkeypatch.setattr("dida_core.host_setting", _host_setting)
-    assert await mod._app_origin(_Pool(), "") == "https://fallback.example"
+    monkeypatch.setattr(adapter_oauth, "host_setting", _host_setting)
+    assert await adapter_oauth._app_origin(_Pool(), "") == "https://fallback.example"
 
 
 # --- what gets stored -----------------------------------------------------------
 
 
 async def test_the_tokens_are_stored_encrypted(configured, monkeypatch):
-    monkeypatch.setattr(mod, "encrypt_secret", lambda secret, blob: f"ENC({blob})")
+    monkeypatch.setattr(adapter_oauth, "encrypt_secret", lambda secret, blob: f"ENC({blob})")
     _token_post(monkeypatch, _Resp(200, {
         "access_token": "at", "refresh_token": "rt", "expires_in": 86400}))
     r = await mod.callback(_Request(configured), code="c", state=await _state(configured))
     assert _reason(r) == "connected"
     assert len(configured.writes) == 1
-    stored = configured.writes[0][1][0]
+    stored = configured.writes[0][1][1]
     assert stored.startswith("ENC("), "the refresh token was written in the clear"
 
 
@@ -240,7 +241,7 @@ async def test_the_stored_blob_carries_a_refresh_margin(configured, monkeypatch)
     def _enc(secret, blob):
         captured.update(json.loads(blob))
         return "enc"
-    monkeypatch.setattr(mod, "encrypt_secret", _enc)
+    monkeypatch.setattr(adapter_oauth, "encrypt_secret", _enc)
     _token_post(monkeypatch, _Resp(200, {
         "access_token": "at", "refresh_token": "rt", "expires_in": 86400}))
     before = time.time()
@@ -255,7 +256,7 @@ async def test_the_stored_blob_carries_a_refresh_margin(configured, monkeypatch)
 async def test_the_client_secret_travels_as_basic_auth_not_in_the_body(configured, monkeypatch):
     """In the form body it ends up in every proxy access log between here and
     SmartThings; in the Authorization header it does not."""
-    monkeypatch.setattr(mod, "encrypt_secret", lambda s, b: "enc")
+    monkeypatch.setattr(adapter_oauth, "encrypt_secret", lambda s, b: "enc")
     seen = _token_post(monkeypatch, _Resp(200, {
         "access_token": "at", "refresh_token": "rt"}))
     await mod.callback(_Request(configured), code="c", state=await _state(configured))
@@ -274,7 +275,7 @@ async def test_a_token_response_missing_the_refresh_token_does_not_half_connect(
         configured, monkeypatch):
     """A blob without a refresh token expires in 24 h and the connection dies
     silently — the same end state as never connecting, reached a day later."""
-    monkeypatch.setattr(mod, "encrypt_secret", lambda s, b: "enc")
+    monkeypatch.setattr(adapter_oauth, "encrypt_secret", lambda s, b: "enc")
     _token_post(monkeypatch, _Resp(200, {"access_token": "at"}))
     r = await mod.callback(_Request(configured), code="c", state=await _state(configured))
     assert _reason(r) == "token"

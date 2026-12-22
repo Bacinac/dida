@@ -105,6 +105,11 @@ def _ts_ns(updated_at: object) -> int:
     return time.time_ns()
 
 
+class _HalfHeld(Exception):
+    """The watched house answers through its emergency install, which holds it with
+    part of its stack down."""
+
+
 class _Site:
     """One peer installation: its config and the live view we hold of it."""
 
@@ -113,6 +118,8 @@ class _Site:
         self.cfg = cfg
         self.error = ""
         self.fails = 0
+        # A watched house that its emergency install holds: "" when it does not.
+        self.held = ""
         self.mirrored = 0
         self.available = 0
         # remote entity_id -> its catalog row, refreshed on every resync. The event
@@ -222,7 +229,8 @@ class PeerAdapter:
             self.status.idle(" · ".join(f"{n}: no entities selected" for n in unselected))
             return
         self.status.ok(" · ".join(
-            f"{s.name}: API answering" if s.watch else f"{s.name}: {s.mirrored}/{s.available}"
+            (f"{s.name}: {s.held}" if s.held else f"{s.name}: API answering") if s.watch
+            else f"{s.name}: {s.mirrored}/{s.available}"
             for s in self._sites.values()))
 
     # ------------------------------------------------------------- supervision
@@ -299,7 +307,8 @@ class PeerAdapter:
         The verdict lands on the adapter badge, so a location that stops answering
         raises this installation's `adapter_offline` alert and its recovery resolves
         it. That is how a second house reports the first one going dark when nothing
-        at the first one is left to say so."""
+        at the first one is left to say so, and the first one's emergency install
+        holding it with part of its stack down, when that stack cannot say so either."""
         while True:
             await self._watch_once(site)
             await asyncio.sleep(WATCH_INTERVAL)
@@ -308,13 +317,17 @@ class PeerAdapter:
         import aiohttp
 
         try:
-            await self._probe(site)
-        except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError) as exc:
+            held = await self._probe(site)
+            if held is not None and held.get("whole") is not True:
+                down = ", ".join(str(s) for s in held.get("down") or []) or "unknown"
+                raise _HalfHeld(f"emergency install holding it, not running: {down}")
+        except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError, _HalfHeld) as exc:
             site.fails += 1
             if site.fails >= FAIL_THRESHOLD:
-                if not site.error:
-                    log.warning("peer %s: API not answering", site.name)
-                site.error = f"API not answering ({_reason(exc)})"
+                verdict = str(exc) if isinstance(exc, _HalfHeld) else f"API not answering ({_reason(exc)})"
+                if site.error != verdict:
+                    log.warning("peer %s: %s", site.name, verdict)
+                site.error = verdict
             log.info("peer %s: health probe failed (%d in a row): %s",
                      site.name, site.fails, _reason(exc))
         else:
@@ -322,11 +335,14 @@ class PeerAdapter:
                 log.warning("peer %s: API answering again", site.name)
             site.error = ""
             site.fails = 0
+            site.held = "emergency install holding it" if held is not None else ""
         self._report()
 
-    async def _probe(self, site: _Site) -> None:
+    async def _probe(self, site: _Site) -> dict | None:
         """A healthy answer is the api's own `{"ok": true}`. A tunnel or proxy in front
-        of it can answer 200 with an error page of its own, and that is not the api."""
+        of it can answer 200 with an error page of its own, and that is not the api.
+        Returns the `emergency` verdict when the house's emergency install answers in
+        its place (deploy/emergency/watch.sh), None when the house answers itself."""
         import aiohttp
 
         async with self._session.get(  # type: ignore[union-attr]
@@ -341,6 +357,10 @@ class PeerAdapter:
                 raise RuntimeError("not the DIDA api") from exc
         if not isinstance(body, dict) or body.get("ok") is not True:
             raise RuntimeError("not the DIDA api")
+        held = body.get("emergency")
+        if held is None:
+            return None
+        return held if isinstance(held, dict) else {"whole": False, "down": []}
 
     async def _cycle(self, site: _Site) -> None:
         """Log in, take a snapshot, then tail the event stream until the resync is due."""

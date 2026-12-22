@@ -600,6 +600,12 @@ def anonymise() -> None:
         "to_jsonb(regexp_replace(value #>> '{}', '=[^:;]+:', '=Guest:', 'g')) "
         f"WHERE jsonb_typeof(value) = 'string' AND value #>> '{{}}' ~ '{digest}';")
 
+    # 3d. What a speaker said last is a sentence a rule wrote, and on a birthday it
+    # names one of those contacts with no shape to find the name by. The speaker
+    # holds the empty text of one that has said nothing.
+    stmts.append("UPDATE current_state SET value = '\"\"'::jsonb "
+                 "WHERE capability = 'announce' AND value <> '\"\"'::jsonb;")
+
     # 4. places, hostnames and camera site labels.
     # These live inside DOUBLE-ENCODED values: the jsonb holds a *string* whose
     # content is itself a JSON document, with ć written as the six characters

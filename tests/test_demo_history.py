@@ -360,6 +360,43 @@ async def test_demo_scrub_keeps_config_addresses_real_and_the_recording_clean(tm
     assert stand_in[own] in published and stand_in[device] in published
 
 
+async def test_demo_leaves_no_contact_in_what_a_speaker_said_last(tmp_path, monkeypatch):
+    """The house says a birthday aloud and the speaker keeps the sentence as its state:
+    a name from the address book, which no list of the demo's knows."""
+    scrub = _scrub_module(tmp_path, monkeypatch)
+    sentence = "Birthday! Jane Doe turns 34 today."
+    passes: list[str] = []
+    monkeypatch.setattr(scrub, "text_columns", lambda: [("current_state", "value", True)])
+    monkeypatch.setattr(scrub, "dev_psql", lambda sql: passes.append(sql) or "")
+    scrub.anonymise()
+    pool = await pg_pool()
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "CREATE TEMP TABLE app_settings (key text PRIMARY KEY, value text NOT NULL);"
+                "CREATE TEMP TABLE adapter_config (adapter text, key text, value text NOT NULL, PRIMARY KEY (adapter, key));"
+                "CREATE TEMP TABLE entities (entity_id text PRIMARY KEY, device_key text);"
+                "CREATE TEMP TABLE devices (device_key text PRIMARY KEY);"
+                "CREATE TEMP TABLE current_state (entity_id text, capability text, value jsonb NOT NULL, "
+                "PRIMARY KEY (entity_id, capability))")
+            await conn.executemany("INSERT INTO current_state VALUES ($1, $2, $3)", [
+                ("announce:kitchen", "announce", json.dumps(sentence)),
+                ("announce:hall", "announce", json.dumps("")),
+                ("contacts:book", "birthdays", json.dumps("0=Jane Doe:34;1=John Roe:12")),
+                ("cast:kitchen", "media_title", json.dumps(sentence))])
+            for sql in passes:
+                await conn.execute(sql)
+            state = {(e, c): json.loads(v) for e, c, v in await conn.fetch(
+                "SELECT entity_id, capability, value::text FROM current_state")}
+    finally:
+        await pool.close()
+
+    assert state[("announce:kitchen", "announce")] == "" == state[("announce:hall", "announce")]
+    assert state[("contacts:book", "birthdays")] == "0=Guest:34;1=Guest:12"
+    # only a speaker's own text is a rule's sentence; the same words anywhere else stay
+    assert state[("cast:kitchen", "media_title")] == sentence
+
+
 def test_demo_scrub_stands_in_a_place_named_by_a_live_alert(tmp_path, monkeypatch):
     """A peer installation is named after where it stands, and an alert about it is
     written after the database pass: it reached the recording under its real name and

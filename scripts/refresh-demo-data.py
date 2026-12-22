@@ -635,23 +635,45 @@ def _place_word_statements() -> list[str]:
     stmts: list[str] = []
     cascaded = cascaded_columns()
     unique = {(t, c): others for t, c, others in unique_text_columns()}
-    for old, new in _A["place_words"].items():
-        for word, stand_in in ((old, new), (old.capitalize(), new.capitalize()), (old.upper(), new.upper())):
-            pat = f"(?<![A-Za-z]){word}(?![A-Za-z])".replace("'", "''")
-            w = stand_in.replace("'", "''")
-            for t, c, is_json in text_columns():
-                if (t, c) in cascaded:
-                    continue
-                if (t, c) in unique:
-                    same_key = "".join(f" AND a.{o} IS NOT DISTINCT FROM b.{o}" for o in unique[(t, c)])
-                    stmts.append(
-                        f"DELETE FROM {t} b USING {t} a WHERE b.{c} ~ '{pat}' "  # noqa: S608
-                        f"AND a.{c} = regexp_replace(b.{c}, '{pat}', '{w}', 'g'){same_key};")
-                cast = "jsonb" if is_json else "text"
+    for pat, stand_in in _place_word_forms():
+        pat = pat.replace("'", "''")
+        w = stand_in.replace("'", "''")
+        for t, c, is_json in text_columns():
+            if (t, c) in cascaded:
+                continue
+            if (t, c) in unique:
+                same_key = "".join(f" AND a.{o} IS NOT DISTINCT FROM b.{o}" for o in unique[(t, c)])
                 stmts.append(
-                    f"UPDATE {t} SET {c} = regexp_replace({c}::text, '{pat}', '{w}', 'g')::{cast} "  # noqa: S608
-                    f"WHERE {c}::text ~ '{pat}';")
+                    f"DELETE FROM {t} b USING {t} a WHERE b.{c} ~ '{pat}' "  # noqa: S608
+                    f"AND a.{c} = regexp_replace(b.{c}, '{pat}', '{w}', 'g'){same_key};")
+            cast = "jsonb" if is_json else "text"
+            stmts.append(
+                f"UPDATE {t} SET {c} = regexp_replace({c}::text, '{pat}', '{w}', 'g')::{cast} "  # noqa: S608
+                f"WHERE {c}::text ~ '{pat}';")
     return stmts
+
+
+def _place_word_forms() -> list[tuple[str, str]]:
+    """Each place word as it is written (plain, capitalised, upper case): the pattern
+    that finds it standing alone, and its stand-in in the same case."""
+    return [(f"(?<![A-Za-z]){word}(?![A-Za-z])", stand_in)
+            for old, new in _A["place_words"].items()
+            for word, stand_in in ((old, new), (old.capitalize(), new.capitalize()), (old.upper(), new.upper()))]
+
+
+def _stand_in_place_words(node: object, forms: list[tuple[re.Pattern[str], str]], seen: list[int]) -> object:
+    """A peer installation's name reaches an alert, its notification and the log from
+    adapter configuration, which the database pass leaves real; the recording takes
+    the stand-in that pass gave the same word, so both still name one place."""
+    if isinstance(node, dict):
+        return {_stand_in_place_words(k, forms, seen): _stand_in_place_words(v, forms, seen) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_stand_in_place_words(v, forms, seen) for v in node]
+    if isinstance(node, str):
+        for pattern, stand_in in forms:
+            node, n = pattern.subn(stand_in, node)
+            seen[0] += n
+    return node
 
 
 def move_the_world() -> None:
@@ -822,6 +844,10 @@ def scrub_fixtures(path: Path) -> None:
     fixtures = json.loads(path.read_text())
     dropped = _drop_named_events(fixtures)
     records = stand_in_records(fixtures)
+    places = [0]
+    forms = [(re.compile(pat), stand_in) for pat, stand_in in _place_word_forms()]
+    # The recorded paths stay as the app asks for them; only what they answered is rewritten.
+    fixtures = {path_: _stand_in_place_words(body, forms, places) for path_, body in fixtures.items()}
     text = json.dumps(fixtures)
     doc_re = re.compile(r"\b(?:" + "|".join(n.replace(".", r"\.") for n in DOC_NETS)
                         + r")\.\d{1,3}\b")
@@ -848,7 +874,7 @@ def scrub_fixtures(path: Path) -> None:
     for uip in set(UIP_RE.findall(text)):
         if IP_RE.search(uip.replace("_", ".")):
             repl[uip] = doc(uip.replace("_", ".")).replace(".", "_")
-    if not repl and not dropped and not records:
+    if not repl and not dropped and not records and not places[0]:
         print("fixtures carry no live identifiers")
         return
     for old, new in sorted(repl.items(), key=lambda kv: len(kv[0]), reverse=True):
@@ -857,7 +883,7 @@ def scrub_fixtures(path: Path) -> None:
     _A["ip_map"] = doc.map
     remember()
     print(f"fixture identifiers scrubbed: {len(repl)}; events naming a person dropped: {dropped}; "
-          f"adapter records stood in: {records}")
+          f"adapter records stood in: {records}; place words stood in: {places[0]}")
 
 
 def verify() -> int:

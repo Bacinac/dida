@@ -358,3 +358,36 @@ async def test_demo_scrub_keeps_config_addresses_real_and_the_recording_clean(tm
     assert subprocess.run(gate, capture_output=True, text=True).returncode == 0
     assert not {own, device, node, node.replace(".", "_")} & set(re.findall(r"[0-9]+[._][0-9]+[._][0-9]+[._][0-9]+", published))
     assert stand_in[own] in published and stand_in[device] in published
+
+
+def test_demo_scrub_stands_in_a_place_named_by_a_live_alert(tmp_path, monkeypatch):
+    """A peer installation is named after where it stands, and an alert about it is
+    written after the database pass: it reached the recording under its real name and
+    the gate refused the whole publish."""
+    scrub = _scrub_module(tmp_path, monkeypatch)
+    place, stand_in = next(iter(scrub._A["place_words"].items()))
+    name, shown = place.capitalize(), stand_in.capitalize()
+    message = f"{name} still runs 1.0.141 while this house has run 1.0.142 for 3 h"
+    alert = {"key": "installation_behind", "scope": name, "message": message, "params": json.dumps({"name": name})}
+    recording = tmp_path / "fixtures.json"
+    recording.write_text(json.dumps({
+        "/system/alerts": {"active": [alert], "history": [alert]},
+        "/history/commands?hours=24&limit=500": [{"args": {"text": message}, "by": {name: "alert"}}],
+        "/logs?hours=6&limit=500": {"logs": [{"message": f"alert fired\n{place}: one release behind"}]},
+    }))
+    gate = [sys.executable, str(tmp_path / "scripts/demo-privacy-gate.py"), str(recording)]
+    raw = subprocess.run(gate, capture_output=True, text=True)
+    assert raw.returncode == 1 and place in raw.stderr, "the gate must refuse the raw recording"
+    scrub.scrub_fixtures(recording)
+    assert subprocess.run(gate, capture_output=True, text=True).returncode == 0
+    published = json.loads(recording.read_text())
+    assert set(published) == {"/system/alerts", "/history/commands?hours=24&limit=500", "/logs?hours=6&limit=500"}
+    fired = published["/system/alerts"]["active"][0]
+    assert fired["scope"] == shown and fired["message"].startswith(f"{shown} still runs 1.0.141")
+    assert json.loads(fired["params"]) == {"name": shown}
+    assert published["/history/commands?hours=24&limit=500"] == [
+        {"args": {"text": message.replace(name, shown)}, "by": {shown: "alert"}}]
+    assert published["/logs?hours=6&limit=500"]["logs"] == [{"message": f"alert fired\n{stand_in}: one release behind"}]
+    # a longer word that only contains the place is another word
+    forms = [(re.compile(pattern), new) for pattern, new in scrub._place_word_forms()]
+    assert scrub._stand_in_place_words(f"{place}s and {name}n", forms, [0]) == f"{place}s and {name}n"

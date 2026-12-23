@@ -93,8 +93,9 @@ class _LoginHub:
             crc = self.crc or f"{zlib.crc32(self.body):08x}"
             return httpx.Response(200, content=self.body, headers={"X-Checksum-CRC32": crc})
         if path == "/api/custom-icons":
-            return httpx.Response(200, json={"ok": True, "icons": [
-                {"filename": "activity_12.png", "url": "/assets/icons/activity_12.png", "size": len(ICON)}]})
+            return httpx.Response(200, json=[
+                {"filename": "activity_12.png", "url": "/assets/icons/activity_12.png", "size": len(ICON),
+                 "type": "activity", "id": "12"}])
         if path == "/assets/icons/activity_12.png":
             return httpx.Response(200, content=ICON)
         return httpx.Response(404)
@@ -146,7 +147,7 @@ async def test_an_icon_outside_the_hubs_icon_path_fails_the_copy():
 
     def listing(request):
         if request.url.path == "/api/custom-icons":
-            return httpx.Response(200, json={"ok": True, "icons": [{"url": "http://elsewhere.example/x.png"}]})
+            return httpx.Response(200, json=[{"url": "http://elsewhere.example/x.png"}])
         return real(request)
 
     a._client = httpx.AsyncClient(base_url="http://hub:8089", headers=a._auth_headers(),

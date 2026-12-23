@@ -749,9 +749,11 @@ class HarmonyAdapter:
         """filename → base64 PNG of each icon uploaded to the hub. One that does
         not come fails the copy: a copy without it would not bring the setup back."""
         assert self._client is not None
-        listed = await self._get(self._client, "/api/custom-icons")
+        listed: object = await self._get(self._client, "/api/custom-icons")
+        if not isinstance(listed, list):
+            raise ValueError("the hub's list of uploaded icons is not a list")
         out: dict[str, str] = {}
-        for item in listed.get("icons") or []:
+        for item in listed:
             url = str(item.get("url") or "")
             if not CUSTOM_ICON_PATH.match(url):
                 raise ValueError(f"uploaded icon at {url!r} is not under /assets/icons/")

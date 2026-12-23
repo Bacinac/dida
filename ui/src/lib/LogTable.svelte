@@ -1,6 +1,6 @@
 <script lang="ts" generics="T">
   import { onMount, type Snippet } from "svelte";
-  import { Button, Card } from "#lib/kit/index.js";
+  import { Button, Card, Select, type Option } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
 
@@ -11,6 +11,8 @@
     { hours: 72, key: "cmdlog.h72" as const },
     { hours: 168, key: "cmdlog.h168" as const },
   ];
+
+  const windowOptions = $derived<Option[]>(WINDOWS.map((w) => ({ value: String(w.hours), label: t(w.key) })));
 
   let {
     help,
@@ -60,9 +62,14 @@
     {@render filters(load)}
     <label class="flex items-center gap-1.5 text-m text-dida-text-faint">
       {t("cmdlog.window")}
-      <select class="w-full" bind:value={hours} onchange={load}>
-        {#each WINDOWS as w (w.hours)}<option value={w.hours}>{t(w.key)}</option>{/each}
-      </select>
+      <Select
+        value={String(hours)}
+        options={windowOptions}
+        onchange={(v) => {
+          hours = Number(v);
+          load();
+        }}
+      />
     </label>
     <Button disabled={loading} onclick={load}>{t("cmdlog.refresh")}</Button>
   </div>

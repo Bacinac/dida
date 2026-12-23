@@ -4,7 +4,7 @@
   // and while this is open the store holds a past instant.
 
   import { replay, SPEEDS } from "#lib/replay.svelte.js";
-  import { Button } from "#lib/kit/index.js";
+  import { Button, Icon, Select } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { dayTime } from "#lib/dt.js";
 
@@ -69,7 +69,7 @@
       size="small" disabled={replay.loading}
       onclick={() => (replay.playing ? replay.pause() : replay.play())}
       label={replay.playing ? t("replay.pause") : t("replay.play")}
-    >{replay.playing ? "⏸" : "▶"}</Button>
+    ><Icon name={replay.playing ? "pause" : "play"} /></Button>
     <input
       class="h-2 flex-1 cursor-pointer accent-dida-warn"
       type="range"
@@ -79,15 +79,8 @@
       aria-label={t("replay.cursor")}
       oninput={onslide}
     />
-    <select
-     
-      bind:value={replay.speed}
-      aria-label={t("replay.speed")}
-    >
-      {#each SPEEDS as s (s)}
-        <option value={s}>{s}×</option>
-      {/each}
-    </select>
+    <Select bind:value={() => String(replay.speed), (v) => (replay.speed = Number(v))}
+      options={SPEEDS.map((s) => ({ value: String(s), label: `${s}×` }))} label={t("replay.speed")} />
   </div>
 
   <div class="flex justify-between font-mono text-xs opacity-50 tabular-nums">

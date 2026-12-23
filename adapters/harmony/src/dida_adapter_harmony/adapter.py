@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import hashlib
 import json
 import logging
 import os
+import re
 import time
+import zlib
 
 import aiohttp
 import httpx
@@ -60,8 +63,22 @@ CATALOG_FILES = frozenset({"activities", "remote_map", "devices"})
 NOTIFY_POLL_S = 1.0
 NOTIFY_WAIT_S = 30.0
 # Only a frame the api minted for a notification is fetched (dida.camera.snap):
-# the adapter holds no camera credentials and follows no other URL.
-SNAP_PREFIX = "/api/snap/"
+# the adapter holds no camera credentials and follows no other URL. The api hands
+# out the browser's path (`/api/snap/<name>`, behind the UI's /api proxy); its own
+# route, which this adapter reaches directly, is `/snap/<name>`.
+SNAP_PATH = re.compile(r"^/api(/snap/[A-Za-z0-9_-]{16,64}\.jpg)$")
+
+# The hub is the only record of its own setup, so a copy of it goes to the api
+# (into Postgres, which DIDA's backups carry) once a day and after each change of
+# it. Changes come in bursts while somebody edits, so a copy waits until the hub
+# has been quiet for a while; a failed copy is tried again after a pause rather
+# than on every poll, since the hub runs one export at a time.
+BACKUP_EVERY_S = 24 * 3600
+BACKUP_SETTLE_S = 120.0
+BACKUP_RETRY_S = 600.0
+# Uploaded icons (API.md 1.8) are not in the hub's bundle; they are listed and
+# served under this path only.
+CUSTOM_ICON_PATH = re.compile(r"^/assets/icons/[A-Za-z0-9_.-]{1,63}\.png$")
 
 
 class HarmonyAdapter:
@@ -88,6 +105,7 @@ class HarmonyAdapter:
     def __init__(self) -> None:
         self._host = ""
         self._port = 8089
+        self._token = ""
         self._cfg: AdapterConfig | None = None
         self._bus: Bus | None = None
         self._client: httpx.AsyncClient | None = None
@@ -109,6 +127,7 @@ class HarmonyAdapter:
         self._screens: dict[int, str] = {}     # slot -> product name, remotes with a screen
         self._icon: bytes | None = None        # the notification tile, encoded once
         self._api_url = os.environ.get("DIDA_API_URL", "").rstrip("/")
+        self._backup_due: float = 0.0             # monotonic time the next copy of the hub's setup is due
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
@@ -121,10 +140,11 @@ class HarmonyAdapter:
                 await self._cfg.load()
                 host = (self._cfg.get("host") or "").strip()
                 port = self._cfg.int("port", 8089)
-                if host != self._host or port != self._port:
-                    # Target changed (set, edited, or cleared) — drop the old client.
+                token = (self._cfg.get("token") or "").strip()
+                if (host, port, token) != (self._host, self._port, self._token):
+                    # Target or credential changed (set, edited, or cleared) — drop the old client.
                     await self._close_client()
-                    self._host, self._port = host, port
+                    self._host, self._port, self._token = host, port, token
                 if not self._host:
                     self.status.idle("no hub configured")
                 else:
@@ -134,6 +154,7 @@ class HarmonyAdapter:
                         await self._refresh_catalog()
                     await self._sync()
                     self._ensure_ws()
+                    await self._maybe_backup()
                     self.status.ok(f"{self._name} · {len(self._options)} activities")
             except asyncio.CancelledError:
                 raise
@@ -174,7 +195,8 @@ class HarmonyAdapter:
 
     async def _connect(self) -> None:
         self.status.connecting(f"{self._host}:{self._port}")
-        client = httpx.AsyncClient(base_url=f"http://{self._host}:{self._port}", timeout=10.0)
+        client = httpx.AsyncClient(base_url=f"http://{self._host}:{self._port}", timeout=10.0,
+                                   headers=self._auth_headers())
         # Assign self._client only AFTER the hub answers: a failed probe leaves no
         # half-open client, so we never claim ok() green over a dead hub.
         try:
@@ -192,6 +214,11 @@ class HarmonyAdapter:
         await self._publish_reach(True)
         await self._announce()
         log.info("harmony adapter up — %s, %d activities", self._name, len(self._options))
+
+    def _auth_headers(self) -> dict[str, str]:
+        """The hub's access token (API.md 11.3) on every request, the /ws upgrade
+        included. A hub with login off ignores it."""
+        return {"Authorization": f"Bearer {self._token}"} if self._token else {}
 
     async def _hub_name(self, client: httpx.AsyncClient) -> str:
         try:
@@ -216,6 +243,9 @@ class HarmonyAdapter:
 
     async def _get(self, client: httpx.AsyncClient, path: str) -> dict:
         r = await client.get(path)
+        if r.status_code in (401, 403):
+            raise PermissionError(f"the hub refused {path} (HTTP {r.status_code}): "
+                                  "set the hub's access token on the Harmony adapter")
         r.raise_for_status()
         return r.json()
 
@@ -309,7 +339,7 @@ class HarmonyAdapter:
             if self._session is None:
                 self._session = aiohttp.ClientSession()
             async with self._session.ws_connect(
-                f"http://{host}:{port}/ws", heartbeat=30.0
+                f"http://{host}:{port}/ws", heartbeat=30.0, headers=self._auth_headers(),
             ) as ws:
                 log.info("harmony: /ws connected")
                 async for msg in ws:
@@ -350,6 +380,7 @@ class HarmonyAdapter:
             self._note_cfg_version(frame.get("hub_config_version"))
         elif kind == "config_changed":
             self._note_cfg_files(frame.get("files"))
+            self._backup_soon()
 
     async def _on_activity_state(self, frame: dict) -> None:
         """A live activity change pushed by the hub — publish `source` at once
@@ -373,6 +404,7 @@ class HarmonyAdapter:
         if version != self._cfg_version:
             self._cfg_version = version
             self._catalog_dirty = True
+            self._backup_soon()
             log.info("harmony: hub config changed (v=%s) — catalog refresh queued", version)
 
     def _note_cfg_files(self, files: object) -> None:
@@ -392,6 +424,7 @@ class HarmonyAdapter:
         mtimes = {k: files.get(k) for k in CATALOG_FILES}
         if self._cfg_mtimes and mtimes != self._cfg_mtimes:
             self._catalog_dirty = True
+            self._backup_soon()
             log.info("harmony: hub config files changed while /ws was down — catalog refresh queued")
         self._cfg_mtimes = mtimes
 
@@ -643,12 +676,13 @@ class HarmonyAdapter:
         remote. A notification that loses its picture still goes out."""
         if not image:
             return None
-        if not image.startswith(SNAP_PREFIX) or not self._api_url:
+        snap = SNAP_PATH.match(image)
+        if snap is None or not self._api_url:
             log.warning("harmony: notification frame %r not fetched (api %r)", image, self._api_url)
             return None
         try:
             async with httpx.AsyncClient(timeout=8.0) as api:
-                r = await api.get(f"{self._api_url}{image}")
+                r = await api.get(f"{self._api_url}{snap.group(1)}")
                 r.raise_for_status()
             return await asyncio.to_thread(notify_pictures.frame_jpeg, r.content)
         except Exception as exc:
@@ -663,6 +697,68 @@ class HarmonyAdapter:
                 adapter=NAMESPACE, ts_ns=time.time_ns(), name=self._remote_name(slot),
                 device=HUB_ENTITY, device_name=self._name,
             ))
+
+    # --- a copy of the hub's setup (API.md 9.1) --------------------------------
+
+    def _backup_soon(self) -> None:
+        """The hub's setup changed: copy it once the hub has been quiet for
+        BACKUP_SETTLE_S, each further change pushing the copy back."""
+        self._backup_due = time.monotonic() + BACKUP_SETTLE_S
+
+    async def _maybe_backup(self) -> None:
+        if self._client is None or time.monotonic() < self._backup_due:
+            return
+        try:
+            stored = await self._backup()
+        except Exception as exc:
+            # The api's hub_backup_stale alert is what says it out loud; the copy is
+            # tried again after a pause, not on every poll.
+            self._backup_due = time.monotonic() + BACKUP_RETRY_S
+            log.warning("harmony: copy of the hub's setup failed, retry in %.0f s: %s",
+                        BACKUP_RETRY_S, exc, exc_info=not isinstance(exc, httpx.TransportError))
+            return
+        self._backup_due = time.monotonic() + BACKUP_EVERY_S
+        log.info("harmony: copy of the hub's setup taken (%s)", stored)
+
+    async def _backup(self) -> str:
+        """Read the hub's bundle and its uploaded icons and hand them to the api,
+        which keeps them. The bundle's own CRC is checked, so a body cut short on
+        the way is never kept as a copy."""
+        assert self._client is not None
+        r = await self._client.get("/export/bundle")
+        if r.status_code in (401, 403):
+            raise PermissionError(f"the hub refused /export/bundle (HTTP {r.status_code})")
+        r.raise_for_status()
+        body = r.content
+        crc = r.headers.get("x-checksum-crc32")
+        if crc is None or int(crc, 16) != zlib.crc32(body):
+            raise ValueError(f"the bundle's CRC32 {crc!r} does not match its {len(body)} bytes")
+        bundle = json.loads(body)
+        if not isinstance(bundle, dict) or bundle.get("version") != 1 or "activities" not in bundle:
+            raise ValueError("the hub's bundle is not a version 1 bundle with activities")
+        icons = await self._custom_icons()
+        # Compressed: the request travels as one bus message, and the uploaded icons
+        # alone may reach 512 kB (API.md 1.8).
+        copy = json.dumps({"bundle": body.decode(), "icons": icons}).encode()
+        return await self.broker.call(
+            "harmony_hub_backup", copy=base64.b64encode(zlib.compress(copy, 9)).decode(),
+            sha256=hashlib.sha256(copy).hexdigest(),
+        )
+
+    async def _custom_icons(self) -> dict[str, str]:
+        """filename → base64 PNG of each icon uploaded to the hub. One that does
+        not come fails the copy: a copy without it would not bring the setup back."""
+        assert self._client is not None
+        listed = await self._get(self._client, "/api/custom-icons")
+        out: dict[str, str] = {}
+        for item in listed.get("icons") or []:
+            url = str(item.get("url") or "")
+            if not CUSTOM_ICON_PATH.match(url):
+                raise ValueError(f"uploaded icon at {url!r} is not under /assets/icons/")
+            r = await self._client.get(url)
+            r.raise_for_status()
+            out[url.rsplit("/", 1)[1]] = base64.b64encode(r.content).decode()
+        return out
 
     async def stop(self) -> None:
         await self._close_client()

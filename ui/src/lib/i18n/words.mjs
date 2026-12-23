@@ -28,6 +28,7 @@ const HEATING = 'ui/src/lib/heating.ts';
 const FIELD_ROWS = 'ui/src/routes/settings/adapters/FieldRows.svelte';
 const ADAPTER_DEVICES = 'ui/src/routes/settings/adapters/adapterDevices.ts';
 const DEVICES_PAGE = 'ui/src/routes/settings/devices/+page.svelte';
+const DEVICE_ICONS = 'ui/src/lib/deviceIcons.ts';
 
 const API = 'services/api/src/dida_api';
 
@@ -67,7 +68,10 @@ const families = {
 	},
 	'alerts.rule': {
 		where: 'the rules services/api/src/dida_api/alerts.py evaluates',
-		members: () => all('services/api/src/dida_api/alerts.py', /"(\w+)" in rules/g)
+		members: () => [
+			...all('services/api/src/dida_api/alerts.py', /"(\w+)" in rules/g),
+			...all('services/api/src/dida_api/alerts.py', /rules\.get\("(\w+)"\)/g)
+		]
 	},
 	'system.orphanKind': {
 		where: 'WALKED_COLUMNS in core/src/dida_core/references.py and the reports in services/api/src/dida_api/orphans.py',
@@ -187,6 +191,10 @@ const families = {
 	'devices.elsewhere': {
 		where: `ELSEWHERE in ${DEVICES_PAGE}`,
 		members: () => quotedIn(ROOT, DEVICES_PAGE, /const ELSEWHERE = \[([^\]]*)\] as const/)
+	},
+	'fp.iconName': {
+		where: `DEVICE_MARKS in ${DEVICE_ICONS}`,
+		members: () => [...block(DEVICE_ICONS, /export const DEVICE_MARKS[^=]*= \{([\s\S]*?)\n\};/).matchAll(/^ {2}(\w+): \[/gm)].map((m) => m[1])
 	}
 };
 

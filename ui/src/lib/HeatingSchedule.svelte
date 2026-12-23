@@ -4,7 +4,7 @@
   // that is how heating is actually reasoned about ("warm at 06:30, back down at
   // 09:00"), and because it stays usable on a phone.
   import type { HeatingSlot } from "#lib/api.js";
-  import { Button, Field, Picks } from "#lib/kit/index.js";
+  import { Button, Field, Input, Picks, Select } from "#lib/kit/index.js";
   import { SCHEDULE_PROFILES } from "#lib/heating.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
 
@@ -32,6 +32,9 @@
   function patch(i: number, change: Partial<HeatingSlot>) {
     slots = slots.map((s, n) => (n === i ? { ...s, ...change } : s));
   }
+  const profiles = $derived(
+    SCHEDULE_PROFILES.map((p) => ({ value: p, label: t(`heating.profile.${p}` as MessageKey) })),
+  );
   // Chronological within the week — the order the day is actually lived.
   const ordered = $derived(
     slots.map((s, i) => ({ s, i })).sort((a, b) => a.s.at.localeCompare(b.s.at)),
@@ -43,14 +46,9 @@
   <div class="space-y-2">
     {#each ordered as { s, i } (i)}
       <div class="flex flex-wrap items-center gap-1.5 rounded border border-dida-border bg-dida-panel-2 p-2">
-        <input type="time" value={s.at} onchange={(e) => patch(i, { at: e.currentTarget.value })}
-          class="tabular-nums" />
-        <select value={s.profile} onchange={(e) => patch(i, { profile: e.currentTarget.value })}
-         >
-          {#each SCHEDULE_PROFILES as p (p)}
-            <option value={p}>{t(`heating.profile.${p}` as MessageKey)}</option>
-          {/each}
-        </select>
+        <Input type="time" value={s.at} label={t("heating.slotAt")} onchange={(v) => patch(i, { at: v })} />
+        <Select value={s.profile} options={profiles} label={t("heating.slotProfile")}
+          onchange={(v) => patch(i, { profile: v as HeatingSlot["profile"] })} />
         <div>
           <Picks
             many

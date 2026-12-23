@@ -3,11 +3,11 @@
   // has one to tell, its one glanceable value (the one its floor-plan marker
   // shows) and, for a single switch, the switch. Pressed, it opens into the
   // device's card.
+  import { deviceMarks } from "#lib/deviceIcons.js";
   import type { Snippet } from "svelte";
-  import DeviceIcon from "#lib/DeviceIcon.svelte";
   import CapabilityControl from "#lib/CapabilityControl.svelte";
   import { glance, hasPresenceCap, presenceOccupied, type DeviceType } from "#lib/capabilities.js";
-  import { Row, State, type MenuItem } from "#lib/kit/index.js";
+  import { Icon, Row, State, type MenuItem } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { clock } from "#lib/dt.js";
   import type { CapState, Device } from "#lib/store.svelte.js";
@@ -37,7 +37,7 @@
 
 <Row {name} {open} {ontoggle} {menu}>
   {#snippet head()}
-    <DeviceIcon {type} class="size-4 shrink-0 {lit ? 'text-dida-accent' : 'text-dida-text-muted'}" />
+    <span class="inline-flex shrink-0 {lit ? 'text-dida-accent' : 'text-dida-text-muted'}"><Icon marks={deviceMarks(type)} size={16} /></span>
     <span class="truncate font-semibold">{name}</span>
   {/snippet}
   {#snippet state()}

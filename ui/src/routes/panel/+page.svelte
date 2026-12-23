@@ -23,7 +23,7 @@
   import { onMount, onDestroy } from "svelte";
   import { clock, longDate, longDay } from "#lib/dt.js";
   import { t } from "#lib/i18n/index.js";
-  import { i18n } from "#lib/kit/index.js";
+  import { Icon, i18n } from "#lib/kit/index.js";
   import { goto } from "$app/navigation";
   import { auth } from "#lib/auth.svelte.js";
   import { api, Unauthorized, type Floor, type PanelConfig, type SlideshowPhoto } from "#lib/api.js";
@@ -498,7 +498,7 @@
             style="text-shadow:0 2px 16px rgba(0,0,0,0.9)">
             {#if photoPlace}
               <div class="flex items-center gap-2.5 text-4xl font-semibold leading-tight">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-7 shrink-0 opacity-80" aria-hidden="true"><path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Z"/><circle cx="12" cy="11" r="2"/></svg>
+                <span class="inline-flex shrink-0 opacity-80"><Icon name="pin" size={28} /></span>
                 <span>{photoPlace}</span>
               </div>
             {/if}

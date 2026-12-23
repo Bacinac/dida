@@ -7,7 +7,7 @@
   import { errMsg } from "#lib/errors.js";
   import { devices } from "#lib/store.svelte.js";
   import { auth } from "#lib/auth.svelte.js";
-  import { Button, PageActions, SaveButton, Tag, formatNumber } from "#lib/kit/index.js";
+  import { Button, Icon, Input, PageActions, Select, SaveButton, Tag, formatNumber } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { isoDate } from "#lib/dt.js";
   import { SECTION_TITLE_CLASS } from "#lib/ui/index.js";
@@ -163,9 +163,9 @@
 
 <div class="mb-3 flex flex-wrap items-center gap-2">
   <div class="flex items-center gap-1">
-    <Button onclick={() => shiftDay(-1)} label={t("energy.prevDay")}>‹</Button>
-    <input type="date" bind:value={dateStr} max={todayISO()} />
-    <Button onclick={() => shiftDay(1)} disabled={isToday} label={t("energy.nextDay")}>›</Button>
+    <Button onclick={() => shiftDay(-1)} label={t("energy.prevDay")}><Icon name="left" /></Button>
+    <Input type="date" bind:value={dateStr} max={todayISO()} label={t("energy.day")} />
+    <Button onclick={() => shiftDay(1)} disabled={isToday} label={t("energy.nextDay")}><Icon name="right" /></Button>
     {#if !isToday}
       <Button onclick={() => (dateStr = todayISO())}>{t("energy.today")}</Button>
     {/if}
@@ -203,9 +203,9 @@
     <div class="rounded-lg border border-dida-border bg-dida-panel p-3">
       <div class="text-s text-dida-text-muted">{t("energy.import")} / {t("energy.export")}</div>
       <div class="mt-1 text-m font-semibold">
-        <span class="text-dida-import">↓ {kwh(totals.import)}</span>
+        <span class="inline-flex items-center gap-0.5 text-dida-import"><Icon name="arrow-down" />{kwh(totals.import)}</span>
         <span class="mx-1 text-dida-text-faint">·</span>
-        <span class="text-dida-warn">↑ {kwh(totals.export)}</span>
+        <span class="inline-flex items-center gap-0.5 text-dida-warn"><Icon name="arrow-up" />{kwh(totals.export)}</span>
       </div>
     </div>
   </div>
@@ -310,9 +310,8 @@
                     {#if !m.exposed}
                       <Tag tone="warn" title={t("energy.meterOffHint")}>{t("energy.meterOff")}</Tag>
                     {/if}
-                    <select bind:value={roles[m.entity_id]} class="shrink-0">
-                      {#each allRoles as r (r)}<option value={r}>{roleLabel(r)}</option>{/each}
-                    </select>
+                    <Select bind:value={roles[m.entity_id]} label={meterName(m.entity_id)}
+                      options={allRoles.map((r) => ({ value: r, label: roleLabel(r) }))} />
                   </div>
                 {/each}
               </div>

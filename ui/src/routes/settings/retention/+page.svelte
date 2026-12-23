@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { api, type RetentionClass, type RetentionOverride } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { adapterLabel, capLabel, CAP_GROUPS, capGroupIndex, classColor } from "#lib/capabilities.js";
   import { devices } from "#lib/store.svelte.js";
   import EntityPicker, { pickerItem } from "#lib/EntityPicker.svelte";
-  import { Button, Card, PageActions, SaveButton, formatNumber, toasts } from "#lib/kit/index.js";
+  import { Button, Card, Input, PageActions, SaveButton, Select, formatNumber, toasts, type Option } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import { SECTION_TITLE_CLASS } from "#lib/ui/index.js";
@@ -22,12 +22,14 @@
   let ovEntity = $state("");
   let ovCap = $state("");
   let ovClass = $state("");
+  let bulk = $state("");
 
   const snap = () => JSON.stringify({ classes, caps, overrides });
   const dirty = $derived(snapshot !== "" && snap() !== snapshot);
   const classNames = $derived(classes.map((c) => c.name));
   const capList = $derived([...new Set([...known, ...Object.keys(caps)])].sort());
   const classLabel = (name: string) => classes.find((c) => c.name === name)?.label || name;
+  const classOptions = $derived<Option[]>(classNames.map((n) => ({ value: n, label: classLabel(n) })));
 
   // An override names a real entity and one of ITS capabilities — picked, not
   // typed: a hand-typed id that names nothing would sit there doing nothing.
@@ -149,21 +151,27 @@
               <td class="py-1.5 pr-3">
                 <div class="flex items-center gap-2">
                   <span class="size-2.5 shrink-0 rounded-full" style="background:{classColor(cls.name)}"></span>
-                  <input class="w-40" bind:value={cls.label} />
+                  <Input chars={14} bind:value={cls.label} label={t("retention.class")} />
                   <span class="font-mono text-xs text-dida-text-faint">{cls.name}</span>
                 </div>
               </td>
-              <td class="px-2 py-1.5 align-top">
-                <input type="number" min="0" class="w-24" bind:value={cls.days_raw} />
-                <div class="mt-0.5 text-xs text-dida-text-faint">{yrs(cls.days_raw)}</div>
+              <td class="px-2 py-1.5">
+                <div class="flex items-center gap-2">
+                  <Input type="number" min={0} chars={6} bind:value={cls.days_raw} label="{cls.label} · {t('retention.tierRaw')}" />
+                  <span class="whitespace-nowrap text-xs text-dida-text-faint">{yrs(cls.days_raw)}</span>
+                </div>
               </td>
-              <td class="px-2 py-1.5 align-top">
-                <input type="number" min="0" class="w-24" bind:value={cls.days_1h} />
-                <div class="mt-0.5 text-xs text-dida-text-faint">{yrs(cls.days_1h)}</div>
+              <td class="px-2 py-1.5">
+                <div class="flex items-center gap-2">
+                  <Input type="number" min={0} chars={6} bind:value={cls.days_1h} label="{cls.label} · {t('retention.tier1h')}" />
+                  <span class="whitespace-nowrap text-xs text-dida-text-faint">{yrs(cls.days_1h)}</span>
+                </div>
               </td>
-              <td class="px-2 py-1.5 align-top">
-                <input type="number" min="0" class="w-24" bind:value={cls.days_1d} />
-                <div class="mt-0.5 text-xs text-dida-text-faint">{yrs(cls.days_1d)}</div>
+              <td class="px-2 py-1.5">
+                <div class="flex items-center gap-2">
+                  <Input type="number" min={0} chars={6} bind:value={cls.days_1d} label="{cls.label} · {t('retention.tier1d')}" />
+                  <span class="whitespace-nowrap text-xs text-dida-text-faint">{yrs(cls.days_1d)}</span>
+                </div>
               </td>
             </tr>
           {/each}
@@ -208,15 +216,13 @@
             {#if open}
               <div class="px-3 pb-3">
                 <div class="mb-3 flex justify-end">
-                  <select
-                    class="w-40 text-dida-text-muted"
-                    value=""
-                    title={t("retention.setAll")}
-                    onchange={(e) => { bulkAssign(grp.caps, e.currentTarget.value); e.currentTarget.value = ""; }}
-                  >
-                    <option value="" disabled>{t("retention.setAll")}</option>
-                    {#each classNames as n (n)}<option value={n}>{classLabel(n)}</option>{/each}
-                  </select>
+                  <Select
+                    bind:value={bulk}
+                    options={classOptions}
+                    placeholder={t("retention.setAll")}
+                    label={t("retention.setAll")}
+                    onchange={async (v) => { bulkAssign(grp.caps, v); await tick(); bulk = ""; }}
+                  />
                 </div>
                 <div class="grid gap-2" style="grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))">
                   {#each grp.caps as cap (cap)}
@@ -227,13 +233,12 @@
                       <span class="truncate text-m" title={cap}>
                         {capLabel(cap)}<span class="ml-1.5 font-mono text-xs text-dida-text-faint">{cap}</span>
                       </span>
-                      <select
-                        class="w-full"
+                      <Select
+                        wide
                         value={caps[cap] ?? "default"}
-                        onchange={(e) => (caps = { ...caps, [cap]: e.currentTarget.value })}
-                      >
-                        {#each classNames as n (n)}<option value={n}>{classLabel(n)}</option>{/each}
-                      </select>
+                        options={classOptions}
+                        onchange={(v) => (caps = { ...caps, [cap]: v })}
+                      />
                     </label>
                   {/each}
                 </div>
@@ -270,12 +275,8 @@
         <EntityPicker bind:value={ovEntity} items={ovItems}
           onchange={(id) => (ovCap = ovCapsOf(id)[0] ?? "")} />
       </div>
-      <select class="w-44" bind:value={ovCap}>
-        {#each ovCapsOf(ovEntity) as cp (cp)}<option value={cp}>{capLabel(cp)}</option>{/each}
-      </select>
-      <select class="w-full" bind:value={ovClass}>
-        {#each classNames as n (n)}<option value={n}>{classLabel(n)}</option>{/each}
-      </select>
+      <Select bind:value={ovCap} options={ovCapsOf(ovEntity).map((cp) => ({ value: cp, label: capLabel(cp) }))} label={t("retention.capability")} />
+      <Select bind:value={ovClass} options={classOptions} label={t("retention.class")} />
       <Button disabled={!ovEntity.trim() || !ovCap.trim()} onclick={addOverride}>{t("retention.add")}</Button>
     </div>
   </Card>

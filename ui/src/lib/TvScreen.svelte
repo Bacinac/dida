@@ -4,7 +4,7 @@
   // directly over ADB — its own nav press-buttons + this device as the transport /
   // volume target — so it's reliable regardless of the Harmony activity.
   import { t } from "#lib/i18n/index.js";
-  import { Tag } from "#lib/kit/index.js";
+  import { Icon, Tag } from "#lib/kit/index.js";
   import { mediaArt, mediaTitle } from "#lib/media.js";
   import Remote from "#lib/Remote.svelte";
   import { devices, type Device } from "#lib/store.svelte.js";
@@ -31,9 +31,7 @@
       <img src={art} alt="" onerror={() => (artFailed = true)} class="h-full w-full object-contain" />
     {:else}
       <div class="grid h-full w-full place-items-center text-dida-text-faint">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" class="size-12">
-          <rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" />
-        </svg>
+        <Icon name="screen" size={48} />
       </div>
     {/if}
     <div class="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/75 to-transparent p-2.5">

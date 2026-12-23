@@ -4,7 +4,7 @@
   import { errMsg } from "#lib/errors.js";
   import { devices } from "#lib/store.svelte.js";
   import { persons } from "#lib/presence.js";
-  import { Button, Card, SaveButton, Tag, dialog, formatNumber } from "#lib/kit/index.js";
+  import { Button, Card, Input, SaveButton, Tag, Toggle, dialog, formatNumber } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import ZoneMap from "#lib/ZoneMap.svelte";
@@ -85,20 +85,17 @@
   <Card>
     <div class="mb-4"><ZoneMap {zones} {people} focus={focusZone} onCreate={createZoneAt} onMove={moveZone} /></div>
     <div class="mb-4 flex flex-wrap items-end gap-2">
-      <input bind:value={nzName} placeholder={t("zones.name")}
-        />
-      <input bind:value={nzLat} inputmode="decimal" placeholder={t("zones.lat")}
-        class="w-32 font-mono" />
-      <input bind:value={nzLon} inputmode="decimal" placeholder={t("zones.lon")}
-        class="w-32 font-mono" />
-      <input bind:value={nzRadius} inputmode="numeric" placeholder={t("zones.radius")}
-        class="w-24 font-mono" />
+      <Input bind:value={nzName} placeholder={t("zones.name")} label={t("zones.name")} />
+      <Input type="number" step="any" bind:value={nzLat} placeholder={t("zones.lat")} label={t("zones.lat")} chars={17} mono />
+      <Input type="number" step="any" bind:value={nzLon} placeholder={t("zones.lon")} label={t("zones.lon")} chars={17} mono />
+      <Input type="number" min={0} bind:value={nzRadius} placeholder={t("zones.radius")} label={t("zones.radius")} chars={6} mono />
       <label class="tap flex items-center gap-1.5 text-m text-dida-text-muted">
-        <input type="checkbox" bind:checked={nzHome} class="accent-dida-accent" />{t("zones.home")}
+        <Toggle size="small" checked={nzHome} onclick={() => (nzHome = !nzHome)} label={t("zones.home")} />{t("zones.home")}
       </label>
       <Button tone="primary" onclick={addZone}>{t("zones.add")}</Button>
       {#if zoneMsg}<span class="text-s text-dida-danger">{zoneMsg}</span>{/if}
     </div>
+    <div class="overflow-x-auto">
     <table class="w-full text-m">
       <thead class="text-left text-s text-dida-text-muted">
         <tr>
@@ -117,9 +114,9 @@
               {#if z.is_home}<Tag tone="busy">{t("zones.home")}</Tag>{/if}
             </td>
             {#if editZoneId === z.id}
-              <td class="py-1.5"><input bind:value={ezLat} inputmode="decimal" class="w-28 font-mono" /></td>
-              <td class="py-1.5"><input bind:value={ezLon} inputmode="decimal" class="w-28 font-mono" /></td>
-              <td class="py-1.5"><input bind:value={ezRadius} inputmode="numeric" class="w-20 font-mono" /></td>
+              <td class="py-1.5"><Input type="number" step="any" bind:value={ezLat} label={t("zones.lat")} chars={9} mono /></td>
+              <td class="py-1.5"><Input type="number" step="any" bind:value={ezLon} label={t("zones.lon")} chars={9} mono /></td>
+              <td class="py-1.5"><Input type="number" min={0} bind:value={ezRadius} label={t("zones.radius")} chars={5} mono /></td>
               <td class="py-1.5 text-right">
                 <SaveButton size="small" dirty={!(Number(ezLat) === z.latitude && Number(ezLon) === z.longitude && Number(ezRadius) === z.radius_m)} onclick={() => saveZone(z)} />
                 <Button size="small" onclick={() => { editZoneId = null; }} label={t("common.cancel")}>✕</Button>
@@ -142,5 +139,6 @@
         {/each}
       </tbody>
     </table>
+    </div>
   </Card>
 {/if}

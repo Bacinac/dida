@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Button, Picks, SaveButton } from "#lib/kit/index.js";
+  import { Button, Picks, SaveButton, Select } from "#lib/kit/index.js";
   import { api, type PanelConfig } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
@@ -145,12 +145,8 @@
     <div>
       <span class="{SECTION_TITLE_CLASS} block">{t("panel.presence")}</span>
       <p class="mt-0.5 mb-2 text-s text-dida-text-faint">{t("panel.presenceHint")}</p>
-      <select bind:value={cfg.presence_entity} class="w-full">
-        <option value="">{t("panel.presenceAlways")}</option>
-        {#each presenceInRoom as o (o.id)}
-          <option value={o.id}>{o.label}</option>
-        {/each}
-      </select>
+      <Select bind:value={cfg.presence_entity} options={presenceInRoom.map((o) => ({ value: o.id, label: o.label }))}
+        none={t("panel.presenceAlways")} label={t("panel.presence")} wide />
       {#if presenceScoped}
         <p class="mt-1 text-s text-dida-text-faint">{t("panel.presenceScoped")}</p>
       {/if}

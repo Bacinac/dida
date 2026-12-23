@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Button, Card, Field, Notice, SaveButton } from "#lib/kit/index.js";
+  import { Button, Card, Field, Input, Notice, SaveButton } from "#lib/kit/index.js";
   import { api, type LanStatus } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -246,7 +246,7 @@
     <Card>
       <Field label={t("discover.subnetsLabel")} hint={t("discover.subnetsHelp")} id="iot-subnets">
         <div class="flex flex-wrap items-center gap-2">
-          <input id="iot-subnets" bind:value={subnets} placeholder="203.0.113.0/24" autocomplete="off" class="w-full min-w-64 flex-1" />
+          <div class="min-w-64 flex-1"><Input id="iot-subnets" bind:value={subnets} placeholder="203.0.113.0/24" autocomplete="off" wide /></div>
           <SaveButton size="small" dirty={subnets.trim() !== subnetsSaved.trim()} saving={subnetsBusy} blocked={!!subnetConflict} onclick={saveSubnets} />
           {#if subnetConflict}
             <Notice tone="warn">{t("net.subnetVlanConflict", { subnet: subnetConflict.tok, vid: subnetConflict.vid })}</Notice>
@@ -263,18 +263,16 @@
   <Section title={t("net.hostTitle")}>
     <Card>
       <Field label={t("net.lanIpLabel")} hint={t("net.lanIpHelp")} id="lan-ip">
-        <input id="lan-ip" bind:value={host.lan_ip} placeholder="192.0.2.10"
-          autocomplete="off" class="w-full font-mono" />
+        <Input id="lan-ip" bind:value={host.lan_ip} placeholder="192.0.2.10" autocomplete="off" wide mono />
       </Field>
-      <Field label={t("net.opusUrlLabel")} hint={t("net.opusUrlHelp")} id="opus-url">
-        <input id="opus-url" bind:value={host.opus_url} placeholder="http://192.0.2.102:8098"
-          autocomplete="off" class="w-full" />
-      </Field>
+      <Field label={t("net.opusUrlLabel")} hint={t("net.opusUrlHelp")} id="opus-url"
+        bind:value={host.opus_url} placeholder="http://192.0.2.102:8098" autocomplete="off" />
       <Field label={t("net.opusTokenLabel")} hint={t("net.opusTokenHelp")} id="opus-token">
         <div class="flex flex-wrap items-center gap-2">
-          <input id="opus-token" type="password" bind:value={opusToken} autocomplete="new-password"
-            placeholder={opusConfigured ? t("settings.keySavedPlaceholder") : ""}
-            class="w-full font-mono min-w-60 flex-1" />
+          <div class="min-w-60 flex-1">
+            <Input id="opus-token" type="password" bind:value={opusToken} autocomplete="new-password" wide mono
+              placeholder={opusConfigured ? t("settings.keySavedPlaceholder") : ""} />
+          </div>
           <span class="text-s {opusConfigured ? 'text-dida-ok' : 'text-dida-text-faint'}">{opusConfigured ? t("net.opusConfigured") : t("net.opusMissing")}</span>
           <Button size="small" onclick={checkOpus} disabled={opusChecking}>{t("net.opusCheck")}</Button>
           {#if opusCheck}<span class="text-s {opusCheck.ok ? 'text-dida-ok' : 'text-dida-danger'}">{opusCheck.detail}</span>{/if}
@@ -283,14 +281,13 @@
       <Field label={t("net.radioPlayerLabel")} hint={t("net.radioPlayerHelp")}>
         <EntityPicker bind:value={radioPlayer} items={playerItems} placeholder={t("net.radioPlayerPick")} />
       </Field>
-      <Field label={t("net.appUrlLabel")} hint={t("net.appUrlHelp")} id="app-url">
-        <input id="app-url" bind:value={host.app_url} placeholder="https://dida.example.com"
-          autocomplete="off" class="w-full" />
-      </Field>
+      <Field label={t("net.appUrlLabel")} hint={t("net.appUrlHelp")} id="app-url"
+        bind:value={host.app_url} placeholder="https://dida.example.com" autocomplete="off" />
       <Field label={t("net.parentLabel")} hint={t("net.parentHelp")} id="net-parent">
         <div class="flex flex-wrap items-center gap-2">
-          <input id="net-parent" bind:value={host.net_parent} placeholder="eth0"
-            autocomplete="off" class="w-full min-w-40" />
+          <div class="min-w-40 flex-1">
+            <Input id="net-parent" bind:value={host.net_parent} placeholder="eth0" autocomplete="off" wide />
+          </div>
           <SaveButton size="small" dirty={hostDirty} saving={hostBusy} onclick={saveHost} />
           {#if hostMsg}<Notice>{hostMsg}</Notice>{/if}
         </div>
@@ -304,7 +301,7 @@
     <Card>
       <Field label={t("vlan.label")} hint={t("vlan.help")} id="managed-vlans">
         <div class="flex flex-wrap items-center gap-2">
-          <input id="managed-vlans" bind:value={vlans} placeholder="20" autocomplete="off" class="w-full min-w-64 flex-1" />
+          <div class="min-w-64 flex-1"><Input id="managed-vlans" bind:value={vlans} placeholder="20" autocomplete="off" wide /></div>
           <SaveButton size="small" dirty={vlans.trim() !== vlansSaved.trim()} saving={vlanBusy} onclick={saveVlans} />
           {#if vlanMsg}<Notice>{vlanMsg}</Notice>{/if}
         </div>
@@ -320,14 +317,14 @@
           {@render tile(`VLAN ${vid}`, s.iface, false)}
           {@render tile(t("net.address"), s.address || t("vlan.pending"), !!s.address)}
           <div class="rounded-lg border border-dida-border bg-dida-panel-2 p-3">
-            <p class="text-s text-dida-text-muted">{t("net.mac")}</p>
-            <input value={vlanConfig[vid]?.mac ?? ""} oninput={(e) => vlanCfg(vid, "mac", e.currentTarget.value)}
-              placeholder={s.mac || "aa:bb:cc:dd:ee:ff"} autocomplete="off" spellcheck="false" class="w-full font-mono mt-1" />
+            <p class="mb-1 text-s text-dida-text-muted">{t("net.mac")}</p>
+            <Input bind:value={() => vlanConfig[vid]?.mac ?? "", (v) => vlanCfg(vid, "mac", String(v ?? ""))}
+              placeholder={s.mac || "aa:bb:cc:dd:ee:ff"} autocomplete="off" label={t("net.mac")} wide mono />
           </div>
           <div class="rounded-lg border border-dida-border bg-dida-panel-2 p-3">
-            <p class="text-s text-dida-text-muted">{t("net.hostname")}</p>
-            <input value={vlanConfig[vid]?.hostname ?? ""} oninput={(e) => vlanCfg(vid, "hostname", e.currentTarget.value)}
-              placeholder="dida-iot" autocomplete="off" spellcheck="false" class="w-full mt-1" />
+            <p class="mb-1 text-s text-dida-text-muted">{t("net.hostname")}</p>
+            <Input bind:value={() => vlanConfig[vid]?.hostname ?? "", (v) => vlanCfg(vid, "hostname", String(v ?? ""))}
+              placeholder="dida-iot" autocomplete="off" label={t("net.hostname")} wide />
           </div>
         </div>
         <div class="mt-3 flex items-center justify-between gap-3">

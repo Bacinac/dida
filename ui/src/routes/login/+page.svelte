@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { Button, Notice } from "#lib/kit/index.js";
+  import { Button, Field, Notice } from "#lib/kit/index.js";
   import { page } from "$app/state";
   import { auth } from "#lib/auth.svelte.js";
   import { Unauthorized } from "#lib/api.js";
@@ -41,23 +41,16 @@
       <Brand size="md" />
     </div>
 
-    <label class="block text-s text-dida-text-muted" for="u">{t("login.username")}</label>
-    <input
-      id="u" bind:value={username} autocomplete="username" required
-      class="mb-3 mt-1 w-full"
-    />
-
-    <label class="block text-s text-dida-text-muted" for="p">{t("login.password")}</label>
-    <input
-      id="p" type="password" bind:value={password} autocomplete="current-password" required
-      class="mb-4 mt-1 w-full"
-    />
+    <div class="mb-4 flex flex-col gap-3">
+      <Field id="u" label={t("login.username")} bind:value={username} autocomplete="username" />
+      <Field id="p" label={t("login.password")} type="password" bind:value={password} autocomplete="current-password" />
+    </div>
 
     {#if err}
       <Notice tone="err">{err}</Notice>
     {/if}
 
-    <div class="grid"><Button tone="primary" type="submit" disabled={busy}
+    <div class="grid"><Button tone="primary" type="submit" disabled={busy || !username || !password}
     >{busy ? t("login.submitting") : t("login.title")}</Button></div>
   </form>
 </div>

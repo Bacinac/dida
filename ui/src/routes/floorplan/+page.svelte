@@ -6,14 +6,13 @@
   import { api, type VacuumLive, type VacuumMap, type VacuumMapEntry, type VacuumPlacement, type FloorPoly, type Floor, type Area, type Border, type SensorConfig } from "#lib/api.js";
   import { capLabel, capMeta, formatValue, stateColor, optionLabel } from "#lib/capabilities.js";
   import { primaryCap, readingDefaultIn, stripCap, type RoomCap, type RoomReading } from "#lib/roomSensors.js";
-  import { ICON_LIST } from "#lib/deviceIcons.js";
+  import { ICON_LIST, deviceMarks, iconName } from "#lib/deviceIcons.js";
   import { pointInPolygon, polygonCentroid, toPoints } from "#lib/floorGeometry.js";
   import { buildGlows, buildPlanItems, buildRoomLabels, DEFAULT_R, isPlacedAny, isPlug, isSensorLabel, itemPosOn, opensControls, planCandidates, type PlaceItem, type RoomLabelItem } from "#lib/floorplanItems.js";
   import FloorControl from "#lib/FloorControl.svelte";
   import DeviceDetail from "#lib/DeviceDetail.svelte";
   import FloorGlow from "#lib/FloorGlow.svelte";
   import FloorplanPlaceholder from "#lib/FloorplanPlaceholder.svelte";
-  import DeviceIcon from "#lib/DeviceIcon.svelte";
   import FloorMarker from "#lib/FloorMarker.svelte";
   import FloorSensorLabel from "#lib/FloorSensorLabel.svelte";
   import RoomSensorLabel from "#lib/RoomSensorLabel.svelte";
@@ -22,7 +21,7 @@
   import { replay } from "#lib/replay.svelte.js";
   import PresencePanel from "#lib/PresencePanel.svelte";
   import EntryPanel from "#lib/EntryPanel.svelte";
-  import { Button, PageActions, Picks, SaveButton, formatNumber, narrow, toasts } from "#lib/kit/index.js";
+  import { Icon, Button, Input, PageActions, Picks, SaveButton, Select, Toggle, formatNumber, narrow, toasts } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import { ui } from "#lib/shell.svelte.js";
@@ -1210,7 +1209,7 @@
     {#if adminActs && edit}{@render arrangeAct()}{/if}
     <div class="relative">
       <span bind:this={menuBtn} class="contents">
-        <Button square selected={menuOpen} label={t("fp.menu")} title={t("fp.menu")} onclick={() => (menuOpen = !menuOpen)}>⋯</Button>
+        <Button square selected={menuOpen} label={t("fp.menu")} title={t("fp.menu")} onclick={() => (menuOpen = !menuOpen)}><Icon name="more" size={16} /></Button>
       </span>
       {#if menuOpen}
         <div class="absolute right-0 top-full z-50 mt-1 flex w-max flex-col gap-1 rounded-lg border border-dida-border bg-dida-panel p-1.5 shadow-xl *:w-full">
@@ -1240,14 +1239,11 @@
 {#snippet roomOptions(r: RoomItem)}
   <p class="mb-2 truncate pr-7 text-m font-semibold">{r.areaId != null ? devices.areaName(r.areaId) : t("fp.areaN", { n: r.n ?? 0 })}</p>
   {#if r.areaId == null}
-    <select value="" onchange={(e) => assignRoom(r, e.currentTarget.value)}
-      class="mb-2 w-full">
-      <option value="">{t("fp.assignTo")}</option>
-      <option value="__new__">{t("fp.newRoom")}</option>
-      {#each assignableAreas as a (a.id)}
-        <option value={a.id}>{devices.roomLabel(a)}</option>
-      {/each}
-    </select>
+    <div class="mb-2">
+      <Select value="" wide placeholder={t("fp.assignTo")} label={t("fp.assignTo")} onchange={(v) => assignRoom(r, v)}
+        options={[{ value: "__new__", label: t("fp.newRoom") },
+                  ...assignableAreas.map((a) => ({ value: String(a.id), label: devices.roomLabel(a) }))]} />
+    </div>
   {:else}
     <div class="mb-2 *:w-full"><Button size="small" tone="danger" onclick={() => r.areaId != null && clearArea(r.areaId)}>{t("fp.clearArea")}</Button></div>
   {/if}
@@ -1270,9 +1266,9 @@
         ondragover={(e) => { if (edit && dragCap) e.preventDefault(); }}
         ondrop={(e) => { if (edit && dragCap) { e.preventDefault(); reorderCap(rl, dragCap, rc.cap); dragCap = null; } }}>
         {#if edit}
-          <span class="shrink-0 cursor-grab text-dida-text-faint" title={t("fp.reorder")}>⠿</span>
-          <input type="checkbox" checked={!rc.hidden} onchange={() => toggleCap(rl.area, rc.cap)}
-            title={t("fp.showValue")} class="shrink-0 accent-dida-accent" />
+          <span class="inline-flex shrink-0 cursor-grab text-dida-text-faint" title={t("fp.reorder")}><Icon name="grip" /></span>
+          <Toggle size="small" checked={!rc.hidden} onclick={() => toggleCap(rl.area, rc.cap)}
+            title={t("fp.showValue")} label={t("fp.showValue")} />
         {/if}
         <span class="min-w-0 flex-1 truncate text-s text-dida-text-muted">{capLabel(rc.cap)}</span>
         {#if rc.mean != null}
@@ -1289,8 +1285,8 @@
         <div class="mb-1 ml-5 flex flex-col gap-0.5 border-l border-dida-border pl-2">
           {#each rc.readings as r (r.entityId)}
             <label class="tap flex items-center gap-2 text-xs text-dida-text-muted">
-              <input type="checkbox" checked={r.included} onchange={() => toggleSensor(rc, rl.area, r.entityId)} class="shrink-0 accent-dida-accent" />
-              <span class="min-w-0 flex-1 truncate">{#if r.secondary}<span class="text-dida-text-faint" title={t("fp.thermostat")}>⚙ </span>{/if}{r.name}</span>
+              <Toggle size="small" checked={r.included} onclick={() => toggleSensor(rc, rl.area, r.entityId)} label={r.name} />
+              <span class="min-w-0 flex-1 truncate">{#if r.secondary}<span class="mr-1 inline-flex align-middle text-dida-text-faint" title={t("fp.thermostat")}><Icon marks={deviceMarks("thermostat")} size={12} /></span>{/if}{r.name}</span>
               <span class="shrink-0 tabular-nums {stateColor(rc.cap, r.value)}">{formatValue(rc.cap, r.value)}{unit(rc.cap)}</span>
             </label>
           {/each}
@@ -1315,9 +1311,9 @@
     <button type="button" onclick={() => setIcon(ci, null)} title={t("fp.iconAuto")}
       class="tap grid aspect-square place-items-center rounded border text-2xs {ci.styleId && !live?.icon ? 'border-dida-accent text-dida-accent' : 'border-dida-border text-dida-text-muted hover:border-dida-accent'}">A</button>
     {#each ICON_LIST as ic (ic)}
-      <button type="button" onclick={() => setIcon(ci, ic)} title={ic}
+      <button type="button" onclick={() => setIcon(ci, ic)} title={iconName(ic)} aria-label={iconName(ic)}
         class="tap grid aspect-square place-items-center rounded border {(live?.icon ?? ci.icon) === ic ? 'border-dida-accent text-dida-accent' : 'border-dida-border text-dida-text-muted hover:border-dida-accent'}">
-        <DeviceIcon type={ic} class="size-4" />
+        <Icon marks={deviceMarks(ic)} size={16} />
       </button>
     {/each}
   </div>
@@ -1486,15 +1482,13 @@
         {#if (vacMap?.maps.length ?? 0) > 1}
           <label class="mb-2 flex items-center gap-2">
             <span class="w-14 shrink-0 text-dida-text-muted">{t("fp.whichMap")}</span>
-            <select value={vacPick}
-              onchange={(e) => { vacPick = e.currentTarget.value;
-                                 const m = vacMap?.maps.find((x) => x.map_id === vacPick);
-                                 if (m?.placement) vacPlace = { ...vacPlace, ...m.placement }; }}
-              class="flex-1">
-              {#each vacMap?.maps ?? [] as m (m.map_id)}
-                <option value={m.map_id}>{m.map_name || m.map_id}{m.placement?.floor ? ` · ${m.placement.floor}` : ""}</option>
-              {/each}
-            </select>
+            <span class="min-w-0 flex-1">
+              <Select value={vacPick ?? ""} wide
+                options={(vacMap?.maps ?? []).map((m) => ({ value: m.map_id, label: `${m.map_name || m.map_id}${m.placement?.floor ? ` · ${m.placement.floor}` : ""}` }))}
+                onchange={(v) => { vacPick = v;
+                                   const m = vacMap?.maps.find((x) => x.map_id === vacPick);
+                                   if (m?.placement) vacPlace = { ...vacPlace, ...m.placement }; }} />
+            </span>
           </label>
         {/if}
         <label class="mb-1 flex items-center gap-2">
@@ -1508,9 +1502,9 @@
              slider that can sit at 3.5° only ever finds the mistake. -->
         <div class="mb-1 flex items-center gap-2">
           <span class="w-14 shrink-0 text-dida-text-muted">{t("fp.turn")}</span>
-          <Button size="small" onclick={() => (vacPlace = { ...vacPlace, rotation: quarter(vacPlace.rotation, -1) })} title={t("fp.turnLeft")} label={t("fp.turnLeft")}>↺</Button>
+          <Button size="small" onclick={() => (vacPlace = { ...vacPlace, rotation: quarter(vacPlace.rotation, -1) })} title={t("fp.turnLeft")} label={t("fp.turnLeft")}><Icon name="rotate-left" /></Button>
           <span class="flex-1 text-center tabular-nums">{quarter(vacPlace.rotation, 0)}°</span>
-          <Button size="small" onclick={() => (vacPlace = { ...vacPlace, rotation: quarter(vacPlace.rotation, 1) })} title={t("fp.turnRight")} label={t("fp.turnRight")}>↻</Button>
+          <Button size="small" onclick={() => (vacPlace = { ...vacPlace, rotation: quarter(vacPlace.rotation, 1) })} title={t("fp.turnRight")} label={t("fp.turnRight")}><Icon name="rotate-right" /></Button>
         </div>
         <label class="mb-1 flex items-center gap-2">
           <span class="w-14 shrink-0 text-dida-text-muted">{t("fp.fade")}</span>
@@ -1518,8 +1512,8 @@
             oninput={(e) => (vacPlace = { ...vacPlace, opacity: +e.currentTarget.value })} />
         </label>
         <label class="mb-2 flex items-center gap-2">
-          <input type="checkbox" checked={vacPlace.mirrored} class="accent-dida-accent"
-            onchange={(e) => (vacPlace = { ...vacPlace, mirrored: e.currentTarget.checked })} />
+          <Toggle size="small" checked={!!vacPlace.mirrored} label={t("fp.mirror")}
+            onclick={() => (vacPlace = { ...vacPlace, mirrored: !vacPlace.mirrored })} />
           <span>{t("fp.mirror")}</span>
         </label>
         <p class="mb-2 text-dida-text-faint">{t("fp.impliesWidth", { m: formatNumber(planMetres, { maximumFractionDigits: 1 }) })}</p>
@@ -1607,7 +1601,7 @@
           {/if}
           {#if edit && mode === "devices"}
             <button type="button" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); clearItem(it); }}
-              aria-label={t("fp.removeFromPlan")} class="absolute -right-1.5 -top-1.5 grid size-4 place-items-center rounded-full border border-dida-danger/60 bg-dida-danger/90 text-2xs leading-none text-white">✕</button>
+              aria-label={t("fp.removeFromPlan")} class="absolute -right-1.5 -top-1.5 grid size-4 place-items-center rounded-full border border-dida-danger/60 bg-dida-danger/90 text-2xs leading-none text-white"><Icon name="close" size={10} /></button>
           {/if}
         </div>
       {/if}
@@ -1649,7 +1643,7 @@
         onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); switchFloor(); } }}
         role="button" tabindex="0" aria-label={t("fp.switchFloor")}>
         <div class="flex items-center gap-1.5 rounded-full border border-dida-border bg-dida-panel/85 px-2.5 py-1.5 shadow backdrop-blur-sm hover:border-dida-accent">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-4 text-dida-accent"><path d="M3 20h4v-4h4v-4h4V8h4V4" /></svg>
+          <span class="inline-flex text-dida-accent"><Icon name="stairs" size={16} /></span>
           <span class="whitespace-nowrap text-xs font-semibold">{curFloor?.name}</span>
         </div>
       </div>
@@ -1666,7 +1660,7 @@
          the card's top-right (the invisible backdrop still closes on tap too). -->
     {#snippet closeX(onClose: () => void)}
       <button type="button" onclick={onClose} aria-label={t("fp.close")}
-        class="tap absolute right-1 top-1 z-[2] flex size-6 items-center justify-center rounded-full bg-dida-panel-2/90 text-m leading-none text-dida-text-muted shadow ring-1 ring-dida-border/60 hover:text-dida-text">✕</button>
+        class="tap absolute right-1 top-1 z-[2] flex size-6 items-center justify-center rounded-full bg-dida-panel-2/90 text-m leading-none text-dida-text-muted shadow ring-1 ring-dida-border/60 hover:text-dida-text"><Icon name="close" /></button>
     {/snippet}
     {#if roomSel}
       <button type="button" onclick={() => (roomSel = null)} aria-label={t("fp.close")} class="absolute inset-0 z-[22]"></button>
@@ -1788,7 +1782,7 @@
           <div class="mb-3 flex flex-col gap-0.5">
             {#each roomLabelAreas as rl (rl.area.id)}
               <label class="tap flex items-center gap-2 rounded px-1 py-0.5 text-s text-dida-text-muted hover:bg-dida-panel-2">
-                <input type="checkbox" checked={!rl.off} onchange={() => toggleRoomLabel(rl.area, !rl.off)} class="shrink-0 accent-dida-accent" />
+                <Toggle size="small" checked={!rl.off} onclick={() => toggleRoomLabel(rl.area, !rl.off)} label={devices.roomLabel(rl.area)} />
                 <span class="truncate">{devices.roomLabel(rl.area)}</span>
               </label>
             {/each}
@@ -1796,7 +1790,7 @@
         {/if}
         <p class="mb-2 {SUBSECTION_TITLE_CLASS}">{t("fp.devicesToPlace", { n: unplacedCount })}</p>
         {#if picking}<p class="mb-2 rounded bg-dida-accent/10 px-2 py-1 text-s text-dida-accent">{t("fp.clickToPlaceDevice", { name: items.find((i) => i.key === picking)?.name ?? "" })}</p>{/if}
-        <input bind:value={q} placeholder={t("fp.searchDevices")} class="mb-2 w-full" />
+        <div class="mb-2"><Input type="search" bind:value={q} placeholder={t("fp.searchDevices")} label={t("fp.searchDevices")} wide /></div>
         <div class="flex max-h-[24rem] flex-col gap-2 overflow-auto">
           {#each groups as g (g.areaId ?? "none")}
             <div>
@@ -1804,7 +1798,7 @@
               <div class="flex flex-col gap-1">
                 {#each g.items as it (it.key)}
                   <button onclick={() => (picking = it.key)} class="tap flex items-center gap-2 rounded border px-2 py-1.5 text-left text-s {picking === it.key ? 'border-dida-accent bg-dida-accent/10 text-dida-accent' : 'border-dida-border bg-dida-panel-2 text-dida-text hover:border-dida-accent'}">
-                    <DeviceIcon type={it.icon} class="size-3.5 shrink-0 text-dida-text-muted" />
+                    <span class="inline-flex shrink-0 text-dida-text-muted"><Icon marks={deviceMarks(it.icon)} size={14} /></span>
                     <span class="truncate">{it.name}</span>
                   </button>
                 {/each}
@@ -1827,7 +1821,7 @@
           <Button size="small" tone="danger" onclick={() => selBorder != null && deleteBorder(selBorder)} disabled={selBorder == null}>{t("fp.deleteBorder")}</Button>
         </div>
         <div class="mb-2 flex gap-1">
-          <div class="flex-1 *:w-full"><Button size="small" onclick={undo} disabled={!undoStack.length}>↶ {t("fp.undo")}</Button></div>
+          <div class="flex-1 *:w-full"><Button size="small" onclick={undo} disabled={!undoStack.length}><Icon name="return" />{t("fp.undo")}</Button></div>
           <div class="grid flex-1"><SaveButton size="small" dirty={bordersDirty} saving={borderBusy} onclick={saveBordersFn} /></div>
         </div>
         <p class="mb-2 text-xs text-dida-text-faint">{t("fp.bordersHint")} · {borderDraft.length}{deriving ? ` · ${t("fp.detecting")}` : ""}</p>

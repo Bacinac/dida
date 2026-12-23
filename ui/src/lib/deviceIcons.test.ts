@@ -4,18 +4,20 @@
 //
 // The invariant is ONE-DIRECTIONAL, which took measuring to establish rather than
 // assuming. Every entry the picker offers must have an SVG. The reverse is not
-// required: `ICONS` is also indexed by the backend's canonical device type
-// (`ICONS[type]` in DeviceIcon.svelte), so an icon can legitimately exist without
+// required: `DEVICE_MARKS` is also indexed by the backend's canonical device type
+// (`deviceMarks(type)`), so an icon can legitimately exist without
 // being manually pickable — `button` is exactly that, a canonical device type the
 // picker does not list.
 import { describe, expect, it } from "vitest";
-import { ICONS, ICON_LIST } from "#lib/deviceIcons.js";
+import { DEVICE_MARKS, ICON_LIST, deviceMarks } from "#lib/deviceIcons.js";
+import { en } from "#lib/i18n/en.js";
+import { hr } from "#lib/i18n/hr.js";
 
 describe("the icon set", () => {
   it("every icon the picker offers has an SVG", () => {
     // The direction that matters: a picked icon with no path renders blank, and the
     // user has no way to tell it apart from a rendering bug.
-    const missing = ICON_LIST.filter((k) => !(k in ICONS));
+    const missing = ICON_LIST.filter((k) => !(k in DEVICE_MARKS));
     expect(missing).toEqual([]);
   });
 
@@ -25,14 +27,21 @@ describe("the icon set", () => {
   });
 
   it("the fallbacks the components rely on exist", () => {
-    // DeviceIcon does `ICONS[type] ?? ICONS.other`; MediaHub does `?? ICONS.media`.
-    // Remove either and the fallback path renders `undefined`.
-    expect(ICONS.other).toBeTruthy();
-    expect(ICONS.media).toBeTruthy();
+    // deviceMarks falls back to `other`; remove it and the fallback renders `undefined`.
+    expect(DEVICE_MARKS.other).toBeTruthy();
+    expect(deviceMarks("no-such-type")).toBe(DEVICE_MARKS.other);
   });
 
-  it("every icon is drawable markup, not an empty string", () => {
-    const empty = Object.entries(ICONS).filter(([, v]) => !v || !v.trim().startsWith("<"));
+  it("every icon has a name in both languages", () => {
+    // The picker says each icon by name; a missing one reads as its code key.
+    const unnamed = Object.keys(DEVICE_MARKS).flatMap((k) =>
+      [en, hr].filter((words) => !(`fp.iconName.${k}` in words)).map(() => k),
+    );
+    expect(unnamed).toEqual([]);
+  });
+
+  it("every icon is a path, not an empty drawing", () => {
+    const empty = Object.entries(DEVICE_MARKS).filter(([, v]) => !v.length || v.some((d) => !/^M[\d.]/.test(d)));
     expect(empty.map(([k]) => k)).toEqual([]);
   });
 });
@@ -45,7 +54,7 @@ describe("the icons chosen in code", () => {
     // it reaches SvelteKit's `$app/environment` through the output store, which the
     // plain-node vitest run has no shim for. Asserting the icons it names is the
     // half that IS reachable, and it is the half that renders blank when wrong.
-    expect(ICONS.tv).toBeTruthy();
-    expect(ICONS.player).toBeTruthy();
+    expect(DEVICE_MARKS.tv).toBeTruthy();
+    expect(DEVICE_MARKS.player).toBeTruthy();
   });
 });

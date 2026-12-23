@@ -11,7 +11,7 @@
   import { errMsg } from "#lib/errors.js";
   import { devices } from "#lib/store.svelte.js";
   import { capLabel, valueKind } from "#lib/capabilities.js";
-  import { Button, Card, Notice, SaveButton, Toggle, dialog, toasts } from "#lib/kit/index.js";
+  import { Button, Card, Input, Notice, SaveButton, Toggle, dialog, toasts } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import EntityPicker, { pickerItem } from "#lib/EntityPicker.svelte";
 
@@ -210,13 +210,16 @@
   <Card>
     <div class="grid gap-3">
       <div class="flex flex-wrap items-center gap-2">
-        <input
-          class="w-full max-w-xs flex-1"
-          placeholder={t("scenes.newName")}
-          bind:value={name}
-          onkeydown={(e) => e.key === "Enter" && save()}
-          maxlength="80"
-        />
+        <div class="max-w-xs flex-1">
+          <Input
+            wide
+            placeholder={t("scenes.newName")}
+            label={t("scenes.newName")}
+            bind:value={name}
+            onkeydown={(e) => e.key === "Enter" && save()}
+            maxlength={80}
+          />
+        </div>
         <Button tone="primary" onclick={save} disabled={!name.trim() || saving}>
           {saving ? t("scenes.saving") : t("scenes.save")}
         </Button>
@@ -252,12 +255,12 @@
       {#each scenes as s (s.id)}
         <Card>
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <button class="tap min-w-0 text-left" onclick={() => openEdit(s)}>
-              <div class="truncate font-semibold">
+            <button class="tap flex min-w-0 items-baseline gap-2 text-left" onclick={() => openEdit(s)}>
+              <span class="truncate font-semibold">
                 {editId === s.id ? "▾" : "▸"}
                 {s.name}
-              </div>
-              <div class="text-s text-dida-text-faint">{t("scenes.count", { n: s.count })}</div>
+              </span>
+              <span class="shrink-0 text-s text-dida-text-faint">{t("scenes.count", { n: s.count })}</span>
             </button>
             <div class="flex items-center gap-2">
               <Button tone="primary" size="small" onclick={() => recall(s)} disabled={recallingId === s.id}>
@@ -274,12 +277,9 @@
               {#if loadingEdit}
                 <p class="text-m text-dida-text-faint">{t("scenes.loading")}</p>
               {:else}
-                <input
-                  class="w-full max-w-xs"
-                  bind:value={editName}
-                  maxlength="80"
-                  aria-label={t("scenes.newName")}
-                />
+                <div class="max-w-xs">
+                  <Input wide bind:value={editName} maxlength={80} label={t("scenes.newName")} />
+                </div>
 
                 <div class="grid gap-1">
                   {#each rows as r (r.entity_id + r.capability)}
@@ -299,9 +299,9 @@
                           onclick={() => (r.value = r.value === "true" ? "false" : "true")}
                         />
                       {:else if valueKind(r.capability) === "number"}
-                        <input class="w-24" type="number" bind:value={r.value} />
+                        <Input type="number" chars={6} bind:value={r.value} label={capLabel(r.capability)} />
                       {:else}
-                        <input class="w-40" bind:value={r.value} />
+                        <Input chars={14} bind:value={r.value} label={capLabel(r.capability)} />
                       {/if}
 
                       <Button

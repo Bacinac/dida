@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Picks, formatNumber } from "#lib/kit/index.js";
+  import { Button, Input, Picks, Select, formatNumber } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { typeLabel, adapterLabel } from "#lib/capabilities.js";
   import { devices } from "#lib/store.svelte.js";
@@ -51,28 +51,26 @@
 
 <div class="mb-4 flex flex-col gap-2 rounded-lg border border-dida-border bg-dida-panel p-3">
   <div class="flex flex-wrap items-center gap-2">
-    <input
-      bind:value={q}
-      placeholder={t("filter.search")}
-      class="min-w-[10rem] flex-1"
-    />
+    <div class="min-w-[10rem] flex-1">
+      <Input bind:value={q} label={t("filter.search")} placeholder={t("filter.search")} wide />
+    </div>
 
-    <select bind:value={room} aria-label={t("filter.room")}>
-      <option value="all">{t("filter.room")}: {t("filter.all")}</option>
-      {#each rooms as a (a.id)}<option value={String(a.id)}>{devices.roomLabel(a)}</option>{/each}
-      <option value="none">{t("room.unassigned")}</option>
-    </select>
+    <Select bind:value={room} label={t("filter.room")} options={[
+      { value: "all", label: `${t("filter.room")}: ${t("filter.all")}` },
+      ...rooms.map((a) => ({ value: String(a.id), label: devices.roomLabel(a) })),
+      { value: "none", label: t("room.unassigned") },
+    ]} />
 
-    <select bind:value={type} aria-label={t("filter.type")}>
-      <option value="all">{t("filter.type")}: {t("filter.all")}</option>
-      {#each types as ty (ty)}<option value={ty}>{typeLabel(ty)}</option>{/each}
-    </select>
+    <Select bind:value={type} label={t("filter.type")} options={[
+      { value: "all", label: `${t("filter.type")}: ${t("filter.all")}` },
+      ...types.map((ty) => ({ value: ty, label: typeLabel(ty) })),
+    ]} />
 
     {#if adapters.length > 1}
-      <select bind:value={adapter} aria-label={t("filter.source")}>
-        <option value="all">{t("filter.source")}: {t("filter.all")}</option>
-        {#each adapters as ad (ad)}<option value={ad}>{adapterLabel(ad)}</option>{/each}
-      </select>
+      <Select bind:value={adapter} label={t("filter.source")} options={[
+        { value: "all", label: `${t("filter.source")}: ${t("filter.all")}` },
+        ...adapters.map((ad) => ({ value: ad, label: adapterLabel(ad) })),
+      ]} />
     {/if}
 
     <Button selected={onlyOn} onclick={() => (onlyOn = !onlyOn)}>⚡ {t("filter.onlyOn")}</Button>

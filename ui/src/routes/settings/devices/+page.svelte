@@ -335,15 +335,16 @@
         {@const sum = roomSummary(s)}
         <Card collapsible open={s.open} ontoggle={(o) => choose(s.id, o)}>
           {#snippet heading()}
-            <span class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span class="font-semibold">{s.title} <span class="font-normal text-dida-text-faint">· {s.units.length}</span></span>
-              {#if sum.lit}<span class="text-s text-dida-accent">{t("devices.litCount", { n: sum.lit })}</span>{/if}
+            <span class="flex min-w-0 items-baseline gap-x-2 whitespace-nowrap">
+              <span class="min-w-0 truncate font-semibold">{s.title}</span>
+              <span class="shrink-0 text-dida-text-faint">· {s.units.length}</span>
+              {#if sum.lit}<span class="shrink-0 text-s text-dida-accent">{t("devices.litCount", { n: sum.lit })}</span>{/if}
               {#if sum.prim?.mean != null}
-                <span class="text-s font-semibold tabular-nums {stateColor(sum.prim.cap, sum.prim.mean)}"
+                <span class="shrink-0 text-s font-semibold tabular-nums {stateColor(sum.prim.cap, sum.prim.mean)}"
                   >{formatValue(sum.prim.cap, sum.prim.mean)}{readingUnit(sum.prim.cap)}</span>
               {/if}
               {#if sum.presence !== null}
-                <span class="text-s {sum.presence ? 'text-dida-ok' : 'text-dida-text-faint'}"
+                <span class="shrink-0 text-s {sum.presence ? 'text-dida-ok' : 'text-dida-text-faint'}"
                   >{t(sum.presence ? "cap.occupancy.on" : "cap.occupancy.off")}</span>
               {/if}
             </span>

@@ -5,13 +5,13 @@
   // four surfaces: Devices for the registry row, the live card for values, nothing
   // at all for the other entities on the same physical device, Automations for the
   // rules and Settings → Commands for the audit. This is that, in one panel.
+  import { deviceMarks } from "#lib/deviceIcons.js";
   import { api, type EntityDetail, type EntityStats } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
-  import { Dialog, Tabs, Tag, formatNumber, type TagTone } from "#lib/kit/index.js";
+  import { Icon, Dialog, Tabs, Tag, formatNumber, type TagTone } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { dayTime } from "#lib/dt.js";
   import { capLabel, OPTION_CAPS } from "#lib/capabilities.js";
-  import DeviceIcon from "#lib/DeviceIcon.svelte";
   import FloorHistory from "#lib/FloorHistory.svelte";
   import { capMeta } from "#lib/capabilities.js";
   import { devices } from "#lib/store.svelte.js";
@@ -202,8 +202,7 @@
     <p class="text-m text-dida-text-muted">{t("common.loading")}</p>
   {:else}
     <header class="mb-4 flex items-start gap-3 border-b border-dida-border pb-3 pr-10">
-      <DeviceIcon type={detail.fp_style?.icon || detail.device_type || "sensor"}
-        class="mt-0.5 size-5 shrink-0 text-dida-text-muted" />
+      <span class="inline-flex mt-0.5 shrink-0 text-dida-text-muted"><Icon marks={deviceMarks(detail.fp_style?.icon || detail.device_type || "sensor")} size={20} /></span>
       <div class="min-w-0 flex-1">
         <h2 class="truncate text-l font-semibold leading-tight">
           {detail.label ?? detail.name ?? detail.entity_id}

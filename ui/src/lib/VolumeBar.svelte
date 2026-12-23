@@ -7,7 +7,7 @@
   // Labels render through tr(): the stored label is the ENGLISH source; a Croatian
   // session localises via the translations dictionary (Settings → Prijevodi).
   import { errMsg } from "#lib/errors.js";
-  import { toasts } from "#lib/kit/index.js";
+  import { Icon, toasts } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { mediaCmd, mediaMuted, mediaVolume } from "#lib/media.js";
   import type { Device } from "#lib/store.svelte.js";
@@ -30,8 +30,6 @@
     }
   }
 
-  const SPK_ON = "M3 9v6h4l5 5V4L7 9H3zm11 .8a3.5 3.5 0 0 1 0 4.4M16.5 7a7 7 0 0 1 0 10";
-  const SPK_MUTE = "M3 9v6h4l5 5V4L7 9H3zm13.5 3l2.7-2.7-1.4-1.4L15 10.6V12zm0 0l2.7 2.7-1.4 1.4L15 13.4z";
 </script>
 
 {#if "volume" in device.caps && volume.presets.length}
@@ -42,7 +40,7 @@
       class="tap flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-s font-semibold transition disabled:opacity-50
              {muted ? 'border-dida-accent bg-dida-accent/10 text-dida-accent' : 'border-dida-border text-dida-text-muted hover:border-dida-accent hover:text-dida-text'}"
     >
-      <svg viewBox="0 0 24 24" fill={muted ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-4"><path d={muted ? SPK_MUTE : SPK_ON} /></svg>
+      <Icon name={muted ? "mute" : "sound"} size={16} />
       {#if !muted && !hasActive}<span class="tabular-nums" style="color:{volumeColor(vol, { light: 62 })}">{Math.round(vol)}%</span>{/if}
     </button>
     {#each volume.presets as p (p.label)}

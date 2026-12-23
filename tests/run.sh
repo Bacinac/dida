@@ -117,6 +117,7 @@ PP_ENGINE="$CORE:/w/services/engine/src"
 PP_JOURNAL="$CORE:/w/services/journal/src"
 
 sh "$ROOT/tests/dev-current.sh"
+sh "$ROOT/tests/dev-schema.sh"
 
 # Preflight: FAIL LOUD if any image a suite needs is missing — a silently-skipped
 # suite lets a green gate hide untested code. (The fresh-clone whole-skip lives in
@@ -277,6 +278,9 @@ cleanup() {
   docker rm -f "$PGC" "$NATSC" "$CHC" "$ACLC" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true; docker volume rm "$KEYS" >/dev/null 2>&1 || true
 }
+# The gate runner's PIDs repeat from run to run, so a killed run with this PID may
+# have left these very names behind; nothing of this run exists yet.
+cleanup
 docker network create "$NET" >/dev/null
 docker run -d --name "$PGC" --network "$NET" \
   -e POSTGRES_USER=dida -e POSTGRES_PASSWORD=test -e POSTGRES_DB=dida \
@@ -382,42 +386,6 @@ docker run --rm --network "$NET" $PGENV -e POSTGRES_DB=didamig \
   -v "$ROOT:/w" -w /w --entrypoint sh dida/api:latest \
   -c "$INSTALL; export PYTHONPATH=$PP_API COVERAGE_FILE=/w/$COVN/.coverage.mig; \
       python -m pytest -q --no-header --cov=dida_core --cov-report= tests/test_migration_integrity.py"
-
-# The live dev database against the schema the migrations build. The demo refresh
-# once ran DDL on dev and dropped ON UPDATE CASCADE from a foreign key; nothing
-# compared the two, so dev ran on a schema no migration describes. CI has no live
-# database to compare.
-echo "== schema drift (live dev database vs migrations) =="
-if docker inspect dida-postgres >/dev/null 2>&1; then
-  DRIFT=$(mktemp -d)
-  ls "$ROOT/db/migrations" | grep '\.sql$' | sort > "$DRIFT/repo"
-  docker exec dida-postgres psql -U dida -d dida -tAc 'SELECT version FROM schema_migrations' | sort > "$DRIFT/live"
-  unapplied=$(comm -23 "$DRIFT/repo" "$DRIFT/live" | tr '\n' ' ')
-  if [ -n "$unapplied" ]; then
-    rm -rf "$DRIFT"
-    echo "FAILED: the dev database has not applied ${unapplied}— restart the api, then push" >&2
-    exit 1
-  fi
-  docker exec "$PGC" psql -U dida -d dida -q -c 'CREATE DATABASE didaschema' >/dev/null
-  docker run --rm --network "$NET" $PGENV -e POSTGRES_DB=didaschema \
-    -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
-    -v "$ROOT:/w" -w /w --entrypoint sh dida/api:latest \
-    -c "$INSTALL; export PYTHONPATH=$PP_API; python tests/apply_migrations.py"
-  schema() {
-    docker exec "$1" pg_dump -U dida -d "$2" --schema-only --no-owner --no-privileges > "$3.raw"
-    grep -vE '^(--|SET |SELECT pg_catalog\.set_config|\\(un)?restrict )' "$3.raw" | sed '/^$/d' > "$3"
-  }
-  schema "$PGC" didaschema "$DRIFT/migrations"
-  schema dida-postgres dida "$DRIFT/dev"
-  if ! diff "$DRIFT/migrations" "$DRIFT/dev" >&2; then
-    rm -rf "$DRIFT"
-    echo "FAILED: the dev database differs from what the migrations build (< migrations, > dev)" >&2
-    exit 1
-  fi
-  rm -rf "$DRIFT"
-else
-  echo "  no live dev database on this host"
-fi
 
 cleanup
 cleanup() { :; }

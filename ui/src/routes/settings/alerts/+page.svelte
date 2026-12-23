@@ -3,7 +3,7 @@
   import { alertText } from "#lib/alerts.js";
   import { api, type AlertHistoryRow, type AlertRecipients, type AlertRule } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
-  import { Card, Notice, SaveButton, Tag, formatNumber } from "#lib/kit/index.js";
+  import { Card, Input, Notice, SaveButton, Tag, Toggle, formatNumber } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { dateTime } from "#lib/dt.js";
   import { SECTION_TITLE_CLASS } from "#lib/ui/index.js";
@@ -123,25 +123,15 @@
       </div>
       <div class="w-24 text-right">
         {#if rule.threshold !== null}
-          <input
-            type="number"
-            min="0"
-            class="w-24 text-right tabular-nums"
-            bind:value={rule.threshold}
-          />
+          <Input type="number" min={0} chars={6} bind:value={rule.threshold} label="{ruleLabel(rule.key)} · {t('alerts.threshold')}" />
         {:else}
           <span class="text-m text-dida-text-faint">{t("alerts.noThreshold")}</span>
         {/if}
       </div>
-      <input
-        type="number"
-        min="0"
-        class="w-20 text-right tabular-nums"
-        bind:value={rule.hold_s}
-      />
-      <label class="tap flex w-16 justify-end">
-        <input type="checkbox" class="size-4 accent-dida-accent" bind:checked={rule.enabled} />
-      </label>
+      <Input type="number" min={0} chars={5} bind:value={rule.hold_s} label="{ruleLabel(rule.key)} · {t('alerts.hold')}" />
+      <div class="flex w-16 justify-end">
+        <Toggle size="small" checked={rule.enabled} onclick={() => (rule.enabled = !rule.enabled)} label="{ruleLabel(rule.key)} · {t('alerts.enabled')}" />
+      </div>
     </div>
   {/each}
 
@@ -158,11 +148,11 @@
   {/if}
   {#each sortedTargets as target (target.entity_id)}
     <label class="tap flex items-center gap-3 text-m">
-      <input
-        type="checkbox"
-        class="size-4 accent-dida-accent"
+      <Toggle
+        size="small"
         checked={chosen.includes(target.entity_id)}
-        onchange={(e) => toggleRecipient(target.entity_id, e.currentTarget.checked)}
+        onclick={() => toggleRecipient(target.entity_id, !chosen.includes(target.entity_id))}
+        label={target.name}
       />
       <span class="min-w-0 flex-1 truncate">{target.name}</span>
       {#if routes !== null && !routes.includes(target.entity_id)}

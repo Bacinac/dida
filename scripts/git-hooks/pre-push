@@ -18,8 +18,8 @@ fi
 #    Never blocks the push on a stamp failure.
 "$ROOT/scripts/gen-revision.sh" || true
 
-# 3) Local CI gate — ruff + the test suite, on this box, before the push leaves.
-#    Blocks the push on failure. Skip once with DIDA_SKIP_TESTS=1, or bypass all
+# 3) Local CI gate — ruff + the test suite on the gate host, the dev stages on
+#    this box, before the push leaves. Blocks the push on failure. Skip once with DIDA_SKIP_TESTS=1, or bypass all
 #    hooks with `git push --no-verify`.
 [ "${DIDA_SKIP_TESTS:-0}" = "1" ] && exit 0
 "$ROOT/scripts/pre-push-tests.sh"

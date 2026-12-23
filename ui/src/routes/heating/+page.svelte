@@ -8,7 +8,7 @@
   import { api, type HeatingSettings, type HeatingView } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
   import { errMsg } from "#lib/errors.js";
-  import { Button, Card, Field, Notice, SaveButton, Toggle, formatNumber } from "#lib/kit/index.js";
+  import { Button, Card, Field, Input, Notice, SaveButton, Select, Toggle, formatNumber } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import EntityPicker, { pickerItem } from "#lib/EntityPicker.svelte";
   import {
@@ -26,6 +26,7 @@
   let busy = $state(false);
   let advanced = $state(false);
 
+  const modeOptions = $derived(MODES.map((m) => ({ value: m, label: t(`heating.mode.${m}` as MessageKey) })));
   const savedSettings = $derived(view ? JSON.stringify(view.settings) : "");
   const dirty = $derived(draft !== null && JSON.stringify(draft) !== savedSettings);
 
@@ -96,9 +97,7 @@
         </div>
       </div>
       <div class="flex items-center gap-2">
-        <select bind:value={draft.mode} disabled={!auth.isAdmin}>
-          {#each MODES as m (m)}<option value={m}>{t(`heating.mode.${m}` as MessageKey)}</option>{/each}
-        </select>
+        <Select bind:value={draft.mode} options={modeOptions} label={t("climate.mode")} disabled={!auth.isAdmin} />
         {#if auth.isAdmin}<SaveButton size="small" {dirty} saving={busy} onclick={saveSettings} />{/if}
       </div>
     </div>
@@ -112,7 +111,7 @@
           <EntityPicker bind:value={draft.outdoor} items={outdoorItems} placeholder={t("heating.pickOutdoor")} />
         </Field>
         <Field label={t("heating.summerCutoff")} hint={t("heating.summerCutoffHint")}>
-          <input type="number" step="0.5" bind:value={draft.summer_cutoff} />
+          <Input type="number" step="0.5" bind:value={draft.summer_cutoff} label={t("heating.summerCutoff")} wide />
         </Field>
       </div>
 
@@ -124,10 +123,9 @@
             {#each PROFILES as p (p)}
               <label class="flex items-center gap-1 text-s text-dida-text-muted">
                 {t(`heating.profile.${p}` as MessageKey)}
-                <input type="number" step={STEP} min={TARGET_MIN} max={TARGET_MAX}
+                <Input type="number" step={STEP} min={TARGET_MIN} max={TARGET_MAX} chars={4}
                   value={draft.targets[p] ?? DEFAULT_TARGETS[p]}
-                  onchange={(e) => draft && (draft.targets = { ...draft.targets, [p]: Number(e.currentTarget.value) })}
-                  class="w-16 tabular-nums" />
+                  onchange={(v) => draft && (draft.targets = { ...draft.targets, [p]: Number(v) })} />
               </label>
             {/each}
           </div>
@@ -146,41 +144,38 @@
       {#if advanced}
         <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Field label={t("heating.hysteresis")} hint={t("heating.hysteresisHint")}>
-            <input type="number" step="0.1" bind:value={draft.hysteresis} />
+            <Input type="number" step="0.1" bind:value={draft.hysteresis} label={t("heating.hysteresis")} wide />
           </Field>
           <Field label={t("heating.deadband")} hint={t("heating.deadbandHint")}>
-            <input type="number" step="0.1" bind:value={draft.deadband} />
+            <Input type="number" step="0.1" bind:value={draft.deadband} label={t("heating.deadband")} wide />
           </Field>
           <Field label={t("heating.minCalling")} hint={t("heating.minCallingHint")}>
-            <input type="number" step="1" min="1" max="20" bind:value={draft.min_calling}
-              />
+            <Input type="number" step="1" min="1" max="20" bind:value={draft.min_calling} label={t("heating.minCalling")} wide />
           </Field>
           <Field label={t("heating.minOn")} hint={t("heating.minOnHint")}>
-            <input type="number" step="30" bind:value={draft.min_on_s} />
+            <Input type="number" step="30" bind:value={draft.min_on_s} label={t("heating.minOn")} wide />
           </Field>
           <Field label={t("heating.minOff")} hint={t("heating.minOffHint")}>
-            <input type="number" step="30" bind:value={draft.min_off_s} />
+            <Input type="number" step="30" bind:value={draft.min_off_s} label={t("heating.minOff")} wide />
           </Field>
           <Field label={t("heating.frost")} hint={t("heating.frostHint")}>
-            <input type="number" step="0.5" bind:value={draft.frost_target} />
+            <Input type="number" step="0.5" bind:value={draft.frost_target} label={t("heating.frost")} wide />
           </Field>
           <Field label={t("heating.staleAfter")} hint={t("heating.staleHint")}>
-            <input type="number" step="600" bind:value={draft.stale_after_s} />
+            <Input type="number" step="600" bind:value={draft.stale_after_s} label={t("heating.staleAfter")} wide />
           </Field>
           <Field label={t("heating.awayHelper")} hint={t("heating.awayHelperHint")}>
             <EntityPicker bind:value={draft.away_helper} items={flagItems}
               placeholder={t("heating.pickHelper")} />
           </Field>
           <Field label={t("heating.vacantMinutes")} hint={t("heating.vacantMinutesHint")}>
-            <input type="number" step="5" min="5" max="240" bind:value={draft.vacant_minutes} />
+            <Input type="number" step="5" min="5" max="240" bind:value={draft.vacant_minutes} label={t("heating.vacantMinutes")} wide />
           </Field>
           <Field label={t("heating.preheatRate")} hint={t("heating.preheatHint")}>
-            <input type="number" step="1" min="1" max="120" bind:value={draft.preheat_rate}
-              />
+            <Input type="number" step="1" min="1" max="120" bind:value={draft.preheat_rate} label={t("heating.preheatRate")} wide />
           </Field>
           <Field label={t("heating.frostPerDegree")} hint={t("heating.frostPerDegreeHint")}>
-            <input type="number" step="0.1" min="0" max="2" bind:value={draft.frost_per_degree}
-              />
+            <Input type="number" step="0.1" min="0" max="2" bind:value={draft.frost_per_degree} label={t("heating.frostPerDegree")} wide />
           </Field>
           <div class="flex items-start gap-2 self-end">
             <Toggle size="small" checked={draft.preheat}
@@ -192,11 +187,10 @@
             </div>
           </div>
           <Field label={t("heating.windowDrop")} hint={t("heating.windowDropHint")}>
-            <input type="number" step="0.1" bind:value={draft.window_drop} />
+            <Input type="number" step="0.1" bind:value={draft.window_drop} label={t("heating.windowDrop")} wide />
           </Field>
           <Field label={t("heating.windowMinutes")} hint={t("heating.windowMinutesHint")}>
-            <input type="number" step="1" min="2" max="60" bind:value={draft.window_minutes}
-              />
+            <Input type="number" step="1" min="2" max="60" bind:value={draft.window_minutes} label={t("heating.windowMinutes")} wide />
           </Field>
           <div class="flex items-start gap-2 self-end">
             <Toggle size="small" checked={draft.window_detect}

@@ -9,6 +9,8 @@
   import StatusCard from "#lib/remote/StatusCard.svelte";
   import NotifyCard from "#lib/remote/NotifyCard.svelte";
   import SoftwareCard from "#lib/remote/SoftwareCard.svelte";
+  import LoginCard from "#lib/remote/LoginCard.svelte";
+  import CopiesCard from "#lib/remote/CopiesCard.svelte";
   import EditorCard from "#lib/remote/EditorCard.svelte";
   import ScreenCard from "#lib/remote/ScreenCard.svelte";
   import DevicesCard from "#lib/remote/DevicesCard.svelte";
@@ -29,6 +31,8 @@
   <div class="grid max-w-3xl gap-3">
     <Notice tone="err"><p>{t("remote.unavailable", { error: hub.error })}</p></Notice>
     <div><Button onclick={() => hub.load()}>{t("remote.retry")}</Button></div>
+    <LoginCard {hub} />
+    <CopiesCard {hub} />
   </div>
 {:else}
   <div class="grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,1fr)_auto]">
@@ -36,6 +40,8 @@
       <StatusCard {hub} />
       <NotifyCard {hub} />
       <SoftwareCard {hub} />
+      <LoginCard {hub} />
+      <CopiesCard {hub} />
       <EditorCard {hub} bind:target />
       {#if hub.screenEdit}<ScreenCard {hub} />{/if}
       <DevicesCard {hub} />

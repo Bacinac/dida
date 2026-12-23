@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Button, Card, dialog } from "#lib/kit/index.js";
+  import { Button, Card, Input, Select, dialog, type Option } from "#lib/kit/index.js";
   import { api, type Area } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { devices } from "#lib/store.svelte.js";
@@ -30,10 +30,11 @@
   const kindOptions = $derived(
     KINDS.filter((k) => k !== "other")
       .sort((a, b) =>
-        t(`room.kind.${a}` as MessageKey).localeCompare(t(`room.kind.${b}` as MessageKey), undefined, { sensitivity: "base" }),
+        t(`room.kind.${a}` as MessageKey).localeCompare(t(`room.kind.${b}` as MessageKey), "hr", { sensitivity: "base" }),
       )
       .concat("other"),
   );
+  const kindSelect = $derived<Option[]>(kindOptions.map((k) => ({ value: k, label: t(`room.kind.${k}` as MessageKey) })));
 
   async function load() {
     if (!auth.isAdmin) return;
@@ -112,9 +113,8 @@
   <Card>
 
     <div class="mb-4 flex flex-wrap items-end gap-2">
-      <input bind:value={newName} placeholder={t("rooms.newName")}
-        onkeydown={(e) => e.key === "Enter" && addArea()}
-        />
+      <Input bind:value={newName} placeholder={t("rooms.newName")} label={t("rooms.newName")}
+        onkeydown={(e) => e.key === "Enter" && addArea()} />
       <Button tone="primary" onclick={addArea}>{t("rooms.add")}</Button>
       <Button onclick={autoAssign} disabled={busy}>{t("rooms.autoAssign")}</Button>
       {#if msg}<span class="text-s text-dida-danger">{msg}</span>{/if}
@@ -133,19 +133,13 @@
         {#each sortedAreas as a (a.id)}
           <tr class="border-t border-dida-border/60">
             <td class="py-1.5 pr-2">
-              <input value={a.name ?? kindLabel(a)}
-                placeholder={t("rooms.namePlaceholder")}
-                onchange={(e) => rename(a, e.currentTarget.value)}
-                class="w-full max-w-56" />
+              <Input value={a.name ?? kindLabel(a)}
+                placeholder={t("rooms.namePlaceholder")} label={t("rooms.name")} chars={24}
+                onchange={(v) => rename(a, v)} />
             </td>
             <td class="py-1.5 pr-2">
-              <select value={a.kind ?? ""} onchange={(e) => setKind(a, e.currentTarget.value)}
-                class="max-md:w-full">
-                <option value="">{t("rooms.noKind")}</option>
-                {#each kindOptions as k (k)}
-                  <option value={k}>{t(`room.kind.${k}` as MessageKey)}</option>
-                {/each}
-              </select>
+              <Select value={a.kind ?? ""} options={kindSelect} none={t("rooms.noKind")} label={t("rooms.kind")}
+                onchange={(v) => setKind(a, v)} />
             </td>
             <td class="py-1.5 text-right font-mono tabular-nums text-dida-text-muted">{memberCount(a.id)}</td>
             <td class="py-1.5 text-right">

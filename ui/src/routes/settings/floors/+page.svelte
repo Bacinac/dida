@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Button, Card, dialog } from "#lib/kit/index.js";
+  import { Button, Card, Input, dialog } from "#lib/kit/index.js";
   import { api, type Floor } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -99,9 +99,8 @@
     <p class="mb-3 text-s text-dida-text-muted">{t("floors.hint")}</p>
 
     <div class="mb-4 flex flex-wrap items-end gap-2">
-      <input bind:value={newName} placeholder={t("floors.newName")}
-        onkeydown={(e) => e.key === "Enter" && addFloor()}
-        />
+      <Input bind:value={newName} placeholder={t("floors.newName")} label={t("floors.newName")}
+        onkeydown={(e) => e.key === "Enter" && addFloor()} />
       <Button tone="primary" onclick={addFloor}>{t("floors.add")}</Button>
       {#if busy}<span class="text-s text-dida-text-muted">{t("floors.uploading")}</span>{/if}
       {#if msg}<span class="text-s text-dida-danger">{msg}</span>{/if}
@@ -123,8 +122,7 @@
             {/if}
           </div>
 
-          <input value={f.name} onchange={(e) => rename(f, e.currentTarget.value)}
-            class="w-40" />
+          <Input value={f.name} onchange={(v) => rename(f, v)} label={t("common.rename")} chars={14} />
 
           <label class="cursor-pointer">
             <input type="file" accept="image/png,image/jpeg,image/webp" class="hidden"

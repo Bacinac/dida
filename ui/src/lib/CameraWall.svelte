@@ -19,7 +19,8 @@
   import { tr } from "#lib/translations.svelte.js";
   import { auth } from "#lib/auth.svelte.js";
   import { api } from "#lib/api.js";
-  import { Button, PageActions, Tag, toasts } from "#lib/kit/index.js";
+  import { deviceMarks } from "#lib/deviceIcons.js";
+  import { Button, Icon, PageActions, Tag, toasts } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { sceneLit } from "#lib/capabilities.js";
   import { errMsg } from "#lib/errors.js";
@@ -233,18 +234,18 @@
   <!-- Named people, coloured by recognition confidence to match BABA's own badge:
        green = confirmed by face, amber = re-ID by body (a provisional match). -->
   {#each c.people as p (p.name)}
-    <Tag onpicture tone={p.face ? "ok" : "warn"}>✓ {p.name}</Tag>
+    <Tag onpicture tone={p.face ? "ok" : "warn"}><Icon name="check" size={12} />{p.name}</Tag>
   {/each}
   <!-- Named pets/vehicles (body vs enrolled reference). Uncoloured so they never
        read as people; icon by kind. -->
   {#each c.objects as o (o.name)}
-    <Tag onpicture>{o.kind === 'pet' ? '🐾' : '🚗'} {o.name}</Tag>
+    <Tag onpicture>{#if o.kind === 'pet'}<Icon name="paw" size={12} />{:else}<Icon marks={deviceMarks("car")} size={12} />{/if}{o.name}</Tag>
   {/each}
 {/snippet}
 
 {#snippet lampTag(lamp: Lamp | null | undefined)}
   {#if lamp}
-    <Tag onpicture tone="quiet" kind={lamp.lit ? "lit" : undefined}>💡 {tr(lamp.name)}</Tag>
+    <Tag onpicture tone="quiet" kind={lamp.lit ? "lit" : undefined}><Icon marks={deviceMarks("light")} size={12} />{tr(lamp.name)}</Tag>
   {/if}
 {/snippet}
 
@@ -252,14 +253,14 @@
   {#if wall}
     <!-- the wall is full screen: the frame's bar is not there to carry the way out -->
     <div class="mb-2 flex items-center justify-end gap-2">
-      <Button onclick={toggleWall}>{t("cameras.exitWall")} ⛶</Button>
+      <Button onclick={toggleWall}><Icon name="shrink" />{t("cameras.exitWall")}</Button>
     </div>
   {:else}
     <PageActions>
       {#if auth.isAdmin}
         <Button selected={editMode} onclick={() => (editMode = !editMode)}>{editMode ? t("cameras.layoutDone") : t("cameras.editLayout")}</Button>
       {/if}
-      <Button onclick={toggleWall}>{t("cameras.wall")} ⛶</Button>
+      <Button onclick={toggleWall}><Icon name="expand" />{t("cameras.wall")}</Button>
     </PageActions>
   {/if}
 
@@ -307,16 +308,16 @@
           {#if editMode}
             <div class="absolute left-1 top-1 z-[8] flex items-center gap-1 rounded-lg bg-black/80 px-1.5 py-1 text-white"
                  onpointerdown={(e) => e.stopPropagation()} role="group" aria-label={t("cameras.resize")}>
-              <span class="pr-0.5 text-2xs text-white/60">W</span>
+              <span class="pr-0.5 text-2xs text-white/60">{t("cameras.widthShort")}</span>
               <button type="button" onclick={(e) => { e.stopPropagation(); resize(c.id, -1, 0); }}
-                class="flex size-5 items-center justify-center rounded bg-white/15 text-m leading-none hover:bg-white/30" aria-label="width -">−</button>
+                class="flex size-5 items-center justify-center rounded bg-white/15 text-m leading-none hover:bg-white/30" aria-label={t("cameras.narrower")}><Icon name="minus" size={12} /></button>
               <button type="button" onclick={(e) => { e.stopPropagation(); resize(c.id, 1, 0); }}
-                class="flex size-5 items-center justify-center rounded bg-white/15 text-m leading-none hover:bg-white/30" aria-label="width +">+</button>
-              <span class="pl-1 pr-0.5 text-2xs text-white/60">H</span>
+                class="flex size-5 items-center justify-center rounded bg-white/15 text-m leading-none hover:bg-white/30" aria-label={t("cameras.wider")}><Icon name="plus" size={12} /></button>
+              <span class="pl-1 pr-0.5 text-2xs text-white/60">{t("cameras.heightShort")}</span>
               <button type="button" onclick={(e) => { e.stopPropagation(); resize(c.id, 0, -1); }}
-                class="flex size-5 items-center justify-center rounded bg-white/15 text-m leading-none hover:bg-white/30" aria-label="height -">−</button>
+                class="flex size-5 items-center justify-center rounded bg-white/15 text-m leading-none hover:bg-white/30" aria-label={t("cameras.shorter")}><Icon name="minus" size={12} /></button>
               <button type="button" onclick={(e) => { e.stopPropagation(); resize(c.id, 0, 1); }}
-                class="flex size-5 items-center justify-center rounded bg-white/15 text-m leading-none hover:bg-white/30" aria-label="height +">+</button>
+                class="flex size-5 items-center justify-center rounded bg-white/15 text-m leading-none hover:bg-white/30" aria-label={t("cameras.taller")}><Icon name="plus" size={12} /></button>
             </div>
           {/if}
 
@@ -356,7 +357,7 @@
             {/if}
             <span class="truncate text-m font-medium text-white">{c.name}</span>
             {#if c.site}
-              <Tag onpicture>📍 {c.site}</Tag>
+              <Tag onpicture><Icon name="pin" size={12} />{c.site}</Tag>
             {/if}
             {@render lampTag(c.lamp)}
           </div>
@@ -372,7 +373,7 @@
       <div class="mb-2 flex items-center gap-3">
         <span class="text-l font-semibold text-white">{c.name}</span>
         {#if c.site}
-          <Tag onpicture>📍 {c.site}</Tag>
+          <Tag onpicture><Icon name="pin" size={12} />{c.site}</Tag>
         {/if}
         {#each c.scenes as s (s.label)}
           <Tag onpicture tone="quiet" kind={sceneLit(s.state) ? "lit" : undefined}>{tr(s.label)}</Tag>
@@ -387,11 +388,11 @@
           {#if c.id.startsWith("baba:") && auth.isAdmin}
             {#if BABA_URL}
               <a href={BABA_URL} target="_blank" rel="noopener"
-                 class="tap rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">{t("cameras.openInBaba")} ↗</a>
+                 class="tap inline-flex items-center gap-1 rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">{t("cameras.openInBaba")}<Icon name="external" size={12} /></a>
             {/if}
           {/if}
           <button type="button" onclick={() => (solo = null)} aria-label={t("common.close")}
-            class="tap rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">✕</button>
+            class="tap rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10"><Icon name="close" /></button>
         </div>
       </div>
       <div class="flex min-h-0 flex-1 items-center justify-center">

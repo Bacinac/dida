@@ -2,13 +2,13 @@
   // Slim control panel for the floor-plan long-press popover: ONLY the relevant
   // adjustments (an LED strip → brightness + colour), no Power toggle (the tap
   // handles on/off and long-press already turned it on), no area/seen/badge.
+  import { deviceMarks } from "#lib/deviceIcons.js";
   import { onDestroy } from "svelte";
-  import { Button } from "#lib/kit/index.js";
+  import { Icon, Button } from "#lib/kit/index.js";
   import CapabilityControl from "#lib/CapabilityControl.svelte";
   import ClimateCard from "#lib/ClimateCard.svelte";
   import MediaPlayer from "#lib/MediaPlayer.svelte";
   import Remote from "#lib/Remote.svelte";
-  import DeviceIcon from "#lib/DeviceIcon.svelte";
   import { capMeta, capRank } from "#lib/capabilities.js";
   import { t } from "#lib/i18n/index.js";
   import { isMediaPlayer, MEDIA_CAPS } from "#lib/media.js";
@@ -162,7 +162,7 @@
   <div class="mb-1 flex items-center gap-2 pr-7"
     onpointerdown={(e) => powerMember && !(e.target as Element).closest("button") && holdDownFor(e, powerMember.entityId, "on_off")}
     onpointermove={holdMove} onpointerup={clearHold} onpointercancel={clearHold} onclickcapture={holdClick}>
-    {#if icon}<DeviceIcon type={icon} class="size-4 shrink-0 text-dida-text-muted" />{/if}
+    {#if icon}<span class="inline-flex shrink-0 text-dida-text-muted"><Icon marks={deviceMarks(icon)} size={16} /></span>{/if}
     <h3 class="truncate text-m font-semibold leading-tight">{name}</h3>
     {#if ondetail && members.length}
       <!-- Deliberately a BUTTON, not another gesture: tap acts and hold inspects a

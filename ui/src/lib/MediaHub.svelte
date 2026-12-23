@@ -11,9 +11,9 @@
   import { api, type OpusTvItem, type OpusTvLink } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
   import CornerControl from "#lib/CornerControl.svelte";
-  import { ICONS } from "#lib/deviceIcons.js";
+  import { deviceMarks } from "#lib/deviceIcons.js";
   import { errMsg } from "#lib/errors.js";
-  import { Button, Dialog, Picks, i18n, toasts } from "#lib/kit/index.js";
+  import { Button, Dialog, Icon, Picks, Select, i18n, toasts } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import Library from "#lib/Library.svelte";
   import { mediaSource, mediaTitle, setSource, SOURCE_OFF, sourceOptions, sourceValue, transport } from "#lib/media.js";
@@ -85,6 +85,9 @@
   // it opens on the television the way a press on the television would.
   let opusLinks = $state<OpusTvLink[]>([]);
   let opusPlace = $state("");
+  // a list that acts and then reads its question again, never the last answer
+  let itemPick = $state("");
+  let channelPick = $state("");
   let opusItems = $state<OpusTvItem[]>([]);
   const placeLabel = (key: string): string => t(`opus.place.${key}` as MessageKey);
   const opusPlaces = $derived([...opusLinks].sort((a, b) => placeLabel(a.key).localeCompare(placeLabel(b.key), "hr")));
@@ -313,7 +316,7 @@
         {/if}
         {#if auth.isAdmin}
           <Button size="small" onclick={() => (editing = true)} title={t("media.editSources")} label={t("media.editSources")}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-3.5"><path d="M4 20h4L18 8l-4-4L2 16v4M14 6l4 4" /></svg>
+            <Icon name="edit" />
             <span class="max-sm:hidden">{t("media.editSources")}</span>
           </Button>
         {/if}
@@ -332,8 +335,7 @@
           {#each spaceSources as s (s.src.key)}
             <Button selected={!!selected && selected.src.key === s.src.key} onclick={() => pick(s)} disabled={busy || s.missing}
                     title={s.missing ? t("media.activityMissing") : undefined}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
-                   stroke-linejoin="round" class="size-4 shrink-0">{@html ICONS[sourceIcon(s.src)] ?? ICONS.media}</svg>
+              <span class="inline-flex shrink-0"><Icon marks={deviceMarks(sourceIcon(s.src), "media")} size={16} /></span>
               <span class="truncate">{s.src.label}</span>
               {#if s.missing}<span class="shrink-0 text-s text-dida-text-faint">{t("media.missing")}</span>{/if}
               {#if s.active}<span class="size-1.5 shrink-0 rounded-full bg-dida-accent" title={t("media.active")}></span>{/if}
@@ -349,50 +351,38 @@
         <div class="flex flex-wrap items-center gap-3">
           <label class="flex min-w-[13rem] flex-1 items-center gap-2 text-m">
             <span class="shrink-0 text-dida-text-muted">{optionLabel}</span>
-            <select
-              value={optionCurrent ?? ""} onchange={(e) => launchOption(e.currentTarget.value)} disabled={busy}
-              class="min-w-0 flex-1"
-            >
-              {#if optionCurrent && !optionValues.includes(optionCurrent)}<option value={optionCurrent}>{optionCurrent}</option>{/if}
-              {#each optionValues as o (o)}<option value={o}>{o}</option>{/each}
-            </select>
+            <div class="min-w-0 flex-1">
+              <Select value={optionCurrent ?? ""} onchange={launchOption} disabled={busy} wide
+                options={optionValues.map((o) => ({ value: o, label: o }))} />
+            </div>
           </label>
           {#if onOpus && opusPlaces.length}
             <label class="flex min-w-[13rem] flex-1 items-center gap-2 text-m">
               <span class="shrink-0 text-dida-text-muted">{t("media.opusPlace")}</span>
-              <select
-                value={opusPlace} onchange={(e) => goPlace(e.currentTarget.value)} disabled={busy}
-                class="min-w-0 flex-1"
-              >
-                <option value="">{t("media.pickPlace")}</option>
-                {#each opusPlaces as place (place.key)}<option value={place.key}>{placeLabel(place.key)}</option>{/each}
-              </select>
+              <div class="min-w-0 flex-1">
+                <Select value={opusPlace} onchange={goPlace} disabled={busy} wide none={t("media.pickPlace")}
+                  options={opusPlaces.map((place) => ({ value: place.key, label: placeLabel(place.key) }))} />
+              </div>
             </label>
             {#if opusItems.length}
               <label class="flex min-w-[13rem] flex-1 items-center gap-2 text-m">
                 <span class="shrink-0 text-dida-text-muted">{t(`media.opusItem.${opusPlace}` as MessageKey)}</span>
-                <select
-                  onchange={(e) => { const v = e.currentTarget.value; e.currentTarget.selectedIndex = 0; openItem(v); }} disabled={busy}
-                  class="min-w-0 flex-1"
-                >
-                  <option value="">{t("media.pickItem")}</option>
-                  {#each opusItems as item (item.kind + item.id)}
-                    <option value="{item.kind}:{item.id}">{item.title}{item.subtitle ? ` · ${item.subtitle}` : ""}</option>
-                  {/each}
-                </select>
+                <div class="min-w-0 flex-1">
+                  <Select bind:value={itemPick} disabled={busy} wide placeholder={t("media.pickItem")}
+                    options={opusItems.map((item) => ({ value: `${item.kind}:${item.id}`, label: `${item.title}${item.subtitle ? ` · ${item.subtitle}` : ""}` }))}
+                    onchange={(v) => { itemPick = ""; openItem(v); }} />
+                </div>
               </label>
             {/if}
           {/if}
           {#if tvChannels.length}
             <label class="flex min-w-[13rem] flex-1 items-center gap-2 text-m">
               <span class="shrink-0 text-dida-text-muted">{t("media.tvProgram")}</span>
-              <select
-                onchange={(e) => { const v = e.currentTarget.value; e.currentTarget.selectedIndex = 0; tune(v); }} disabled={busy}
-                class="min-w-0 flex-1"
-              >
-                <option value="">{t("media.pickChannel")}</option>
-                {#each tvChannels as name, i (i)}<option value={i + 1}>{i + 1} · {name}</option>{/each}
-              </select>
+              <div class="min-w-0 flex-1">
+                <Select bind:value={channelPick} disabled={busy} wide placeholder={t("media.pickChannel")}
+                  options={tvChannels.map((name, i) => ({ value: String(i + 1), label: `${i + 1} · ${name}` }))}
+                  onchange={(v) => { channelPick = ""; tune(v); }} />
+              </div>
             </label>
           {/if}
         </div>
@@ -422,7 +412,7 @@
                / into no zone). The pill is also a toggle. -->
           <div class="grid aspect-video w-full place-items-center rounded-xl border border-dida-border bg-dida-panel-2 text-center">
             <div class="text-dida-text-faint">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" class="mx-auto size-10"><path d="M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0" /></svg>
+              <div class="flex justify-center"><Icon name="power" size={40} /></div>
               <p class="mt-2 text-m font-medium">{selected.src.label} · {t("media.ampOff")}</p>
             </div>
           </div>
@@ -468,9 +458,7 @@
                     ? 'border-dida-accent bg-dida-accent/20 text-dida-accent'
                     : 'border-dida-border bg-dida-panel-2/90 text-dida-text hover:border-dida-accent hover:text-dida-accent disabled:hover:border-dida-border disabled:hover:text-dida-text'}"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="size-5">
-              {#if remoteOpen}<path d="M6 6l12 12M18 6L6 18" />{:else}{@html ICONS.remote}{/if}
-            </svg>
+            {#if remoteOpen}<Icon name="close" size={20} />{:else}<Icon marks={deviceMarks("remote")} size={20} />{/if}
           </button>
         </div>
         {/if}

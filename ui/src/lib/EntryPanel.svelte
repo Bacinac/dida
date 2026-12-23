@@ -7,8 +7,9 @@
   // boundary as /command. Each tile can show a LIVE status badge from a separate
   // state source (the door's Zigbee contact, a gate's BABA occupancy zone).
   // Admins get an inline editor to pick the backing devices.
+  import { deviceMarks } from "#lib/deviceIcons.js";
   import { onMount } from "svelte";
-  import { Button, Notice, SaveButton, Tag, dialog, toasts } from "#lib/kit/index.js";
+  import { Icon, Button, Notice, SaveButton, Tag, Toggle, dialog, toasts } from "#lib/kit/index.js";
   import { api, type EntryConfig, type EntrySlot } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
   import { devices } from "#lib/store.svelte.js";
@@ -16,7 +17,6 @@
   import { tr } from "#lib/translations.svelte.js";
   import { errMsg } from "#lib/errors.js";
   import { LABEL_CLASS, SUBSECTION_TITLE_CLASS } from "#lib/ui/index.js";
-  import DeviceIcon from "#lib/DeviceIcon.svelte";
   import EntityPicker, { pickerItem, type PickerItem } from "#lib/EntityPicker.svelte";
 
   // `compact`: the slots as round marks in one row, under the floor plan on a phone.
@@ -194,7 +194,7 @@
         <EntityPicker {value} {items} onchange={onpick} />
       </div>
       {#if value}
-        <Button size="small" label={t("common.clear")} onclick={() => onpick("")}>×</Button>
+        <Button size="small" label={t("common.clear")} onclick={() => onpick("")}><Icon name="close" /></Button>
       {/if}
     </div>
     {#if hint}<p class="mt-1 text-s text-dida-text-faint">{hint}</p>{/if}
@@ -210,7 +210,7 @@
         class="grid size-10 place-items-center rounded-full border-2 bg-black/30 disabled:opacity-60
           {tint ? '' : s.slot === 'door' ? 'border-dida-warn text-dida-warn' : 'border-dida-accent text-dida-accent'}"
         style={tint ? `border-color:${tint}; color:${tint}` : ''}>
-        {#if flash[s.slot]}✓{:else}<DeviceIcon type={slotStyle(s)?.icon || SLOT_ICON[s.slot]} class="size-5" />{/if}
+        {#if flash[s.slot]}<Icon name="check" size={20} />{:else}<Icon marks={deviceMarks(slotStyle(s)?.icon || SLOT_ICON[s.slot])} size={20} />{/if}
       </button>
     {/each}
   </div>
@@ -230,7 +230,7 @@
           <div class="flex items-center gap-3">
             <span class="grid size-11 shrink-0 place-items-center rounded-lg
                          {isDoor ? 'bg-dida-warn/15 text-dida-warn' : 'bg-dida-accent/15 text-dida-accent'}">
-              <DeviceIcon type={SLOT_ICON[s.slot]} class="size-6" />
+              <Icon marks={deviceMarks(SLOT_ICON[s.slot])} size={24} />
             </span>
             <div class="min-w-0 flex-1">
               <p class="truncate font-semibold">{t(`entry.slot.${s.slot}` as Parameters<typeof t>[0])}</p>
@@ -247,7 +247,7 @@
             class="w-full rounded-lg py-3 text-center text-l font-semibold transition-colors disabled:opacity-60
                    {isDoor ? 'bg-dida-warn text-dida-bg hover:bg-dida-warn/90' : 'bg-dida-accent-strong text-dida-on-accent hover:bg-dida-accent-strong/90'}"
           >
-            {#if flash[s.slot]}✓ {t("entry.opened")}
+            {#if flash[s.slot]}<span class="inline-flex items-center gap-1"><Icon name="check" />{t("entry.opened")}</span>
             {:else if busy[s.slot]}{t("entry.opening")}
             {:else}{isDoor ? t("entry.door.confirmBtn") : t("entry.open")}{/if}
           </button>
@@ -287,14 +287,14 @@
             {@render prow(t("entry.cfg.statusFallback"), fStateDoorFb, (id) => (fStateDoorFb = id), stateItems, t("entry.cfg.statusFallbackHint"))}
           </div>
 
-          <label class="tap flex items-center gap-2 border-t border-dida-border/60 pt-4 text-m">
-            <input type="checkbox" bind:checked={fNotify} class="accent-dida-accent" />
+          <div class="flex items-center gap-2 border-t border-dida-border/60 pt-4 text-m">
+            <Toggle checked={fNotify} onclick={() => (fNotify = !fNotify)} label={t("entry.cfg.notify")} />
             {t("entry.cfg.notify")}
-          </label>
+          </div>
 
           <div class="flex items-center gap-3">
             <SaveButton size="small" {dirty} {saving} onclick={save} />
-            {#if savedFlash}<span class="text-s text-dida-ok">✓ {t("entry.cfg.saved")}</span>{/if}
+            {#if savedFlash}<span class="inline-flex items-center gap-1 text-s text-dida-ok"><Icon name="check" />{t("entry.cfg.saved")}</span>{/if}
           </div>
         </div>
       {/if}

@@ -6,7 +6,7 @@
   import { clock } from "#lib/clock.svelte.js";
   import { tr } from "#lib/translations.svelte.js";
   import { errMsg } from "#lib/errors.js";
-  import { Button, Dialog, Input, Tag, Toggle, formatNumber } from "#lib/kit/index.js";
+  import { Button, Dialog, Input, Select, Tag, Toggle, formatNumber } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import LiveVideo from "#lib/LiveVideo.svelte";
   import { devices, type CapState } from "#lib/store.svelte.js";
@@ -178,12 +178,13 @@
 
   // Number input: clamp to the device range before sending, so an out-of-range
   // value never leaves the UI.
-  function submitNumber(el: HTMLInputElement) {
-    if (!meta.cmd || el.value === "") return;
-    let v = Number(el.value);
+  let typed = $derived<number | string>(typeof cs.value === "number" ? cs.value : "");
+  function submitNumber(raw: string) {
+    if (!meta.cmd || raw === "") return;
+    let v = Number(raw);
     if (lo != null) v = Math.max(lo, v);
     if (hi != null) v = Math.min(hi, v);
-    el.value = String(v);
+    typed = v;
     send(meta.cmd, { value: v });
   }
 
@@ -272,15 +273,13 @@
       <span class="min-w-0 flex-1 [overflow-wrap:anywhere] text-right font-mono text-m text-dida-text">{cs.value}</span>
 
     {:else if meta.control === "enum"}
-      <select
+      <Select
         value={typeof cs.value === "string" ? cs.value : ""}
-        onchange={(e) => send(meta.cmd ?? "set_option", { value: e.currentTarget.value })}
+        options={options.map((opt) => ({ value: opt, label: labels[opt] ?? optionLabel(opt) }))}
+        onchange={(v) => send(meta.cmd ?? "set_option", { value: v })}
         disabled={busy || readOnly}
-        aria-label={label}
-       
-      >
-        {#each options as opt (opt)}<option value={opt}>{labels[opt] ?? optionLabel(opt)}</option>{/each}
-      </select>
+        {label}
+      />
 
     {:else if meta.control === "color"}
       <input
@@ -303,10 +302,9 @@
 
     {:else if meta.control === "number"}
       <span class="flex shrink-0 items-center gap-1">
-        <input type="number" value={typeof cs.value === "number" ? cs.value : ""}
-          min={lo} max={hi} step={step ?? "any"} disabled={busy || readOnly} aria-label={label}
-          onchange={(e) => submitNumber(e.currentTarget)}
-          class="w-20 tabular-nums" />
+        <Input type="number" bind:value={typed}
+          min={lo ?? undefined} max={hi ?? undefined} step={step ?? "any"} disabled={busy || readOnly} {label}
+          onchange={submitNumber} chars={6} />
         {#if unit}<span class="text-s text-dida-text-faint">{unit}</span>{/if}
         {#if lo != null && hi != null}
           <span class="text-s text-dida-text-faint/70">{formatNumber(lo, { maximumFractionDigits: 1 })}–{formatNumber(hi, { maximumFractionDigits: 1 })}</span>

@@ -93,7 +93,8 @@ function probe() {
   const END = "⁤";
   const CONTROLS = "button, a.btn, [role=button], [role=tab], [role=menuitem], label, summary, th, h1, h2, h3, .tag, .badge";
   const CHOICES = ".picks, nav.tabs, [role=radiogroup], [role=tablist], [role=group]";
-  // The kit has no list row of its own yet; its selector joins this list when it does.
+  // The kit's list row is `.row`: only its `.line` is the row, and what opens
+  // under it (`.inside`) is a body of its own, measured by its own rows.
   const ROWS = "li, tr, [role=listitem], [role=row], .row";
   const ATTRS = ["placeholder", "title", "aria-label", "alt"];
 
@@ -210,9 +211,40 @@ function probe() {
   const note = (kind, el, count) =>
     wraps.push({ kind, lines: count, text: plain(el), height: Math.round(el.getBoundingClientRect().height), at: source(el) });
 
+  // A control may stack its texts on purpose (a name over its summary); it has
+  // wrapped only when one of those stacked blocks stands on more than one line.
+  // A block is the nearest box a stacking parent lays out under its sibling:
+  // block flow, a flex column, a grid cell. A flex row is one block, so a row
+  // that breaks still counts.
+  const FLOW = new Set(["block", "inline-block", "flow-root", "list-item", "table-cell", "table-caption"]);
+  const stacked = (box) => {
+    const parent = getComputedStyle(box.parentElement);
+    const display = getComputedStyle(box).display;
+    if (display === "contents" || display.startsWith("inline")) return false;
+    if (parent.display.endsWith("grid")) return true;
+    if (parent.display.endsWith("flex")) return parent.flexDirection.startsWith("column");
+    return FLOW.has(parent.display);
+  };
+  const blockLines = (el, directOnly) => {
+    const blocks = new Map();
+    const range = document.createRange();
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = w.nextNode(); node; node = w.nextNode()) {
+      if (!node.nodeValue.trim()) continue;
+      if (directOnly && node.parentElement !== el) continue;
+      if (!node.parentElement.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+      let block = node.parentElement;
+      while (block !== el && !stacked(block)) block = block.parentElement;
+      range.selectNodeContents(node);
+      if (!blocks.has(block)) blocks.set(block, []);
+      blocks.get(block).push(...range.getClientRects());
+    }
+    return Math.max(0, ...[...blocks.values()].map(lines));
+  };
+
   for (const el of document.body.querySelectorAll(CONTROLS)) {
     if (!visible(el)) continue;
-    const count = lines(textRects(el, el.matches("label")));
+    const count = blockLines(el, el.matches("label"));
     if (count > 1) note("control", el, count);
   }
   for (const el of document.body.querySelectorAll(CHOICES)) {
@@ -220,9 +252,16 @@ function probe() {
     const count = lines([...el.children].filter(visible).map((c) => c.getBoundingClientRect()));
     if (count > 1) note("choices", el, count);
   }
-  for (const el of document.body.querySelectorAll(ROWS)) {
-    if (!visible(el) || el.querySelector(ROWS)) continue;
-    const boxes = [...el.querySelectorAll("button, input, select, .tag")].filter(visible).map((c) => c.getBoundingClientRect());
+  for (const row of document.body.querySelectorAll(ROWS)) {
+    const el = (row.matches(".row") && row.querySelector(":scope > .line")) || row;
+    // a row holding a textarea is an editor of many lines, not a line of a list
+    if (!visible(el) || el.querySelector(ROWS) || el.querySelector("textarea")) continue;
+    // the line's head is a hit area stretched to the line's full height: its words
+    // are measured, its box would merge every band of the line into one
+    const head = el !== row ? el.querySelector(":scope > .head") : null;
+    const boxes = [...el.querySelectorAll("button, input, select, .tag")]
+      .filter((c) => c !== head && visible(c))
+      .map((c) => c.getBoundingClientRect());
     const count = lines([...textRects(el, false), ...boxes]);
     if (count > 1) note("row", el, count);
   }

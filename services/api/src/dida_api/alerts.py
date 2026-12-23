@@ -309,6 +309,7 @@ class Evaluator:
         if emergency.holding():
             # Its database is the house's copy and the house keeps the backups.
             rules.pop("backup_stale", None)
+            rules.pop("hub_backup_stale", None)
         return rules
 
     async def _conditions(self, rules: dict[str, dict]) -> list[tuple[str, str, bool, float, Msg]]:
@@ -385,6 +386,8 @@ class Evaluator:
                         Msg("There is no backup") if hours is None
                         else Msg("The newest backup is {hours} h old", {"hours": round(hours)})))
 
+        out += await self._hub_backup_stale(rules, health.get("adapters", []))
+
         out += _emergency_conditions(rules)
 
         if "disk_low" in rules:
@@ -409,6 +412,30 @@ class Evaluator:
             out += await self._lens_obstructed()
 
         return out
+
+    async def _hub_backup_stale(self, rules: dict[str, dict], adapters: list[dict]) -> list[tuple[str, str, bool, float, Msg]]:
+        """The Harmony hub is the only record of its setup; the harmony adapter
+        hands a copy of it to the api once a day and after each change. Its age
+        catches every way that stops: a hub refusing the export, a token gone, an
+        api refusing the copy. Only while the adapter runs and has a hub: switched
+        off, nothing is owed (and an alert raised before resolves)."""
+        rule = rules.get("hub_backup_stale")
+        if rule is None:
+            return []
+        on = any(a.get("name") == "harmony" and a.get("enabled", True) for a in adapters)
+        pool = self.app.state.pool
+        host = await pool.fetchval(
+            "SELECT value FROM adapter_config WHERE adapter = 'harmony' AND key = 'host'") if on else None
+        if not (host or "").strip():
+            return [("hub_backup_stale", "", False, 0.0, Msg("There is no copy of the Harmony hub's setup"))]
+        hours = await pool.fetchval(
+            "SELECT EXTRACT(EPOCH FROM (now() - max(confirmed_at))) / 3600 FROM harmony_hub_backups")
+        thr = rule["threshold"] or 26
+        if hours is None:
+            return [("hub_backup_stale", "", True, -1.0, Msg("There is no copy of the Harmony hub's setup"))]
+        hours = float(hours)
+        return [("hub_backup_stale", "", hours > thr, hours,
+                 Msg("The newest copy of the Harmony hub's setup is {hours} h old", {"hours": round(hours)}))]
 
     async def _device_unreachable(self) -> list[tuple[str, str, bool, float, Msg]]:
         """One alert per device the adapter has declared unreachable. Scoped by

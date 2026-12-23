@@ -8,7 +8,7 @@
   //
   // Only what DIFFERS from the book is sent. A row nobody touched costs nothing.
   import { onMount } from "svelte";
-  import { Button, Card, Notice, Picks, Tag, dialog } from "#lib/kit/index.js";
+  import { Button, Card, Input, Notice, Picks, Tag, dialog } from "#lib/kit/index.js";
   import { api } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -241,7 +241,7 @@
 {#if people.length}
   <Card>
     <div class="flex flex-wrap items-center gap-3">
-      <input bind:value={filter} placeholder={t("contacts.search")} class="w-56" />
+      <Input type="search" bind:value={filter} placeholder={t("contacts.search")} label={t("contacts.search")} chars={20} />
       <Picks picks={[
         { key: "all", label: `${t("upkeep.only.all")} ${people.length}` },
         { key: "suggested", label: `${t("upkeep.only.suggested")} ${suggested}` },
@@ -286,12 +286,11 @@
 
           {#if !edit[p.id]?.remove}
             <div class="mt-1 flex flex-wrap items-center gap-2">
-              <input bind:value={edit[p.id].given} aria-label={t("upkeep.given")}
-                placeholder={t("upkeep.given")} class="w-36" />
-              <input bind:value={edit[p.id].family} aria-label={t("upkeep.family")}
-                placeholder={t("upkeep.family")} class="w-44" />
-              <input type="date" bind:value={edit[p.id].born} aria-label={t("upkeep.born")}
-                title={t("upkeep.born")} class="w-40" />
+              <Input bind:value={edit[p.id].given} label={t("upkeep.given")}
+                placeholder={t("upkeep.given")} chars={12} />
+              <Input bind:value={edit[p.id].family} label={t("upkeep.family")}
+                placeholder={t("upkeep.family")} chars={16} />
+              <Input type="date" bind:value={edit[p.id].born} label={t("upkeep.born")} />
             </div>
             {#if p.suggest && !p.suggest.sure}
               <p class="mt-1 text-s text-dida-text-faint">{t("upkeep.why.spelling")}</p>

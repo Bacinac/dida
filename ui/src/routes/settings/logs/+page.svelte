@@ -4,7 +4,7 @@
   // where docker's json-file driver rotated them into oblivion — so "what did the
   // engine say at 03:14 last Tuesday" had no answer at all.
   import { onMount } from "svelte";
-  import { Tag, type TagTone } from "#lib/kit/index.js";
+  import { Input, Select, Tag, type Option, type TagTone } from "#lib/kit/index.js";
   import LogTable from "#lib/LogTable.svelte";
   import { api, type AppLogLine } from "#lib/api.js";
   import { t } from "#lib/i18n/index.js";
@@ -13,7 +13,8 @@
   const LIMIT = 500;
   // At-or-above, which is what the API applies: asking for WARNING and not being
   // shown the ERROR beside it is never what was meant.
-  const LEVELS = ["", "DEBUG", "INFO", "WARNING", "ERROR"];
+  const LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"];
+  const levelOptions: Option[] = LEVELS.map((l) => ({ value: l, label: l }));
 
   let services = $state<{ service: string; count: number }[]>([]);
   let service = $state("");
@@ -21,6 +22,11 @@
   let q = $state("");
   let hours = $state(6);
   let expanded = $state<string | null>(null);
+  const serviceOptions = $derived<Option[]>(
+    services
+      .map((s) => ({ value: s.service, label: s.service }))
+      .sort((a, b) => a.label.localeCompare(b.label, "hr", { sensitivity: "base" })),
+  );
 
   const query = async (): Promise<AppLogLine[]> =>
     (await api.appLogs({ service, level, q: q.trim(), hours, limit: LIMIT })).logs;
@@ -45,15 +51,12 @@
 <LogTable help={t("logs.help")} empty={t("logs.empty")} limit={LIMIT} bind:hours {query}
           key={(r, i) => r.ts + r.service + r.logger + i}>
   {#snippet filters(load)}
-    <input class="w-full min-w-[14rem] flex-1" placeholder={t("logs.filterText")}
-           bind:value={q} onkeydown={(e) => e.key === "Enter" && load()} />
-    <select class="w-44" bind:value={service} onchange={load}>
-      <option value="">{t("logs.allServices")}</option>
-      {#each services as s (s.service)}<option value={s.service}>{s.service}</option>{/each}
-    </select>
-    <select class="w-32" bind:value={level} onchange={load}>
-      {#each LEVELS as l (l)}<option value={l}>{l || t("logs.allLevels")}</option>{/each}
-    </select>
+    <div class="min-w-[14rem] flex-1">
+      <Input wide placeholder={t("logs.filterText")} label={t("logs.filterText")}
+             bind:value={q} onkeydown={(e) => e.key === "Enter" && load()} />
+    </div>
+    <Select bind:value={service} options={serviceOptions} none={t("logs.allServices")} label={t("logs.service")} onchange={load} />
+    <Select bind:value={level} options={levelOptions} none={t("logs.allLevels")} label={t("logs.level")} onchange={load} />
   {/snippet}
   {#snippet head()}
     <th class="py-1.5 pr-3 font-normal">{t("cmdlog.time")}</th>

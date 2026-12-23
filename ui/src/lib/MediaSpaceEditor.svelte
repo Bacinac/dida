@@ -5,10 +5,10 @@
   // is a dropdown fed from the LIVE device list, so the mapping can't be mistyped.
   // Opened from the MediaHub by an admin; not a standalone settings page.
   import { untrack } from "svelte";
-  import { Button, SaveButton } from "#lib/kit/index.js";
+  import { Button, Icon, Input, Picks, SaveButton, Select, Toggle } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
-  import { ICONS } from "#lib/deviceIcons.js";
+  import { deviceMarks, iconName } from "#lib/deviceIcons.js";
   import { isAvrZone, SOURCE_OFF, sourceLabel, sourceOptions } from "#lib/media.js";
   import { deriveSources } from "#lib/mediaSources.js";
   import { devices, type Device } from "#lib/store.svelte.js";
@@ -125,14 +125,8 @@
   <div class="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-dida-border bg-dida-bg py-2">
     <label class="tap flex items-center gap-2 text-m">
       <span class="text-dida-text-muted">{t("media.space")}</span>
-      <select
-        value={areaId ?? ""} onchange={(e) => (areaId = Number((e.currentTarget as HTMLSelectElement).value))}
-       
-      >
-        {#each areas as a (a.id)}
-          <option value={a.id}>{devices.roomLabel(a)}{(a.media_config?.sources?.length ?? 0) > 0 ? " ●" : ""}</option>
-        {/each}
-      </select>
+      <Select value={areaId === null ? "" : String(areaId)} onchange={(v) => (areaId = Number(v))}
+        options={areas.map((a) => ({ value: String(a.id), label: `${devices.roomLabel(a)}${(a.media_config?.sources?.length ?? 0) > 0 ? " ●" : ""}` }))} />
     </label>
     <div class="flex items-center gap-1.5">
       <SaveButton size="small" {dirty} {saving} onclick={save} />
@@ -154,85 +148,65 @@
       <div class="rounded-lg border border-dida-border bg-dida-panel-2 p-3 transition-opacity {s.enabled === false ? 'opacity-60' : ''}">
         <!-- Row 1: show/hide toggle · rename (Naziv) · reorder/delete -->
         <div class="flex items-center gap-2">
-          <input
-            type="checkbox" checked={s.enabled !== false}
-            onchange={(e) => (s.enabled = e.currentTarget.checked ? undefined : false)}
-            title={t("media.sourceVisible")} aria-label={t("media.sourceVisible")}
-            class="size-4 shrink-0 accent-dida-accent"
-          />
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-5 shrink-0 text-dida-text-muted">{@html ICONS[s.icon ?? (s.kind === "activity" ? "tv" : "player")] ?? ICONS.media}</svg>
+          <Toggle size="small" checked={s.enabled !== false}
+            onclick={() => (s.enabled = s.enabled === false ? undefined : false)}
+            title={t("media.sourceVisible")} label={t("media.sourceVisible")} />
+          <span class="inline-flex shrink-0 text-dida-text-muted"><Icon marks={deviceMarks(s.icon ?? (s.kind === "activity" ? "tv" : "player"), "media")} size={20} /></span>
           <label class="flex min-w-0 flex-1 items-center gap-2">
             <span class="shrink-0 text-s text-dida-text-muted">{t("media.sourceLabel")}</span>
-            <input
-              bind:value={s.label} placeholder={t("media.sourceLabel")}
-              class="min-w-0 flex-1"
-            />
+            <span class="min-w-0 flex-1"><Input bind:value={s.label} placeholder={t("media.sourceLabel")} wide /></span>
           </label>
           <div class="flex shrink-0 items-center gap-0.5">
-            <Button size="small" label={t("common.moveUp")} title={t("common.moveUp")} disabled={i === 0} onclick={() => move(i, -1)}>↑</Button>
-            <Button size="small" label={t("common.moveDown")} title={t("common.moveDown")} disabled={i === list.length - 1} onclick={() => move(i, 1)}>↓</Button>
+            <Button size="small" label={t("common.moveUp")} title={t("common.moveUp")} disabled={i === 0} onclick={() => move(i, -1)}><Icon name="up" /></Button>
+            <Button size="small" label={t("common.moveDown")} title={t("common.moveDown")} disabled={i === list.length - 1} onclick={() => move(i, 1)}><Icon name="down" /></Button>
           </div>
         </div>
         <!-- Row 2: icon · kind -->
         <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
           <label class="flex items-center gap-1.5 text-s text-dida-text-muted">
             <span>{t("media.icon")}</span>
-            <select bind:value={s.icon}>
-              <option value={undefined}>{t("media.iconAuto")}</option>
-              {#each MEDIA_ICONS as ic (ic)}<option value={ic}>{ic}</option>{/each}
-            </select>
+            <Select bind:value={() => s.icon ?? "", (v) => (s.icon = v || undefined)} none={t("media.iconAuto")}
+              options={MEDIA_ICONS.map((ic) => ({ value: ic, label: iconName(ic) }))} />
           </label>
-          <label class="flex items-center gap-1.5 text-s text-dida-text-muted">
+          <div class="flex items-center gap-1.5 text-s text-dida-text-muted">
             <span>{t("media.kind")}</span>
-            <select bind:value={s.kind}>
-              <option value="activity">{t("media.kindActivity")}</option>
-              <option value="player">{t("media.kindPlayer")}</option>
-            </select>
-          </label>
+            <Picks small chosen={[s.kind]} onpick={(k) => (s.kind = k as MediaSource["kind"])}
+              picks={[{ key: "activity", label: t("media.kindActivity") }, { key: "player", label: t("media.kindPlayer") }]} />
+          </div>
         </div>
 
         {#if s.kind === "activity"}
           <div class="mt-2 grid gap-2 sm:grid-cols-3">
             <label class="text-s text-dida-text-muted">{t("media.remote")}
-              <select bind:value={s.remote} class="mt-0.5 w-full">
-                <option value={undefined}>—</option>
-                {#each remotes as r (r.entityId)}<option value={r.entityId}>{withRoom(r)}</option>{/each}
-              </select>
+              <Select wide bind:value={() => s.remote ?? "", (v) => (s.remote = v || undefined)} none="—"
+                options={remotes.map((r) => ({ value: r.entityId, label: withRoom(r) }))} />
             </label>
             <label class="text-s text-dida-text-muted">{t("media.activity")}
-              <select bind:value={s.activity} class="mt-0.5 w-full">
-                <option value={undefined}>—</option>
-                {#if s.activity && !activitiesOf(s.remote).includes(s.activity)}<option value={s.activity}>{t("media.activityGone", { id: s.activity })}</option>{/if}
-                {#each activitiesOf(s.remote) as act (act)}<option value={act}>{sourceLabel(s.remote ? devices.byId[s.remote] : null, act)}</option>{/each}
-              </select>
+              <Select wide bind:value={() => s.activity ?? "", (v) => (s.activity = v || undefined)} none="—"
+                options={[
+                  ...(s.activity && !activitiesOf(s.remote).includes(s.activity) ? [{ value: s.activity, label: t("media.activityGone", { id: s.activity }) }] : []),
+                  ...activitiesOf(s.remote).map((act) => ({ value: act, label: sourceLabel(s.remote ? devices.byId[s.remote] : null, act) })),
+                ]} />
             </label>
             <label class="text-s text-dida-text-muted">{t("media.nowPlayingFrom")}
-              <select bind:value={s.nowplaying} class="mt-0.5 w-full">
-                <option value={null}>{t("media.none")}</option>
-                {#each players as p (p.entityId)}<option value={p.entityId}>{withRoom(p)}</option>{/each}
-              </select>
+              <Select wide bind:value={() => s.nowplaying ?? "", (v) => (s.nowplaying = v || null)} none={t("media.none")}
+                options={players.map((p) => ({ value: p.entityId, label: withRoom(p) }))} />
             </label>
           </div>
         {:else}
           <div class="mt-2 grid gap-2 sm:grid-cols-3">
             <label class="text-s text-dida-text-muted">{t("media.player")}
-              <select bind:value={s.player} class="mt-0.5 w-full">
-                <option value={undefined}>—</option>
-                {#each players as p (p.entityId)}<option value={p.entityId}>{withRoom(p)}</option>{/each}
-              </select>
+              <Select wide bind:value={() => s.player ?? "", (v) => (s.player = v || undefined)} none="—"
+                options={players.map((p) => ({ value: p.entityId, label: withRoom(p) }))} />
             </label>
             <label class="text-s text-dida-text-muted">{t("media.zone")}
-              <select bind:value={s.zone} class="mt-0.5 w-full">
-                <option value={undefined}>{t("media.none")}</option>
-                {#each zones as z (z.entityId)}<option value={z.entityId}>{withRoom(z)}</option>{/each}
-              </select>
+              <Select wide bind:value={() => s.zone ?? "", (v) => (s.zone = v || undefined)} none={t("media.none")}
+                options={zones.map((z) => ({ value: z.entityId, label: withRoom(z) }))} />
             </label>
             {#if s.zone}
               <label class="text-s text-dida-text-muted">{t("media.zoneInput")}
-                <select bind:value={s.zone_input} class="mt-0.5 w-full">
-                  <option value={undefined}>—</option>
-                  {#each inputsOf(s.zone) as inp (inp)}<option value={inp}>{inp}</option>{/each}
-                </select>
+                <Select wide bind:value={() => s.zone_input ?? "", (v) => (s.zone_input = v || undefined)} none="—"
+                  options={inputsOf(s.zone).map((inp) => ({ value: inp, label: inp }))} />
               </label>
             {/if}
           </div>
@@ -257,10 +231,8 @@
           <div class="mt-2 space-y-2">
             <label class="flex flex-wrap items-center gap-2 text-s text-dida-text-muted">
               <span>{t("media.tvApp")}</span>
-              <select bind:value={s.tv_app}>
-                <option value={undefined}>{t("media.none")}</option>
-                {#each appsOf(s.nowplaying) as app (app)}<option value={app}>{app}</option>{/each}
-              </select>
+              <Select bind:value={() => s.tv_app ?? "", (v) => (s.tv_app = v || undefined)} none={t("media.none")}
+                options={appsOf(s.nowplaying).map((app) => ({ value: app, label: app }))} />
             </label>
             <label class="block text-s text-dida-text-muted">
               {t("media.channels")}

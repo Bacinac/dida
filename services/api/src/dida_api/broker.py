@@ -13,11 +13,15 @@ ops that touch people's data or credentials name their one caller.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import datetime as dt
+import hashlib
 import json
 import logging
 import os
 import time
+import zlib
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Any
@@ -389,6 +393,59 @@ async def _voice(ctx: Ctx, adapter: str, activities: list[str] | None = None) ->
 Handler = Callable[..., Awaitable[Any]]
 
 # op → (handler, the clients it is open to; None = every adapter)
+# The copies of the Harmony hub's setup kept, one per distinct setup: a day of
+# edits followed by a month of quiet keeps the edits and the month.
+HUB_BACKUPS_KEPT = 30
+# A hub's bundle is about 150 kB and its uploaded icons at most 512 kB (hub API.md
+# 1.8); far past that a copy is not a hub's.
+_HUB_COPY_MAX = 8 * 1024 * 1024
+
+
+def _hub_copy_digest(plain: bytes) -> str:
+    """What the copy says, without the moment the hub exported it: the same setup
+    read twice is one copy, confirmed again."""
+    try:
+        copy = json.loads(plain)
+        bundle = json.loads(copy["bundle"])
+        icons = copy["icons"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise Refused(f"the hub copy is not a bundle with icons: {exc}") from exc
+    if not isinstance(bundle, dict) or bundle.get("version") != 1 or "activities" not in bundle:
+        raise Refused("the hub copy holds no version 1 bundle with activities")
+    if not isinstance(icons, dict) or not all(isinstance(v, str) for v in icons.values()):
+        raise Refused("the hub copy's icons are not filename → base64")
+    bundle.pop("timestamp", None)
+    return hashlib.sha256(json.dumps([bundle, icons], sort_keys=True).encode()).hexdigest()
+
+
+async def _harmony_hub_backup(ctx: Ctx, adapter: str, copy: str, sha256: str) -> str:
+    """Keep a copy of the Harmony hub's setup (its `/export/bundle` and uploaded
+    icons, zlib-compressed and base64). Kept in Postgres, so every DIDA backup
+    carries it, and encrypted, since it holds the hub's Wi-Fi key, accounts and
+    Bluetooth link keys. Returns `new` or `same` (the newest copy confirmed)."""
+    try:
+        packed = base64.b64decode(copy, validate=True)
+        inflate = zlib.decompressobj()
+        plain = inflate.decompress(packed, _HUB_COPY_MAX)
+    except (binascii.Error, zlib.error) as exc:
+        raise Refused(f"the hub copy does not decode: {exc}") from exc
+    if inflate.unconsumed_tail or not inflate.eof:
+        raise Refused("the hub copy is cut short or larger than a hub's setup")
+    if hashlib.sha256(plain).hexdigest() != sha256:
+        raise Refused("the hub copy does not match its SHA-256")
+    digest = _hub_copy_digest(plain)
+    async with ctx.pool.acquire() as conn, conn.transaction():
+        inserted = await conn.fetchval(
+            "INSERT INTO harmony_hub_backups (digest, copy) VALUES ($1, $2) "
+            "ON CONFLICT (digest) DO UPDATE SET confirmed_at = now() RETURNING xmax = 0",
+            digest, encrypt_secret(ctx.secret, copy))
+        await conn.execute(
+            "DELETE FROM harmony_hub_backups WHERE id NOT IN "
+            "(SELECT id FROM harmony_hub_backups ORDER BY confirmed_at DESC, id DESC LIMIT $1)",
+            HUB_BACKUPS_KEPT)
+    return "new" if inserted else "same"
+
+
 OPS: dict[str, tuple[Handler, frozenset[str] | None]] = {
     "config": (_config, None),
     "stored": (_stored, None),
@@ -414,6 +471,7 @@ OPS: dict[str, tuple[Handler, frozenset[str] | None]] = {
     "push_ok": (_push_ok, frozenset({"notify"})),
     "voice": (_voice, frozenset({"matter-bridge"})),
     "clip": (_clip, frozenset({"androidtv"})),
+    "harmony_hub_backup": (_harmony_hub_backup, frozenset({"harmony"})),
 }
 
 

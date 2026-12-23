@@ -3,7 +3,7 @@
   // zone's volume row. Rendered at the top of the media source editor. Edits a local
   // draft; saves on demand (the server sorts ascending, so buttons read low→high).
   import { errMsg } from "#lib/errors.js";
-  import { Button, SaveButton } from "#lib/kit/index.js";
+  import { Button, Icon, Input, SaveButton } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { volume, volumeColor } from "#lib/volume.svelte.js";
   import type { VolumePreset } from "#lib/api.js";
@@ -56,16 +56,12 @@
     {#each draft as p, i (i)}
       <div class="flex items-center gap-2">
         <span class="size-3.5 shrink-0 rounded-full" style="background-color:{volumeColor(p.value)}" title="{p.value}%"></span>
-        <input
-          bind:value={p.label} placeholder={t("media.presetName")}
-          class="min-w-0 flex-1"
-        />
-        <input
-          type="number" min="0" max="100" bind:value={p.value}
-          class="w-16 shrink-0 tabular-nums"
-        />
+        <div class="min-w-0 flex-1">
+          <Input bind:value={p.label} placeholder={t("media.presetName")} label={t("media.presetName")} wide />
+        </div>
+        <Input type="number" min="0" max="100" chars={3} bind:value={p.value} label={t("media.presetValue")} />
         <span class="shrink-0 text-s text-dida-text-faint">%</span>
-        <Button size="small" label={t("common.delete")} title={t("common.delete")} onclick={() => remove(i)}>✕</Button>
+        <Button size="small" label={t("common.delete")} title={t("common.delete")} onclick={() => remove(i)}><Icon name="close" /></Button>
       </div>
     {/each}
   </div>

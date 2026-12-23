@@ -7,7 +7,7 @@
   import { api, type OpusArtist, type OpusArtistDetail, type OpusRelease } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
-  import { Button, Tag } from "#lib/kit/index.js";
+  import { Button, Icon, Input, Tag } from "#lib/kit/index.js";
   import { fmtTime, gradient } from "#lib/media.js";
   import type { Device } from "#lib/store.svelte.js";
 
@@ -105,18 +105,17 @@
 
 <div>
   <div class="sticky top-0 z-10 -mx-1 mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-dida-border bg-dida-panel/95 px-3 py-2 backdrop-blur">
-    <input
-      bind:value={q} placeholder={t("media.searchMusic")}
-      class="min-w-[8rem] flex-1"
-    />
+    <div class="min-w-[8rem] flex-1">
+      <Input type="search" bind:value={q} placeholder={t("media.searchMusic")} label={t("media.searchMusic")} wide />
+    </div>
     {#if controls}<div class="w-full shrink-0 sm:w-64">{@render controls()}</div>{/if}
   </div>
 
   {#if artist || release}
     <div class="mb-3 flex min-w-0 items-center gap-1.5 text-m">
-      <Button size="small" onclick={back} label={t("common.back")}>←</Button>
+      <Button size="small" onclick={back} label={t("common.back")}><Icon name="left" /></Button>
       {#if artist}<span class="truncate font-medium">{artist.name}</span>{/if}
-      {#if release}<span class="shrink-0 text-dida-text-faint">›</span><span class="truncate text-dida-text-muted">{release.title}</span>{/if}
+      {#if release}<span class="inline-flex shrink-0 text-dida-text-faint"><Icon name="right" size={12} /></span><span class="truncate text-dida-text-muted">{release.title}</span>{/if}
     </div>
   {/if}
 
@@ -137,7 +136,7 @@
         <p class="truncate text-m text-dida-text-muted">{release.artist}{release.release_date ? ` · ${release.release_date.slice(0, 4)}` : ""}</p>
         <p class="text-s text-dida-text-faint">{release.tracks.length} {t("media.tracks")}</p>
         <div class="mt-2"><Button tone="primary" onclick={() => playFrom(0)} disabled={!player}>
-          <svg viewBox="0 0 24 24" fill="currentColor" class="size-4"><path d="M8 5v14l11-7z" /></svg>{t("media.playAlbum")}
+          <Icon name="play" size={16} />{t("media.playAlbum")}
         </Button></div>
       </div>
     </div>
@@ -195,7 +194,7 @@
                 <img src={art(r.cover, 256)} alt="" loading="lazy" onerror={() => (failed[`r${r.id}`] = true)} class="h-full w-full object-cover transition group-hover:opacity-90" />
               {:else}
                 <div class="grid h-full w-full place-items-center" style="background:{gradient(r.title)}">
-                  <svg viewBox="0 0 24 24" fill="currentColor" class="size-8 text-white/80"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" /></svg>
+                  <span class="inline-flex text-white/80"><Icon name="note" size={32} /></span>
                 </div>
               {/if}
             </div>
@@ -218,7 +217,7 @@
               <img src={art(a.image, 256)} alt="" loading="lazy" onerror={() => (failed[`a${a.id}`] = true)} class="h-full w-full object-cover transition group-hover:opacity-90" />
             {:else}
               <div class="grid h-full w-full place-items-center" style="background:{gradient(a.name)}">
-                <svg viewBox="0 0 24 24" fill="currentColor" class="size-8 text-white/80"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-5 0-9 2.5-9 6v2h18v-2c0-3.5-4-6-9-6z" /></svg>
+                <span class="inline-flex text-white/80"><Icon name="person" size={32} /></span>
               </div>
             {/if}
           </div>

@@ -2,7 +2,8 @@
   // One live marker on the floor plan (HA-floorplan style): a state-aware icon
   // that glows when on, plus a glanceable value badge for covers / climate /
   // sensors. Takes the placement item's member entities + resolved type/name.
-  import DeviceIcon from "#lib/DeviceIcon.svelte";
+  import { deviceMarks } from "#lib/deviceIcons.js";
+  import { Icon } from "#lib/kit/index.js";
   import { glance, hasPresenceCap, presenceOccupied, sceneLit } from "#lib/capabilities.js";
   import { t } from "#lib/i18n/index.js";
   import { clock } from "#lib/dt.js";
@@ -164,7 +165,7 @@
   <!-- idle frost matches the sensor labels (bg-black/30 + blur): the pill takes its
        tone from the PLAN under it, not from the theme — a theme-locked panel colour
        reads near-black on dark and near-white on light over the mid-tone plan -->
-  {#if icon}<DeviceIcon type={icon} class="size-4 shrink-0" />{/if}
+  {#if icon}<span class="inline-flex shrink-0"><Icon marks={deviceMarks(icon)} size={16} /></span>{/if}
   {#if placeName}<span class="px-0.5 text-s font-semibold">{name}</span>{/if}
   <!-- the badge is the marker's widest part — on a narrow plan (@container = the
        plan) it drives marker collisions, so drop it; a tap still shows the value -->

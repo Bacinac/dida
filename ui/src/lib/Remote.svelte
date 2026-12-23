@@ -7,7 +7,7 @@
   import { api } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
   import { errMsg } from "#lib/errors.js";
-  import { toasts } from "#lib/kit/index.js";
+  import { Icon, Select, toasts } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { mediaCmd, nextTrack, prevTrack, setSource, sourceLabel, sourceOptions, sourceValue } from "#lib/media.js";
   import { pressKey, remoteButtons, remoteHead, type RemoteKey } from "#lib/remote.js";
@@ -91,24 +91,11 @@
     }
   }
 
-  // 24×24 stroke glyphs (same stroke style as DeviceIcon) per key.
   const G: Record<RemoteKey, string> = {
-    up: '<path d="M6 15l6-6 6 6"/>',
-    down: '<path d="M6 9l6 6 6-6"/>',
-    left: '<path d="M15 6l-6 6 6 6"/>',
-    right: '<path d="M9 6l6 6-6 6"/>',
-    ok: "",
-    back: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a4 4 0 0 1 0 8h-2"/>',
-    home: '<path d="M3 11l9-8 9 8"/><path d="M5 9.5V20h14V9.5"/>',
-    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
-    play: '<path d="M8 5v14l11-7z"/>',
-    pause: '<path d="M9 5v14M15 5v14"/>',
-    stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
-    skip_back: '<path d="M18 6v12l-8-6z"/><path d="M7 6v12"/>',
-    skip_fwd: '<path d="M6 6v12l8-6z"/><path d="M17 6v12"/>',
-    vol_down: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M16 12h5"/>',
-    vol_up: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M18.5 9.5v5M16 12h5"/>',
-    mute: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M22 9.5l-5 5M17 9.5l5 5"/>',
+    up: "up", down: "down", left: "left", right: "right", ok: "",
+    back: "return", home: "home", menu: "menu",
+    play: "play", pause: "pause", stop: "stop", skip_back: "previous", skip_fwd: "next",
+    vol_down: "volume-down", vol_up: "volume-up", mute: "mute",
   };
   const ariaKey: Record<RemoteKey, string> = {
     up: "remote.up", down: "remote.down", left: "remote.left", right: "remote.right", ok: "remote.ok",
@@ -132,8 +119,7 @@
       {#if k === "ok"}
         <span class="text-m font-semibold">OK</span>
       {:else}
-        <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor"
-          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html G[k]}</svg>
+        <Icon name={G[k]} size={24} />
       {/if}
     </button>
   {:else}
@@ -187,14 +173,10 @@
   {#if head && showSource}
     <div class="flex items-center gap-2">
       <span class="shrink-0 text-s font-medium text-dida-text-muted">{t("media.source")}</span>
-      <select
-        value={cur ?? ""} onchange={(e) => pickSource(e.currentTarget.value)} disabled={busy || readOnly}
-        aria-label={t("media.source")}
-        class="min-w-0 flex-1"
-      >
-        {#if cur && !opts.includes(cur)}<option value={cur}>{sourceLabel(head, cur)}</option>{/if}
-        {#each opts as o (o)}<option value={o}>{sourceLabel(head, o)}</option>{/each}
-      </select>
+      <div class="min-w-0 flex-1">
+        <Select value={cur ?? ""} onchange={pickSource} disabled={busy || readOnly} label={t("media.source")} wide
+          options={[...(cur && !opts.includes(cur) ? [cur] : []), ...opts].map((o) => ({ value: o, label: sourceLabel(head, o) }))} />
+      </div>
     </div>
   {/if}
 

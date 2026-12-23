@@ -227,6 +227,35 @@ async def test_only_a_frame_the_api_minted_is_fetched(monkeypatch):
     a._api_url = "http://api:8090"
     assert await a._notify_frame("http://evil.example/x.jpg") is None
     assert await a._notify_frame("/api/camera/x/snapshot") is None
+    assert await a._notify_frame("/api/snap/../../camera/x/snapshot.jpg") is None
+
+
+async def test_the_frame_is_fetched_from_the_apis_own_snap_route(monkeypatch):
+    """`mint_snapshot` hands out the browser's path, `/api/snap/<name>`; the api
+    itself serves it as `/snap/<name>` (dida_api.camera), and answers 404 under
+    /api, which is how every Elite notification lost its picture."""
+    import re
+    import secrets
+
+    jpeg = io.BytesIO()
+    Image.new("RGB", (1080, 810), (20, 120, 200)).save(jpeg, "JPEG")
+    asked = []
+
+    def api(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        name = re.fullmatch(r"/snap/([A-Za-z0-9_-]{16,64}\.jpg)", request.url.path)
+        return httpx.Response(200, content=jpeg.getvalue()) if name else httpx.Response(404)
+
+    real = httpx.AsyncClient
+    a = _adapter(_Hub(_accepted()), monkeypatch)
+    monkeypatch.setattr(harmony.httpx, "AsyncClient", lambda **kw: real(**kw, transport=httpx.MockTransport(api)))
+    a._api_url = "http://api:8090"
+    image = f"/api/snap/{secrets.token_urlsafe(24)}.jpg"  # as dida_api.camera.mint_snapshot returns it
+    frame = await a._notify_frame(image)
+    assert asked == [image.removeprefix("/api")]
+    assert frame is not None and len(frame) > 0 and len(frame) <= NOTIFY_FRAME_MAX
+    w, h = Image.open(io.BytesIO(frame)).size
+    assert 0 < w <= NOTIFY_FRAME_SIZE[0] and 0 < h <= NOTIFY_FRAME_SIZE[1]
 
 
 async def test_a_long_alert_is_cut_to_the_hub_limits(monkeypatch):

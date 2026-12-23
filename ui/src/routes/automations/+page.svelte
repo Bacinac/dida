@@ -4,7 +4,7 @@
   import { errMsg } from "#lib/errors.js";
   import { devices } from "#lib/store.svelte.js";
   import { capBadge, capLabel, capMeta, capRank, cmdLabel, commandsFor, entityType, isActuator, typeLabel, valueKind, optionLabel } from "#lib/capabilities.js";
-  import { Button, Notice, PageActions, Picks, SaveButton, Toggle, dialog, formatNumber } from "#lib/kit/index.js";
+  import { Button, Field, Input, Notice, PageActions, Picks, SaveButton, Select, Toggle, dialog, formatNumber } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { dateTime } from "#lib/dt.js";
   import { SECTION_TITLE_CLASS, SUBSECTION_TITLE_CLASS } from "#lib/ui/index.js";
@@ -615,19 +615,17 @@
   {@const opts = actionOptions(tr.entity_id, tr.capability)}
   <div>
     {#if valueKind(tr.capability) === "bool"}
-      <select bind:value={tr[key]} class="w-full" title={hint} disabled={off}>
-        <option value="">{any}</option>
-        <option value="true">{boolLabels(tr.capability)[0]}</option>
-        <option value="false">{boolLabels(tr.capability)[1]}</option>
-      </select>
+      <Select bind:value={tr[key]} label={hint} none={any} disabled={off} wide options={[
+        { value: "true", label: boolLabels(tr.capability)[0] },
+        { value: "false", label: boolLabels(tr.capability)[1] },
+      ]} />
     {:else if opts.length}
-      <select bind:value={tr[key]} class="w-full" title={hint} disabled={off}>
-        <option value="">{any}</option>
-        {#if tr[key] && !opts.includes(tr[key])}<option value={tr[key]}>{optionText(tr.entity_id, tr.capability, tr[key])}</option>{/if}
-        {#each opts as o (o)}<option value={o}>{optionText(tr.entity_id, tr.capability, o)}</option>{/each}
-      </select>
+      <Select bind:value={tr[key]} label={hint} none={any} disabled={off} wide options={[
+        ...(tr[key] && !opts.includes(tr[key]) ? [tr[key]] : []),
+        ...opts,
+      ].map((o) => ({ value: o, label: optionText(tr.entity_id, tr.capability, o) }))} />
     {:else}
-      <input bind:value={tr[key]} class="w-full" placeholder={hint} disabled={off} />
+      <Input bind:value={tr[key]} label={hint} placeholder={hint} disabled={off} wide />
     {/if}
   </div>
 {/snippet}
@@ -643,19 +641,15 @@
     </h2>
 
     <div class="mb-1 grid grid-cols-[minmax(7rem,11rem)_1fr] gap-2">
-      <div>
-        <label class="block text-s text-dida-text-muted" for="adom">{t("auto.domain")}</label>
-        <input id="adom" list="autodomains" value={domainOf(form.name)}
-          oninput={(e) => setName((e.currentTarget as HTMLInputElement).value, descOf(form?.name ?? ""))}
-          placeholder={t("auto.domainPh")} class="mt-1 w-full" />
+      <Field id="adom" label={t("auto.domain")}>
+        <Input id="adom" list="autodomains" wide placeholder={t("auto.domainPh")}
+          bind:value={() => domainOf(form?.name ?? ""), (v) => setName(String(v ?? ""), descOf(form?.name ?? ""))} />
         <datalist id="autodomains">{#each domainOptions as d (d)}<option value={d}></option>{/each}</datalist>
-      </div>
-      <div>
-        <label class="block text-s text-dida-text-muted" for="anm">{t("auto.descriptor")}</label>
-        <input id="anm" value={descOf(form.name)}
-          oninput={(e) => setName(domainOf(form?.name ?? ""), (e.currentTarget as HTMLInputElement).value)}
-          placeholder={t("auto.descriptorPh")} class="mt-1 w-full" />
-      </div>
+      </Field>
+      <Field id="anm" label={t("auto.descriptor")}>
+        <Input id="anm" wide placeholder={t("auto.descriptorPh")}
+          bind:value={() => descOf(form?.name ?? ""), (v) => setName(domainOf(form?.name ?? ""), String(v ?? ""))} />
+      </Field>
     </div>
     <p class="mb-3 text-s text-dida-text-faint">{t("auto.name")}: <span class="font-mono text-dida-text">{form.name || "—"}</span></p>
 
@@ -670,19 +664,19 @@
       </div>
       <div class="space-y-2">
         {#each form.triggers as tr, i (i)}
-          <div class="grid grid-cols-[minmax(0,1fr)_8rem_8rem_8rem_auto_auto] items-center gap-2">
-            <EntityPicker
+          <div class="grid grid-cols-3 items-center gap-2 md:grid-cols-[minmax(0,1fr)_8rem_8rem_8rem_auto_auto]">
+            <div class="col-span-3 min-w-0 md:col-span-1"><EntityPicker
               bind:value={tr.entity_id} items={triggerItems}
               onchange={(id) => { tr.capability = capsOf(id)[0] ?? ""; if (tr.capability === "button") tr.from = ""; }}
-            />
-            <select bind:value={tr.capability} class="w-full" onchange={() => { if (tr.capability === "button") tr.from = ""; }}>
-              {#each capsOf(tr.entity_id) as c (c)}<option value={c}>{capLabel(c)}</option>{/each}
-            </select>
+            /></div>
+            <Select bind:value={tr.capability} label={t("auto.capability")} wide
+              options={capsOf(tr.entity_id).map((c) => ({ value: c, label: capLabel(c) }))}
+              onchange={(c) => { if (c === "button") tr.from = ""; }} />
             {@render triggerValue(tr, "from", t("auto.fromAny"), tr.capability === "button" ? t("auto.fromPress") : t("auto.fromOpt"), tr.capability === "button")}
             {@render triggerValue(tr, "to", t("auto.anyChange"), t("auto.valueOpt"))}
-            <label class="flex items-center gap-1 text-s text-dida-text-faint">
+            <label class="col-span-2 flex items-center gap-1 text-s text-dida-text-faint md:col-span-1">
               {t("auto.hold")}
-              <input bind:value={tr.for_seconds} type="number" min="0" step="1" class="w-14" placeholder="0" />
+              <span class="shrink-0"><Input bind:value={tr.for_seconds} type="number" min={0} step={1} placeholder="0" label={t("auto.hold")} chars={4} /></span>
             </label>
             {#if form.triggers.length > 1}
               <Button size="small" label={t("common.delete")} title={t("common.delete")} onclick={() => form?.triggers.splice(i, 1)}>✕</Button>
@@ -690,13 +684,13 @@
           </div>
           <!-- Starlark branches on this label via event["trigger_id"] -->
           {#if form.mode === "starlark" && form.triggers.length > 1}
-            <input bind:value={tr.id} class="w-full text-s" placeholder={t("auto.triggerId")} />
+            <Input bind:value={tr.id} placeholder={t("auto.triggerId")} label={t("auto.triggerId")} wide />
           {/if}
         {/each}
       </div>
       <label class="mt-2 flex items-center gap-2 text-s text-dida-text-faint">
         {t("auto.cooldown")}
-        <input bind:value={form.cooldown} type="number" min="0" step="1" class="w-20" placeholder="0" />
+        <span class="shrink-0"><Input bind:value={form.cooldown} type="number" min={0} step={1} placeholder="0" label={t("auto.cooldown")} chars={6} /></span>
         <span class="text-dida-text-faint/80">{t("auto.cooldownHint")}</span>
       </label>
       <div class="mt-2 flex items-center gap-2 text-s text-dida-text-faint">
@@ -715,42 +709,37 @@
         <Button size="small" onclick={addCondition}>{t("auto.addCondition")}</Button>
       </div>
       {#snippet leafFields(l: FLeaf)}
-        <EntityPicker bind:value={l.entity_id} items={triggerItems} onchange={(id) => { l.capability = capsOf(id)[0] ?? ""; }} />
-        <select bind:value={l.capability} class="w-full">
-          {#each capsOf(l.entity_id) as cc (cc)}<option value={cc}>{capLabel(cc)}</option>{/each}
-        </select>
-        <select bind:value={l.op} class="w-full">
-          {#each OPERATORS as o (o)}<option value={o}>{o}</option>{/each}
-        </select>
+        <div class="col-span-full min-w-0 md:col-span-1"><EntityPicker bind:value={l.entity_id} items={triggerItems} onchange={(id) => { l.capability = capsOf(id)[0] ?? ""; }} /></div>
+        <Select bind:value={l.capability} label={t("auto.capability")} wide
+          options={capsOf(l.entity_id).map((cc) => ({ value: cc, label: capLabel(cc) }))} />
+        <Select bind:value={l.op} label={t("auto.operator")} wide
+          options={OPERATORS.map((o) => ({ value: o, label: o }))} />
         <div>
           {#if valueKind(l.capability) === "bool"}
-            <select bind:value={l.value} class="w-full">
-              <option value="true">{boolLabels(l.capability)[0]}</option>
-              <option value="false">{boolLabels(l.capability)[1]}</option>
-            </select>
+            <Select bind:value={l.value} label={t("auto.value")} wide options={[
+              { value: "true", label: boolLabels(l.capability)[0] },
+              { value: "false", label: boolLabels(l.capability)[1] },
+            ]} />
           {:else}
-            <input bind:value={l.value} class="w-full" placeholder={t("auto.value")} />
+            <Input bind:value={l.value} label={t("auto.value")} placeholder={t("auto.value")} wide />
           {/if}
         </div>
       {/snippet}
       {#each form.conditions as c, i (i)}
         <div class="mb-2 rounded border border-dida-border/40 p-2">
           <div class="mb-1.5 flex items-center gap-2">
-            <select bind:value={c.kind} class="w-28"
-              onchange={() => { if (c.kind !== "" && c.sub.length === 0) c.sub.push(blankLeaf(entityIds[0] ?? "")); }}>
-              <option value="">{t("auto.condLeaf")}</option>
-              <option value="or">{t("auto.condOr")}</option>
-              <option value="not">{t("auto.condNot")}</option>
-            </select>
+            <Select bind:value={c.kind} label={t("auto.conditions")} none={t("auto.condLeaf")}
+              options={[{ value: "or", label: t("auto.condOr") }, { value: "not", label: t("auto.condNot") }]}
+              onchange={(k) => { if (k !== "" && c.sub.length === 0) c.sub.push(blankLeaf(entityIds[0] ?? "")); }} />
             <span class="flex-1"></span>
             <Button size="small" label={t("common.remove")} title={t("common.remove")} onclick={() => form?.conditions.splice(i, 1)}>✕</Button>
           </div>
           {#if c.kind === ""}
-            <div class="grid grid-cols-[minmax(0,1fr)_8.5rem_4.5rem_8.5rem] items-center gap-2">{@render leafFields(c)}</div>
+            <div class="grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1fr)] items-center gap-2 md:grid-cols-[minmax(0,1fr)_8.5rem_4.5rem_8.5rem]">{@render leafFields(c)}</div>
           {:else}
             <div class="space-y-1.5 border-l-2 border-dida-border/40 pl-2">
               {#each c.sub as s, j (j)}
-                <div class="grid grid-cols-[minmax(0,1fr)_8.5rem_4.5rem_8.5rem_auto] items-center gap-2">
+                <div class="grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1fr)_auto] items-center gap-2 md:grid-cols-[minmax(0,1fr)_8.5rem_4.5rem_8.5rem_auto]">
                   {@render leafFields(s)}
                   <span class="justify-self-center"><Button size="small" label={t("common.remove")} title={t("common.remove")} onclick={() => c.sub.splice(j, 1)}>✕</Button></span>
                 </div>
@@ -771,24 +760,22 @@
         <Button size="small" onclick={addAction}>{t("auto.addAction")}</Button>
       </div>
       {#each form.actions as a, i (i)}
-        <div class="mb-2 grid grid-cols-[minmax(0,1fr)_8.5rem_8.5rem_8.5rem_auto_auto] items-center gap-2">
-          <EntityPicker
+        <div class="mb-2 grid grid-cols-3 items-center gap-2 md:grid-cols-[minmax(0,1fr)_8.5rem_8.5rem_8.5rem_auto_auto]">
+          <div class="col-span-3 min-w-0 md:col-span-1"><EntityPicker
             bind:value={a.entity_id} items={actionItems}
             onchange={(id) => {
               const caps = actionCapsOf(id);
               a.capability = caps[0] ?? "";
               a.command = commandsFor(a.capability)[0]?.command ?? "";
             }}
-          />
-          <select bind:value={a.capability} class="w-full">
-            {#each actionCapsOf(a.entity_id) as cc (cc)}<option value={cc}>{capLabel(cc)}</option>{/each}
-          </select>
-          <select bind:value={a.command} class="w-full">
-            {#each commandsFor(a.capability) as o (o.command)}<option value={o.command}>{cmdLabel(o.command)}</option>{/each}
-          </select>
+          /></div>
+          <Select bind:value={a.capability} label={t("auto.capability")} wide
+            options={actionCapsOf(a.entity_id).map((cc) => ({ value: cc, label: capLabel(cc) }))} />
+          <Select bind:value={a.command} label={t("auto.command")} wide
+            options={commandsFor(a.capability).map((o) => ({ value: o.command, label: cmdLabel(o.command) }))} />
           <div>
             {#if actionValueKind(a) === "number"}
-              <input bind:value={a.value} type="number" class="w-full" placeholder={t("auto.value")} />
+              <Input bind:value={a.value} type="number" label={t("auto.value")} placeholder={t("auto.value")} wide />
             {:else if actionValueKind(a) === "color"}
               <input
                 type="color" class="h-7 w-full cursor-pointer p-0.5"
@@ -796,16 +783,15 @@
                 oninput={(e) => (a.value = e.currentTarget.value)}
               />
             {:else if actionValueKind(a) === "text"}
-              <input bind:value={a.value} type="text" class="w-full" placeholder={t("auto.value")} />
+              <Input bind:value={a.value} label={t("auto.value")} placeholder={t("auto.value")} wide />
             {:else if actionValueKind(a) === "option"}
-              <select bind:value={a.value} class="w-full">
-                {#each actionOptions(a.entity_id, a.capability) as o (o)}<option value={o}>{optionLabel(o)}</option>{/each}
-              </select>
+              <Select bind:value={a.value} label={t("auto.value")} wide
+                options={actionOptions(a.entity_id, a.capability).map((o) => ({ value: o, label: optionLabel(o) }))} />
             {/if}
           </div>
-          <label class="flex items-center gap-1 text-s text-dida-text-faint">
+          <label class="col-span-2 flex items-center gap-1 text-s text-dida-text-faint md:col-span-1">
             {t("auto.afterMs")}
-            <input bind:value={a.delay} type="number" min="0" step="100" class="w-16" placeholder="0" />
+            <span class="shrink-0"><Input bind:value={a.delay} type="number" min={0} step={100} placeholder="0" label={t("auto.afterMs")} chars={5} /></span>
           </label>
           <span class="justify-self-center"><Button size="small" label={t("common.remove")} title={t("common.remove")} onclick={() => form && form.actions.splice(i, 1)}>✕</Button></span>
         </div>
@@ -855,8 +841,9 @@
     <div class="flex items-center gap-2">
       <SaveButton size="small" dirty={formDirty} saving={busy} onclick={save} />
       <Button onclick={() => (form = null)}>{t("common.cancel")}</Button>
-      <label class="tap ml-auto flex items-center gap-1.5 text-s text-dida-text-muted">
-        <input type="checkbox" bind:checked={form.enabled} /> {t("auto.enabled")}
+      <label class="ml-auto flex items-center gap-1.5 text-s text-dida-text-muted">
+        <Toggle size="small" checked={form.enabled} onclick={() => form && (form.enabled = !form.enabled)} label={t("auto.enabled")} />
+        {t("auto.enabled")}
       </label>
     </div>
   </div>
@@ -878,11 +865,11 @@
   {#if !form}
     <!-- filter row: by name (also matches referenced device names) + by device -->
     <div class="mb-3 flex flex-wrap items-center gap-2">
-      <input bind:value={filterName} placeholder={t("auto.filterName")} class="min-w-0 flex-1" />
-      <select bind:value={filterType}>
-        <option value="">{t("auto.filterAllTypes")}</option>
-        {#each typeOptions as ty (ty)}<option value={ty}>{typeLabel(ty)}</option>{/each}
-      </select>
+      <div class="min-w-0 flex-1">
+        <Input bind:value={filterName} label={t("auto.filterName")} placeholder={t("auto.filterName")} wide />
+      </div>
+      <Select bind:value={filterType} label={t("filter.type")} none={t("auto.filterAllTypes")}
+        options={typeOptions.map((ty) => ({ value: ty, label: typeLabel(ty) }))} />
       {#if filterName || filterType}
         <Button size="small" onclick={() => { filterName = ""; filterType = ""; }}>{t("auto.filterClear")}</Button>
       {/if}
@@ -904,7 +891,7 @@
           /></div>
           <!-- header: click to expand this rule (auto-collapses the others) -->
           <button type="button" onclick={() => (selectedId = open ? null : a.id)} class="tap min-w-0 flex-1 text-left">
-            <div class="font-semibold leading-tight">{a.name}</div>
+            <div class="font-semibold leading-tight {open ? '' : 'truncate'}">{a.name}</div>
             <div class="font-mono text-s text-dida-text-faint {open ? '' : 'truncate'}">{summary(a)}</div>
             {#if open}
               {#if a.last_error}

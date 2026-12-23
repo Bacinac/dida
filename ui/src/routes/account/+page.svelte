@@ -4,7 +4,7 @@
   import { auth } from "#lib/auth.svelte.js";
   import { geo } from "#lib/geolocation.svelte.js";
   import { push } from "#lib/push.svelte.js";
-  import { Button, Notice, i18n, theme, toasts, type Locale, type Theme } from "#lib/kit/index.js";
+  import { Button, Field, Notice, Select, Toggle, i18n, theme, toasts, type Locale, type Theme } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { nativeBridge } from "#lib/native.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
@@ -23,6 +23,7 @@
   const inApp = bridge !== null;
 
   // --- web push (this device) ---
+  const pushOn = $derived(push.status === "active" || push.status === "pending");
   let testState = $state<"idle" | "sending" | "sent" | "err">("idle");
   async function sendTest() {
     testState = "sending";
@@ -115,14 +116,11 @@
 <form onsubmit={submit} class="mb-5 break-inside-avoid rounded-lg border border-dida-border bg-dida-panel p-4">
   <h2 class="mb-3 {SECTION_TITLE_CLASS}">{t("account.changePw")}</h2>
 
-  <label class="block text-s text-dida-text-muted" for="o">{t("account.currentPw")}</label>
-  <input id="o" type="password" bind:value={oldPw} autocomplete="current-password" required class="mt-1 w-full" />
-
-  <label class="mt-3 block text-s text-dida-text-muted" for="n">{t("account.newPw")}</label>
-  <input id="n" type="password" bind:value={newPw} autocomplete="new-password" required class="mt-1 w-full" />
-
-  <label class="mt-3 block text-s text-dida-text-muted" for="n2">{t("account.repeatPw")}</label>
-  <input id="n2" type="password" bind:value={newPw2} autocomplete="new-password" required class="mt-1 w-full" />
+  <div class="flex flex-col gap-3">
+    <Field id="o" label={t("account.currentPw")} type="password" bind:value={oldPw} autocomplete="current-password" />
+    <Field id="n" label={t("account.newPw")} type="password" bind:value={newPw} autocomplete="new-password" />
+    <Field id="n2" label={t("account.repeatPw")} type="password" bind:value={newPw2} autocomplete="new-password" />
+  </div>
 
   {#if msg}
     <Notice tone={msg.kind === "ok" ? "info" : "err"}>{msg.text}</Notice>
@@ -136,19 +134,18 @@
 <div class="mb-5 break-inside-avoid rounded-lg border border-dida-border bg-dida-panel p-4">
   <h2 class="mb-3 {SECTION_TITLE_CLASS}">{t("account.appearance")}</h2>
 
-  <label class="block text-s text-dida-text-muted" for="pref-theme">{t("theme.label")}</label>
-  <select id="pref-theme" class="mt-1 w-full" value={theme.theme} onchange={(e) => pickTheme(e.currentTarget.value as Theme)}>
-    {#each THEME_OPTS as opt (opt)}
-      <option value={opt}>{t(`theme.${opt}` as MessageKey)}</option>
-    {/each}
-  </select>
-
-  <label class="mt-3 block text-s text-dida-text-muted" for="pref-lang">{t("language.label")}</label>
-  <select id="pref-lang" class="mt-1 w-full" value={i18n.locale} onchange={(e) => pickLocale(e.currentTarget.value as Locale)}>
-    {#each localeOpts as opt (opt.code)}
-      <option value={opt.code}>{opt.label}</option>
-    {/each}
-  </select>
+  <div class="flex flex-col gap-3">
+    <Field id="pref-theme" label={t("theme.label")}>
+      <Select id="pref-theme" value={theme.theme} wide
+        options={THEME_OPTS.map((opt) => ({ value: opt, label: t(`theme.${opt}` as MessageKey) }))}
+        onchange={(v) => pickTheme(v as Theme)} />
+    </Field>
+    <Field id="pref-lang" label={t("language.label")}>
+      <Select id="pref-lang" value={i18n.locale} wide
+        options={localeOpts.map((opt) => ({ value: opt.code, label: opt.label }))}
+        onchange={(v) => pickLocale(v as Locale)} />
+    </Field>
+  </div>
 </div>
 
 <div class="mb-5 break-inside-avoid rounded-lg border border-dida-border bg-dida-panel p-4">
@@ -156,13 +153,8 @@
   {#if inApp}
     <p class="text-m text-dida-ok">{t("presence.share.byApp")}</p>
   {:else}
-    <label class="tap flex items-center gap-2 text-m">
-      <input
-        type="checkbox"
-        checked={geo.enabled}
-        onchange={(e) => geo.setEnabled(e.currentTarget.checked)}
-        class="accent-dida-accent"
-      />
+    <label class="flex items-center gap-2 text-m">
+      <Toggle checked={geo.enabled} onclick={() => geo.setEnabled(!geo.enabled)} label={t("presence.share.toggle")} />
       {t("presence.share.toggle")}
     </label>
     <p class="mt-2 text-s text-dida-text-faint">
@@ -195,13 +187,12 @@
       <p class="mt-2 text-s text-dida-danger">{t("push.testErr")}</p>
     {/if}
   {:else}
-    <label class="tap flex items-center gap-2 text-m">
-      <input
-        type="checkbox"
-        checked={push.status === "active" || push.status === "pending"}
+    <label class="flex items-center gap-2 text-m">
+      <Toggle
+        checked={pushOn}
         disabled={push.busy || push.status === "insecure" || push.status === "unsupported"}
-        onchange={(e) => (e.currentTarget.checked ? push.enable() : push.disable())}
-        class="accent-dida-accent"
+        onclick={() => (pushOn ? push.disable() : push.enable())}
+        label={t("push.toggle")}
       />
       {t("push.toggle")}
     </label>

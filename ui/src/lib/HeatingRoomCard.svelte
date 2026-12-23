@@ -6,7 +6,7 @@
   import { api, type HeatingRoom, type RoomHeatingConfig } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
   import { errMsg } from "#lib/errors.js";
-  import { Button, Card, Field, SaveButton, Tag, Toggle, formatNumber, type TagTone } from "#lib/kit/index.js";
+  import { Button, Card, Field, Icon, Input, SaveButton, Tag, Toggle, formatNumber, type TagTone } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { clock } from "#lib/dt.js";
   import {
@@ -108,8 +108,8 @@
 
   {#if auth.canControl}
     <div class="mt-3 flex items-center gap-2">
-      <Button size="small" onclick={() => nudge(-STEP)} label={t("heating.cooler")}>−</Button>
-      <Button size="small" onclick={() => nudge(STEP)} label={t("heating.warmer")}>+</Button>
+      <Button size="small" onclick={() => nudge(-STEP)} label={t("heating.cooler")}><Icon name="minus" /></Button>
+      <Button size="small" onclick={() => nudge(STEP)} label={t("heating.warmer")}><Icon name="plus" /></Button>
       {#if override !== null}
         <span class="text-s text-dida-text-muted">{t("heating.until", { time: untilLabel(override) })}</span>
         <Button size="small" onclick={dropBoost}>{t("heating.clearBoost")}</Button>
@@ -179,10 +179,9 @@
 
       <Field label={t("heating.offset")} hint={t("heating.offsetHint")}>
         <div class="flex flex-wrap items-center gap-3">
-          <input type="number" step={STEP} min={-MAX_OFFSET} max={MAX_OFFSET}
-            value={draft.offset}
-            onchange={(e) => (draft.offset = Number(e.currentTarget.value))}
-            class="w-20 tabular-nums" />
+          <Input type="number" step={STEP} min={-MAX_OFFSET} max={MAX_OFFSET} chars={4}
+            value={draft.offset} label={t("heating.offset")}
+            onchange={(v) => (draft.offset = Number(v))} />
           <span class="text-xs text-dida-text-faint tabular-nums">
             {#each PROFILES as p (p)}
               {t(`heating.profile.${p}` as MessageKey)} {formatNumber(effectiveTarget(house, p, draft.offset), { maximumFractionDigits: 1 })}°&nbsp;

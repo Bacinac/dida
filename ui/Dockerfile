@@ -43,18 +43,18 @@ RUN npm run build
 # adapter-node output externalises `dependencies`, and server.js needs http-proxy-3).
 FROM node:26-bookworm-slim AS prod
 ENV NODE_ENV=production
+RUN install -d -o node -g node /app
 WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
-COPY --from=build /app/build ./build
-COPY ui/package.json ./package.json
-COPY ui/server.js ./server.js
+COPY --chown=node:node --from=deps /app/node_modules ./node_modules
+COPY --chown=node:node --from=build /app/build ./build
+COPY --chown=node:node ui/package.json ./package.json
+COPY --chown=node:node ui/server.js ./server.js
 # NON-ROOT. This is the process behind the tunnel — it serves the SPA and proxies
 # every /api call, so it is the most exposed thing we run, and it was running as
 # uid 0 purely because the node image defaults to root. The image already ships an
 # unprivileged `node` user (uid 1000) for exactly this. Nothing here is written at
 # runtime (the build is baked, state lives in the API), so read-only ownership is
 # all it needs.
-RUN chown -R node:node /app
 USER node
 EXPOSE 5173
 CMD ["node", "server.js"]

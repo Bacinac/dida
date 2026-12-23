@@ -1,6 +1,6 @@
 <script lang="ts">
   import { auth } from "#lib/auth.svelte.js";
-  import { Button, formatNumber } from "#lib/kit/index.js";
+  import { Button, Icon, Select, formatNumber } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import type { Device } from "#lib/store.svelte.js";
   import {
@@ -70,36 +70,26 @@
         {current === null ? "—" : `${formatNumber(current, { maximumFractionDigits: 1 })}°`}
       </p>
     </div>
-    <select
-      value={mode} disabled={readOnly}
-      onchange={(e) => setHvacMode(device.entityId, e.currentTarget.value)}
-     
-      aria-label={t("climate.mode")}
-    >
-      {#each HVAC_MODES as m (m)}<option value={m}>{hvacLabel(m)}</option>{/each}
-    </select>
+    <Select value={mode} disabled={readOnly} label={t("climate.mode")}
+      options={HVAC_MODES.map((m) => ({ value: m, label: hvacLabel(m) }))}
+      onchange={(v) => setHvacMode(device.entityId, v)} />
   </div>
 
   <!-- target setpoint stepper -->
   <div class="flex items-center justify-between gap-2" class:opacity-50={isOff(device)}>
     <span class="text-s text-dida-text-muted">{t("climate.target")}</span>
     <div class="flex items-center gap-2">
-      <Button size="small" onclick={() => nudge(-1)} disabled={isOff(device) || readOnly} label={t("heating.cooler")}>−</Button>
+      <Button size="small" onclick={() => nudge(-1)} disabled={isOff(device) || readOnly} label={t("heating.cooler")}><Icon name="minus" /></Button>
       <span class="w-12 text-center text-xl font-semibold">{target === null ? "—" : `${formatNumber(target, { maximumFractionDigits: 1 })}°`}</span>
-      <Button size="small" onclick={() => nudge(1)} disabled={isOff(device) || readOnly} label={t("heating.warmer")}>+</Button>
+      <Button size="small" onclick={() => nudge(1)} disabled={isOff(device) || readOnly} label={t("heating.warmer")}><Icon name="plus" /></Button>
     </div>
   </div>
 
   <!-- fan -->
   <div class="flex items-center justify-between gap-2" class:opacity-50={isOff(device)}>
     <span class="text-s text-dida-text-muted">{t("climate.fan")}</span>
-    <select
-      value={fan} disabled={isOff(device) || readOnly}
-      onchange={(e) => setFanMode(device.entityId, e.currentTarget.value)}
-     
-      aria-label={t("climate.fan")}
-    >
-      {#each FAN_MODES as f (f)}<option value={f}>{fanLabel(f)}</option>{/each}
-    </select>
+    <Select value={fan} disabled={isOff(device) || readOnly} label={t("climate.fan")}
+      options={FAN_MODES.map((f) => ({ value: f, label: fanLabel(f) }))}
+      onchange={(v) => setFanMode(device.entityId, v)} />
   </div>
 </div>

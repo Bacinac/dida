@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Button, SaveButton, dialog, formatRuntime } from "#lib/kit/index.js";
+  import { Button, Input, SaveButton, dialog, formatRuntime } from "#lib/kit/index.js";
   import { api, type Settings, type SettingCheck } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -87,9 +87,10 @@
         </span>
       </div>
       <div class="flex gap-2">
-        <input id="otk" type="password" bind:value={owntracksKey} autocomplete="new-password"
-          placeholder={settings.owntracks_configured ? "••••••••" : t("settings.owntracksPlaceholder")}
-          class="flex-1 font-mono" />
+        <div class="min-w-0 flex-1">
+          <Input id="otk" type="password" bind:value={owntracksKey} autocomplete="new-password" wide mono
+            placeholder={settings.owntracks_configured ? "••••••••" : t("settings.owntracksPlaceholder")} />
+        </div>
         <Button onclick={testOwntracks} disabled={testing}>{testing ? "…" : t("common.test")}</Button>
       </div>
       {#if testResult}

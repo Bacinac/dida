@@ -2,7 +2,7 @@
   // Settings → Data → Commands. Admin-only (guarded by the layout nav): the
   // command audit trail — who told which entity to do what (user / automation /
   // assistant / Matter). States say what happened; this says who asked for it.
-  import { Tag } from "#lib/kit/index.js";
+  import { Input, Tag } from "#lib/kit/index.js";
   import LogTable from "#lib/LogTable.svelte";
   import { api, type CommandLogEntry } from "#lib/api.js";
   import { t } from "#lib/i18n/index.js";
@@ -33,9 +33,11 @@
 <LogTable help={t("cmdlog.help")} empty={t("cmdlog.empty")} limit={LIMIT} bind:hours {query}
           key={(r) => r.ts + r.entity_id + r.command + r.source}>
   {#snippet filters(load)}
-    <input class="w-full min-w-[14rem] flex-1" placeholder={t("cmdlog.filterEntity")}
-           bind:value={entityId} onkeydown={(e) => e.key === "Enter" && load()} />
-    <input class="w-44" placeholder={t("cmdlog.filterSource")}
+    <div class="min-w-[14rem] flex-1">
+      <Input wide placeholder={t("cmdlog.filterEntity")} label={t("cmdlog.filterEntity")}
+             bind:value={entityId} onkeydown={(e) => e.key === "Enter" && load()} />
+    </div>
+    <Input chars={16} placeholder={t("cmdlog.filterSource")} label={t("cmdlog.filterSource")}
            bind:value={source} onkeydown={(e) => e.key === "Enter" && load()} />
   {/snippet}
   {#snippet head()}

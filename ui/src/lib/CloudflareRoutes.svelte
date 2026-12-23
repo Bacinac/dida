@@ -5,7 +5,7 @@
   // ingress actually does, not what was merely stored. A rejected change is rolled
   // back on the host side. Routes are grouped by the origin host, alpha within.
   import { onMount } from "svelte";
-  import { Button, Card, Field, Notice, SaveButton, Toggle, dialog } from "#lib/kit/index.js";
+  import { Button, Card, Field, Input, Notice, SaveButton, Select, Toggle, dialog, type Option } from "#lib/kit/index.js";
   import { api, type CfTunnelState, type CloudflareApply, type CloudflareRoute, type CloudflareRouteEdit } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -15,6 +15,7 @@
     ({ hostname: "", service: "", serve: "both", opts: [] });
 
   const SERVE: CloudflareRoute["serve"][] = ["both", "lan", "wan"];
+  const serveOptions = $derived<Option[]>(SERVE.map((s) => ({ value: s, label: t(`cf.serve.${s}`) })));
   const hasOpt = (r: { opts: string[] }, o: string): boolean => r.opts.includes(o);
   const toggleOpt = (r: { opts: string[] }, o: string): void => {
     r.opts = hasOpt(r, o) ? r.opts.filter((x) => x !== o) : [...r.opts, o];
@@ -193,7 +194,7 @@
       {:else}
         <div class="flex flex-wrap items-end gap-3">
           <Field label={t("cf.tunnel.name")} id="cf-tunnel-name">
-            <input id="cf-tunnel-name" bind:value={tunnelName} placeholder="dida-kuca" class="w-full font-mono" />
+            <Input id="cf-tunnel-name" bind:value={tunnelName} placeholder="dida-kuca" wide mono />
           </Field>
           <Button tone="primary" size="small" onclick={createTunnel} disabled={creating || !tunnelName.trim()}>
             {creating ? t("cf.tunnel.creating") : t("cf.tunnel.create")}
@@ -208,17 +209,15 @@
     <Card>
       <div class="grid gap-3 @container sm:grid-cols-2">
         <Field label={t("cf.hostname")} id="cf-add-host">
-          <input id="cf-add-host" bind:value={add.hostname} placeholder={t("cf.hostnamePh")} class="w-full font-mono" />
+          <Input id="cf-add-host" bind:value={add.hostname} placeholder={t("cf.hostnamePh")} wide mono />
         </Field>
         <Field label={t("cf.service")} id="cf-add-svc">
-          <input id="cf-add-svc" bind:value={add.service} placeholder={t("cf.servicePh")} class="w-full font-mono" />
+          <Input id="cf-add-svc" bind:value={add.service} placeholder={t("cf.servicePh")} wide mono />
         </Field>
       </div>
       <div class="mt-3 grid gap-3 @container sm:grid-cols-3">
         <Field label={t("cf.serve")} id="cf-add-serve">
-          <select id="cf-add-serve" bind:value={add.serve} class="w-full" disabled={add.service.startsWith("ssh://")}>
-            {#each SERVE as s (s)}<option value={s}>{t(`cf.serve.${s}`)}</option>{/each}
-          </select>
+          <Select id="cf-add-serve" bind:value={add.serve} options={serveOptions} wide disabled={add.service.startsWith("ssh://")} />
         </Field>
       </div>
       <div class="mt-3 flex flex-wrap items-center gap-4">
@@ -236,7 +235,7 @@
       {#if apply && apply.ok === false}
         <Notice tone="warn">{t("cf.applyFailed")}: {apply.error}</Notice>
       {/if}
-      <input bind:value={q} placeholder="{t('cf.hostname')} / {t('cf.service')}" class="w-full mb-3" />
+      <div class="mb-3"><Input type="search" bind:value={q} placeholder="{t('cf.hostname')} / {t('cf.service')}" label="{t('cf.hostname')} / {t('cf.service')}" wide /></div>
       {#if !shown.length}
         <p class="py-4 text-center text-m text-dida-text-faint">{t("cf.empty")}</p>
       {/if}
@@ -248,11 +247,9 @@
             {#if editing === r.hostname}
               <div class="space-y-2">
                 <p class="truncate font-mono text-m font-semibold">{r.hostname}</p>
-                <input bind:value={draft.service} placeholder={t("cf.servicePh")} class="w-full font-mono" />
+                <Input bind:value={draft.service} placeholder={t("cf.servicePh")} label={t("cf.service")} wide mono />
                 <div class="grid gap-2 sm:grid-cols-3">
-                  <select bind:value={draft.serve} class="w-full" disabled={draft.service.startsWith("ssh://")}>
-                    {#each SERVE as s (s)}<option value={s}>{t(`cf.serve.${s}`)}</option>{/each}
-                  </select>
+                  <Select bind:value={draft.serve} options={serveOptions} label={t("cf.serve")} wide disabled={draft.service.startsWith("ssh://")} />
                 </div>
                 <div class="flex flex-wrap items-center gap-4">
                   <label class="tap flex items-center gap-2 text-m text-dida-text-muted">

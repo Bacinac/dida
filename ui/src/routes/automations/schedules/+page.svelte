@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { api, type Schedule } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
-  import { Button, Card, PageActions, Picks, SaveButton, dialog, formatNumber, i18n } from "#lib/kit/index.js";
+  import { Button, Card, Input, PageActions, Picks, SaveButton, Select, dialog, formatNumber, i18n } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { isoDate } from "#lib/dt.js";
   import { auth } from "#lib/auth.svelte.js";
@@ -227,11 +227,10 @@
         <div class="flex flex-wrap items-center gap-2">
           {#if recurType !== "once"}
             <span class={gl}>{t("schedule.every")}</span>
-            <input type="number" min="1" bind:value={interval} class="w-14" />
+            <Input type="number" min={1} bind:value={interval} label={t("schedule.every")} chars={3} />
           {/if}
-          <select bind:value={recurType}>
-            {#each ["once", "daily", "weekly", "monthly", "yearly"] as r (r)}<option value={r}>{unitLabel(r)}</option>{/each}
-          </select>
+          <Select bind:value={recurType} label={t("schedules.when")}
+            options={["once", "daily", "weekly", "monthly", "yearly"].map((r) => ({ value: r, label: unitLabel(r) }))} />
         </div>
         {#if hasPattern}
           <div class="flex flex-col items-start gap-1.5">
@@ -244,16 +243,16 @@
                 onpick={(k) => toggleWd(Number(k))}
               />
             {:else}
-              <label class="tap flex cursor-pointer items-center gap-2 rounded border px-2 py-1 text-s {monthlyMode === 'day' ? 'border-dida-accent bg-dida-accent/10' : 'border-dida-border bg-dida-panel-2'}">
-                <input type="radio" value="day" bind:group={monthlyMode} /> {monthlyDayLabel}
-              </label>
-              <label class="tap flex cursor-pointer items-center gap-2 rounded border px-2 py-1 text-s {monthlyMode === 'weekday' ? 'border-dida-accent bg-dida-accent/10' : 'border-dida-border bg-dida-panel-2'}">
-                <input type="radio" value="weekday" bind:group={monthlyMode} /> {monthlyWeekdayLabel}
-              </label>
+              <Picks
+                wrap
+                picks={[{ key: "day", label: monthlyDayLabel }, { key: "weekday", label: monthlyWeekdayLabel }]}
+                chosen={[monthlyMode]}
+                onpick={(k) => (monthlyMode = k as "day" | "weekday")}
+              />
               {#if monthlyMode === "weekday"}
                 <div class="flex items-center gap-1.5">
                   <span class={gl}>{t("schedule.offset")}</span>
-                  <input type="number" bind:value={dayOffset} class="w-11" />
+                  <Input type="number" bind:value={dayOffset} label={t("schedule.offset")} chars={3} />
                   <span class={gl}>{t("schedule.daysUnit")}</span>
                 </div>
               {/if}
@@ -281,7 +280,9 @@
     </div>
 
     <div class="mt-5 flex flex-wrap items-end gap-2 border-t border-dida-border/60 pt-4">
-      <input bind:value={name} placeholder={t("schedules.name")} class="min-w-56 flex-1" />
+      <div class="min-w-56 flex-1">
+        <Input bind:value={name} label={t("schedules.name")} placeholder={t("schedules.name")} wide />
+      </div>
       <SaveButton {dirty} {saving} blocked={!name.trim()} onclick={save} label={editingId != null ? undefined : t("schedules.add")} />
       <Button onclick={closeForm}>{t("common.cancel")}</Button>
       {#if msg}<span class="text-s text-dida-danger">{msg}</span>{/if}
@@ -294,6 +295,7 @@
   {/if}
 
   <div class="mt-4"><Card>
+    <div class="overflow-x-auto">
     <table class="w-full text-m">
       <thead class="text-left text-s text-dida-text-muted">
         <tr><th class="py-1 font-medium">{t("schedules.name")}</th><th class="py-1 font-medium">{t("schedules.when")}</th><th></th><th></th><th></th></tr>
@@ -311,5 +313,6 @@
         {#if beats.length === 0}<tr><td class="py-2 text-s text-dida-text-faint" colspan="5">{t("schedules.empty")}</td></tr>{/if}
       </tbody>
     </table>
+    </div>
   </Card></div>
 {/if}

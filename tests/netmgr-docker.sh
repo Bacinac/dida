@@ -8,6 +8,8 @@ cleanup() {
   docker image rm "$NAME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+# The gate runner's PIDs repeat from run to run: a killed run may have left this name.
+cleanup
 docker build -q -t "$NAME" - >/dev/null <<'DOCKERFILE'
 FROM docker:29.7.2-dind
 RUN apk add --no-cache iproute2
@@ -24,6 +26,7 @@ if [ "$ready" != 1 ]; then docker logs --tail 80 "$NAME"; exit 1; fi
 docker exec "$NAME" ip link add eth0 type veth peer name eth1
 docker exec "$NAME" ip link set eth0 up
 docker exec "$NAME" ip link set eth1 up
+docker image inspect alpine:3 >/dev/null 2>&1 || docker pull -q alpine:3 >/dev/null
 docker save alpine:3 | docker exec -i "$NAME" docker -H unix:///socket/docker.sock load >/dev/null
 docker run --rm --pull=never --network none --user 0 \
   -v "$NAME-socket:/socket" -v "$ROOT:/w:ro" -w /w \

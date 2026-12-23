@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "#lib/api.js";
-  import { Picks, Tag } from "#lib/kit/index.js";
+  import { Icon, Picks, Tag } from "#lib/kit/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -88,12 +88,7 @@
   // never grows; the alternate views scroll within it.
   type View = "normal" | "queue" | "lyrics" | "pipeline";
   let view = $state<View>("normal");
-  const VIEW_ICON: Record<View, string> = {
-    normal: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 6.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z",
-    queue: "M4 6h11M4 12h11M4 18h7M17 13v8l5-4z",
-    lyrics: "M4 6h10M4 10h16M4 14h10M4 18h16",
-    pipeline: "M3 12h4m10 0h4M7 8h10v8H7z",
-  };
+  const VIEW_ICON: Record<View, string> = { normal: "disc", queue: "queue", lyrics: "lyrics", pipeline: "flow" };
   const lyricsOpen = $derived(view === "lyrics");
   const source = $derived(mediaSource(device));
 
@@ -203,9 +198,7 @@
     </div>
   {:else}
     <div class="grid h-full w-full place-items-center" style="background:{gradient(heading)}">
-      <svg viewBox="0 0 24 24" fill="currentColor" class="h-1/3 w-1/3 text-white/85">
-        <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" />
-      </svg>
+      <div class="h-1/3 w-1/3 text-white/85"><Icon name="note" size="100%" /></div>
     </div>
   {/if}
 {/snippet}
@@ -213,16 +206,13 @@
 {#snippet qualityBadge()}
   {#if quality}
     <Tag tone="quiet" kind={hires ? "hires" : undefined} title={t("media.quality")}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-           class="size-3 {hires ? '' : 'text-dida-accent'}">
-        <path d="M5 14v-4M9.5 18V6M14 16V8M18.5 13v-2" />
-      </svg>
+      <span class="inline-flex {hires ? '' : 'text-dida-accent'}"><Icon name="levels" size={12} /></span>
       <span class="font-mono">{quality}</span>
     </Tag>
   {/if}
 {/snippet}
 
-{#snippet iconBtn(label: string, onclick: () => void, path: string, big = false)}
+{#snippet iconBtn(label: string, onclick: () => void, name: string, big = false)}
   <button
     type="button" {onclick} aria-label={label} title={label} disabled={readOnly}
     class="grid place-items-center rounded-full transition disabled:opacity-50 disabled:hover:bg-transparent
@@ -230,30 +220,24 @@
             ? 'size-14 bg-dida-accent-strong text-dida-on-accent shadow-lg hover:brightness-110'
             : 'size-10 text-dida-text-muted hover:bg-dida-panel-2 hover:text-dida-text'}"
   >
-    <svg viewBox="0 0 24 24" fill="currentColor" class={big ? 'size-7' : 'size-5'}><path d={path} /></svg>
+    <Icon {name} size={big ? 28 : 20} />
   </button>
 {/snippet}
 
 {#snippet transportRow(big: boolean)}
-  {@const PLAY = "M8 5v14l11-7z"}
-  {@const PAUSE = "M6 5h4v14H6zM14 5h4v14h-4z"}
-  {@render iconBtn(t("media.previous"), () => run(prevTrack(device)), "M18 6l-8.5 6 8.5 6V6zM8 6H6v12h2V6z")}
-  {@render iconBtn(playing ? t("media.pause") : t("media.play"), () => run(mediaCmd.playPause(device)), playing ? PAUSE : PLAY, big)}
-  {@render iconBtn(t("media.stop"), () => run(mediaCmd.stop(device.entityId)), "M6 6h12v12H6z")}
-  {@render iconBtn(t("media.next"), () => run(nextTrack(device)), "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z")}
+  {@render iconBtn(t("media.previous"), () => run(prevTrack(device)), "previous")}
+  {@render iconBtn(playing ? t("media.pause") : t("media.play"), () => run(mediaCmd.playPause(device)), playing ? "pause" : "play", big)}
+  {@render iconBtn(t("media.stop"), () => run(mediaCmd.stop(device.entityId)), "stop")}
+  {@render iconBtn(t("media.next"), () => run(nextTrack(device)), "next")}
 {/snippet}
 
 {#snippet volumeRow()}
-  {@const SPK = muted
-    ? "M3 9v6h4l5 5V4L7 9H3zm13.5 3l2.7-2.7-1.4-1.4L15 10.6V12zm0 0l2.7 2.7-1.4 1.4L15 13.4z"
-    : "M3 9v6h4l5 5V4L7 9H3zm11 .8a3.5 3.5 0 0 1 0 4.4M16.5 7a7 7 0 0 1 0 10"}
   <button
     type="button" onclick={() => run(mediaCmd.toggleMute(volDev.entityId))} disabled={readOnly}
     aria-label={muted ? t("media.unmute") : t("media.mute")} title={muted ? t("media.unmute") : t("media.mute")}
     class="tap grid shrink-0 place-items-center text-dida-text-muted hover:text-dida-text disabled:opacity-50 {muted ? 'opacity-60' : ''}"
   >
-    <svg viewBox="0 0 24 24" fill={muted ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2"
-         stroke-linecap="round" stroke-linejoin="round" class="size-5"><path d={SPK} /></svg>
+    <Icon name={muted ? "mute" : "sound"} size={20} />
   </button>
   <input
     type="range" min="0" max="100" step="1" bind:value={localVol}
@@ -264,24 +248,22 @@
 {/snippet}
 
 {#snippet barTransport()}
-  {@const PLAY = "M8 5v14l11-7z"}
-  {@const PAUSE = "M6 5h4v14H6zM14 5h4v14h-4z"}
   <button type="button" onclick={() => run(prevTrack(device))} disabled={readOnly} aria-label={t("media.previous")} title={t("media.previous")}
           class="tap grid size-8 place-items-center rounded-full text-dida-text-muted transition hover:bg-dida-panel-2 hover:text-dida-text disabled:opacity-50 disabled:hover:bg-transparent">
-    <svg viewBox="0 0 24 24" fill="currentColor" class="size-5"><path d="M18 6l-8.5 6 8.5 6V6zM8 6H6v12h2V6z" /></svg>
+    <Icon name="previous" size={20} />
   </button>
   <button type="button" onclick={() => run(mediaCmd.playPause(device))} disabled={readOnly} aria-label={playing ? t("media.pause") : t("media.play")} title={playing ? t("media.pause") : t("media.play")}
           class="tap grid size-10 place-items-center rounded-full bg-dida-accent-strong text-dida-on-accent shadow transition hover:brightness-110 disabled:opacity-50">
-    <svg viewBox="0 0 24 24" fill="currentColor" class="size-5"><path d={playing ? PAUSE : PLAY} /></svg>
+    <Icon name={playing ? "pause" : "play"} size={20} />
   </button>
   <button type="button" onclick={() => run(nextTrack(device))} disabled={readOnly} aria-label={t("media.next")} title={t("media.next")}
           class="tap grid size-8 place-items-center rounded-full text-dida-text-muted transition hover:bg-dida-panel-2 hover:text-dida-text disabled:opacity-50 disabled:hover:bg-transparent">
-    <svg viewBox="0 0 24 24" fill="currentColor" class="size-5"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg>
+    <Icon name="next" size={20} />
   </button>
 {/snippet}
 
 {#snippet viewTab(tab: { key: string; label: string })}
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-4"><path d={VIEW_ICON[tab.key as View]} /></svg>
+  <Icon name={VIEW_ICON[tab.key as View]} size={16} />
   <span class="hidden sm:inline">{tab.label}</span>
 {/snippet}
 
@@ -353,7 +335,7 @@
           {#if lyricsLoading}<span class="text-m text-dida-text-muted">{t("common.loading")}</span>
           {:else if syncedLines.length}
             {#each syncedLines as line, i (i)}
-              <p data-li={i} class="py-1 text-xl transition-all duration-300 {i === activeLine ? 'font-semibold text-dida-accent' : i < activeLine ? 'text-dida-text-faint/60' : 'text-dida-text-muted'}">{line.text || "♪"}</p>
+              <p data-li={i} class="py-1 text-xl transition-all duration-300 {i === activeLine ? 'font-semibold text-dida-accent' : i < activeLine ? 'text-dida-text-faint/60' : 'text-dida-text-muted'}">{#if line.text}{line.text}{:else}<Icon name="note" size={20} />{/if}</p>
             {/each}
           {:else if lyricsErr || !lyrics}<span class="text-m text-dida-text-muted">{t("media.noLyrics")}</span>
           {:else}<div class="whitespace-pre-line text-l text-dida-text-muted">{lyrics}</div>{/if}
@@ -366,7 +348,7 @@
                 <button type="button" onclick={() => playFrom(i)}
                         class="tap flex w-full items-center gap-3 px-3 py-2 text-left transition hover:bg-dida-panel-2/50 {i === queueData.current ? 'bg-dida-accent/10' : ''}">
                   <span class="grid w-5 shrink-0 place-items-center">
-                    {#if i === queueData.current}<svg viewBox="0 0 24 24" fill="currentColor" class="size-3.5 text-dida-accent"><path d="M8 5v14l11-7z" /></svg>
+                    {#if i === queueData.current}<span class="inline-flex text-dida-accent"><Icon name="play" /></span>
                     {:else}<span class="font-mono text-s text-dida-text-faint">{i + 1}</span>{/if}
                   </span>
                   <span class="min-w-0 flex-1 truncate text-m {i === queueData.current ? 'font-semibold text-dida-accent' : ''}">{tr.title}</span>

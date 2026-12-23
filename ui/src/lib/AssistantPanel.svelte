@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Button, Notice, Tag } from "#lib/kit/index.js";
+  import { Button, Input, Notice, Tag } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { devices } from "#lib/store.svelte.js";
   import { cmdLabel } from "#lib/capabilities.js";
@@ -102,12 +102,15 @@
         title={t("assistant.micLang")}
       >{speech.lang.toUpperCase()}</Button>
     {/if}
-    <input
-      bind:value={assistant.input}
-      placeholder={t(speech.listening ? "assistant.listening" : "assistant.placeholder")}
-      disabled={assistant.busy}
-      class="flex-1"
-    />
+    <div class="min-w-0 flex-1">
+      <Input
+        bind:value={assistant.input}
+        label={t("assistant.placeholder")}
+        placeholder={t(speech.listening ? "assistant.listening" : "assistant.placeholder")}
+        disabled={assistant.busy}
+        wide
+      />
+    </div>
     <Button tone="primary" type="submit" disabled={assistant.busy || !assistant.input.trim()}
     >{t("assistant.send")}</Button>
   </form>

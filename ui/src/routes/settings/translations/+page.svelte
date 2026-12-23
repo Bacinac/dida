@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Button, Card, Notice } from "#lib/kit/index.js";
+  import { Button, Card, Input, Notice, Toggle } from "#lib/kit/index.js";
   import { api } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -97,9 +97,9 @@
 
     <Card>
       <div class="mb-3 flex flex-wrap items-center gap-3">
-        <input class="w-full" placeholder={t("translations.search")} bind:value={q} />
+        <Input type="search" wide placeholder={t("translations.search")} label={t("translations.search")} bind:value={q} />
         <label class="tap flex items-center gap-2 text-m text-dida-text-muted">
-          <input type="checkbox" bind:checked={missingOnly} />
+          <Toggle size="small" checked={missingOnly} onclick={() => (missingOnly = !missingOnly)} label={t("translations.missingOnly")} />
           {t("translations.missingOnly")} ({missingCount})
         </label>
         <span class="ml-auto"><Button size="small"

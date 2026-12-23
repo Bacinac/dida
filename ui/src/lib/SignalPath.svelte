@@ -6,7 +6,7 @@
   import { SUBSECTION_TITLE_CLASS } from "#lib/ui/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
-  import { Tag } from "#lib/kit/index.js";
+  import { Icon, Tag } from "#lib/kit/index.js";
 
   let { entityId, trackKey }: { entityId: string; trackKey: string } = $props();
 
@@ -74,14 +74,8 @@
 
   // SVG path per node kind (source uses a per-source glyph).
   const ICON: Record<string, string> = {
-    cloud: "M6 18a4 4 0 0 1-.6-7.95 5 5 0 0 1 9.7-1.2A4 4 0 0 1 18 18H6z",
-    disk: "M4 4h12l4 4v12H4V4zm4 0v5h7V4M8 13h8v5H8z",
-    radio: "M4 9h13V6l3-1v14H4V9zm3 3v4h6v-4H7z",
-    external: "M14 4h6v6m0-6L10 14M5 7v12h12",
-    server: "M5 4h14v6H5V4zm0 10h14v6H5v-6zM8 7h.01M8 17h.01",
-    link: "M9 12h6M8 8a4 4 0 0 0 0 8h2m4-8h2a4 4 0 0 1 0 8h-2",
-    speaker: "M7 4h10v16H7V4zm5 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
-    dac: "M7 7h10v10H7V7zM4 9v6m16-6v6M9 4h6m-6 16h6",
+    cloud: "cloud", disk: "disk", radio: "radio", external: "external",
+    server: "server", link: "link", speaker: "sound", dac: "chip",
   };
   const srcIcon = (s?: string): string =>
     ICON[s === "library" ? "disk" : s === "radio" ? "radio" : s === "external" ? "external" : "cloud"];
@@ -112,7 +106,7 @@
         {#if i > 0}
           <!-- connector -->
           <div class="flex shrink-0 items-center justify-center self-center text-dida-text-faint">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-3.5 rotate-90 sm:rotate-0"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+            <span class="inline-flex rotate-90 sm:rotate-0"><Icon name="arrow-right" /></span>
           </div>
         {/if}
 
@@ -125,8 +119,7 @@
         >
           <!-- icon + title (+ iFi-style rate-colour dot on the renderer / DAC) -->
           <div class="flex min-w-0 items-center justify-center gap-1">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
-                 class="size-3.5 shrink-0 text-dida-accent"><path d={nodeIcon(node)} /></svg>
+            <span class="inline-flex shrink-0 text-dida-accent"><Icon name={nodeIcon(node)} /></span>
             <span class="truncate text-s font-semibold">{nodeTitle(node)}</span>
             {#if node.rate_class && RATE_COLOR[node.rate_class]}
               <span class="size-2 shrink-0 rounded-full ring-1 ring-black/20 dark:ring-white/25 {RATE_COLOR[node.rate_class]}" title={RATE_LABEL[node.rate_class] ?? ""}></span>
@@ -186,7 +179,7 @@
       <div class="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 font-mono text-2xs text-dida-text-faint">
         {#if data.verified}
           <span class="font-sans"><Tag tone="ok">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="size-3"><path d="M5 13l4 4L19 7" /></svg>
+            <Icon name="check" size={12} />
             {t("pipeline.verified")}
           </Tag></span>
         {:else if data.format_match}

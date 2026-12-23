@@ -13,7 +13,7 @@
   import { auth } from "#lib/auth.svelte.js";
   import { ui } from "#lib/shell.svelte.js";
   import { t } from "#lib/i18n/index.js";
-  import { Tag, type TagTone } from "#lib/kit/index.js";
+  import { Icon, Tag, type TagTone } from "#lib/kit/index.js";
 
   const conn = $derived(devices.conn);
   const connLabel = $derived(
@@ -66,9 +66,6 @@
     class="tap grid place-items-center rounded p-1.5 text-dida-text-muted hover:bg-dida-panel-2 hover:text-dida-text"
     class:text-dida-accent={ui.assistantOpen}
   >
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-         stroke-linecap="round" stroke-linejoin="round" class="size-5" aria-hidden="true">
-      <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-3.6-.8L3 21l1.8-5.9A8.5 8.5 0 1 1 21 11.5z"/>
-    </svg>
+    <Icon name="chat" size={20} />
   </button>
 {/if}

@@ -37,10 +37,13 @@ import binascii
 import hashlib
 import json
 import logging
+import os
 import re
+import zlib
 
 import httpx
 from dida_core import entity_references, starlark_calls
+from dida_core.adapter_config import decrypt_secret, encrypt_secret
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
@@ -85,15 +88,29 @@ class HubRejected(Exception):
 
 # ---- hub client ------------------------------------------------------------
 
-async def hub_address(pool) -> str:
+async def _hub_config(pool) -> dict[str, str]:
     rows = await pool.fetch(
-        "SELECT key, value FROM adapter_config WHERE adapter = 'harmony' AND key IN ('host', 'port')"
+        "SELECT key, value FROM adapter_config WHERE adapter = 'harmony' AND key IN ('host', 'port', 'token')"
     )
-    cfg = {r["key"]: (r["value"] or "").strip() for r in rows}
+    return {r["key"]: (r["value"] or "").strip() for r in rows}
+
+
+async def hub_address(pool) -> str:
+    cfg = await _hub_config(pool)
     host = cfg.get("host", "")
     if not host:
         raise HubUnavailable("no hub configured: set the hub's address on the Harmony adapter")
     return f"http://{host}:{cfg.get('port') or '8089'}"
+
+
+async def hub_token(pool) -> str:
+    """The hub's access token the adapter uses too (API.md 11.3), "" when none
+    is set. One that does not decrypt raises: the hub would answer 401 anyway."""
+    sealed = (await _hub_config(pool)).get("token", "")
+    if not sealed:
+        return ""
+    return decrypt_secret(os.environ.get("DIDA_SECRET_KEY", ""), sealed,
+                          adapter="harmony", key="token", raise_on_error=True).strip()
 
 
 def client(base_url: str) -> httpx.AsyncClient:
@@ -101,10 +118,14 @@ def client(base_url: str) -> httpx.AsyncClient:
 
 
 async def _connect(request: Request) -> httpx.AsyncClient:
+    pool = request.app.state.pool
     try:
-        return client(await hub_address(request.app.state.pool))
+        http = client(await hub_address(pool))
     except HubUnavailable as exc:
         raise Refusal(503, "hub.unavailable", detail=str(exc)) from exc
+    if token := await hub_token(pool):
+        http.headers["Authorization"] = f"Bearer {token}"
+    return http
 
 
 async def hub_get(http: httpx.AsyncClient, path: str, **params) -> object:
@@ -1050,3 +1071,211 @@ async def hub_send(request: Request, admin: AuthUser = Depends(require_admin)) -
             raise _hub_error(exc) from exc
     log.info("harmony: send by %s: %s", admin.username, result.get("sent"))
     return result
+
+
+# ---- login on the hub ---------------------------------------------------------
+# A hub installs with login off: every client on the network is its admin (hub
+# API.md 11). Turning it on is one admin action here: the hub's admin account is
+# set, a personal access token named DIDA is made with it and kept as the harmony
+# adapter's `token`, and the outcome is checked from both sides. The password
+# passes through and is neither kept nor logged.
+
+HUB_TOKEN_NAME = "DIDA"
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=31, pattern=r"^[^:\r\n]+$")
+    password: str = Field(min_length=1, max_length=128)
+
+
+def _secret() -> str:
+    secret = os.environ.get("DIDA_SECRET_KEY", "").strip()
+    if not secret:
+        raise Refusal(500, "secret_key.unset")
+    return secret
+
+
+async def _hub_send(http: httpx.AsyncClient, method: str, path: str, *, auth: httpx.Auth | None = None,
+                    body: object = None, wait_s: float = _TIMEOUT) -> dict:
+    """One request to the hub whose refusal is an error: any status of 400 or more,
+    or `ok: false`."""
+    try:
+        resp = await http.request(method, path, json=body, auth=auth, timeout=wait_s)
+    except httpx.HTTPError as exc:
+        raise HubUnavailable(f"hub did not answer {path}: {exc}") from exc
+    data = _answer(resp)
+    if resp.status_code >= 400 or (isinstance(data, dict) and data.get("ok") is False):
+        detail = data.get("error") if isinstance(data, dict) else None
+        raise HubRejected(f"hub refused {path}: {resp.status_code} {detail or resp.text[:200]}")
+    return data if isinstance(data, dict) else {}
+
+
+async def _login_state(http: httpx.AsyncClient) -> tuple[bool, bool]:
+    """(login on, DIDA's call accepted). A hub with login on answers 401 to a
+    caller without a valid token, even on `/api/auth/me`."""
+    try:
+        resp = await http.get("/api/auth/me")
+    except httpx.HTTPError as exc:
+        raise HubUnavailable(f"hub did not answer /api/auth/me: {exc}") from exc
+    if resp.status_code == 401:
+        return True, False
+    data = _answer(resp)
+    if resp.status_code >= 400 or not isinstance(data, dict):
+        raise HubUnavailable(f"hub answered {resp.status_code} for /api/auth/me")
+    on = bool(data.get("auth_enabled"))
+    return on, on and bool(data.get("authenticated"))
+
+
+async def _store_token(pool, sealed: str | None) -> None:
+    if sealed is None:
+        await pool.execute("DELETE FROM adapter_config WHERE adapter = 'harmony' AND key = 'token'")
+        return
+    await pool.execute(
+        "INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'token', $1) "
+        "ON CONFLICT (adapter, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", sealed)
+
+
+async def _check_token(http: httpx.AsyncClient, token: str) -> None:
+    """The hub refuses a call without the token and takes one with it."""
+    async with client(str(http.base_url)) as bare:
+        try:
+            without = await bare.get("/api/activity")
+            with_token = await bare.get("/api/activity", headers={"Authorization": f"Bearer {token}"})
+        except httpx.HTTPError as exc:
+            raise HubUnavailable(f"hub did not answer /api/activity: {exc}") from exc
+    if without.status_code != 401:
+        raise HubRejected(f"the hub answers {without.status_code} without a token: its login is not on")
+    if with_token.status_code != 200:
+        raise HubRejected(f"the hub answers {with_token.status_code} to DIDA's new token")
+
+
+async def _revoke_old_tokens(http: httpx.AsyncClient, basic: httpx.Auth, keep: str) -> int:
+    listed = await _hub_send(http, "GET", "/api/auth/tokens", auth=basic)
+    old = [t["id"] for t in listed.get("tokens") or []
+           if isinstance(t, dict) and t.get("name") == HUB_TOKEN_NAME and t.get("id") and t.get("id") != keep]
+    for tid in old:
+        await _hub_send(http, "DELETE", f"/api/auth/tokens?id={tid}", auth=basic)
+    return len(old)
+
+
+@router.get("/login")
+async def hub_login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+    """Whether the hub's login is on, whether it takes DIDA's token, and whether
+    DIDA has one."""
+    token = await hub_token(request.app.state.pool)
+    async with await _connect(request) as http:
+        try:
+            on, accepted = await _login_state(http)
+        except HubUnavailable as exc:
+            raise _hub_error(exc) from exc
+    return {"auth_enabled": on, "authenticated": accepted, "token": bool(token)}
+
+
+@router.post("/login")
+async def hub_login_on(body: LoginIn, request: Request, admin: AuthUser = Depends(require_admin)) -> dict:
+    """Turn the hub's login on with this admin account (or, when it is on, sign in
+    with it), make DIDA's token, keep it and check it. A failure after the login
+    went on turns it back off with the same account, so DIDA is never locked out
+    of the hub; a failure of that is said too."""
+    pool = request.app.state.pool
+    before = await pool.fetchval("SELECT value FROM adapter_config WHERE adapter = 'harmony' AND key = 'token'")
+    basic = httpx.BasicAuth(body.username, body.password)
+    async with await _connect(request) as http:
+        try:
+            was_on, _accepted = await _login_state(http)
+            to_check = None
+            if not was_on:
+                done = await _hub_send(http, "POST", "/api/system-action", auth=basic, body={
+                    "action": "auth", "authEnabled": True,
+                    "authUsername": body.username, "authPassword": body.password})
+                to_check = done.get("to_check")
+        except (HubUnavailable, HubRejected) as exc:
+            raise _hub_error(exc) from exc
+        try:
+            made = await _hub_send(http, "POST", "/api/auth/tokens", auth=basic,
+                                   body={"name": HUB_TOKEN_NAME, "role": "admin"})
+            token = str(made.get("token") or "")
+            if not token.startswith("pat_"):
+                raise HubRejected(f"the hub made no personal access token: {made}")
+            await _store_token(pool, encrypt_secret(_secret(), token))
+            await _check_token(http, token)
+        except Exception as exc:
+            await _store_token(pool, before)
+            if was_on:
+                if isinstance(exc, HubUnavailable | HubRejected):
+                    raise _hub_error(exc) from exc
+                raise
+            try:
+                await _hub_send(http, "POST", "/api/system-action", auth=basic,
+                                body={"action": "auth", "authEnabled": False})
+            except (HubUnavailable, HubRejected) as off:
+                log.error("harmony: hub login left ON without a DIDA token: %s; turning it off: %s", exc, off)
+                raise Refusal(502, "hub.refused", detail=(
+                    f"making DIDA's token failed ({exc}) and turning the hub's login back off failed "
+                    f"too ({off}): the hub's login is on and DIDA has no token")) from exc
+            log.warning("harmony: hub login turned back off, DIDA's token failed: %s", exc)
+            raise Refusal(502, "hub.refused", detail=f"the hub's login is off again: {exc}") from exc
+        try:
+            revoked = await _revoke_old_tokens(http, basic, str(made.get("id") or ""))
+        except (HubUnavailable, HubRejected) as exc:
+            raise Refusal(502, "hub.refused", detail=(
+                f"the hub's login is on and takes DIDA's new token, but older DIDA tokens stay: {exc}")) from exc
+    log.info("harmony: hub login %s by %s, DIDA token made, %d old revoked",
+             "signed in" if was_on else "turned on", admin.username, revoked)
+    return {"to_check": to_check, "revoked": revoked}
+
+
+# ---- copies of the hub's setup ------------------------------------------------
+# The harmony adapter hands the api a copy of the hub's `/export/bundle` and its
+# uploaded icons (dida_api.broker, table harmony_hub_backups). Restoring one is
+# what the hub's own restore is: `POST /import` of the bundle, its network kept
+# (no `restore_network`), after the icons, which the bundle does not carry.
+
+_ICON_FILE = re.compile(r"^(?:custom_(?P<name>[A-Za-z0-9_.-]{1,63})|(?P<type>[A-Za-z0-9]{1,31})_(?P<id>[A-Za-z0-9_.-]{1,63}))\.png$")
+
+
+def _icon_upload(filename: str, image_b64: str) -> dict:
+    m = _ICON_FILE.match(filename)
+    if m is None:
+        raise HubRejected(f"the copy holds an icon the hub does not name so: {filename}")
+    if m["name"]:
+        return {"name": m["name"], "image_base64": image_b64}
+    return {"type": m["type"], "id": m["id"], "image_base64": image_b64}
+
+
+async def _copy(pool, cid: int) -> tuple[dict, dict[str, str]]:
+    sealed = await pool.fetchval("SELECT copy FROM harmony_hub_backups WHERE id = $1", cid)
+    if sealed is None:
+        raise Refusal(404, "hub.copy_not_found")
+    plain = json.loads(zlib.decompress(base64.b64decode(
+        decrypt_secret(_secret(), sealed, adapter="harmony", key="hub_backup", raise_on_error=True))))
+    return json.loads(plain["bundle"]), plain["icons"]
+
+
+@router.get("/copies")
+async def hub_copies(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+    """The copies of the hub's setup DIDA keeps, newest first."""
+    rows = await request.app.state.pool.fetch(
+        "SELECT id, taken_at, confirmed_at FROM harmony_hub_backups ORDER BY confirmed_at DESC, id DESC")
+    return {"copies": [{"id": r["id"], "taken_at": r["taken_at"].isoformat(),
+                        "confirmed_at": r["confirmed_at"].isoformat()} for r in rows]}
+
+
+@router.post("/copies/{cid}/restore")
+async def hub_restore(cid: int, request: Request, admin: AuthUser = Depends(require_admin)) -> dict:
+    """Put a kept copy back on the hub: its icons, then its bundle. Whether DIDA
+    still reaches the hub afterwards is checked, since a bundle carries the hub's
+    accounts and may turn its login on without DIDA's token."""
+    bundle, icons = await _copy(request.app.state.pool, cid)
+    async with await _connect(request) as http:
+        try:
+            for filename, image in sorted(icons.items()):
+                await _hub_send(http, "POST", "/api/custom-icons", body=_icon_upload(filename, image))
+            done = await _hub_send(http, "POST", "/import", body={"target": "bundle", "payload": bundle},
+                                   wait_s=60.0)
+            on, accepted = await _login_state(http)
+        except (HubUnavailable, HubRejected) as exc:
+            raise _hub_error(exc) from exc
+    log.warning("harmony: copy %d of the hub's setup restored by %s (%d icons)", cid, admin.username, len(icons))
+    return {"icons": len(icons), "reachable": accepted or not on, "to_check": done.get("to_check")}
+

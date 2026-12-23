@@ -6,7 +6,8 @@
   // (invisible when empty). Each value is tappable → its history inline.
   // (Outdoor vs indoor weather sensors are split into separate markers upstream,
   // so one label is always one location.)
-  import DeviceIcon from "#lib/DeviceIcon.svelte";
+  import { deviceMarks } from "#lib/deviceIcons.js";
+  import { Icon } from "#lib/kit/index.js";
   import { capMeta, capRank, formatValue, hasPresenceCap, presenceOccupied, PLAN_HIDDEN_READINGS, stateColor } from "#lib/capabilities.js";
   import type { CapState, Device } from "#lib/store.svelte.js";
 
@@ -89,7 +90,7 @@
     {/each}
     {#if hasPresence && occupied}
       <span class="absolute -right-1.5 -top-1.5 grid size-4 place-items-center rounded-full bg-dida-ok text-white shadow shadow-dida-ok/60 ring-1 ring-dida-ok/60">
-        <DeviceIcon type="presence" class="size-3" />
+        <Icon marks={deviceMarks("presence")} size={12} />
       </span>
     {/if}
   </div>
@@ -98,6 +99,6 @@
        footprint, so a "reset to same size" really is uniform), tinted emerald while
        occupied. In view mode it only renders when occupied → invisible until motion. -->
   <span class="grid shrink-0 place-items-center rounded-full border px-1.5 py-1 shadow-md backdrop-blur {occupied ? 'border-dida-ok bg-dida-ok text-white shadow-dida-ok/40' : 'border-white/15 bg-black/30 text-white/70'}">
-    <DeviceIcon type="presence" class="size-4 shrink-0" />
+    <span class="inline-flex shrink-0"><Icon marks={deviceMarks("presence")} size={16} /></span>
   </span>
 {/if}

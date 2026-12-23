@@ -23,6 +23,7 @@ import dida_api.app as appmod
 import dida_api.harmony as harmony
 import dida_api.harmony_hub as harmony_hub
 import httpx
+from dida_api.harmony_hub import HUB_TOKEN_NAME
 from dida_core import apply_migrations, ensure_app_setting, jsonb_init, pg_pool, slug
 from home_core.auth import hash_password
 from httpx import ASGITransport, AsyncClient
@@ -649,3 +650,308 @@ async def test_harmony_hub_home_items(monkeypatch):
         assert [r["item"] for r in rows] == ["lamp"], "an item the hub no longer has leaves the table"
     await _hub_cleanup(pool)
     await pool.close()
+
+
+HUB_TOKEN = "pat_3f8a9b0c1d2e3f405162738495a6b7c8"
+
+
+async def test_the_api_reaches_a_hub_with_login_on_with_the_adapters_token(monkeypatch):
+    """With login on the hub answers 401 to whoever brings no token (hub API.md
+    11.5); the api's own calls carry the harmony adapter's token as the adapter's do."""
+    from dida_core.adapter_config import encrypt_secret
+
+    pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
+    await apply_migrations(pool, "db/migrations")
+    await _hub_cleanup(pool)
+    await pool.execute("DELETE FROM adapter_config WHERE adapter = 'harmony' AND key = 'token'")
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('hubadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
+    )
+    await pool.execute("INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'host', 'hub.test')")
+    secret = "harmony-hub-token-test-secret-0123456789"
+    monkeypatch.setenv("DIDA_SECRET_KEY", secret)
+    hub, seen = RecordingHub(), []
+
+    def login(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        if request.headers.get("authorization") != f"Bearer {HUB_TOKEN}":
+            return httpx.Response(401, json={"ok": False, "error": "Unauthorized"})
+        return hub(request)
+
+    monkeypatch.setattr(harmony_hub, "client", lambda base: httpx.AsyncClient(
+        base_url=base, transport=httpx.MockTransport(login)))
+    appmod.app.state.pool = pool
+    appmod.app.state.secret_key = "harmony-hub-test-secret-0123456789abcdef"
+    try:
+        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+            assert (await c.post("/auth/login", json={"username": "hubadmin", "password": "adminpw12"})).status_code == 200
+            r = await c.get("/harmony/hub/activities")
+            assert r.status_code == 503 and "401" in r.json()["params"]["detail"], "no token: the hub's refusal is said"
+            assert seen and set(seen) == {None}, "without a token none is sent"
+            await pool.execute("INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'token', $1)",
+                               encrypt_secret(secret, HUB_TOKEN))
+            seen.clear()
+            r = await c.get("/harmony/hub/activities")
+            assert r.status_code == 200, r.text
+            assert seen and set(seen) == {f"Bearer {HUB_TOKEN}"}, "every call carries the token"
+    finally:
+        await pool.execute("DELETE FROM adapter_config WHERE adapter = 'harmony' AND key = 'token'")
+        await _hub_cleanup(pool)
+        await pool.close()
+
+
+def _hub_copy(setup: dict, stamp: float) -> dict:
+    """The broker args the harmony adapter sends: {bundle, icons} as zlib + base64."""
+    import hashlib
+    import zlib
+
+    plain = json.dumps({"bundle": json.dumps({"version": 1, "timestamp": stamp, **setup}),
+                        "icons": {"activity_12.png": base64.b64encode(b"png").decode()}}).encode()
+    return {"copy": base64.b64encode(zlib.compress(plain)).decode(), "sha256": hashlib.sha256(plain).hexdigest()}
+
+
+async def test_the_broker_keeps_one_encrypted_copy_per_hub_setup(monkeypatch):
+    import zlib
+
+    import dida_api.broker as broker
+    from dida_core.adapter_config import decrypt_secret
+
+    pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
+    await apply_migrations(pool, "db/migrations")
+    await pool.execute("DELETE FROM harmony_hub_backups")
+    secret = "harmony-hub-copy-test-secret-0123456789"
+    ctx = broker.Ctx(pool, secret)
+
+    async def keep(args, adapter="harmony"):
+        return await broker.answer(ctx, adapter, {"op": "harmony_hub_backup", "args": args})
+
+    try:
+        setup = {"activities": {"activities": [{"id": "4", "name": "Watch TV"}]}, "wifi": "psk=\"hunter2\""}
+        first = _hub_copy(setup, 1.0)
+        assert await keep(first) == {"result": "new"}
+        assert await keep(_hub_copy(setup, 2.0)) == {"result": "same"}, "exported again, the same setup"
+        [row] = await pool.fetch("SELECT taken_at, confirmed_at, copy FROM harmony_hub_backups")
+        assert row["confirmed_at"] >= row["taken_at"]
+        assert "hunter2" not in row["copy"], "the hub's Wi-Fi key is not stored in the clear"
+        kept = zlib.decompress(base64.b64decode(decrypt_secret(secret, row["copy"], raise_on_error=True)))
+        assert json.loads(json.loads(kept)["bundle"])["wifi"] == setup["wifi"], "it decrypts to the hub's bundle"
+
+        assert await keep({**first, "sha256": "0" * 64}) == {
+            "error": "the hub copy does not match its SHA-256"}, "a copy changed on the way is refused"
+        assert "not open to frigate" in (await keep(first, adapter="frigate"))["error"]
+        assert "no version 1 bundle" in (await keep(_hub_copy({"devices": {}}, 3.0)))["error"]
+
+        monkeypatch.setattr(broker, "HUB_BACKUPS_KEPT", 2)
+        for n in range(3):
+            assert await keep(_hub_copy({**setup, "devices": {"n": n}}, 10.0 + n)) == {"result": "new"}
+        assert await pool.fetchval("SELECT count(*) FROM harmony_hub_backups") == 2, "the newest setups are kept"
+    finally:
+        await pool.execute("DELETE FROM harmony_hub_backups")
+        await pool.close()
+
+
+class LoginHub:
+    """A hub's login as hub API.md 11 says: off after install (every caller admin),
+    an admin account and personal access tokens once on, 401 to a caller without a
+    valid token or password. Records icon uploads and imports."""
+
+    def __init__(self, on=False):
+        self.on = on
+        self.users: dict[str, str] = {"admin": "old-pw"} if on else {}
+        self.tokens: dict[str, tuple[str, str]] = {}   # id -> (name, token)
+        self.fail_token = False
+        self.fail_off = False
+        self.icons: list[dict] = []
+        self.imports: list[dict] = []
+        self.n = 0
+
+    def _basic(self, request) -> str | None:
+        h = request.headers.get("authorization", "")
+        if not h.startswith("Basic "):
+            return None
+        user, _, pw = base64.b64decode(h[6:]).decode().partition(":")
+        return user if self.users.get(user) == pw else None
+
+    def _allowed(self, request) -> bool:
+        if not self.on:
+            return True
+        h = request.headers.get("authorization", "")
+        return self._basic(request) is not None or (
+            h.startswith("Bearer ") and h[7:] in {tok for _n, tok in self.tokens.values()})
+
+    def _auth_action(self, body: dict) -> httpx.Response:
+        if body.get("authEnabled") is False and self.fail_off:
+            return httpx.Response(500, json={"ok": False, "error": "accounts could not be stored"})
+        to_check = None
+        if body.get("authUsername"):
+            self.users = {body["authUsername"]: body["authPassword"]}
+        if body.get("authEnabled") is True and not self.on:
+            to_check = {"users": [], "tokens": [{"id": i, "name": n, "role": "admin"} for i, (n, _t) in self.tokens.items()]}
+        self.on = body.get("authEnabled", self.on)
+        return httpx.Response(200, json={"ok": True, "auth_enabled": self.on, "to_check": to_check})
+
+    def _token_route(self, request: httpx.Request, body: dict | None) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"ok": True, "tokens": [
+                {"id": i, "name": n, "role": "admin"} for i, (n, _t) in self.tokens.items()]})
+        if request.method == "DELETE":
+            self.tokens.pop(request.url.params["id"])
+            return httpx.Response(200, json={"ok": True})
+        if not self.on:
+            return httpx.Response(409, json={"ok": False, "error": "authentication is off"})
+        if self.fail_token:
+            return httpx.Response(500, json={"ok": False, "error": "token file unreadable"})
+        self.n += 1
+        tid, tok = f"tok_{self.n:08x}", f"pat_{self.n:032x}"
+        self.tokens[tid] = (body["name"], tok)
+        return httpx.Response(201, json={"ok": True, "id": tid, "name": body["name"], "role": "admin", "token": tok})
+
+    def _import(self, body: dict) -> httpx.Response:
+        self.imports.append(body)
+        if "users" in body["payload"]:
+            self.on, self.users = True, {"restored": "pw"}
+        return httpx.Response(200, json={"ok": True})
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        body = json.loads(request.content) if request.content else None
+        if not self._allowed(request):
+            return httpx.Response(401, json={"ok": False, "error": "Unauthorized"})
+        if path == "/api/auth/me":
+            return httpx.Response(200, json={"ok": True, "auth_enabled": self.on, "authenticated": self.on})
+        if path == "/api/activity":
+            return httpx.Response(200, json={"activity": "-1"})
+        if path == "/api/system-action" and body.get("action") == "auth":
+            return self._auth_action(body)
+        if path == "/api/auth/tokens":
+            return self._token_route(request, body)
+        if path == "/api/custom-icons" and request.method == "POST":
+            self.icons.append(body)
+            return httpx.Response(200, json={"ok": True})
+        if path == "/import":
+            return self._import(body)
+        return httpx.Response(404)
+
+
+async def _login_setup(monkeypatch, hub):
+    pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
+    await apply_migrations(pool, "db/migrations")
+    await _hub_cleanup(pool)
+    await pool.execute("DELETE FROM adapter_config WHERE adapter = 'harmony' AND key = 'token'")
+    await pool.execute("DELETE FROM harmony_hub_backups")
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('hubadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
+    )
+    await pool.execute("INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'host', 'hub.test')")
+    monkeypatch.setenv("DIDA_SECRET_KEY", "harmony-hub-login-test-secret-0123456789")
+    monkeypatch.setattr(harmony_hub, "client", lambda base: httpx.AsyncClient(
+        base_url=base, transport=httpx.MockTransport(hub)))
+    appmod.app.state.pool = pool
+    appmod.app.state.secret_key = "harmony-hub-test-secret-0123456789abcdef"
+    return pool
+
+
+async def _login_teardown(pool):
+    await pool.execute("DELETE FROM adapter_config WHERE adapter = 'harmony' AND key = 'token'")
+    await pool.execute("DELETE FROM harmony_hub_backups")
+    await _hub_cleanup(pool)
+    await pool.close()
+
+
+async def _stored_token(pool) -> str | None:
+    import os
+
+    from dida_core.adapter_config import decrypt_secret
+
+    sealed = await pool.fetchval("SELECT value FROM adapter_config WHERE adapter = 'harmony' AND key = 'token'")
+    return None if sealed is None else decrypt_secret(os.environ["DIDA_SECRET_KEY"], sealed, raise_on_error=True)
+
+
+async def test_turning_the_hubs_login_on_makes_keeps_and_checks_didas_token(monkeypatch, caplog):
+    hub = LoginHub()
+    pool = await _login_setup(monkeypatch, hub)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+            assert (await c.post("/harmony/hub/login", json={"username": "ivo", "password": "x"})).status_code == 401, "admin only"
+            assert (await c.post("/auth/login", json={"username": "hubadmin", "password": "adminpw12"})).status_code == 200
+            assert (await c.get("/harmony/hub/login")).json() == {"auth_enabled": False, "authenticated": False, "token": False}
+
+            hub.tokens["tok_old"] = ("Old script", "pat_" + "a" * 32)
+            r = await c.post("/harmony/hub/login", json={"username": "ivo", "password": "s3cret-hub-pw"})
+            assert r.status_code == 200, r.text
+            assert r.json()["to_check"]["tokens"] == [{"id": "tok_old", "name": "Old script", "role": "admin"}], \
+                "what the hub lists to check is shown"
+            token = await _stored_token(pool)
+            assert hub.on and hub.users == {"ivo": "s3cret-hub-pw"}
+            assert token and token.startswith("pat_") and (HUB_TOKEN_NAME, token) in hub.tokens.values()
+            assert (await c.get("/harmony/hub/login")).json() == {"auth_enabled": True, "authenticated": True, "token": True}
+            assert "s3cret-hub-pw" not in caplog.text, "the password is never logged"
+
+            r = await c.post("/harmony/hub/login", json={"username": "ivo", "password": "s3cret-hub-pw"})
+            assert r.status_code == 200 and r.json() == {"to_check": None, "revoked": 1}, "again: the old DIDA token goes"
+            assert [n for n, _t in hub.tokens.values()].count(HUB_TOKEN_NAME) == 1
+            assert await _stored_token(pool) != token
+
+            r = await c.post("/harmony/hub/login", json={"username": "ivo", "password": "wrong"})
+            assert r.status_code == 502 and hub.on, "a wrong password on a hub with login on changes nothing"
+    finally:
+        await _login_teardown(pool)
+
+
+async def test_a_token_that_cannot_be_made_turns_the_login_back_off(monkeypatch):
+    hub = LoginHub()
+    hub.fail_token = True
+    pool = await _login_setup(monkeypatch, hub)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+            assert (await c.post("/auth/login", json={"username": "hubadmin", "password": "adminpw12"})).status_code == 200
+            r = await c.post("/harmony/hub/login", json={"username": "ivo", "password": "pw"})
+            assert r.status_code == 502 and "login is off again" in r.json()["params"]["detail"], r.text
+            assert not hub.on, "DIDA is not locked out of the hub"
+            assert await _stored_token(pool) is None
+
+            hub.fail_off = True
+            r = await c.post("/harmony/hub/login", json={"username": "ivo", "password": "pw"})
+            detail = r.json()["params"]["detail"]
+            assert r.status_code == 502 and "login is on and DIDA has no token" in detail, "said out loud"
+            assert hub.on and await _stored_token(pool) is None
+    finally:
+        await _login_teardown(pool)
+
+
+async def test_a_kept_copy_goes_back_to_the_hub_icons_first_network_kept(monkeypatch):
+    import os
+
+    import dida_api.broker as broker
+
+    hub = LoginHub()
+    pool = await _login_setup(monkeypatch, hub)
+    ctx = broker.Ctx(pool, os.environ["DIDA_SECRET_KEY"])
+    setup = {"activities": {"activities": [{"id": "4", "name": "Watch TV"}]}, "wifi": "psk=x", "network": "dhcp"}
+    try:
+        assert await broker.answer(ctx, "harmony", {"op": "harmony_hub_backup", "args": _hub_copy(setup, 1.0)}) == {"result": "new"}
+        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+            assert (await c.get("/harmony/hub/copies")).status_code == 401, "admin only"
+            assert (await c.post("/auth/login", json={"username": "hubadmin", "password": "adminpw12"})).status_code == 200
+            [copy_] = (await c.get("/harmony/hub/copies")).json()["copies"]
+            assert set(copy_) == {"id", "taken_at", "confirmed_at"}
+            assert (await c.post("/harmony/hub/copies/999999/restore")).status_code == 404
+
+            r = await c.post(f"/harmony/hub/copies/{copy_['id']}/restore")
+            assert r.status_code == 200, r.text
+            assert r.json() == {"icons": 1, "reachable": True, "to_check": None}
+            assert hub.icons == [{"type": "activity", "id": "12", "image_base64": base64.b64encode(b"png").decode()}]
+            [imported] = hub.imports
+            assert imported["target"] == "bundle" and "restore_network" not in imported, "the hub's network is kept"
+            assert imported["payload"]["activities"] == setup["activities"] and imported["payload"]["wifi"] == "psk=x"
+
+            with_users = _hub_copy({**setup, "users": {"users": []}}, 2.0)
+            assert (await broker.answer(ctx, "harmony", {"op": "harmony_hub_backup", "args": with_users}))["result"] == "new"
+            newest = (await c.get("/harmony/hub/copies")).json()["copies"][0]
+            r = await c.post(f"/harmony/hub/copies/{newest['id']}/restore")
+            assert r.status_code == 200 and r.json()["reachable"] is False, \
+                "a copy that turns the hub's login on without DIDA's token says DIDA lost the hub"
+    finally:
+        await _login_teardown(pool)

@@ -6,7 +6,7 @@
   import { onMount } from "svelte";
   import { api, type BackupFile, type BackupJob, type BackupSchedule } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
-  import { Button, Card, Notice, SaveButton, Toggle, dialog, formatNumber, toasts } from "#lib/kit/index.js";
+  import { Button, Card, Input, Notice, SaveButton, Select, Toggle, dialog, formatNumber, toasts, type Option } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { dateTime } from "#lib/dt.js";
 
@@ -48,6 +48,11 @@
     "backup.day.0", "backup.day.1", "backup.day.2", "backup.day.3",
     "backup.day.4", "backup.day.5", "backup.day.6",
   ] as const;
+  const freqOptions = $derived<Option[]>([
+    { value: "daily", label: t("backup.auto.daily") },
+    { value: "weekly", label: t("backup.auto.weekly") },
+  ]);
+  const dayOptions = $derived<Option[]>(DAY_KEYS.map((key, d) => ({ value: String(d), label: t(key) })));
 
   async function loadFiles() {
     try {
@@ -318,19 +323,16 @@
             {t(jb.label)}
           </label>
           {#if job.enabled}
-            <select bind:value={job.freq} class="w-24" aria-label={t("backup.auto.freq")}>
-              <option value="daily">{t("backup.auto.daily")}</option>
-              <option value="weekly">{t("backup.auto.weekly")}</option>
-            </select>
+            <Select value={job.freq} options={freqOptions} label={t("backup.auto.freq")}
+              onchange={(v) => (job.freq = v === "weekly" ? "weekly" : "daily")} />
             {#if job.freq === "weekly"}
-              <select bind:value={job.weekday} class="w-28" aria-label={t("backup.auto.weekday")}>
-                {#each DAY_KEYS as key, d (d)}<option value={d}>{t(key)}</option>{/each}
-              </select>
+              <Select value={String(job.weekday)} options={dayOptions} label={t("backup.auto.weekday")}
+                onchange={(v) => (job.weekday = Number(v))} />
             {/if}
-            <input type="time" bind:value={job.time} class="w-24" aria-label={t("backup.auto.time")} />
+            <Input type="time" bind:value={job.time} label={t("backup.auto.time")} />
             <span class="flex items-center gap-1 text-s text-dida-text-muted">
               {t("backup.auto.keep")}
-              <input type="number" min="1" max="365" bind:value={job.keep} class="w-14" aria-label={t("backup.auto.keep")} />
+              <Input type="number" min={1} max={365} chars={3} bind:value={job.keep} label={t("backup.auto.keep")} />
             </span>
             {#if job.next_run}
               <span class="text-s text-dida-text-faint">· {dateTime(job.next_run)}</span>

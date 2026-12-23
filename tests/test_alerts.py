@@ -14,12 +14,17 @@ from typing import ClassVar
 
 import dida_api.alerts as alerts
 from dida_api.alerts import Evaluator, Msg, _disk_free_pct
+from dida_core.adapter_config import fields_for
 
 _SQL = "".join(Path(f"db/migrations/{m}.sql").read_text()
-               for m in ("0106_alert_messages_hr", "0114_emergency_alerts", "0117_installation_behind"))
+               for m in ("0106_alert_messages_hr", "0114_emergency_alerts", "0117_installation_behind",
+                         "0118_harmony_hub_backups"))
+# The words of an adapter's settings that a migration seeds beside an alert's.
+_FIELD_WORDS = {w for f in fields_for("harmony") for w in (f.label, f.help) if w}
 # The Croatian the migrations seed, as the translations table will hold it.
 HR = {k.replace("''", "'"): v.replace("''", "'") for k, v in
-      re.findall(r"\('((?:[^']|'')*)',\s*'hr',\s*'((?:[^']|'')*)'\)", _SQL)}
+      re.findall(r"\('((?:[^']|'')*)',\s*'hr',\s*'((?:[^']|'')*)'\)", _SQL)
+      if k.replace("''", "'") not in _FIELD_WORDS}
 
 
 class StubBus:
@@ -766,3 +771,70 @@ async def test_the_emergency_install_does_not_miss_backups_it_never_keeps(monkey
     assert "backup_stale" in await ev._rules(), "the house misses its backups"
     monkeypatch.setenv("DIDA_EMERGENCY", "1")
     assert set(await ev._rules()) == {"emergency_holding"}, "its copy of the house keeps none"
+
+
+RULE_HUB = {"hub_backup_stale": {"severity": "warning", "threshold": 26, "hold_s": 0}}
+
+
+class _HubPool(StubPool):
+    """adapter_config's harmony host and the age of the newest hub copy in hours."""
+
+    def __init__(self, host="192.0.2.90", hours=None):
+        super().__init__()
+        self.host, self.hours, self.asked = host, hours, []
+
+    async def fetchval(self, q, *a):
+        self.asked.append(q)
+        if "adapter_config" in q and "'harmony'" in q and "'host'" in q:
+            return self.host
+        if "FROM harmony_hub_backups" in q:
+            return self.hours
+        return await super().fetchval(q, *a)
+
+
+async def _hub_conds(monkeypatch, pool, enabled=True):
+    _patch_gather(monkeypatch, _snapshot(adapters=[{"name": "harmony", "state": "ok", "enabled": enabled}]))
+    ev = Evaluator(StubApp(pool=pool))
+    return [(a, m.text, m.params) for k, _s, a, _v, m in await ev._conditions(RULE_HUB) if k == "hub_backup_stale"]
+
+
+async def test_a_hub_copy_older_than_the_threshold_is_raised(monkeypatch):
+    [(active, text, params)] = await _hub_conds(monkeypatch, _HubPool(hours=30.4))
+    assert active and params == {"hours": 30}, "a day and six hours without a copy"
+    assert text == "The newest copy of the Harmony hub's setup is {hours} h old"
+    [(active, _t, _p)] = await _hub_conds(monkeypatch, _HubPool(hours=3.0))
+    assert not active, "a copy of three hours is fine"
+
+
+async def test_a_hub_never_copied_is_raised(monkeypatch):
+    [(active, text, _p)] = await _hub_conds(monkeypatch, _HubPool(hours=None))
+    assert active and text == "There is no copy of the Harmony hub's setup"
+
+
+async def test_no_hub_copy_is_owed_without_a_hub_or_with_the_adapter_off(monkeypatch):
+    pool = _HubPool(host="", hours=None)
+    [(active, _t, _p)] = await _hub_conds(monkeypatch, pool)
+    assert not active, "no hub configured, nothing to copy"
+    pool = _HubPool(hours=None)
+    [(active, _t, _p)] = await _hub_conds(monkeypatch, pool, enabled=False)
+    assert not active and not any("harmony_hub_backups" in q for q in pool.asked), "the adapter is off"
+    _patch_gather(monkeypatch, _snapshot(adapters=[]))
+    conds = await Evaluator(StubApp(pool=_HubPool(hours=None)))._conditions(RULE_HUB)
+    assert [a for k, _s, a, _v, _m in conds if k == "hub_backup_stale"] == [False], "no harmony adapter at all"
+
+
+async def test_the_emergency_install_owes_no_hub_copy(monkeypatch):
+    class Pool:
+        async def fetch(self, q, *a):
+            return [{"key": "hub_backup_stale", "severity": "warning", "threshold": 26, "hold_s": 0}]
+
+    ev = Evaluator(StubApp(pool=Pool()))
+    monkeypatch.delenv("DIDA_EMERGENCY", raising=False)
+    assert "hub_backup_stale" in await ev._rules()
+    monkeypatch.setenv("DIDA_EMERGENCY", "1")
+    assert "hub_backup_stale" not in await ev._rules()
+
+
+def test_the_hub_copy_rule_is_seeded_at_26_hours():
+    sql = Path("db/migrations/0118_harmony_hub_backups.sql").read_text()
+    assert re.search(r"\('hub_backup_stale', 'warning', 26, 0, true\)", sql)

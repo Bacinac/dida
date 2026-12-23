@@ -3,7 +3,7 @@
   // every other adapter's special UI has (HomeKit pairing, Tuya cloud pull,
   // ESPHome nodes), so Zigbee is not a page of its own.
   import { onDestroy, onMount } from "svelte";
-  import { Button, Notice, Tag, dialog } from "#lib/kit/index.js";
+  import { Button, Input, Notice, Tag, dialog } from "#lib/kit/index.js";
   import { api, type ZigbeeMap, type ZigbeeNode } from "#lib/api.js";
   import { devices } from "#lib/store.svelte.js";
   import { errMsg } from "#lib/errors.js";
@@ -249,9 +249,10 @@
             <tr>
               <td class="py-2 pr-3">
                 {#if renaming === n.ieee}
-                  <input
-                    class="w-full"
+                  <Input
                     bind:value={renameTo}
+                    label={t("zigbee.rename")}
+                    wide
                     onkeydown={(e) => e.key === "Enter" && commitRename(n)}
                   />
                 {:else}

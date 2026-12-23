@@ -134,6 +134,8 @@ ADAPTER_CONFIG: dict[str, list[ConfigField]] = {
                     help="Harmony Hub running HarmonyNG, on the LAN."),
         ConfigField("port", "Hub port", type="number", default="8089",
                     help="HarmonyNG REST API port (hub_daemon)."),
+        ConfigField("token", "Hub access token", type="password", secret=True,
+                    placeholder="pat_…", help="The hub's personal access token for DIDA."),
         ConfigField("poll_seconds", "Poll interval (s)", type="number", default="15"),
     ],
     # Govee — no clean all-device local protocol, so DIDA runs Wez Furlong's

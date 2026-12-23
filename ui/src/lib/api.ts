@@ -1886,6 +1886,16 @@ export const api = {
   hubUpdate: (): Promise<HubUpdate> => request(`/harmony/hub/update`).then(jsonOrThrow),
   applyHubUpdate: (): Promise<{ update_run: string; version: string; source: string }> =>
     request(`/harmony/hub/update`, { method: "POST" }).then(jsonOrThrow),
+  hubLogin: (): Promise<HubLogin> => request(`/harmony/hub/login`).then(jsonOrThrow),
+  turnOnHubLogin: (username: string, password: string): Promise<HubLoginOn> =>
+    request(`/harmony/hub/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    }).then(jsonOrThrow),
+  hubCopies: (): Promise<{ copies: HubCopy[] }> => request(`/harmony/hub/copies`).then(jsonOrThrow),
+  restoreHubCopy: (id: number): Promise<HubRestored> =>
+    request(`/harmony/hub/copies/${id}/restore`, { method: "POST" }).then(jsonOrThrow),
 
   // Scheduled (automatic) backups — two independent jobs (config + history).
   getSchedule: (): Promise<BackupSchedule> =>
@@ -2564,6 +2574,37 @@ export interface VacuumLive {
 /** services/api hub_package.py: the package this host serves and the hub's update state */
 export type HubUpdateBlock =
   | "no_package" | "updating" | "other_platform" | "unknown_version" | "other_major" | "older" | "installed";
+/** The hub's login and DIDA's token on it. */
+export interface HubLogin {
+  auth_enabled: boolean;
+  authenticated: boolean;
+  token: boolean;
+}
+
+/** The accounts and tokens the hub lists when its login is turned on. */
+export interface HubToCheck {
+  users: { username: string; role: string }[];
+  tokens: { id: string; name: string; owner?: string; role: string; owner_missing?: boolean }[];
+}
+
+export interface HubLoginOn {
+  to_check: HubToCheck | null;
+  revoked: number;
+}
+
+/** A copy of the hub's setup DIDA keeps. */
+export interface HubCopy {
+  id: number;
+  taken_at: string;
+  confirmed_at: string;
+}
+
+export interface HubRestored {
+  icons: number;
+  reachable: boolean;
+  to_check: HubToCheck | null;
+}
+
 export interface HubUpdate {
   package: { version: string; platform: string; files: Record<string, number> } | null;
   package_error: string | null;

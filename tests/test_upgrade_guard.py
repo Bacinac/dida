@@ -299,11 +299,34 @@ def test_ci_checks_the_catalog_before_building_and_test_images_cannot_be_pulled(
     assert "adapter-unifi" in catalog
 
 
+def test_incus_transport_passes_stdin_and_leaves_shell_syntax_to_the_guest():
+    remote = re.search(r"(?ms)^remote\(\).*?^}$", PROD.read_text()).group(0)
+    script = remote + r"""
+set -eu
+ssh() {
+    [[ "${@: -2:1}" == gateway ]] || exit 20
+    bash -c "${!#}"
+}
+incus() {
+    [[ "$#" == 7 && "${*:1:6}" == 'exec guest -T -- sh -c' ]] || exit 21
+    [[ "$7" == "$EXPECTED" ]] || exit 22
+    sh -c "$7"
+}
+export -f incus
+export EXPECTED='cat && printf "%s" "$GUEST"'
+export GUEST=inside
+remote incus:gateway:guest 15 "$EXPECTED"
+"""
+    result = subprocess.run(["bash", "-c", script], input="upload\n", capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "upload\ninside"
+
+
 @pytest.mark.parametrize("fail_ssh", [False, True])
 def test_instance_lock_is_held_during_deploy_and_released_before_background_work(tmp_path, fail_ssh):
     source = PROD.read_text()
     functions = []
-    for name in ("lock_instance", "deploy_one"):
+    for name in ("remote", "lock_instance", "deploy_one"):
         match = re.search(rf"(?ms)^{name}\(\).*?^[}})]$", source)
         assert match is not None
         functions.append(match.group(0))
@@ -311,12 +334,11 @@ def test_instance_lock_is_held_during_deploy_and_released_before_background_work
 REPO_ROOT=$1
 FAIL_SSH=$2
 DRY_RUN=0
-UPGRADE_SH=/unused
+UPGRADE_SH=/dev/null
 SCRIPT_DIR=/unused
 row_for() { printf 'unused-host\\t/unused\\t-\\n'; }
 say() { :; }
 ok() { :; }
-scp() { :; }
 ssh() {
     if flock -n "$REPO_ROOT/.deploy.lock.home" true; then echo UNLOCKED >&2; return 78; fi
     if [[ "$FAIL_SSH" == 1 ]]; then return 1; fi

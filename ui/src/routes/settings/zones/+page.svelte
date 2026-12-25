@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { api, type Zone } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { devices } from "#lib/store.svelte.js";
@@ -17,6 +17,7 @@
   let nzHome = $state(false);
   let zoneMsg = $state<string | null>(null);
   let editZoneId = $state<number | null>(null);
+  let ezName = $state("");
   let ezLat = $state("");
   let ezLon = $state("");
   let ezRadius = $state("");
@@ -37,12 +38,13 @@
     } catch (e) { zoneMsg = errMsg(e); }
   }
   function startEditZone(z: Zone) {
-    editZoneId = z.id; ezLat = String(z.latitude); ezLon = String(z.longitude); ezRadius = String(z.radius_m); zoneMsg = null;
+    editZoneId = z.id; ezName = z.name; ezLat = String(z.latitude); ezLon = String(z.longitude); ezRadius = String(z.radius_m); zoneMsg = null;
   }
   async function saveZone(z: Zone) {
+    const name = ezName.trim();
     const latitude = Number(ezLat), longitude = Number(ezLon), radius_m = Number(ezRadius);
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || !(radius_m > 0)) { zoneMsg = t("zones.invalid"); return; }
-    try { await api.updateZone(z.id, { latitude, longitude, radius_m }); editZoneId = null; await loadZones(); }
+    if (!name || !Number.isFinite(latitude) || !Number.isFinite(longitude) || !(radius_m > 0)) { zoneMsg = t("zones.invalid"); return; }
+    try { await api.updateZone(z.id, { name, latitude, longitude, radius_m }); editZoneId = null; await loadZones(); }
     catch (e) { zoneMsg = errMsg(e); }
   }
   async function setHomeZone(z: Zone) {
@@ -57,8 +59,13 @@
   }
   async function createZoneAt(latitude: number, longitude: number) {
     zoneMsg = null;
-    try { await api.createZone({ name: t("zones.newName"), latitude, longitude, radius_m: 100, is_home: false }); await loadZones(); }
-    catch (e) { zoneMsg = errMsg(e); }
+    try {
+      const z = await api.createZone({ name: t("zones.newName"), latitude, longitude, radius_m: 100, is_home: false });
+      await loadZones();
+      startEditZone(z);
+      await tick();
+      document.getElementById(`zone-name-${z.id}`)?.focus();
+    } catch (e) { zoneMsg = errMsg(e); }
   }
   async function moveZone(id: number, latitude: number, longitude: number) {
     try { await api.updateZone(id, { latitude, longitude }); await loadZones(); }
@@ -110,7 +117,11 @@
         {#each zones as z (z.id)}
           <tr class="border-t border-dida-border/60">
             <td class="py-1.5 font-medium">
-              <button type="button" onclick={() => focusOn(z)} class="tap text-left hover:text-dida-accent" title={t("zones.zoomTo")}>{z.name}</button>
+              {#if editZoneId === z.id}
+                <Input id="zone-name-{z.id}" bind:value={ezName} label={t("zones.name")} maxlength={64} chars={16} />
+              {:else}
+                <button type="button" onclick={() => focusOn(z)} class="tap text-left hover:text-dida-accent" title={t("zones.zoomTo")}>{z.name}</button>
+              {/if}
               {#if z.is_home}<Tag tone="busy">{t("zones.home")}</Tag>{/if}
             </td>
             {#if editZoneId === z.id}
@@ -118,7 +129,7 @@
               <td class="py-1.5"><Input type="number" step="any" bind:value={ezLon} label={t("zones.lon")} chars={9} mono /></td>
               <td class="py-1.5"><Input type="number" min={0} bind:value={ezRadius} label={t("zones.radius")} chars={5} mono /></td>
               <td class="py-1.5 text-right">
-                <SaveButton size="small" dirty={!(Number(ezLat) === z.latitude && Number(ezLon) === z.longitude && Number(ezRadius) === z.radius_m)} onclick={() => saveZone(z)} />
+                <SaveButton size="small" dirty={!(ezName.trim() === z.name && Number(ezLat) === z.latitude && Number(ezLon) === z.longitude && Number(ezRadius) === z.radius_m)} onclick={() => saveZone(z)} />
                 <Button size="small" onclick={() => { editZoneId = null; }} label={t("common.cancel")}>✕</Button>
               </td>
             {:else}

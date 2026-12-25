@@ -83,7 +83,7 @@
   <p class="text-m text-dida-text-muted">{t("settings.adminOnly")}</p>
 {:else}
   <Card>
-    <div class="mb-4"><ZoneMap {zones} {people} focus={focusZone} onCreate={createZoneAt} onMove={moveZone} /></div>
+    <div class="mb-4"><ZoneMap {zones} {people} focus={focusZone} onCreate={createZoneAt} onMove={moveZone} placeButton /></div>
     <div class="mb-4 flex flex-wrap items-end gap-2">
       <Input bind:value={nzName} placeholder={t("zones.name")} label={t("zones.name")} />
       <Input type="number" step="any" bind:value={nzLat} placeholder={t("zones.lat")} label={t("zones.lat")} chars={17} mono />

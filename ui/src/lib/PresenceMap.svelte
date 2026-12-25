@@ -1,21 +1,28 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Dialog } from "#lib/kit/index.js";
+  import { Dialog, toasts } from "#lib/kit/index.js";
   import { api, type Zone } from "#lib/api.js";
+  import { auth } from "#lib/auth.svelte.js";
+  import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
   import { presenceStatus, presenceToneClass, type Person, type LastZone } from "#lib/presence.js";
   import ZoneMap from "#lib/ZoneMap.svelte";
 
-  // A focused, read-only map for ONE person: their point + the zone circles for
+  // A focused map for ONE person: their point + the zone circles for
   // context. Live GPS coords win; without them we fall back to the last-known
   // zone's centre so the map still shows WHERE (e.g. Island House) even when the
   // phone stopped reporting a precise point. Only when neither exists do we say so.
   let { person, last, now, onClose }: { person: Person; last?: LastZone; now: number; onClose: () => void } = $props();
 
   let zones = $state<Zone[]>([]);
-  onMount(async () => {
+  async function loadZones() {
     try { zones = await api.listZones(); } catch { zones = []; }
-  });
+  }
+  onMount(loadZones);
+  async function createZoneAt(latitude: number, longitude: number) {
+    try { await api.createZone({ name: t("zones.newName"), latitude, longitude, radius_m: 100, is_home: false }); await loadZones(); }
+    catch (e) { toasts.error(errMsg(e)); }
+  }
 
   const st = $derived(presenceStatus(person, last, now));
   const hasCoords = $derived(person.lat != null && person.lon != null);
@@ -46,7 +53,7 @@
     </div>
 
     {#if point}
-      <ZoneMap {zones} {people} {focus} focusZoom={17} />
+      <ZoneMap {zones} {people} {focus} focusZoom={17} onCreate={auth.isAdmin ? createZoneAt : undefined} />
     {:else}
       <p class="rounded-lg border border-dashed border-dida-border p-4 text-center text-m text-dida-text-muted">
         {t("presence.noCoords")}

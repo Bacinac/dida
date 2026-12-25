@@ -13,15 +13,17 @@
     focusZoom = 15,
     onCreate,
     onMove,
+    placeButton = false,
   }: {
     zones: Zone[];
     people?: Person[];
     focus?: { lat: number; lon: number } | null; // pass a NEW object to fly the map there
     focusZoom?: number; // zoom level used when flying to `focus` (presence map wants tighter)
-    // Both handlers are optional: omit them for a READ-ONLY viewer (no "add on
-    // map" button, zone pins not draggable) — used by the presence map.
+    // Omit both handlers for a read-only viewer. `onCreate` takes a long press
+    // or right click on the map or a person's pin; `onMove` makes zone pins draggable.
     onCreate?: (lat: number, lon: number) => void;
     onMove?: (id: number, lat: number, lon: number) => void;
+    placeButton?: boolean;
   } = $props();
 
   let el: HTMLDivElement;
@@ -61,6 +63,8 @@
         icon: z.is_home ? homeIcon() : zoneIcon(), draggable: !!onMove, title: z.name,
       }).addTo(zoneLayer);
       m.bindTooltip(z.name, { direction: "top", offset: [0, -8] });
+      // Without a listener the long press falls through to the map and stacks a new zone on this one.
+      m.on("contextmenu", () => {});
       if (onMove)
         m.on("dragend", () => {
           const ll = m.getLatLng();
@@ -84,6 +88,8 @@
       const initials = p.name.slice(0, 2).toUpperCase();
       const m = L.marker([p.lat, p.lon], { icon: personIcon(initials, !!p.stale), title: p.name }).addTo(peopleLayer);
       m.bindTooltip(`${p.name} — ${p.location}${p.stale ? " ·" : ""}`, { direction: "top", offset: [0, -10] });
+      // A marker swallows its own contextmenu, so the pin needs its own handler.
+      if (onCreate) m.on("contextmenu", () => onCreate(micro(p.lat), micro(p.lon)));
     }
   }
 
@@ -116,6 +122,13 @@
       addMode = false;
       onCreate(micro(e.latlng.lat), micro(e.latlng.lng));
     });
+    // Leaflet turns a long press into contextmenu (natively on Android, through
+    // its tapHold handler on iOS Safari) and cancels the browser's own menu.
+    map.on("contextmenu", (e: import("leaflet").LeafletMouseEvent) => {
+      if (!onCreate) return;
+      addMode = false;
+      onCreate(micro(e.latlng.lat), micro(e.latlng.lng));
+    });
     drawZones();
     drawPeople();
   });
@@ -142,7 +155,7 @@
 
 <div class="relative">
   <div bind:this={el} class="h-80 w-full overflow-hidden rounded-lg border border-dida-border {addMode ? 'cursor-crosshair' : ''}"></div>
-  {#if onCreate}
+  {#if onCreate && placeButton}
     <button
       onclick={() => (addMode = !addMode)}
       class="tap absolute right-2 top-2 z-[400] rounded border px-2 py-1 text-s font-medium shadow {addMode

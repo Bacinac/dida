@@ -38,6 +38,17 @@ ok()  { printf '\033[32m✓ %s\033[0m\n' "$*"; }
 
 inventory_rows() { [[ -f "$INVENTORY" ]] && grep -vE '^\s*(#|$)' "$INVENTORY" || true; }
 
+remote() {
+    local target="$1" timeout="$2" command="$3"
+    if [[ "$target" == incus:* ]]; then
+        [[ "$target" =~ ^incus:([a-zA-Z0-9_@.-]+):([a-zA-Z0-9.-]+)$ ]] || die "invalid Incus target: $target"
+        target="${BASH_REMATCH[1]}"
+        # SSH passes one command to the host shell. Only the guest may parse its redirects.
+        printf -v command 'incus exec %q -T -- sh -c %q' "${BASH_REMATCH[2]}" "$command"
+    fi
+    ssh -o BatchMode=yes -o ConnectTimeout="$timeout" -- "$target" "$command"
+}
+
 list_hosts() {
     printf '%-10s %-24s %-20s %s\n' NAME SSH PATH FLAGS
     inventory_rows | while read -r name ssh path flags; do
@@ -54,12 +65,12 @@ status_hosts() {
     here=$(git -C "$REPO_ROOT" rev-parse --short=8 HEAD 2>/dev/null || echo '?')
     printf '%-10s %-12s %s\n' NAME RUNNING STATE
     while read -r name ssh path flags; do
-        # -n: without it ssh drains the loop's stdin and only the first host is
+        # Without stdin redirection ssh drains the loop's stdin and only the first host is
         # ever reported — which would make this command lie by omission.
         # `|| true`: under `set -e` a failed command substitution in an assignment
         # ends the script, so one unreachable box used to truncate the table after
-        # it — the exact lie by omission the -n above is there to prevent.
-        rev=$(ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$ssh" \
+        # it — the exact lie by omission the redirection above is there to prevent.
+        rev=$(remote "$ssh" 10 </dev/null \
               "sed -n 's/.*\"sha\": *\"\([^\"]*\)\".*/\1/p' '$path/revision.json' 2>/dev/null" 2>/dev/null || true)
         [[ -n "$rev" ]] || rev='unreachable'
         printf '%-10s %-12s %s\n' "$name" "$rev" \
@@ -79,9 +90,9 @@ emergency_hold() {
     local until="$1" name ssh path flags
     while read -r name ssh path flags; do
         if [[ "$until" == clear ]]; then
-            ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$ssh" "rm -f /var/lib/dida-emergency/maintenance-until" \
+            remote "$ssh" 10 </dev/null "rm -f /var/lib/dida-emergency/maintenance-until" \
                 || printf '\033[33m⚠ %s: could not clear its maintenance hold; it ends by itself at its deadline\033[0m\n' "$name" >&2
-        elif ! ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$ssh" \
+        elif ! remote "$ssh" 10 </dev/null \
                 "mkdir -p /var/lib/dida-emergency && echo $until > /var/lib/dida-emergency/maintenance-until"; then
             printf '\033[33m⚠ %s: unreachable, so not told about this deploy; if it is alive it may take the house over while the house restarts\033[0m\n' "$name" >&2
         fi
@@ -191,16 +202,16 @@ ensure_apk() {
 ship_apk() {
     local ssh="$1" path="$2" m
     ensure_apk
-    ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "mkdir -p '$path/android/dist'"
-    scp -q "$REPO_ROOT/android/dist/dida.apk" "$REPO_ROOT/android/dist/apk.json" \
-        "$REPO_ROOT/android/dist/dida-tv.apk" "$REPO_ROOT/android/dist/tv.json" "$ssh:$path/android/dist/"
+    local files=(dida.apk apk.json dida-tv.apk tv.json)
     # The car app ships when built (build.sh --auto); no tree-gate — its cadence
     # is manual until the Play internal track takes over distribution.
     for m in auto; do
         if [[ -f "$REPO_ROOT/android/dist/dida-$m.apk" ]]; then
-            scp -q "$REPO_ROOT/android/dist/dida-$m.apk" "$REPO_ROOT/android/dist/$m.json" "$ssh:$path/android/dist/"
+            files+=("dida-$m.apk" "$m.json")
         fi
     done
+    tar -C "$REPO_ROOT/android/dist" -cf - "${files[@]}" | remote "$ssh" 15 \
+        "mkdir -p '$path/android/dist' && tar -C '$path/android/dist' --no-same-owner -xf -" || die "shipping APKs failed"
 }
 
 # --- the Harmony hub's software package, built in dida-remote -------------
@@ -218,7 +229,7 @@ from dida_api.hub_package import read_manifest
 print(read_manifest()[\"version\"])"')" \
         || die "the hub package in $HUB_PACKAGE is not whole (see above): build it in dida-remote (build.sh)"
     say "shipping hub package v$version"
-    tar -C "$HUB_PACKAGE" -cf - . | ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" \
+    tar -C "$HUB_PACKAGE" -cf - . | remote "$ssh" 15 \
         "mkdir -p '$path/hub-package' && find '$path/hub-package' -mindepth 1 -delete && tar -C '$path/hub-package' -xf -" \
         || die "shipping the hub package to $ssh:$path/hub-package failed"
 }
@@ -238,7 +249,7 @@ deploy_one() (
     fi
     lock_instance "$name"
 
-    ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "test -d '$path'" \
+    remote "$ssh" 15 "test -d '$path'" \
         || { printf '\033[31m✗ %s: cannot reach %s, or %s does not exist there\033[0m\n' "$name" "$ssh" "$path" >&2; return 1; }
 
     case ",$flags," in *,apk,*) ship_apk "$ssh" "$path" ;; esac
@@ -255,12 +266,13 @@ deploy_one() (
     # gate and rollback included — whatever happens to this ssh session.
     local log="/tmp/dida-deploy-${name//[^A-Za-z0-9_.-]/_}.log"
     local launcher="/tmp/dida-launch-${name//[^A-Za-z0-9_.-]/_}.sh"
-    scp -q "$UPGRADE_SH" "$ssh:/tmp/dida-deploy.sh"
+    remote "$ssh" 15 "cat > /tmp/dida-deploy.sh" < "$UPGRADE_SH" \
+        || { printf 'Failed to upload upgrade.sh to %s\n' "$name" >&2; return 1; }
 
     # The marker line is how the watcher knows the run ended, and with what. It is
     # echoed by this wrapper rather than by upgrade.sh, so it is written even when
     # upgrade.sh dies on `set -e` half way through.
-    if ! ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "rm -f '$log'; cat > '$launcher'" <<EOF
+    if ! remote "$ssh" 15 "rm -f '$log'; cat > '$launcher'" <<EOF
 #!/bin/sh
 DIDA_REPO='$path' bash /tmp/dida-deploy.sh
 echo "DIDA_DEPLOY_DONE_\$?"
@@ -270,7 +282,7 @@ EOF
         return 1
     fi
 
-    ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" \
+    remote "$ssh" 15 \
         "setsid sh -c \"sh '$launcher' > '$log' 2>&1\" >/dev/null 2>&1 &" \
         || { printf '\033[31m✗ %s: could not start the remote half\033[0m\n' "$name" >&2; return 1; }
 
@@ -281,7 +293,7 @@ EOF
     local rc="" line last=""
     for _ in $(seq 1 540); do
         sleep 10
-        line=$(ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$ssh" \
+        line=$(remote "$ssh" 10 </dev/null \
                "tail -n1 '$log' 2>/dev/null" 2>/dev/null || true)
         case "$line" in DIDA_DEPLOY_DONE_*) rc="${line#DIDA_DEPLOY_DONE_}"; break;; esac
         if [[ -n "$line" && "$line" != "$last" ]]; then
@@ -295,7 +307,7 @@ EOF
         return 1
     fi
     if [[ "$rc" != "0" ]]; then
-        ssh -n -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "tail -25 '$log'" 2>/dev/null || true
+        remote "$ssh" 15 </dev/null "tail -25 '$log'" 2>/dev/null || true
         printf '\033[31m✗ %s: remote deploy failed (rc=%s)\033[0m\n' "$name" "$rc" >&2
         return 1
     fi

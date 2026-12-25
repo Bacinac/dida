@@ -6,7 +6,7 @@
 # `#` comments are ignored.
 #
 #   name      short handle you pass to prod.sh
-#   ssh       ssh target (user@host, or an alias from ~/.ssh/config)
+#   ssh       SSH target or incus:<SSH host>:<guest>
 #   path      DIDA installation on that host
 #   flags     comma-separated, or `-` for none:
 #               apk  — ship the signed Android companion. The keystore lives
@@ -31,4 +31,4 @@
 #
 # name    ssh                   path              flags
 home      root@192.0.2.20       /srv/dida         apk,hub
-cabin     cabin-dida            /srv/dida         -
+cabin     incus:cabin:dida            /srv/dida         -

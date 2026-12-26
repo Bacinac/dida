@@ -139,7 +139,7 @@ def test_the_backup_size_is_reported_as_the_real_size():
     a 512-byte backup — which is how you learn to ignore the line that matters."""
     code = _code(UPGRADE.read_text())
     assert "du -h" not in code
-    assert 'ls -lh "$DUMP"' in code
+    assert 'stat -c %s "$DUMP"' in code
 
 
 def test_the_destructive_branch_refuses_instead_of_restoring_images():

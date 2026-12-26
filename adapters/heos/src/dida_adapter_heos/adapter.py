@@ -198,9 +198,7 @@ class HeosAdapter:
         # auto_reconnect rides out device/network blips; all_progress_events=False
         # means we get occasional progress events (we extrapolate the playhead).
         self.status.connecting(host)
-        heos = await Heos.create_and_connect(
-            host, auto_reconnect=True, all_progress_events=False
-        )
+        heos = await Heos.create_and_connect(host, auto_reconnect=True, all_progress_events=False)
         try:
             players = await heos.get_players()
             await heos.register_for_change_events(True)
@@ -237,8 +235,9 @@ class HeosAdapter:
         self._reach = ok
         for tr in list(self._tracked.values()):
             if tr.device_key:
-                await set_reachable(self._bus, tr.device_key, NAMESPACE, ok,
-                                    detail="" if ok else detail)
+                await set_reachable(
+                    self._bus, tr.device_key, NAMESPACE, ok, detail="" if ok else detail
+                )
 
     def _on_disconnected(self) -> None:
         # pyheos's own auto_reconnect only ever retries the ORIGINAL ip, so once the
@@ -303,13 +302,15 @@ class HeosAdapter:
                     url = await asyncio.to_thread(_resolve_tunein, station) or ""
                     if url:
                         self._fav_url_cache[station] = url
-            items.append({
-                "preset": int(idx),
-                "name": name,
-                "image": image,
-                "station": station or "",
-                "url": url,
-            })
+            items.append(
+                {
+                    "preset": int(idx),
+                    "name": name,
+                    "image": image,
+                    "station": station or "",
+                    "url": url,
+                }
+            )
         self._fav_payload = json.dumps(items, ensure_ascii=False)
         for tr in self._tracked.values():
             await self._publish(tr, "media_favorites", self._fav_payload)
@@ -341,7 +342,11 @@ class HeosAdapter:
         log.info("adopted HEOS player %r (pid=%s) → %s", name, pid, eid)
         spawn(self._refresh_and_snapshot(tr), log=log, name="heos player snapshot")
         if self._fav_payload is not None:  # a later-discovered player still gets favorites
-            spawn(self._publish(tr, "media_favorites", self._fav_payload), log=log, name="heos favorites publish")
+            spawn(
+                self._publish(tr, "media_favorites", self._fav_payload),
+                log=log,
+                name="heos favorites publish",
+            )
 
     def _on_player_event(self, tr: Tracked) -> None:
         # pyheos has already updated the player's attributes before dispatching.
@@ -375,9 +380,8 @@ class HeosAdapter:
             base_pos, base_mono = tr.pos_base
             expected = base_pos + (mono - base_mono)
         publish = (
-            (expected is None and (tr.last.get("media_position") != pos or transport == "playing"))
-            or (expected is not None and abs(pos - expected) > 3)
-        )
+            expected is None and (tr.last.get("media_position") != pos or transport == "playing")
+        ) or (expected is not None and abs(pos - expected) > 3)
         if publish:
             tr.last["media_position"] = pos
             tr.pos_base = (pos, mono)

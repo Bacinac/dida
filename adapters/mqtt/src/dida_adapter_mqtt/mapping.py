@@ -140,13 +140,18 @@ DIAGNOSTIC_CAPS: frozenset[str] = frozenset(
 # that has never gone off has no `smoke` in its state at all, so a cap set grown
 # from reports alone would leave it a bare battery until the day of the fire.
 # These are declared from the device definition instead.
-_DECLARED_CAPS: frozenset[CapabilityKind] = frozenset({CapabilityKind.SMOKE, CapabilityKind.WATER_LEAK})
+_DECLARED_CAPS: frozenset[CapabilityKind] = frozenset(
+    {CapabilityKind.SMOKE, CapabilityKind.WATER_LEAK}
+)
 
 
 def declared_caps(exposes: dict[str, Expose]) -> set[str]:
     """The alarm capabilities a device's z2m definition says it has."""
-    return {kind.value for field, (kind, _conv) in _FIELD_MAP.items()
-            if field in exposes and kind in _DECLARED_CAPS}
+    return {
+        kind.value
+        for field, (kind, _conv) in _FIELD_MAP.items()
+        if field in exposes and kind in _DECLARED_CAPS
+    }
 
 
 def build_state_updates(payload: dict) -> list[tuple[str, Value, str | None]]:
@@ -169,7 +174,9 @@ def build_state_updates(payload: dict) -> list[tuple[str, Value, str | None]]:
     return out
 
 
-_SETPOINT_FIELDS = tuple(f for f, (kind, _c) in _FIELD_MAP.items() if kind is CapabilityKind.TARGET_TEMPERATURE)
+_SETPOINT_FIELDS = tuple(
+    f for f, (kind, _c) in _FIELD_MAP.items() if kind is CapabilityKind.TARGET_TEMPERATURE
+)
 
 
 def command_to_mqtt(capability: str, command: str, args: dict, exposes: dict[str, Expose]) -> dict:
@@ -224,15 +231,15 @@ class Expose:
     read-only sensor. `values` (enum) and `vmin/vmax/vstep` (numeric) drive the
     control's option list / bounds."""
 
-    type: str = ""                 # binary | numeric | enum | text | (composite skipped)
-    access: int = 1                # bit1=published, bit2=set, bit4=get
+    type: str = ""  # binary | numeric | enum | text | (composite skipped)
+    access: int = 1  # bit1=published, bit2=set, bit4=get
     unit: str | None = None
     label: str | None = None
-    value_on: object = None        # binary: raw value meaning True
-    value_off: object = None       # binary: raw value meaning False
-    category: str | None = None    # "config" | "diagnostic" | None
-    values: tuple[str, ...] = ()   # enum: the allowed options
-    vmin: float | None = None      # numeric bounds (for the NUMBER control)
+    value_on: object = None  # binary: raw value meaning True
+    value_off: object = None  # binary: raw value meaning False
+    category: str | None = None  # "config" | "diagnostic" | None
+    values: tuple[str, ...] = ()  # enum: the allowed options
+    vmin: float | None = None  # numeric bounds (for the NUMBER control)
     vmax: float | None = None
     vstep: float | None = None
 
@@ -314,14 +321,27 @@ def _facet_name(field: str, expose: Expose | None) -> str:
 # the card hero (visible by default) even though z2m lists them alongside a pile
 # of settings. Everything else writable is treated as configuration; read-only
 # technical fields as diagnostics.
-_CONTROL_FIELDS: frozenset[str] = frozenset({
-    "system_mode", "preset",  # thermostat / TRV: the mode + preset you actually touch
-})
+_CONTROL_FIELDS: frozenset[str] = frozenset(
+    {
+        "system_mode",
+        "preset",  # thermostat / TRV: the mode + preset you actually touch
+    }
+)
 # Read-only technical / status fields → the collapsed diagnostics section.
-_DIAGNOSTIC_FIELDS: frozenset[str] = frozenset({
-    "battery_low", "linkquality", "voltage", "power_outage_count", "device_temperature",
-    "running_state", "window_open", "position", "update_available", "power_on_behavior_reported",
-})
+_DIAGNOSTIC_FIELDS: frozenset[str] = frozenset(
+    {
+        "battery_low",
+        "linkquality",
+        "voltage",
+        "power_outage_count",
+        "device_temperature",
+        "running_state",
+        "window_open",
+        "position",
+        "update_available",
+        "power_on_behavior_reported",
+    }
+)
 
 
 def facet_category(field: str, expose: Expose | None) -> str:
@@ -339,7 +359,7 @@ def facet_category(field: str, expose: Expose | None) -> str:
         return expose.category
     if expose is not None and not expose.writable:
         return "diagnostic"  # read-only leftover technical reading
-    return "config"          # writable knob = a setting
+    return "config"  # writable knob = a setting
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,9 +373,9 @@ class Facet:
     value: Value
     unit: str | None
     name: str
-    options_cap: str | None = None   # "number_options" / "enum_options"
-    options_val: str | None = None   # the companion JSON blob (bounds / option list)
-    category: str = "control"        # display grouping: control | config | diagnostic
+    options_cap: str | None = None  # "number_options" / "enum_options"
+    options_val: str | None = None  # the companion JSON blob (bounds / option list)
+    category: str = "control"  # display grouping: control | config | diagnostic
 
 
 def generic_field_spec(field: str, value: object, expose: Expose | None) -> Facet | None:
@@ -384,21 +404,49 @@ def generic_field_spec(field: str, value: object, expose: Expose | None) -> Face
         return Facet(field, cap, b, None, name, category=cat)
 
     # Numeric → editable NUMBER (with bounds) if writable, else read-only MEASUREMENT.
-    if etype == "numeric" or (not etype and isinstance(value, (int, float)) and not isinstance(value, bool)):
+    if etype == "numeric" or (
+        not etype and isinstance(value, (int, float)) and not isinstance(value, bool)
+    ):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
         if w:
-            opts = {k: v for k, v in (("min", expose.vmin), ("max", expose.vmax),
-                                      ("step", expose.vstep), ("unit", unit)) if v is not None}
-            return Facet(field, CapabilityKind.NUMBER.value, float(value), unit, name,
-                         CapabilityKind.NUMBER_OPTIONS.value, json.dumps(opts), category=cat)
-        return Facet(field, CapabilityKind.MEASUREMENT.value, float(value), unit, name, category=cat)
+            opts = {
+                k: v
+                for k, v in (
+                    ("min", expose.vmin),
+                    ("max", expose.vmax),
+                    ("step", expose.vstep),
+                    ("unit", unit),
+                )
+                if v is not None
+            }
+            return Facet(
+                field,
+                CapabilityKind.NUMBER.value,
+                float(value),
+                unit,
+                name,
+                CapabilityKind.NUMBER_OPTIONS.value,
+                json.dumps(opts),
+                category=cat,
+            )
+        return Facet(
+            field, CapabilityKind.MEASUREMENT.value, float(value), unit, name, category=cat
+        )
 
     # Enum → editable ENUM dropdown (from `values`) if writable, else read-only TEXT.
     if etype in ("enum", "text") or isinstance(value, str):
         if etype == "enum" and w and expose and expose.values:
-            return Facet(field, CapabilityKind.ENUM.value, str(value), None, name,
-                         CapabilityKind.ENUM_OPTIONS.value, json.dumps(list(expose.values)), category=cat)
+            return Facet(
+                field,
+                CapabilityKind.ENUM.value,
+                str(value),
+                None,
+                name,
+                CapabilityKind.ENUM_OPTIONS.value,
+                json.dumps(list(expose.values)),
+                category=cat,
+            )
         return Facet(field, CapabilityKind.TEXT.value, str(value), None, name, category=cat)
 
     return None  # composite / list / unknown — skip
@@ -416,7 +464,9 @@ def build_generic_updates(payload: dict, exposes: dict[str, Expose]) -> list[Fac
     return out
 
 
-def facet_meta(field: str, expose: Expose | None) -> tuple[str, str | None, str | None, str, str | None, str] | None:
+def facet_meta(
+    field: str, expose: Expose | None
+) -> tuple[str, str | None, str | None, str, str | None, str] | None:
     """Resolve a field's facet SHAPE from its exposes alone (no value) →
     (cap, options_cap, options_val, name, unit, category). Lets the adapter
     announce the FULL editable catalog the instant it reads `bridge/devices`
@@ -429,18 +479,45 @@ def facet_meta(field: str, expose: Expose | None) -> tuple[str, str | None, str 
     cat = facet_category(field, expose)
     w = expose.writable
     if expose.type == "binary":
-        return (CapabilityKind.BOOLEAN.value if w else CapabilityKind.BINARY.value, None, None, name, None, cat)
+        return (
+            CapabilityKind.BOOLEAN.value if w else CapabilityKind.BINARY.value,
+            None,
+            None,
+            name,
+            None,
+            cat,
+        )
     if expose.type == "numeric":
         if w:
-            opts = {k: v for k, v in (("min", expose.vmin), ("max", expose.vmax),
-                                      ("step", expose.vstep), ("unit", expose.unit)) if v is not None}
-            return (CapabilityKind.NUMBER.value, CapabilityKind.NUMBER_OPTIONS.value,
-                    json.dumps(opts), name, expose.unit, cat)
+            opts = {
+                k: v
+                for k, v in (
+                    ("min", expose.vmin),
+                    ("max", expose.vmax),
+                    ("step", expose.vstep),
+                    ("unit", expose.unit),
+                )
+                if v is not None
+            }
+            return (
+                CapabilityKind.NUMBER.value,
+                CapabilityKind.NUMBER_OPTIONS.value,
+                json.dumps(opts),
+                name,
+                expose.unit,
+                cat,
+            )
         return (CapabilityKind.MEASUREMENT.value, None, None, name, expose.unit, cat)
     if expose.type == "enum":
         if w and expose.values:
-            return (CapabilityKind.ENUM.value, CapabilityKind.ENUM_OPTIONS.value,
-                    json.dumps(list(expose.values)), name, None, cat)
+            return (
+                CapabilityKind.ENUM.value,
+                CapabilityKind.ENUM_OPTIONS.value,
+                json.dumps(list(expose.values)),
+                name,
+                None,
+                cat,
+            )
         return (CapabilityKind.TEXT.value, None, None, name, None, cat)
     if expose.type == "text":
         return (CapabilityKind.TEXT.value, None, None, name, None, cat)
@@ -448,7 +525,13 @@ def facet_meta(field: str, expose: Expose | None) -> tuple[str, str | None, str 
 
 
 def generic_command(
-    field: str, capability: str, command: str, args: dict, expose: Expose | None, *, current: bool | None = None
+    field: str,
+    capability: str,
+    command: str,
+    args: dict,
+    expose: Expose | None,
+    *,
+    current: bool | None = None,
 ) -> dict:
     """Convert a facet control command to a z2m `{field: value}` /set payload.
 
@@ -488,13 +571,15 @@ def shape_networkmap(value: object, slug_by_ieee: dict[str, str]) -> dict:
         if not isinstance(n, dict):
             continue
         ieee = n.get("ieeeAddr") or ""
-        nodes.append({
-            "ieee": ieee,
-            "name": n.get("friendlyName") or ieee,
-            "type": str(n.get("type") or "").lower(),  # coordinator/router/enddevice
-            "slug": slug_by_ieee.get(ieee),
-            "lastSeen": n.get("lastSeen"),
-        })
+        nodes.append(
+            {
+                "ieee": ieee,
+                "name": n.get("friendlyName") or ieee,
+                "type": str(n.get("type") or "").lower(),  # coordinator/router/enddevice
+                "slug": slug_by_ieee.get(ieee),
+                "lastSeen": n.get("lastSeen"),
+            }
+        )
     links = []
     for link in value.get("links") or []:
         if not isinstance(link, dict):
@@ -506,11 +591,13 @@ def shape_networkmap(value: object, slug_by_ieee: dict[str, str]) -> dict:
         if not src_ieee or not tgt_ieee:
             continue
         lqi = link.get("lqi")
-        links.append({
-            "source": src_ieee,
-            "target": tgt_ieee,
-            "lqi": lqi if lqi is not None else link.get("linkquality"),
-            "relationship": link.get("relationship"),
-            "depth": link.get("depth"),
-        })
+        links.append(
+            {
+                "source": src_ieee,
+                "target": tgt_ieee,
+                "lqi": lqi if lqi is not None else link.get("linkquality"),
+                "relationship": link.get("relationship"),
+                "depth": link.get("depth"),
+            }
+        )
     return {"nodes": nodes, "links": links}

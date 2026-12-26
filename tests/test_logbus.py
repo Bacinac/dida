@@ -14,6 +14,7 @@ Run inside the api image:
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "PYTHONPATH=/w/core/src python -m pytest tests/test_logbus.py"
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -61,11 +62,15 @@ async def test_a_record_reaches_the_bus_on_the_logs_subject():
     h = NatsLogHandler(bus, "engine")
     h.emit(_record())
     await _settle(h)
-    (subject, payload), = bus.published
+    ((subject, payload),) = bus.published
     assert subject == "dida.logs.engine", "a service's records ride its own subject"
     rec = _decode(payload)
-    assert (rec.service, rec.level, rec.logger, rec.message) == \
-        ("engine", "WARNING", "dida.engine", "broker gone")
+    assert (rec.service, rec.level, rec.logger, rec.message) == (
+        "engine",
+        "WARNING",
+        "dida.engine",
+        "broker gone",
+    )
     h.close()
 
 
@@ -126,7 +131,7 @@ async def test_a_full_queue_drops_and_counts_rather_than_blocking():
 async def test_a_dead_bus_never_reaches_the_caller():
     bus = FakeBus(explode=True)
     h = NatsLogHandler(bus, "engine")
-    h.emit(_record())          # must not raise
+    h.emit(_record())  # must not raise
     await _settle(h)
     assert h.stats()["dropped"] == 1
     assert h.stats()["published"] == 0
@@ -141,7 +146,10 @@ async def test_an_exception_rides_along_as_a_formatted_traceback():
         raise ValueError("boom")
     except ValueError:
         import sys
-        r = logging.LogRecord("dida.engine", logging.ERROR, "f.py", 1, "failed", None, sys.exc_info())
+
+        r = logging.LogRecord(
+            "dida.engine", logging.ERROR, "f.py", 1, "failed", None, sys.exc_info()
+        )
         h.emit(r)
     await _settle(h)
     rec = _decode(bus.published[0][1])
@@ -168,7 +176,7 @@ def test_a_log_line_after_the_loop_closed_does_not_raise():
     loop.run_until_complete(asyncio.sleep(0))
     loop.close()
 
-    handler.emit(_record(msg="after the end"))     # must not raise
+    handler.emit(_record(msg="after the end"))  # must not raise
     assert handler.stats()["dropped"] >= 1, "a dropped line must still be counted"
 
 

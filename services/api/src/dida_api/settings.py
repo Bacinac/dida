@@ -110,15 +110,15 @@ async def get_settings(request: Request, _admin: AuthUser = Depends(require_admi
     vlans = await get_setting(pool, "managed_vlans") or ""
     try:
         lstatus = json.loads(await get_setting(pool, "lan_status") or "{}")
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         lstatus = {}
     try:
         vstatus = json.loads(await get_setting(pool, "vlan_status") or "{}")
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         vstatus = {}
     try:
         vconfig = json.loads(await get_setting(pool, "vlan_config") or "{}")
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         vconfig = {}
     # The console lives on the same machine as DIDA, on its own published port; the
     # token stays OUT of the link (the console asks for it once and remembers) —
@@ -126,12 +126,19 @@ async def get_settings(request: Request, _admin: AuthUser = Depends(require_admi
     z2m = f"http://{lan_ip}:{os.environ.get('DIDA_Z2M_PORT', '8092')}" if lan_ip else ""
     return SettingsOut(
         owntracks_configured=bool(await get_setting(pool, "owntracks_secret")),
-        announce_lang=lang, discovery_subnets=subnets, lan_status=lstatus,
-        lan_ip=lan_ip, opus_url=opus_url, opus_configured=bool(opus_url and opus_token),
+        announce_lang=lang,
+        discovery_subnets=subnets,
+        lan_status=lstatus,
+        lan_ip=lan_ip,
+        opus_url=opus_url,
+        opus_configured=bool(opus_url and opus_token),
         radio_player=await get_setting(pool, "radio_player") or "",
-        app_url=app_url, net_parent=net_parent,
+        app_url=app_url,
+        net_parent=net_parent,
         zigbee_console_url=z2m,
-        managed_vlans=vlans, vlan_status=vstatus, vlan_config=vconfig,
+        managed_vlans=vlans,
+        vlan_status=vstatus,
+        vlan_config=vconfig,
     )
 
 
@@ -166,8 +173,9 @@ async def _check_owntracks(pool) -> tuple[bool, str, int | None]:
 
 
 @router.post("/settings/test")
-async def test_setting(body: SettingsTestIn, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> dict:
+async def test_setting(
+    body: SettingsTestIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Validate a key WITHOUT storing it. Uses the typed value(s) if given, else
     the stored/env ones. Lets the UI verify before saving — one uniform surface
     for every key on the Settings page."""
@@ -288,8 +296,9 @@ def _vlan_config(config: dict | None) -> str | None:
 
 
 @router.put("/settings", status_code=204)
-async def put_settings(body: SettingsIn, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> None:
+async def put_settings(
+    body: SettingsIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     """Store/clear secret keys. Never logged; never returned by GET."""
     pool = request.app.state.pool
     await _store(pool, "owntracks_secret", body.owntracks_secret, secret=True)

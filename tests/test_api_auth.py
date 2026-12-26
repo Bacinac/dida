@@ -8,6 +8,7 @@ Runs in the api image (dida_api + httpx). It BYPASSES the app lifespan — which
 would need NATS + ClickHouse — by wiring app.state directly: the routes read
 app.state.pool / .secret_key, so that is all they need.
 """
+
 import dida_api.app as appmod
 from dida_api.auth import SESSION_COOKIE
 from dida_core import apply_migrations, jsonb_init, pg_pool
@@ -26,12 +27,18 @@ class StubBus:
 async def test_auth_http_surface():
     pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(pool, "db/migrations")
-    await pool.execute("DELETE FROM users WHERE username IN ('itadmin', 'itbob')")  # idempotent re-runs
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, 'admin')", "itadmin", await hash_password("admin-pw")
+        "DELETE FROM users WHERE username IN ('itadmin', 'itbob')"
+    )  # idempotent re-runs
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, 'admin')",
+        "itadmin",
+        await hash_password("admin-pw"),
     )
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, 'user')", "itbob", await hash_password("bob-pw")
+        "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, 'user')",
+        "itbob",
+        await hash_password("bob-pw"),
     )
 
     appmod.app.state.pool = pool
@@ -55,7 +62,9 @@ async def test_auth_http_surface():
         assert SESSION_COOKIE.name in c.cookies, "login set the session cookie"
         # the cookie now authenticates /auth/me
         r = await c.get("/auth/me")
-        assert r.status_code == 200 and r.json()["username"] == "itadmin", "/auth/me returns the logged-in admin"
+        assert r.status_code == 200 and r.json()["username"] == "itadmin", (
+            "/auth/me returns the logged-in admin"
+        )
         # admin may reach an admin-only route
         r = await c.get("/users")
         assert r.status_code == 200, "admin allowed on /users (require_admin)"
@@ -65,30 +74,40 @@ async def test_auth_http_surface():
         r = await c.post("/auth/login", json={"username": "itbob", "password": "bob-pw"})
         assert r.status_code == 200 and r.json()["role"] == "user", "non-admin login → 200"
         r = await c.get("/auth/me")
-        assert r.status_code == 200 and r.json()["username"] == "itbob", "/auth/me returns the non-admin"
+        assert r.status_code == 200 and r.json()["username"] == "itbob", (
+            "/auth/me returns the non-admin"
+        )
         # the require_admin boundary blocks the non-admin — the server-side gate, not the nav
         r = await c.get("/users")
         assert r.status_code == 403, "non-admin blocked from the admin route (require_admin)"
 
         # --- UI preferences (theme + language) round-trip (self-service) ----
         r = await c.get("/auth/me")
-        assert r.json()["theme"] is None and r.json()["locale"] is None, "fresh user: no stored prefs"
+        assert r.json()["theme"] is None and r.json()["locale"] is None, (
+            "fresh user: no stored prefs"
+        )
         # partial write: only the theme — locale stays untouched
         r = await c.patch("/auth/prefs", json={"theme": "light"})
         assert r.status_code == 204, "theme-only prefs write accepted"
         r = await c.get("/auth/me")
-        assert r.json()["theme"] == "light" and r.json()["locale"] is None, "theme saved, locale untouched"
+        assert r.json()["theme"] == "light" and r.json()["locale"] is None, (
+            "theme saved, locale untouched"
+        )
         # the other field independently
         r = await c.patch("/auth/prefs", json={"locale": "en"})
         assert r.status_code == 204, "locale-only prefs write accepted"
         r = await c.get("/auth/me")
-        assert r.json()["theme"] == "light" and r.json()["locale"] == "en", "locale saved, theme kept"
+        assert r.json()["theme"] == "light" and r.json()["locale"] == "en", (
+            "locale saved, theme kept"
+        )
         # both at once; a fresh login echoes the stored prefs (apply-on-login path)
         r = await c.patch("/auth/prefs", json={"theme": "system", "locale": "hr"})
         assert r.status_code == 204
         c.cookies.clear()
         r = await c.post("/auth/login", json={"username": "itbob", "password": "bob-pw"})
-        assert r.json()["theme"] == "system" and r.json()["locale"] == "hr", "login returns saved prefs"
+        assert r.json()["theme"] == "system" and r.json()["locale"] == "hr", (
+            "login returns saved prefs"
+        )
         # an unknown value is rejected by the Literal validator, an empty body is a no-op
         r = await c.patch("/auth/prefs", json={"theme": "neon"})
         assert r.status_code == 422, "unknown theme rejected"
@@ -121,17 +140,23 @@ async def test_signing_out_ends_that_session_and_no_other():
     await apply_migrations(pool, "db/migrations")
     await pool.execute("DELETE FROM users WHERE username = 'itcarol'")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, 'user')", "itcarol", await hash_password("carol-pw")
+        "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, 'user')",
+        "itcarol",
+        await hash_password("carol-pw"),
     )
     appmod.app.state.pool = pool
     appmod.app.state.secret_key = "integration-test-secret-key-0123456789abcdef"
     appmod.app.state.bus = StubBus()
 
     transport = ASGITransport(app=appmod.app)
-    async with AsyncClient(transport=transport, base_url="http://itest") as laptop, \
-            AsyncClient(transport=transport, base_url="http://itest") as phone:
+    async with (
+        AsyncClient(transport=transport, base_url="http://itest") as laptop,
+        AsyncClient(transport=transport, base_url="http://itest") as phone,
+    ):
         for device in (laptop, phone):
-            r = await device.post("/auth/login", json={"username": "itcarol", "password": "carol-pw"})
+            r = await device.post(
+                "/auth/login", json={"username": "itcarol", "password": "carol-pw"}
+            )
             assert r.status_code == 200
         signed_out = laptop.cookies[SESSION_COOKIE.name]
 
@@ -146,21 +171,39 @@ async def test_signing_out_ends_that_session_and_no_other():
         assert r.status_code == 204, "signing out a broken session still clears the cookie"
 
         phone_token = phone.cookies[SESSION_COOKIE.name]
-        foreign = FakeSocket({"origin": "https://evil.example", "host": "api:8090",
-                              "x-forwarded-host": "dida.example"}, phone_token)
+        foreign = FakeSocket(
+            {
+                "origin": "https://evil.example",
+                "host": "api:8090",
+                "x-forwarded-host": "dida.example",
+            },
+            phone_token,
+        )
         assert await appmod._authenticate_ws(foreign) is None
         assert foreign.events == [4403], "another site's page is refused at the handshake"
 
-        own = FakeSocket({"origin": "https://dida.example", "host": "api:8090",
-                          "x-forwarded-host": "dida.example"}, phone_token)
+        own = FakeSocket(
+            {
+                "origin": "https://dida.example",
+                "host": "api:8090",
+                "x-forwarded-host": "dida.example",
+            },
+            phone_token,
+        )
         user = await appmod._authenticate_ws(own)
         assert user is not None and user.username == "itcarol" and own.events == []
 
         headless = FakeSocket({"host": "api:8090"}, phone_token)
         assert await appmod._authenticate_ws(headless) is not None
 
-        revoked = FakeSocket({"origin": "https://dida.example", "host": "api:8090",
-                              "x-forwarded-host": "dida.example"}, signed_out)
+        revoked = FakeSocket(
+            {
+                "origin": "https://dida.example",
+                "host": "api:8090",
+                "x-forwarded-host": "dida.example",
+            },
+            signed_out,
+        )
         assert await appmod._authenticate_ws(revoked) is None
         assert revoked.events == ["accept", 4401], "the browser must see 4401 to go to sign-in"
 

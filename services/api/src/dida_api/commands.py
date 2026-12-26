@@ -15,8 +15,17 @@ async def require_visible_control(pool, user: AuthUser, entity_id: str, capabili
     await require_control(pool, user, entity_id, capability)
 
 
-async def dispatch_command(pool, bus, user: AuthUser | None, entity_id: str,
-                           capability: str, command: str, args: dict | None, *, source: str) -> None:
+async def dispatch_command(
+    pool,
+    bus,
+    user: AuthUser | None,
+    entity_id: str,
+    capability: str,
+    command: str,
+    args: dict | None,
+    *,
+    source: str,
+) -> None:
     if user is not None:
         await require_visible_control(pool, user, entity_id, capability)
         if capability == "corner" and command == "show":

@@ -15,6 +15,7 @@ deploy/demo.sh refuses to publish — the pipeline fails closed.
 
 Needs: ssh to the production host, docker on this host.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -45,17 +46,18 @@ def _load_anon() -> dict:
     un-anonymised fixtures)."""
     p = Path(__file__).resolve().parent.parent / "demo" / "anon.json"
     if not p.exists():
-        raise SystemExit(f"{p} missing — restore the gitignored demo mapping (schema in demo/anon.example.json)")
+        raise SystemExit(
+            f"{p} missing — restore the gitignored demo mapping (schema in demo/anon.example.json)"
+        )
     return json.loads(p.read_text())
 
 
 _A = _load_anon()
 PROD = _A["prod_host"]
-TABLES = ["floors", "areas", "entities", "current_state",
-          "automations", "zones", "schedules"]
+TABLES = ["floors", "areas", "entities", "current_state", "automations", "zones", "schedules"]
 # entities is keyed on entity_id; the rest carry a surrogate identity column.
 IDENTITY = {"floors", "areas", "automations", "zones", "schedules"}
-GENERATED = {"entities": ["voice_effective"]}   # COPY cannot write generated columns
+GENERATED = {"entities": ["voice_effective"]}  # COPY cannot write generated columns
 
 # ── anonymisation rules (loaded from the gitignored demo/anon.json) ─────────
 # Children share one placeholder word on purpose (the demo must not hint at how
@@ -88,9 +90,15 @@ ADMIN_AT = tuple(_A["admin_at"])
 # panel token, VAPID private key, network topology). Copy an explicit allowlist,
 # never the table: a demo that mirrors it would publish the lot.
 SETTINGS_ALLOW = [
-    "camera_order", "camera_spans",   # the wall layout the owner arranged
-    "panel_config", "entry_controls", "volume_presets",
-    "announce_lang", "radio_player", "radio_current_id", "presence_hidden",
+    "camera_order",
+    "camera_spans",  # the wall layout the owner arranged
+    "panel_config",
+    "entry_controls",
+    "volume_presets",
+    "announce_lang",
+    "radio_player",
+    "radio_current_id",
+    "presence_hidden",
 ]
 
 
@@ -103,14 +111,35 @@ def sh(cmd: list[str], **kw) -> str:
 
 
 def prod_psql(sql: str) -> str:
-    return sh(["ssh", "-o", "BatchMode=yes", PROD,
-               f"docker exec dida-postgres psql -U dida -d dida -tA -c {sql!r}"])
+    return sh(
+        [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            PROD,
+            f"docker exec dida-postgres psql -U dida -d dida -tA -c {sql!r}",
+        ]
+    )
 
 
 def dev_psql(sql: str) -> str:
-    return sh(["docker", "exec", "-i", "dida-postgres",
-               "psql", "-U", "dida", "-d", "dida", "-tA", "-v", "ON_ERROR_STOP=1"],
-              input=sql)
+    return sh(
+        [
+            "docker",
+            "exec",
+            "-i",
+            "dida-postgres",
+            "psql",
+            "-U",
+            "dida",
+            "-d",
+            "dida",
+            "-tA",
+            "-v",
+            "ON_ERROR_STOP=1",
+        ],
+        input=sql,
+    )
 
 
 # ── identifiers ────────────────────────────────────────────────────────────
@@ -127,8 +156,10 @@ IP_RE = re.compile(r"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,
 # it. Match the underscore form and map it to the SAME doc address as the dotted
 # one, so the two stay consistent wherever both appear.
 UIP_RE = re.compile(r"\b\d{1,3}_\d{1,3}_\d{1,3}_\d{1,3}\b")
-UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
-                     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
 # TEST-NET blocks (RFC 5737) — reserved for documentation, routable nowhere.
 DOC_NETS = ["192.0.2", "198.51.100", "203.0.113"]
 # Dev is the demo's working copy AND a running install: an address in its configuration is
@@ -163,16 +194,16 @@ BARE_MAC_RE = re.compile(r"(?<![0-9A-Za-z])(?=[0-9]*[a-fA-F])[0-9a-fA-F]{12}(?![
 def found_macs(text: str) -> set[str]:
     """Every MAC in `text`, with or without separators, stand-ins left out."""
     stand_in = FAKE_MAC_PREFIX.replace(":", "").lower()
-    return ({m for m in MAC_RE.findall(text) if not m.upper().startswith(FAKE_MAC_PREFIX)}
-            | {m for m in BARE_MAC_RE.findall(UUID_RE.sub(" ", text))
-               if not m.lower().startswith(stand_in)})
+    return {m for m in MAC_RE.findall(text) if not m.upper().startswith(FAKE_MAC_PREFIX)} | {
+        m for m in BARE_MAC_RE.findall(UUID_RE.sub(" ", text)) if not m.lower().startswith(stand_in)
+    }
 
 
 def fake_mac(mac: str) -> str:
     """The stand-in, spelled the way `mac` was: one device written both ways
     must map to one stand-in."""
     bare = mac.replace(":", "")
-    h = _digest(":".join(bare[i:i + 2] for i in range(0, 12, 2)).lower(), 8)
+    h = _digest(":".join(bare[i : i + 2] for i in range(0, 12, 2)).lower(), 8)
     fake = f"{FAKE_MAC_PREFIX}{(h >> 16) & 0xFF:02X}:{(h >> 8) & 0xFF:02X}:{h & 0xFF:02X}"
     if ":" in mac:
         return fake
@@ -237,8 +268,9 @@ class DocAddresses:
     taken, whoever it once stood for.
     """
 
-    def __init__(self, persisted: dict[str, str] | None = None,
-                 taken: set[str] | None = None) -> None:
+    def __init__(
+        self, persisted: dict[str, str] | None = None, taken: set[str] | None = None
+    ) -> None:
         self._map: dict[str, str] = dict(persisted or {})
         self._pool = [f"{net}.{host}" for net in DOC_NETS for host in range(1, 255)]
         self._used: set[str] = set(self._map.values()) | (taken or set())
@@ -261,7 +293,9 @@ def fake_uuid(u: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, SALT + u.lower()))
 
 
-def _found_identifiers(uuid_stand_ins: set[str]) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
+def _found_identifiers(
+    uuid_stand_ins: set[str],
+) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
     """(macs, dotted IPs, underscored IPs, UUIDs, stand-in addresses already taken)."""
     macs: set[str] = set()
     ips: set[str] = set()
@@ -270,16 +304,19 @@ def _found_identifiers(uuid_stand_ins: set[str]) -> tuple[set[str], set[str], se
     # Stand-ins already present in the database are prior runs' outputs living
     # in rows the scrub no longer recognises as real. They must never be handed
     # out again.
-    doc_re = re.compile(r"\b(?:" + "|".join(n.replace(".", r"\.") for n in DOC_NETS)
-                        + r")\.\d{1,3}\b")
+    doc_re = re.compile(
+        r"\b(?:" + "|".join(n.replace(".", r"\.") for n in DOC_NETS) + r")\.\d{1,3}\b"
+    )
     taken: set[str] = set()
     for table, col, _ in text_columns():
-        rows = dev_psql(f"SELECT DISTINCT {col}::text FROM {table} WHERE {col} IS NOT NULL "  # noqa: S608
-                        f"AND ({col}::text ~ '([0-9a-fA-F]{{2}}:){{5}}'"
-                        f" OR {col}::text ~ '[0-9a-fA-F]{{12}}'"
-                        f" OR {col}::text ~ '(10|192\\.168|172|192\\.0\\.2|198\\.51\\.100|203\\.0\\.113)\\.'"
-                        f" OR {col}::text ~ '[0-9]+_[0-9]+_[0-9]+_[0-9]+'"
-                        f" OR {col}::text ~ '[0-9a-fA-F]{{8}}-[0-9a-fA-F]{{4}}-')")
+        rows = dev_psql(
+            f"SELECT DISTINCT {col}::text FROM {table} WHERE {col} IS NOT NULL "  # noqa: S608
+            f"AND ({col}::text ~ '([0-9a-fA-F]{{2}}:){{5}}'"
+            f" OR {col}::text ~ '[0-9a-fA-F]{{12}}'"
+            f" OR {col}::text ~ '(10|192\\.168|172|192\\.0\\.2|198\\.51\\.100|203\\.0\\.113)\\.'"
+            f" OR {col}::text ~ '[0-9]+_[0-9]+_[0-9]+_[0-9]+'"
+            f" OR {col}::text ~ '[0-9a-fA-F]{{8}}-[0-9a-fA-F]{{4}}-')"
+        )
         for line in rows.splitlines():
             macs.update(found_macs(line))
             ips.update(IP_RE.findall(line))
@@ -394,8 +431,10 @@ def geo(lat: float, lon: float) -> tuple[float, float]:
     dy = (lat - GEO_FROM[0]) * 110540.0
     t = math.radians(GEO_ROT_DEG)
     rx, ry = dx * math.cos(t) - dy * math.sin(t), dx * math.sin(t) + dy * math.cos(t)
-    return (GEO_TO[0] + ry / 110540.0,
-            GEO_TO[1] + rx / (math.cos(math.radians(GEO_TO[0])) * 111320.0))
+    return (
+        GEO_TO[0] + ry / 110540.0,
+        GEO_TO[1] + rx / (math.cos(math.radians(GEO_TO[0])) * 111320.0),
+    )
 
 
 def copy_tables(work: Path) -> None:
@@ -407,9 +446,16 @@ def copy_tables(work: Path) -> None:
         stmts.append(f"DELETE FROM {t};")  # noqa: S608
 
     for t in TABLES:
-        raw = sh(["ssh", "-o", "BatchMode=yes", PROD,
-                  f"docker exec dida-postgres psql -U dida -d dida -c "  # noqa: S608
-                  f"\"\\copy (SELECT * FROM {t}) TO STDOUT WITH CSV HEADER\""])
+        raw = sh(
+            [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                PROD,
+                f"docker exec dida-postgres psql -U dida -d dida -c "  # noqa: S608
+                f'"\\copy (SELECT * FROM {t}) TO STDOUT WITH CSV HEADER"',
+            ]
+        )
         lines = raw.splitlines()
         header = lines[0].split(",")
         drop = [header.index(c) for c in GENERATED.get(t, []) if c in header]
@@ -421,11 +467,13 @@ def copy_tables(work: Path) -> None:
             raw, header = out.getvalue(), [header[i] for i in keep]
         (work / f"{t}.csv").write_text(raw)
         sh(["docker", "cp", str(work / f"{t}.csv"), f"dida-postgres:/tmp/demo-{t}.csv"])
-        stmts.append(f'COPY {t} ({", ".join(header)}) FROM \'/tmp/demo-{t}.csv\' WITH CSV HEADER;')
+        stmts.append(f"COPY {t} ({', '.join(header)}) FROM '/tmp/demo-{t}.csv' WITH CSV HEADER;")
 
     for t in IDENTITY:
-        stmts.append(f"SELECT setval(pg_get_serial_sequence('{t}','id'), "  # noqa: S608
-                     f"COALESCE((SELECT max(id) FROM {t}),1));")
+        stmts.append(
+            f"SELECT setval(pg_get_serial_sequence('{t}','id'), "  # noqa: S608
+            f"COALESCE((SELECT max(id) FROM {t}),1));"
+        )
     stmts.append("COMMIT;")
     dev_psql("\n".join(stmts))
 
@@ -438,7 +486,8 @@ def cascaded_columns() -> set[tuple[str, str]]:
         "SELECT kcu.table_name || '|' || kcu.column_name "
         "FROM information_schema.referential_constraints rc "
         "JOIN information_schema.key_column_usage kcu USING (constraint_schema, constraint_name) "
-        "WHERE rc.constraint_schema = 'public' AND rc.update_rule = 'CASCADE'").splitlines()
+        "WHERE rc.constraint_schema = 'public' AND rc.update_rule = 'CASCADE'"
+    ).splitlines()
     return {(t, c) for t, _, c in (r.partition("|") for r in rows if r.strip())}
 
 
@@ -455,7 +504,8 @@ def unique_text_columns() -> list[tuple[str, str, list[str]]]:
         "JOIN pg_class t ON t.oid = i.indrelid "
         "JOIN pg_namespace n ON n.oid = t.relnamespace AND n.nspname = 'public' "
         "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) "
-        "WHERE i.indisunique AND a.atttypid IN ('text'::regtype, 'varchar'::regtype)").splitlines()
+        "WHERE i.indisunique AND a.atttypid IN ('text'::regtype, 'varchar'::regtype)"
+    ).splitlines()
     out = []
     for r in rows:
         if r.strip():
@@ -468,7 +518,8 @@ def text_columns() -> list[tuple[str, str, bool]]:
     rows = dev_psql(
         "SELECT table_name || '|' || column_name || '|' || data_type "
         "FROM information_schema.columns WHERE table_schema='public' "
-        "AND data_type IN ('text','character varying','jsonb','json')").splitlines()
+        "AND data_type IN ('text','character varying','jsonb','json')"
+    ).splitlines()
     out = []
     for r in rows:
         if not r.strip():
@@ -491,8 +542,10 @@ def anonymise() -> None:
     # 0b. A cast device reports the artwork URL its sender handed it, and from OPUS
     # that URL is on the family domain. A rewritten host is only a broken picture.
     for d in _A.get("domains", []):
-        stmts.append(f"DELETE FROM current_state WHERE value::text ILIKE '%{d}%' "  # noqa: S608
-                     "AND entity_id NOT LIKE 'cloudflare:%';")
+        stmts.append(
+            f"DELETE FROM current_state WHERE value::text ILIKE '%{d}%' "  # noqa: S608
+            "AND entity_id NOT LIKE 'cloudflare:%';"
+        )
 
     # 0c. A reverse-DNS application id carries the family domain with its labels
     # inverted, so `_host_re` — which reads forward — never sees it. Left alone it
@@ -505,13 +558,16 @@ def anonymise() -> None:
         for t, c, is_json in text_columns():
             stmts.append(
                 f"UPDATE {t} SET {c} = replace({c}::text, '{rev}', 'com.example')"  # noqa: S608
-                f"{'::jsonb' if is_json else ''} WHERE {c}::text LIKE '%{rev}%';")
+                f"{'::jsonb' if is_json else ''} WHERE {c}::text LIKE '%{rev}%';"
+            )
 
     # 1. glued forms first — they are substrings, so token rules would miss them
     for old, new in GLUED.items():
         for col in ("entity_id", "device_key"):
-            stmts.append(f"UPDATE entities SET {col} = replace({col}, '{old}', '{new}') "  # noqa: S608
-                         f"WHERE {col} LIKE '%{old}%';")
+            stmts.append(
+                f"UPDATE entities SET {col} = replace({col}, '{old}', '{new}') "  # noqa: S608
+                f"WHERE {col} LIKE '%{old}%';"
+            )
 
     dev_psql("\n".join([*stmts, "COMMIT;"]))
 
@@ -525,10 +581,14 @@ def anonymise() -> None:
     # row beside it is dev's adapter reporting that device again. The stand-in
     # keeps production's metadata, so the live copy is the one that goes.
     stmts = ["BEGIN;"]
-    ids = [r for r in dev_psql(
-        "SELECT entity_id FROM entities WHERE entity_id ~* "  # noqa: S608
-        f"'(?<![a-z])({'|'.join(PEOPLE_CHILD + PEOPLE_ADULT)})(?![a-z])' ORDER BY entity_id"
-    ).splitlines() if r.strip()]
+    ids = [
+        r
+        for r in dev_psql(
+            "SELECT entity_id FROM entities WHERE entity_id ~* "  # noqa: S608
+            f"'(?<![a-z])({'|'.join(PEOPLE_CHILD + PEOPLE_ADULT)})(?![a-z])' ORDER BY entity_id"
+        ).splitlines()
+        if r.strip()
+    ]
     existing = {r for r in dev_psql("SELECT entity_id FROM entities").splitlines() if r.strip()}
     entity_ids = StandIns(_A.setdefault("entity_map", {}), existing)
     for old in ids:
@@ -546,15 +606,27 @@ def anonymise() -> None:
     # the gate refused the deploy with no way to clear it. Keyed on its own value, and
     # numbered like the pass above because devices.device_key is unique.
     people = "|".join(PEOPLE_CHILD + PEOPLE_ADULT)
-    keys = [r for r in dev_psql(
-        f"SELECT device_key FROM entities WHERE device_key ~* '(?<![a-z])({people})(?![a-z])' "  # noqa: S608
-        f"UNION SELECT device_key FROM devices WHERE device_key ~* '(?<![a-z])({people})(?![a-z])' "
-        "ORDER BY 1"
-    ).splitlines() if r.strip()]
+    keys = [
+        r
+        for r in dev_psql(
+            f"SELECT device_key FROM entities WHERE device_key ~* '(?<![a-z])({people})(?![a-z])' "  # noqa: S608
+            f"UNION SELECT device_key FROM devices WHERE device_key ~* '(?<![a-z])({people})(?![a-z])' "
+            "ORDER BY 1"
+        ).splitlines()
+        if r.strip()
+    ]
     device_rows = {r for r in dev_psql("SELECT device_key FROM devices").splitlines() if r.strip()}
-    device_keys = StandIns(_A.setdefault("device_map", {}), device_rows | {
-        r for r in dev_psql("SELECT device_key FROM entities WHERE device_key IS NOT NULL"
-                            ).splitlines() if r.strip()})
+    device_keys = StandIns(
+        _A.setdefault("device_map", {}),
+        device_rows
+        | {
+            r
+            for r in dev_psql(
+                "SELECT device_key FROM entities WHERE device_key IS NOT NULL"
+            ).splitlines()
+            if r.strip()
+        },
+    )
     for old in keys:
         new = device_keys(old)
         o, w = old.replace("'", "''"), new.replace("'", "''")
@@ -576,12 +648,14 @@ def anonymise() -> None:
             stmts.append(
                 f"UPDATE {t} SET {c} = regexp_replace({c}::text, "  # noqa: S608
                 f"'(?i)(?<![a-z])({pat})(?![a-z])', '{repl}', 'g')::{cast} "
-                f"WHERE {c}::text ~* '(?<![a-z])({pat})(?![a-z])';")
+                f"WHERE {c}::text ~* '(?<![a-z])({pat})(?![a-z])';"
+            )
         for pat, repl in ((camel(PEOPLE_CHILD), "Child"), (camel(PEOPLE_ADULT), "Resident")):
             stmts.append(
                 f"UPDATE {t} SET {c} = regexp_replace({c}::text, "  # noqa: S608
                 f"'({pat})(?![a-z])', '{repl}', 'g')::{cast} "
-                f"WHERE {c}::text ~ '({pat})(?![a-z])';")
+                f"WHERE {c}::text ~ '({pat})(?![a-z])';"
+            )
 
     # 3b. A parked vehicle BABA has not matched to a person is named by its plate as
     # read. An empty name means "occupied, not yet read" and stays empty.
@@ -589,7 +663,8 @@ def anonymise() -> None:
     stmts.append(
         "UPDATE current_state SET value = "  # noqa: S608
         "to_jsonb(jsonb_set((value #>> '{}')::jsonb, '{name}', '\"Guest\"')::text) "
-        f"WHERE capability = 'parked_vehicle' AND {name} NOT IN ('', 'Resident', 'Child', 'child');")
+        f"WHERE capability = 'parked_vehicle' AND {name} NOT IN ('', 'Resident', 'Child', 'child');"
+    )
 
     # 3c. A birthday digest ("0=Name:52;1=Name:24") names address-book contacts:
     # people outside the household, so no list can know them all. Every name in
@@ -598,13 +673,16 @@ def anonymise() -> None:
     stmts.append(
         "UPDATE current_state SET value = "  # noqa: S608
         "to_jsonb(regexp_replace(value #>> '{}', '=[^:;]+:', '=Guest:', 'g')) "
-        f"WHERE jsonb_typeof(value) = 'string' AND value #>> '{{}}' ~ '{digest}';")
+        f"WHERE jsonb_typeof(value) = 'string' AND value #>> '{{}}' ~ '{digest}';"
+    )
 
     # 3d. What a speaker said last is a sentence a rule wrote, and on a birthday it
     # names one of those contacts with no shape to find the name by. The speaker
     # holds the empty text of one that has said nothing.
-    stmts.append("UPDATE current_state SET value = '\"\"'::jsonb "
-                 "WHERE capability = 'announce' AND value <> '\"\"'::jsonb;")
+    stmts.append(
+        "UPDATE current_state SET value = '\"\"'::jsonb "
+        "WHERE capability = 'announce' AND value <> '\"\"'::jsonb;"
+    )
 
     # 4. places, hostnames and camera site labels.
     # These live inside DOUBLE-ENCODED values: the jsonb holds a *string* whose
@@ -617,7 +695,8 @@ def anonymise() -> None:
         o = old.replace("'", "''")
         stmts.append(
             f"UPDATE current_state SET value = to_jsonb(replace(value #>> '{{}}', '{o}', '{new}')) "  # noqa: S608
-            f"WHERE jsonb_typeof(value) = 'string' AND strpos(value #>> '{{}}', '{o}') > 0;")
+            f"WHERE jsonb_typeof(value) = 'string' AND strpos(value #>> '{{}}', '{o}') > 0;"
+        )
 
     stmts.append("COMMIT;")
     dev_psql("\n".join(stmts))
@@ -651,28 +730,41 @@ def _place_word_statements() -> list[str]:
                 same_key = "".join(f" AND a.{o} IS NOT DISTINCT FROM b.{o}" for o in unique[(t, c)])
                 stmts.append(
                     f"DELETE FROM {t} b USING {t} a WHERE b.{c} ~ '{pat}' "  # noqa: S608
-                    f"AND a.{c} = regexp_replace(b.{c}, '{pat}', '{w}', 'g'){same_key};")
+                    f"AND a.{c} = regexp_replace(b.{c}, '{pat}', '{w}', 'g'){same_key};"
+                )
             cast = "jsonb" if is_json else "text"
             stmts.append(
                 f"UPDATE {t} SET {c} = regexp_replace({c}::text, '{pat}', '{w}', 'g')::{cast} "  # noqa: S608
-                f"WHERE {c}::text ~ '{pat}';")
+                f"WHERE {c}::text ~ '{pat}';"
+            )
     return stmts
 
 
 def _place_word_forms() -> list[tuple[str, str]]:
     """Each place word as it is written (plain, capitalised, upper case): the pattern
     that finds it standing alone, and its stand-in in the same case."""
-    return [(f"(?<![A-Za-z]){word}(?![A-Za-z])", stand_in)
-            for old, new in _A["place_words"].items()
-            for word, stand_in in ((old, new), (old.capitalize(), new.capitalize()), (old.upper(), new.upper()))]
+    return [
+        (f"(?<![A-Za-z]){word}(?![A-Za-z])", stand_in)
+        for old, new in _A["place_words"].items()
+        for word, stand_in in (
+            (old, new),
+            (old.capitalize(), new.capitalize()),
+            (old.upper(), new.upper()),
+        )
+    ]
 
 
-def _stand_in_place_words(node: object, forms: list[tuple[re.Pattern[str], str]], seen: list[int]) -> object:
+def _stand_in_place_words(
+    node: object, forms: list[tuple[re.Pattern[str], str]], seen: list[int]
+) -> object:
     """A peer installation's name reaches an alert, its notification and the log from
     adapter configuration, which the database pass leaves real; the recording takes
     the stand-in that pass gave the same word, so both still name one place."""
     if isinstance(node, dict):
-        return {_stand_in_place_words(k, forms, seen): _stand_in_place_words(v, forms, seen) for k, v in node.items()}
+        return {
+            _stand_in_place_words(k, forms, seen): _stand_in_place_words(v, forms, seen)
+            for k, v in node.items()
+        }
     if isinstance(node, list):
         return [_stand_in_place_words(v, forms, seen) for v in node]
     if isinstance(node, str):
@@ -684,9 +776,13 @@ def _stand_in_place_words(node: object, forms: list[tuple[re.Pattern[str], str]]
 
 def move_the_world() -> None:
     """Zones and trackers get new names and new coordinates."""
-    rows = [r for r in dev_psql(
-        "SELECT id || '|' || name || '|' || latitude || '|' || longitude FROM zones ORDER BY id"
-    ).splitlines() if r.strip()]
+    rows = [
+        r
+        for r in dev_psql(
+            "SELECT id || '|' || name || '|' || latitude || '|' || longitude FROM zones ORDER BY id"
+        ).splitlines()
+        if r.strip()
+    ]
     seen: dict[str, int] = {}
     stmts = ["BEGIN;"]
     for r in rows:
@@ -697,12 +793,16 @@ def move_the_world() -> None:
         seen[base] = seen.get(base, 0) + 1
         nname = base if seen[base] == 1 else f"{base} {seen[base]}"
         nlat, nlon = geo(float(lat), float(lon))
-        stmts.append(f"UPDATE zones SET name='{nname}', latitude={nlat:.6f}, longitude={nlon:.6f} "  # noqa: S608
-                     f"WHERE id={zid};")
+        stmts.append(
+            f"UPDATE zones SET name='{nname}', latitude={nlat:.6f}, longitude={nlon:.6f} "  # noqa: S608
+            f"WHERE id={zid};"
+        )
 
     pts: dict[str, dict[str, float]] = {}
-    for r in dev_psql("SELECT entity_id || '|' || capability || '|' || value::text FROM current_state "
-                      "WHERE capability IN ('latitude','longitude')").splitlines():
+    for r in dev_psql(
+        "SELECT entity_id || '|' || capability || '|' || value::text FROM current_state "
+        "WHERE capability IN ('latitude','longitude')"
+    ).splitlines():
         if not r.strip():
             continue
         eid, cap, val = r.split("|")
@@ -712,17 +812,25 @@ def move_the_world() -> None:
         if "latitude" not in p or "longitude" not in p:
             continue
         nlat, nlon = ADMIN_AT if eid == "presence:admin" else geo(p["latitude"], p["longitude"])
-        stmts.append(f"UPDATE current_state SET value='{nlat:.6f}'::jsonb "  # noqa: S608
-                     f"WHERE entity_id='{eid}' AND capability='latitude';")
-        stmts.append(f"UPDATE current_state SET value='{nlon:.6f}'::jsonb "  # noqa: S608
-                     f"WHERE entity_id='{eid}' AND capability='longitude';")
+        stmts.append(
+            f"UPDATE current_state SET value='{nlat:.6f}'::jsonb "  # noqa: S608
+            f"WHERE entity_id='{eid}' AND capability='latitude';"
+        )
+        stmts.append(
+            f"UPDATE current_state SET value='{nlon:.6f}'::jsonb "  # noqa: S608
+            f"WHERE entity_id='{eid}' AND capability='longitude';"
+        )
 
     # the stadium zone the admin sits in, and his textual location
     stmts.append("DELETE FROM zones WHERE name='Poljud';")
-    stmts.append("INSERT INTO zones (name, latitude, longitude, radius_m, is_home) "
-                 "VALUES ('Poljud', 43.519700, 16.430800, 140, false);")
-    stmts.append("UPDATE current_state SET value='\"Poljud\"'::jsonb "
-                 "WHERE entity_id='presence:admin' AND capability='location';")
+    stmts.append(
+        "INSERT INTO zones (name, latitude, longitude, radius_m, is_home) "
+        "VALUES ('Poljud', 43.519700, 16.430800, 140, false);"
+    )
+    stmts.append(
+        "UPDATE current_state SET value='\"Poljud\"'::jsonb "
+        "WHERE entity_id='presence:admin' AND capability='location';"
+    )
     stmts.append("COMMIT;")
     dev_psql("\n".join(stmts))
 
@@ -736,28 +844,47 @@ def copy_settings() -> None:
         if not val:
             continue
         v = val.replace("'", "''")
-        dev_psql(f"INSERT INTO app_settings (key, value) VALUES ('{key}', '{v}') "  # noqa: S608
-                 f"ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;")
+        dev_psql(
+            f"INSERT INTO app_settings (key, value) VALUES ('{key}', '{v}') "  # noqa: S608
+            f"ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;"
+        )
 
 
 def _prod_history(sql: str) -> bytes:
     command = shlex.join(["docker", "exec", "dida-clickhouse", "clickhouse-client", "-q", sql])
-    return subprocess.run(["ssh", "-o", "BatchMode=yes", PROD, command],
-                          capture_output=True, check=True).stdout
+    return subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", PROD, command], capture_output=True, check=True
+    ).stdout
 
 
 def _dev_history(sql: str) -> str:
-    return sh(["docker", "exec", "dida-clickhouse", "clickhouse-client", "--format", "TSVRaw", "-q", sql])
+    return sh(
+        ["docker", "exec", "dida-clickhouse", "clickhouse-client", "--format", "TSVRaw", "-q", sql]
+    )
 
 
 def _insert_history(table: str, data: bytes) -> None:
-    subprocess.run(["docker", "exec", "-i", "dida-clickhouse", "clickhouse-client", "-q",
-                    f"INSERT INTO dida.{table} FORMAT Native"], input=data, capture_output=True, check=True)
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            "dida-clickhouse",
+            "clickhouse-client",
+            "-q",
+            f"INSERT INTO dida.{table} FORMAT Native",
+        ],
+        input=data,
+        capture_output=True,
+        check=True,
+    )
 
 
 @contextlib.contextmanager
 def _pause_history_writer():
-    running = sh(["docker", "inspect", "--format", "{{.State.Running}}", "dida-engine"]).strip() == "true"
+    running = (
+        sh(["docker", "inspect", "--format", "{{.State.Running}}", "dida-engine"]).strip() == "true"
+    )
     resume = True
     try:
         if running:
@@ -781,22 +908,28 @@ def copy_history(days: int = 8) -> None:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         cutoff = int(_prod_history("SELECT toUnixTimestamp(toStartOfHour(now('UTC')))").strip())
         snapshots = []
-        for table, column, window in (("state_history_1h", "bucket", days),
-                                      ("state_history", "ts", min(days, 3))):
-            snapshots.append(_prod_history(
-                f"SELECT * FROM dida.{table} WHERE capability IN ('energy','power') "  # noqa: S608
-                f"AND {column} >= toDateTime({cutoff}) - INTERVAL {window} DAY "
-                f"AND {column} < toDateTime({cutoff}) FORMAT Native"))
+        for table, column, window in (
+            ("state_history_1h", "bucket", days),
+            ("state_history", "ts", min(days, 3)),
+        ):
+            snapshots.append(
+                _prod_history(
+                    f"SELECT * FROM dida.{table} WHERE capability IN ('energy','power') "  # noqa: S608
+                    f"AND {column} >= toDateTime({cutoff}) - INTERVAL {window} DAY "
+                    f"AND {column} < toDateTime({cutoff}) FORMAT Native"
+                )
+            )
         replace_history(_dev_history, _insert_history, *snapshots, _pause_history_writer)
 
     # point the dashboard at meters that actually report (production's own config
     # names plugs that have gone quiet, which would render an empty chart)
     dev_psql(
         "INSERT INTO app_settings (key, value) VALUES ('energy_config', "
-        "'{\"iammeter:meter:import_energy\":\"grid_import\","
-        " \"iammeter:meter:export_energy\":\"grid_export\","
-        " \"solar:inverter:energy_total\":\"solar\"}'::jsonb) "
-        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;")
+        '\'{"iammeter:meter:import_energy":"grid_import",'
+        ' "iammeter:meter:export_energy":"grid_export",'
+        ' "solar:inverter:energy_total":"solar"}\'::jsonb) '
+        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;"
+    )
 
 
 def _host_re() -> re.Pattern:
@@ -823,13 +956,18 @@ def _drop_named_events(fixtures: dict) -> int:
     glued = re.compile(rf"({camel(PEOPLE_CHILD + PEOPLE_ADULT)})(?![a-z])")
     dropped = 0
     for key, body in fixtures.items():
-        parts = {"/system/alerts": ("active", "history"), "/logs": ("logs",)}.get(key.split("?", 1)[0])
+        parts = {"/system/alerts": ("active", "history"), "/logs": ("logs",)}.get(
+            key.split("?", 1)[0]
+        )
         if parts is None or not isinstance(body, dict):
             continue
         for part in parts:
             rows = body.get(part) or []
-            keep = [r for r in rows if not any(
-                p.search(json.dumps(r, ensure_ascii=False)) for p in (people, glued))]
+            keep = [
+                r
+                for r in rows
+                if not any(p.search(json.dumps(r, ensure_ascii=False)) for p in (people, glued))
+            ]
             dropped += len(rows) - len(keep)
             body[part] = keep
     return dropped
@@ -853,10 +991,13 @@ def scrub_fixtures(path: Path) -> None:
     places = [0]
     forms = [(re.compile(pat), stand_in) for pat, stand_in in _place_word_forms()]
     # The recorded paths stay as the app asks for them; only what they answered is rewritten.
-    fixtures = {path_: _stand_in_place_words(body, forms, places) for path_, body in fixtures.items()}
+    fixtures = {
+        path_: _stand_in_place_words(body, forms, places) for path_, body in fixtures.items()
+    }
     text = json.dumps(fixtures)
-    doc_re = re.compile(r"\b(?:" + "|".join(n.replace(".", r"\.") for n in DOC_NETS)
-                        + r")\.\d{1,3}\b")
+    doc_re = re.compile(
+        r"\b(?:" + "|".join(n.replace(".", r"\.") for n in DOC_NETS) + r")\.\d{1,3}\b"
+    )
     doc = DocAddresses(_A.get("ip_map"), set(doc_re.findall(text)))
     repl: dict[str, str] = {m: fake_mac(m) for m in found_macs(text)}
     # Any host under a family domain, not just the ones someone remembered to list
@@ -874,7 +1015,7 @@ def scrub_fixtures(path: Path) -> None:
     for d in _A.get("domains", []):
         rev = ".".join(reversed(d.split(".")))
         for pkg in set(re.findall(rf"\b{re.escape(rev)}(?:\.[a-z0-9_]+)*", text, re.I)):
-            repl[pkg] = "com.example" + pkg[len(rev):]
+            repl[pkg] = "com.example" + pkg[len(rev) :]
     for ip in set(IP_RE.findall(text)):
         repl[ip] = doc(ip)
     for uip in set(UIP_RE.findall(text)):
@@ -888,8 +1029,10 @@ def scrub_fixtures(path: Path) -> None:
     path.write_text(text)
     _A["ip_map"] = doc.map
     remember()
-    print(f"fixture identifiers scrubbed: {len(repl)}; events naming a person dropped: {dropped}; "
-          f"adapter records stood in: {records}; place words stood in: {places[0]}")
+    print(
+        f"fixture identifiers scrubbed: {len(repl)}; events naming a person dropped: {dropped}; "
+        f"adapter records stood in: {records}; place words stood in: {places[0]}"
+    )
 
 
 def verify() -> int:
@@ -904,11 +1047,15 @@ def verify() -> int:
     # and no rewrite can make it demo material. The recorder DROPS those rows
     # (scrub_cloudflare) rather than anonymising them, so they never reach a
     # fixture — counting them here would fail a pipeline that is already correct.
-    skip = {"entities": "entity_id NOT LIKE 'cloudflare:%'",
-            "current_state": "entity_id NOT LIKE 'cloudflare:%'"}
+    skip = {
+        "entities": "entity_id NOT LIKE 'cloudflare:%'",
+        "current_state": "entity_id NOT LIKE 'cloudflare:%'",
+    }
     bad = []
     for t, c, _ in text_columns():
-        where = f"({c}::text ~* '{pat}' OR {c}::text ~ '{glued}')" + (f" AND {skip[t]}" if t in skip else "")
+        where = f"({c}::text ~* '{pat}' OR {c}::text ~ '{glued}')" + (
+            f" AND {skip[t]}" if t in skip else ""
+        )
         n = dev_psql(f"SELECT count(*) FROM {t} WHERE {where}").strip()  # noqa: S608
         if n and int(n) > 0:
             # the Croatian word "živo" contains "ivo"; translations are UI copy
@@ -925,12 +1072,18 @@ def verify() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dry-run", action="store_true", help="report only, change nothing")
-    ap.add_argument("--anonymise-only", action="store_true",
-                    help="re-run the anonymisation passes over the dev database as it stands "
-                         "(no production copy) — what deploy/demo.sh does before recording")
-    ap.add_argument("--scrub-fixtures", metavar="FILE",
-                    help="rewrite live-status identifiers (private IPs, MACs) out of a "
-                         "recorded fixture file — what deploy/demo.sh runs before the gate")
+    ap.add_argument(
+        "--anonymise-only",
+        action="store_true",
+        help="re-run the anonymisation passes over the dev database as it stands "
+        "(no production copy) — what deploy/demo.sh does before recording",
+    )
+    ap.add_argument(
+        "--scrub-fixtures",
+        metavar="FILE",
+        help="rewrite live-status identifiers (private IPs, MACs) out of a "
+        "recorded fixture file — what deploy/demo.sh runs before the gate",
+    )
     args = ap.parse_args()
     if args.scrub_fixtures:
         scrub_fixtures(Path(args.scrub_fixtures))

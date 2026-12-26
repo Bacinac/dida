@@ -119,7 +119,9 @@ async def register_fcm_token(
         "INSERT INTO fcm_tokens (user_id, token, user_agent) VALUES ($1, $2, $3) "
         "ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, "
         "user_agent = EXCLUDED.user_agent",
-        user.id, body.token, ua,
+        user.id,
+        body.token,
+        ua,
     )
 
 
@@ -176,17 +178,19 @@ async def location_status(body: LocationStatusIn, request: Request) -> None:
     the reason it cannot, which is the part no server-side check can observe."""
     username = await owntracks.basic_user(request)
     level = "INFO" if body.outcome == _ARMED else "WARNING"
-    await request.app.state.bus.publish_log(LogRecord(
-        ts_ns=time.time_ns(),
-        service="app-android",
-        level=level,
-        logger="location",
-        message=(
-            f"{username}: location engine {body.outcome}"
-            f" ({body.version or 'unknown version'} on {body.device or 'unknown device'})"
-        )[:4000],
-        exc="",
-    ))
+    await request.app.state.bus.publish_log(
+        LogRecord(
+            ts_ns=time.time_ns(),
+            service="app-android",
+            level=level,
+            logger="location",
+            message=(
+                f"{username}: location engine {body.outcome}"
+                f" ({body.version or 'unknown version'} on {body.device or 'unknown device'})"
+            )[:4000],
+            exc="",
+        )
+    )
 
 
 class PushImageIn(BaseModel):
@@ -200,17 +204,19 @@ async def push_image(body: PushImageIn, request: Request) -> None:
     """A phone showed a notification without the camera frame it was sent. The
     app shows the text regardless, so without this the loss is invisible."""
     username = await owntracks.basic_user(request)
-    await request.app.state.bus.publish_log(LogRecord(
-        ts_ns=time.time_ns(),
-        service="app-android",
-        level="WARNING",
-        logger="push",
-        message=(
-            f"{username}: notification picture lost — {body.failure}"
-            f" ({body.version or 'unknown version'} on {body.device or 'unknown device'})"
-        )[:4000],
-        exc="",
-    ))
+    await request.app.state.bus.publish_log(
+        LogRecord(
+            ts_ns=time.time_ns(),
+            service="app-android",
+            level="WARNING",
+            logger="push",
+            message=(
+                f"{username}: notification picture lost — {body.failure}"
+                f" ({body.version or 'unknown version'} on {body.device or 'unknown device'})"
+            )[:4000],
+            exc="",
+        )
+    )
 
 
 @router.post("/app/crash-report", status_code=204)
@@ -285,9 +291,7 @@ def _apk_response(stem: str, meta: str) -> FileResponse:
     version = ""
     # Metadata missing/corrupt → plain name; the download itself still works.
     with contextlib.suppress(OSError, ValueError):
-        version = json.loads((_APK_DIR / meta).read_text(encoding="utf-8")).get(
-            "versionName", ""
-        )
+        version = json.loads((_APK_DIR / meta).read_text(encoding="utf-8")).get("versionName", "")
     # A UNIQUE filename per download: the browser never prompts "download again?"
     # (the file it already has has a different name), which was the friction that
     # made re-installing feel broken. The suffix is cosmetic — the bytes are the

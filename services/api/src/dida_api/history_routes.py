@@ -45,7 +45,9 @@ router = APIRouter(tags=["history"])
 
 
 @router.get("/history")
-async def history(request: Request, entity_id: str,
+async def history(
+    request: Request,
+    entity_id: str,
     capability: str | None = None,
     capabilities: str | None = None,
     hours: int = 24,
@@ -83,7 +85,9 @@ class SparklineIn(BaseModel):
 
 
 @router.post("/history/sparklines")
-async def history_sparklines(request: Request, body: SparklineIn, user: AuthUser = Depends(current_user)) -> dict:
+async def history_sparklines(
+    request: Request, body: SparklineIn, user: AuthUser = Depends(current_user)
+) -> dict:
     """Thumbnail series for MANY entities in one round trip — what the device cards
     need to show the shape of the last day without a request each.
 
@@ -105,7 +109,9 @@ class ReplayIn(BaseModel):
 
 
 @router.post("/history/replay")
-async def history_replay(request: Request, body: ReplayIn, user: AuthUser = Depends(current_user)) -> dict:
+async def history_replay(
+    request: Request, body: ReplayIn, user: AuthUser = Depends(current_user)
+) -> dict:
     """Everything the given entities held across a past window, in one bundle.
 
     The caller passes the entities it RENDERS — the floor plan already knows which
@@ -124,7 +130,9 @@ async def history_replay(request: Request, body: ReplayIn, user: AuthUser = Depe
 
 
 @router.get("/history/last-nonempty")
-async def history_last_nonempty(request: Request, entity_id: str,
+async def history_last_nonempty(
+    request: Request,
+    entity_id: str,
     capability: str,
     user: AuthUser = Depends(current_user),
 ) -> dict:
@@ -142,7 +150,9 @@ async def history_last_nonempty(request: Request, entity_id: str,
 
 
 @router.get("/history/commands")
-async def history_commands(request: Request, entity_id: str | None = None,
+async def history_commands(
+    request: Request,
+    entity_id: str | None = None,
     source: str | None = None,
     hours: int = 24,
     limit: int = 500,
@@ -170,15 +180,25 @@ async def history_commands(request: Request, entity_id: str | None = None,
         "ORDER BY ts DESC LIMIT {limit:UInt32}",
         parameters=params,
     )
-    return {"commands": [
-        {"ts": int(ms), "entity_id": eid, "capability": cap, "command": cmd,
-         "source": src, "args": args}
-        for ms, eid, cap, cmd, src, args in res.result_rows
-    ]}
+    return {
+        "commands": [
+            {
+                "ts": int(ms),
+                "entity_id": eid,
+                "capability": cap,
+                "command": cmd,
+                "source": src,
+                "args": args,
+            }
+            for ms, eid, cap, cmd, src, args in res.result_rows
+        ]
+    }
 
 
 @router.get("/logs")
-async def app_logs(request: Request, service: str | None = None,
+async def app_logs(
+    request: Request,
+    service: str | None = None,
     level: str | None = None,
     entity_id: str | None = None,
     q: str | None = None,
@@ -215,7 +235,7 @@ async def app_logs(request: Request, service: str | None = None,
     if level and level.strip().upper() in LOG_LEVELS:
         # At-or-above, not exactly: asking for WARNING and not being shown the
         # ERROR next to it is never what was meant.
-        want = LOG_LEVELS[LOG_LEVELS.index(level.strip().upper()):]
+        want = LOG_LEVELS[LOG_LEVELS.index(level.strip().upper()) :]
         where.append("level IN {levels:Array(String)}")
         params["levels"] = list(want)
     res = await ch.query(
@@ -224,11 +244,20 @@ async def app_logs(request: Request, service: str | None = None,
         "ORDER BY ts DESC LIMIT {limit:UInt32}",
         parameters=params,
     )
-    return {"logs": [
-        {"ts": int(ms), "service": svc, "level": lvl, "logger": lg,
-         "entity_id": eid, "message": msg, "exc": exc}
-        for ms, svc, lvl, lg, eid, msg, exc in res.result_rows
-    ]}
+    return {
+        "logs": [
+            {
+                "ts": int(ms),
+                "service": svc,
+                "level": lvl,
+                "logger": lg,
+                "entity_id": eid,
+                "message": msg,
+                "exc": exc,
+            }
+            for ms, svc, lvl, lg, eid, msg, exc in res.result_rows
+        ]
+    }
 
 
 @router.get("/logs/services")
@@ -240,12 +269,15 @@ async def app_log_services(request: Request, _admin: AuthUser = Depends(require_
         raise Refusal(503, "logs.unavailable")
     res = await ch.query(
         "SELECT service, count() AS n FROM app_logs "
-        "WHERE ts > now() - toIntervalHour(24) GROUP BY service ORDER BY service")
+        "WHERE ts > now() - toIntervalHour(24) GROUP BY service ORDER BY service"
+    )
     return {"services": [{"service": s_, "count": int(n)} for s_, n in res.result_rows]}
 
 
 @router.get("/history/energy")
-async def history_energy(request: Request, days: int = 30, _user: AuthUser = Depends(current_user)) -> dict:
+async def history_energy(
+    request: Request, days: int = 30, _user: AuthUser = Depends(current_user)
+) -> dict:
     """Cumulative house-energy balance (consumption / production / self-sufficiency /
     grid import-export) per day over the last `days` days — the History dashboard."""
     await _require_energy_access(request.app.state.pool, _user, aggregate=True)
@@ -257,7 +289,9 @@ async def history_energy(request: Request, days: int = 30, _user: AuthUser = Dep
 
 
 @router.get("/history/energy/hourly")
-async def history_energy_hourly(request: Request, frm: int, to: int, _user: AuthUser = Depends(current_user)) -> dict:
+async def history_energy_hourly(
+    request: Request, frm: int, to: int, _user: AuthUser = Depends(current_user)
+) -> dict:
     """Per-hour energy balance for one day (unix-second [frm, to) window, client-side
     local-day bounds) — consumption up / production down on an hourly axis."""
     await _require_energy_access(request.app.state.pool, _user, aggregate=True)
@@ -286,9 +320,14 @@ async def _require_energy_access(pool, user: AuthUser, *, aggregate: bool = Fals
     if not can_see_page(user, "history"):
         raise Refusal(403, "history.forbidden")
     hidden = await hidden_for(pool, user)
-    if aggregate and hidden and await pool.fetchval(
-        "SELECT EXISTS (SELECT 1 FROM entities WHERE entity_id = ANY($1::text[]) "
-        "AND (capabilities ? 'energy' OR capabilities ? 'power'))", list(hidden)
+    if (
+        aggregate
+        and hidden
+        and await pool.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM entities WHERE entity_id = ANY($1::text[]) "
+            "AND (capabilities ? 'energy' OR capabilities ? 'power'))",
+            list(hidden),
+        )
     ):
         raise Refusal(403, "energy.needs_all_meters")
     return hidden
@@ -299,7 +338,9 @@ class EnergyConfigIn(BaseModel):
 
 
 @router.put("/history/energy/config", status_code=204)
-async def energy_config_set(request: Request, body: EnergyConfigIn, _admin: AuthUser = Depends(require_admin)) -> None:
+async def energy_config_set(
+    request: Request, body: EnergyConfigIn, _admin: AuthUser = Depends(require_admin)
+) -> None:
     """Persist entity→role assignments (Settings-grade; admin only)."""
     await save_roles(request.app.state.pool, body.roles)
 

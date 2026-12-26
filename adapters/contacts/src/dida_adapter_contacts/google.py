@@ -23,12 +23,15 @@ CONNECTIONS = "https://people.googleapis.com/v1/people/me/connections"
 
 async def access_token(client_id: str, client_secret: str, refresh_token: str) -> str:
     async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(EXCHANGE, data={
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "refresh_token": refresh_token,
-            "grant_type": "refresh_token",
-        })
+        resp = await client.post(
+            EXCHANGE,
+            data={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+        )
     if resp.status_code != 200:
         # Loud, and with Google's own words: the two failures worth telling apart
         # are a revoked grant and a seven-day death in "Testing", and only the body
@@ -48,10 +51,15 @@ async def read_book(client_id: str, client_secret: str, refresh_token: str) -> l
     page = None
     async with httpx.AsyncClient(timeout=60) as client:
         while True:
-            resp = await client.get(CONNECTIONS, params={
-                "personFields": "names,birthdays", "pageSize": 1000,
-                **({"pageToken": page} if page else {}),
-            }, headers={"Authorization": f"Bearer {token}"})
+            resp = await client.get(
+                CONNECTIONS,
+                params={
+                    "personFields": "names,birthdays",
+                    "pageSize": 1000,
+                    **({"pageToken": page} if page else {}),
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
             resp.raise_for_status()
             body = resp.json()
             for person in body.get("connections", []):
@@ -60,12 +68,16 @@ async def read_book(client_id: str, client_secret: str, refresh_token: str) -> l
                 if not names or not days:
                     continue
                 date = days[0].get("date") or {}
-                out.append({
-                    "name": names[0].get("displayName", ""),
-                    "born": parse_birthday(date.get("year"), date.get("month"), date.get("day")),
-                    "raw": days[0].get("text") or str(date),
-                    "id": person.get("resourceName", ""),
-                })
+                out.append(
+                    {
+                        "name": names[0].get("displayName", ""),
+                        "born": parse_birthday(
+                            date.get("year"), date.get("month"), date.get("day")
+                        ),
+                        "raw": days[0].get("text") or str(date),
+                        "id": person.get("resourceName", ""),
+                    }
+                )
             page = body.get("nextPageToken")
             if not page:
                 break

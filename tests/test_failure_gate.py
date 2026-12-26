@@ -8,6 +8,7 @@ Pure logic over a stub StatusReporter — no infra.
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_failure_gate.py"
 """
+
 from dida_core import FailureGate
 
 
@@ -26,11 +27,15 @@ def test_threshold_suppresses_single_blips():
     s = StubStatus()
     g = FailureGate(s, threshold=3)
     g.fail("blip")
-    assert not g.failing and s.calls == [], "one failure below threshold: no error badge, not failing"
+    assert not g.failing and s.calls == [], (
+        "one failure below threshold: no error badge, not failing"
+    )
     g.fail("blip")
     assert not g.failing and s.calls == [], "two failures still below threshold 3"
     g.fail("dead")
-    assert g.failing and s.calls == [("error", "dead")], "third consecutive failure flips the badge to error"
+    assert g.failing and s.calls == [("error", "dead")], (
+        "third consecutive failure flips the badge to error"
+    )
 
 
 def test_ok_resets_the_streak():
@@ -56,7 +61,9 @@ def test_flapping_backend_never_shows_hard_error():
     g.fail()
     g.fail()
     assert not g.failing, "interleaved oks keep the consecutive streak below threshold"
-    assert not any(c[0] == "error" for c in s.calls), "a flapping backend never trips a hard error badge"
+    assert not any(c[0] == "error" for c in s.calls), (
+        "a flapping backend never trips a hard error badge"
+    )
 
 
 def test_reset_clears_streak_without_touching_badge():

@@ -69,10 +69,28 @@ _FILING = ("Work", "Private")
 
 # Where a mail address says "this is work". Everything else is somebody's own.
 _FREEMAIL = {
-    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "hotmail.com",
-    "outlook.com", "live.com", "msn.com", "icloud.com", "me.com", "mac.com",
-    "proton.me", "protonmail.com", "gmx.com", "net.hr", "inet.hr", "vip.hr",
-    "t-com.hr", "email.t-com.hr", "yandex.com", "aol.com", "zoho.com",
+    "gmail.com",
+    "googlemail.com",
+    "yahoo.com",
+    "yahoo.co.uk",
+    "hotmail.com",
+    "outlook.com",
+    "live.com",
+    "msn.com",
+    "icloud.com",
+    "me.com",
+    "mac.com",
+    "proton.me",
+    "protonmail.com",
+    "gmx.com",
+    "net.hr",
+    "inet.hr",
+    "vip.hr",
+    "t-com.hr",
+    "email.t-com.hr",
+    "yandex.com",
+    "aol.com",
+    "zoho.com",
 }
 
 _SPELL_SYSTEM = """You restore Croatian diacritics to personal names.
@@ -122,7 +140,7 @@ def _why(resp: httpx.Response) -> str:
     said exactly which field was wrong."""
     try:
         return str((resp.json().get("error") or {}).get("message") or resp.text)[:200]
-    except (AttributeError, ValueError):
+    except AttributeError, ValueError:
         return f"{resp.status_code}: {resp.text[:160]}"
 
 
@@ -134,15 +152,20 @@ def _secret() -> str:
 
 
 async def _credentials(pool) -> tuple[str, str, str]:
-    rows = {r["key"]: r["value"] for r in await pool.fetch(
-        "SELECT key, value FROM adapter_config WHERE adapter = 'contacts'")}
+    rows = {
+        r["key"]: r["value"]
+        for r in await pool.fetch(
+            "SELECT key, value FROM adapter_config WHERE adapter = 'contacts'"
+        )
+    }
     if rows.get("source") == "ponistra":
         raise Refusal(409, "contacts.kept_in_ponistra")
     if "_oauth" not in rows:
         raise Refusal(409, "google.not_connected")
     secret = _secret()
-    client_secret = decrypt_secret(secret, rows.get("client_secret", ""),
-                                   adapter="contacts", key="client_secret")
+    client_secret = decrypt_secret(
+        secret, rows.get("client_secret", ""), adapter="contacts", key="client_secret"
+    )
     blob = json.loads(decrypt_secret(secret, rows["_oauth"], adapter="contacts", key="_oauth"))
     return rows.get("client_id", ""), client_secret, blob.get("refresh_token", "")
 
@@ -150,9 +173,15 @@ async def _credentials(pool) -> tuple[str, str, str]:
 async def _token(pool) -> str:
     client_id, client_secret, refresh = await _credentials(pool)
     async with httpx.AsyncClient(timeout=30) as c:
-        r = await c.post(_TOKEN, data={
-            "client_id": client_id, "client_secret": client_secret,
-            "refresh_token": refresh, "grant_type": "refresh_token"})
+        r = await c.post(
+            _TOKEN,
+            data={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh,
+                "grant_type": "refresh_token",
+            },
+        )
     if r.status_code != 200:
         log.warning("upkeep: Google refused the token: %s", r.text[:200])
         raise Refusal(502, "google.token_refused")
@@ -172,8 +201,11 @@ async def _book(token: str) -> list[dict]:
             params = {"personFields": _FIELDS, "pageSize": 1000}
             if page:
                 params["pageToken"] = page
-            r = await c.get(f"{_PEOPLE}/people/me/connections", params=params,
-                            headers={"Authorization": f"Bearer {token}"})
+            r = await c.get(
+                f"{_PEOPLE}/people/me/connections",
+                params=params,
+                headers={"Authorization": f"Bearer {token}"},
+            )
             r.raise_for_status()
             body = r.json()
             out += body.get("connections", [])
@@ -186,15 +218,21 @@ async def _labels(token: str) -> dict[str, str]:
     """The user's own labels, by name → resource name. System groups are Google's
     (`myContacts`, `starred`) and are not something to file anybody under."""
     async with httpx.AsyncClient(timeout=30) as c:
-        r = await c.get(f"{_PEOPLE}/contactGroups", params={"pageSize": 200},
-                        headers={"Authorization": f"Bearer {token}"})
+        r = await c.get(
+            f"{_PEOPLE}/contactGroups",
+            params={"pageSize": 200},
+            headers={"Authorization": f"Bearer {token}"},
+        )
     r.raise_for_status()
-    return {g.get("formattedName", ""): g["resourceName"]
-            for g in r.json().get("contactGroups", [])
-            if g.get("groupType") == "USER_CONTACT_GROUP"}
+    return {
+        g.get("formattedName", ""): g["resourceName"]
+        for g in r.json().get("contactGroups", [])
+        if g.get("groupType") == "USER_CONTACT_GROUP"
+    }
 
 
 # ── reading a person ──────────────────────────────────────────────────────────
+
 
 def _name(person: dict) -> dict:
     return (person.get("names") or [{}])[0]
@@ -203,7 +241,8 @@ def _name(person: dict) -> dict:
 def _display(person: dict) -> str:
     n = _name(person)
     return n.get("displayName") or " ".join(
-        x for x in (n.get("givenName"), n.get("familyName")) if x)
+        x for x in (n.get("givenName"), n.get("familyName")) if x
+    )
 
 
 def _etag(person: dict) -> str:
@@ -214,15 +253,18 @@ def _etag(person: dict) -> str:
     with 400 "Request person.etag is different than the current person.etag",
     which reads like a stale-cache problem and is not one. Established against the
     live API, because the reference text says the other thing."""
-    return person.get("etag") or (
-        person.get("metadata") or {}).get("sources", [{}])[0].get("etag", "")
+    return person.get("etag") or (person.get("metadata") or {}).get("sources", [{}])[0].get(
+        "etag", ""
+    )
 
 
 def _own_labels(person: dict) -> list[str]:
-    return [m["contactGroupMembership"]["contactGroupResourceName"]
-            for m in (person.get("memberships") or [])
-            if (m.get("contactGroupMembership") or {}).get("contactGroupId")
-            not in (None, "myContacts", "starred")]
+    return [
+        m["contactGroupMembership"]["contactGroupResourceName"]
+        for m in (person.get("memberships") or [])
+        if (m.get("contactGroupMembership") or {}).get("contactGroupId")
+        not in (None, "myContacts", "starred")
+    ]
 
 
 def _label_names(person: dict, labels: dict[str, str]) -> list[str]:
@@ -232,8 +274,9 @@ def _label_names(person: dict, labels: dict[str, str]) -> list[str]:
 
 
 def _has_diacritics(text: str) -> bool:
-    return any(unicodedata.combining(ch)
-               for ch in unicodedata.normalize("NFKD", text)) or bool(re.search(r"[đĐ]", text))
+    return any(unicodedata.combining(ch) for ch in unicodedata.normalize("NFKD", text)) or bool(
+        re.search(r"[đĐ]", text)
+    )
 
 
 # ── what a proposal is ────────────────────────────────────────────────────────
@@ -259,28 +302,40 @@ class Proposal(BaseModel):
 
 # ── the four checks ───────────────────────────────────────────────────────────
 
+
 def _empty_proposals(book: list[dict], labels: dict[str, str] | None = None) -> list[Proposal]:
     """A card with a name on it and nothing else. It cannot ring, write, or have
     a birthday wished — whatever it was for is no longer in it."""
     out = []
     for p in book:
-        if (p.get("emailAddresses") or p.get("phoneNumbers")
-                or p.get("birthdays") or p.get("organizations")):
+        if (
+            p.get("emailAddresses")
+            or p.get("phoneNumbers")
+            or p.get("birthdays")
+            or p.get("organizations")
+        ):
             continue
         name = _display(p)
         if not name:
             continue
-        out.append(Proposal(
-            id=f"empty:{p['resourceName']}", kind="empty", contact=p["resourceName"],
-            name=name, before=name, after="—",
-            labels=_label_names(p, labels or {}),
-        ))
+        out.append(
+            Proposal(
+                id=f"empty:{p['resourceName']}",
+                kind="empty",
+                contact=p["resourceName"],
+                name=name,
+                before=name,
+                after="—",
+                labels=_label_names(p, labels or {}),
+            )
+        )
     return out
 
 
 def _duplicate_findings(book: list[dict]) -> list[Proposal]:
     """Pairs worth a second look, by the three things that actually repeat: the
     name, an address, a number. Reported only — Google's own merge is the tool."""
+
     def _digits(v: str) -> str:
         return re.sub(r"\D", "", v)[-8:]
 
@@ -307,12 +362,18 @@ def _duplicate_findings(book: list[dict]) -> list[Proposal]:
             continue
         seen.add(key)
         who = ", ".join(sorted({_display(p) or "—" for p in people}))
-        out.append(Proposal(
-            id=f"duplicate:{'+'.join(sorted(names))}", kind="duplicate",
-            contact=sorted(names)[0], name=who, before=who, after="",
-            payload={"shared": why, "value": value},
-            applicable=False,
-        ))
+        out.append(
+            Proposal(
+                id=f"duplicate:{'+'.join(sorted(names))}",
+                kind="duplicate",
+                contact=sorted(names)[0],
+                name=who,
+                before=who,
+                after="",
+                payload={"shared": why, "value": value},
+                applicable=False,
+            )
+        )
     return out
 
 
@@ -332,42 +393,62 @@ def _label_proposals(book: list[dict], labels: dict[str, str]) -> list[Proposal]
     for p in book:
         if _own_labels(p) or not _display(p):
             continue
-        org = next((o.get("name") or o.get("title") or ""
-                    for o in (p.get("organizations") or [])), "")
-        domains = {e.get("value", "").rsplit("@", 1)[-1].lower()
-                   for e in (p.get("emailAddresses") or []) if "@" in e.get("value", "")}
+        org = next(
+            (o.get("name") or o.get("title") or "" for o in (p.get("organizations") or [])), ""
+        )
+        domains = {
+            e.get("value", "").rsplit("@", 1)[-1].lower()
+            for e in (p.get("emailAddresses") or [])
+            if "@" in e.get("value", "")
+        }
         business = domains - _FREEMAIL
         target = "Work" if org or business else "Private"
-        out.append(Proposal(
-            id=f"label:{target}:{p['resourceName']}", kind="label",
-            contact=p["resourceName"], name=_display(p),
-            after=target, sure=bool(org or business),
-            context=_about(p), labels=_label_names(p, labels),
-        ))
+        out.append(
+            Proposal(
+                id=f"label:{target}:{p['resourceName']}",
+                kind="label",
+                contact=p["resourceName"],
+                name=_display(p),
+                after=target,
+                sure=bool(org or business),
+                context=_about(p),
+                labels=_label_names(p, labels),
+            )
+        )
     return out
 
 
-async def _spelling_proposals(author: Llm | None, book: list[dict],
-                              labels: dict[str, str]) -> list[Proposal]:
+async def _spelling_proposals(
+    author: Llm | None, book: list[dict], labels: dict[str, str]
+) -> list[Proposal]:
     candidates = [p for p in book if _display(p) and not _has_diacritics(_display(p))]
     if author is None or not candidates:
         return []
     out: list[Proposal] = []
     for start in range(0, len(candidates), _BATCH):
-        chunk = candidates[start:start + _BATCH]
+        chunk = candidates[start : start + _BATCH]
         listing = "\n".join(
-            json.dumps({"id": p["resourceName"],
-                        "given": _name(p).get("givenName", ""),
-                        "family": _name(p).get("familyName", "")}, ensure_ascii=False)
-            for p in chunk)
+            json.dumps(
+                {
+                    "id": p["resourceName"],
+                    "given": _name(p).get("givenName", ""),
+                    "family": _name(p).get("familyName", ""),
+                },
+                ensure_ascii=False,
+            )
+            for p in chunk
+        )
         try:
             # Restoring a name is a judgement about a person, not a lookup: no
             # dictionary can tell Šimić from Simić, and getting it wrong renames
             # somebody in their own address book. Full effort, and a human
             # confirming every line.
             resp = await author.create(
-                think=True, effort="high", schema=_SPELL_SCHEMA,
-                max_tokens=16000, system=_SPELL_SYSTEM,
+                think=True,
+                effort="high",
+                schema=_SPELL_SCHEMA,
+                max_tokens=16000,
+                system=_SPELL_SYSTEM,
                 messages=[{"role": "user", "content": listing}],
             )
             answer = json.loads(next(b.text for b in resp.content if b.type == "text"))
@@ -385,17 +466,24 @@ async def _spelling_proposals(author: Llm | None, book: list[dict],
                 continue
             if not _has_diacritics(f"{given}{family}"):
                 continue  # a change that adds no diacritic is not this check's business
-            out.append(Proposal(
-                id=f"spelling:{p['resourceName']}", kind="spelling",
-                contact=p["resourceName"], name=_display(p),
-                labels=_label_names(p, labels),
-                before=_display(p), after=" ".join(x for x in (given, family) if x),
-                sure=bool(item.get("confident")),
-                payload={"givenName": given, "familyName": family},
-            ))
+            out.append(
+                Proposal(
+                    id=f"spelling:{p['resourceName']}",
+                    kind="spelling",
+                    contact=p["resourceName"],
+                    name=_display(p),
+                    labels=_label_names(p, labels),
+                    before=_display(p),
+                    after=" ".join(x for x in (given, family) if x),
+                    sure=bool(item.get("confident")),
+                    payload={"givenName": given, "familyName": family},
+                )
+            )
     return out
 
+
 # ── what a row is ─────────────────────────────────────────────────────────────
+
 
 class Suggestion(BaseModel):
     given: str
@@ -415,8 +503,8 @@ class PersonRow(BaseModel):
     name: str
     given: str = ""
     family: str = ""
-    born: str = ""          # YYYY-MM-DD, or "" — a birthday with no year is not one
-    born_raw: str = ""      # what Google holds when it is not a full date
+    born: str = ""  # YYYY-MM-DD, or "" — a birthday with no year is not one
+    born_raw: str = ""  # what Google holds when it is not a full date
     labels: list[str] = Field(default_factory=list)
     context: str = ""
     empty: bool = False
@@ -432,7 +520,7 @@ class Finding(BaseModel):
 
     id: str
     who: str
-    shared: str      # name | email | phone; the page words it
+    shared: str  # name | email | phone; the page words it
     value: str
 
 
@@ -443,7 +531,7 @@ class ApplyItem(BaseModel):
     id: str = Field(..., max_length=200)
     given: str = Field("", max_length=200)
     family: str = Field("", max_length=200)
-    born: str = Field("", max_length=10)     # YYYY-MM-DD, or "" to leave/clear
+    born: str = Field("", max_length=10)  # YYYY-MM-DD, or "" to leave/clear
     target: str = Field("", max_length=100)  # which label to file under
     remove: bool = False
 
@@ -471,8 +559,11 @@ def _rename(person: dict, given: str, family: str) -> dict:
 def _extra_name(person: dict) -> str:
     """Anything in the name beyond given and family, for the row to show. Hiding
     it is how it got deleted."""
-    kept = {k: v for k, v in _name(person).items()
-            if k not in (*_DERIVED_NAME, "givenName", "familyName") and v}
+    kept = {
+        k: v
+        for k, v in _name(person).items()
+        if k not in (*_DERIVED_NAME, "givenName", "familyName") and v
+    }
     return " · ".join(f"{k}: {v}" for k, v in sorted(kept.items()))
 
 
@@ -516,7 +607,7 @@ def _born_of(person: dict) -> tuple[str, str]:
 
 
 def _parse_born(value: str) -> dict | None:
-    """"YYYY-MM-DD" into Google's shape, or None when it is not a whole date."""
+    """ "YYYY-MM-DD" into Google's shape, or None when it is not a whole date."""
     parts = value.strip().split("-")
     if len(parts) != 3:
         return None
@@ -530,6 +621,7 @@ def _parse_born(value: str) -> dict | None:
 
 # ── endpoints ─────────────────────────────────────────────────────────────────
 
+
 @router.get("/survey")
 async def survey(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     """What the book looks like, without spending a model call on it."""
@@ -538,11 +630,13 @@ async def survey(request: Request, _admin: AuthUser = Depends(require_admin)) ->
     labels = await _labels(token)
     return {
         "contacts": len(book),
-        "labels": {name: sum(1 for p in book if rid in _own_labels(p))
-                   for name, rid in labels.items()},
+        "labels": {
+            name: sum(1 for p in book if rid in _own_labels(p)) for name, rid in labels.items()
+        },
         "unlabelled": sum(1 for p in book if _display(p) and not _own_labels(p)),
-        "without_diacritics": sum(1 for p in book
-                                  if _display(p) and not _has_diacritics(_display(p))),
+        "without_diacritics": sum(
+            1 for p in book if _display(p) and not _has_diacritics(_display(p))
+        ),
         "without_birthday": sum(1 for p in book if not p.get("birthdays")),
         "empty": len(_empty_proposals(book, labels)),
         "duplicates": len(_duplicate_findings(book)),
@@ -577,26 +671,34 @@ async def proposals(request: Request, _admin: AuthUser = Depends(require_admin))
         was = _name(person)
         born, raw = _born_of(person)
         fix = spelling.get(rid)
-        rows.append(PersonRow(
-            id=rid, name=name,
-            # The suggested spelling is what the field STARTS as, so accepting it
-            # is doing nothing and rejecting it is typing over it.
-            given=(fix.payload.get("givenName") if fix else None) or was.get("givenName", ""),
-            family=(fix.payload.get("familyName") if fix else None) or was.get("familyName", ""),
-            born=born, born_raw=raw,
-            labels=_label_names(person, labels) or (
-                [filing[rid].after] if rid in filing else []),
-            context=" · ".join(
-                [e["value"] for e in (person.get("emailAddresses") or []) if e.get("value")]
-                + [n["value"] for n in (person.get("phoneNumbers") or []) if n.get("value")]
-            )[:120],
-            empty=rid in empty,
-            extra=_extra_name(person),
-            suggest=Suggestion(
-                given=fix.payload.get("givenName", ""), family=fix.payload.get("familyName", ""),
-                sure=fix.sure,
-            ) if fix else None,
-        ))
+        rows.append(
+            PersonRow(
+                id=rid,
+                name=name,
+                # The suggested spelling is what the field STARTS as, so accepting it
+                # is doing nothing and rejecting it is typing over it.
+                given=(fix.payload.get("givenName") if fix else None) or was.get("givenName", ""),
+                family=(fix.payload.get("familyName") if fix else None)
+                or was.get("familyName", ""),
+                born=born,
+                born_raw=raw,
+                labels=_label_names(person, labels)
+                or ([filing[rid].after] if rid in filing else []),
+                context=" · ".join(
+                    [e["value"] for e in (person.get("emailAddresses") or []) if e.get("value")]
+                    + [n["value"] for n in (person.get("phoneNumbers") or []) if n.get("value")]
+                )[:120],
+                empty=rid in empty,
+                extra=_extra_name(person),
+                suggest=Suggestion(
+                    given=fix.payload.get("givenName", ""),
+                    family=fix.payload.get("familyName", ""),
+                    sure=fix.sure,
+                )
+                if fix
+                else None,
+            )
+        )
 
     rows.sort(key=lambda r: plain(r.name))
     return {
@@ -604,8 +706,10 @@ async def proposals(request: Request, _admin: AuthUser = Depends(require_admin))
         "assistant": author is not None,
         "suggested": sum(1 for r in rows if r.suggest),
         "people": [r.model_dump() for r in rows],
-        "duplicates": [Finding(id=f.id, who=f.name, **f.payload).model_dump()
-                       for f in _duplicate_findings(book)],
+        "duplicates": [
+            Finding(id=f.id, who=f.name, **f.payload).model_dump()
+            for f in _duplicate_findings(book)
+        ],
     }
 
 
@@ -615,7 +719,7 @@ class _Plan:
     labels: dict[str, str]
     done: list[str] = field(default_factory=list)
     failed: list[dict] = field(default_factory=list)
-    write: dict[str, dict] = field(default_factory=dict)   # person → the complete body to send
+    write: dict[str, dict] = field(default_factory=dict)  # person → the complete body to send
     remove: list[str] = field(default_factory=list)
     add_to_label: defaultdict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     drop_from_label: defaultdict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
@@ -690,11 +794,13 @@ async def _send_writes(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
     # into Google's per-minute quota and came back as a wall of 429s.
     ids = list(plan.write)
     for start in range(0, len(ids), _BATCH_WRITE):
-        chunk = {rid: plan.write[rid] for rid in ids[start:start + _BATCH_WRITE]}
+        chunk = {rid: plan.write[rid] for rid in ids[start : start + _BATCH_WRITE]}
         try:
-            r = await c.post(f"{_PEOPLE}/people:batchUpdateContacts", headers=head,
-                             json={"contacts": chunk, "updateMask": _WRITE_MASK,
-                                   "readMask": _WRITE_MASK})
+            r = await c.post(
+                f"{_PEOPLE}/people:batchUpdateContacts",
+                headers=head,
+                json={"contacts": chunk, "updateMask": _WRITE_MASK, "readMask": _WRITE_MASK},
+            )
             if r.status_code != 200:
                 raise ValueError(_why(r))
             results = r.json().get("updateResult", {})
@@ -715,10 +821,11 @@ async def _send_writes(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
 
 async def _send_removals(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
     for start in range(0, len(plan.remove), _BATCH_WRITE):
-        chunk = plan.remove[start:start + _BATCH_WRITE]
+        chunk = plan.remove[start : start + _BATCH_WRITE]
         try:
-            r = await c.post(f"{_PEOPLE}/people:batchDeleteContacts", headers=head,
-                             json={"resourceNames": chunk})
+            r = await c.post(
+                f"{_PEOPLE}/people:batchDeleteContacts", headers=head, json={"resourceNames": chunk}
+            )
             if r.status_code != 200:
                 raise ValueError(_why(r))
             plan.done += chunk
@@ -733,16 +840,22 @@ async def _send_filing(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
     # neither, if the second call is the one that fails.
     for group, people in plan.drop_from_label.items():
         try:
-            r = await c.post(f"{_PEOPLE}/{group}/members:modify", headers=head,
-                             json={"resourceNamesToRemove": people})
+            r = await c.post(
+                f"{_PEOPLE}/{group}/members:modify",
+                headers=head,
+                json={"resourceNamesToRemove": people},
+            )
             if r.status_code != 200:
                 raise ValueError(_why(r))
         except Exception as exc:
             log.warning("upkeep: unfiling from %s failed: %s", group, exc, exc_info=True)
     for group, people in plan.add_to_label.items():
         try:
-            r = await c.post(f"{_PEOPLE}/{group}/members:modify", headers=head,
-                             json={"resourceNamesToAdd": people})
+            r = await c.post(
+                f"{_PEOPLE}/{group}/members:modify",
+                headers=head,
+                json={"resourceNamesToAdd": people},
+            )
             if r.status_code != 200:
                 raise ValueError(_why(r))
             plan.done += people
@@ -753,8 +866,7 @@ async def _send_filing(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
 
 
 @router.post("/apply")
-async def apply(body: ApplyIn, request: Request,
-                _admin: AuthUser = Depends(require_admin)) -> dict:
+async def apply(body: ApplyIn, request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     """Write the rows that differ from the book, and nothing else.
 
     The book is read again first. That is what turns a stale row into a loud
@@ -781,5 +893,6 @@ async def apply(body: ApplyIn, request: Request,
     if plan.done:
         await request.app.state.pool.execute(
             "INSERT INTO app_settings (key, value) VALUES ('contacts_sync_requested', '1') "
-            "ON CONFLICT (key) DO UPDATE SET value = '1'")
+            "ON CONFLICT (key) DO UPDATE SET value = '1'"
+        )
     return {"applied": len(set(plan.done)), "failed": plan.failed}

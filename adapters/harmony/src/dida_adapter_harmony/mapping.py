@@ -28,21 +28,21 @@ POWER_OFF_LABEL = "PowerOff"
 # there. Numbers / channel keys are deliberately omitted — with activity-based
 # control you pick an activity then navigate.
 REMOTE_KEYS: dict[str, tuple[tuple[str, ...], str]] = {
-    "up":        (("DirectionUp",), "Up"),
-    "down":      (("DirectionDown",), "Down"),
-    "left":      (("DirectionLeft",), "Left"),
-    "right":     (("DirectionRight",), "Right"),
-    "ok":        (("Select",), "Select"),
-    "back":      (("Back", "Exit"), "Back"),
-    "menu":      (("Menu",), "Menu"),
-    "play":      (("Play",), "Play"),
-    "pause":     (("Pause",), "Pause"),
-    "stop":      (("Stop",), "Stop"),
+    "up": (("DirectionUp",), "Up"),
+    "down": (("DirectionDown",), "Down"),
+    "left": (("DirectionLeft",), "Left"),
+    "right": (("DirectionRight",), "Right"),
+    "ok": (("Select",), "Select"),
+    "back": (("Back", "Exit"), "Back"),
+    "menu": (("Menu",), "Menu"),
+    "play": (("Play",), "Play"),
+    "pause": (("Pause",), "Pause"),
+    "stop": (("Stop",), "Stop"),
     "skip_back": (("Rewind",), "Rewind"),
-    "skip_fwd":  (("FastForward",), "Fast forward"),
-    "vol_down":  (("VolumeDown",), "Volume down"),
-    "vol_up":    (("VolumeUp",), "Volume up"),
-    "mute":      (("VolumeMute",), "Mute"),
+    "skip_fwd": (("FastForward",), "Fast forward"),
+    "vol_down": (("VolumeDown",), "Volume down"),
+    "vol_up": (("VolumeUp",), "Volume up"),
+    "mute": (("VolumeMute",), "Mute"),
 }
 
 
@@ -145,11 +145,7 @@ def build_button_map(rf_activities: dict, activity_id: object) -> dict[str, tupl
     activity leaves unmapped. A key absent from all of them is not
     in the result (its press is a no-op). Only plain `device_cmd` bindings are
     taken — layer toggles and activity-start keys are not remote presses."""
-    entry = (
-        (rf_activities or {}).get(str(activity_id))
-        or (rf_activities or {}).get("-1")
-        or {}
-    )
+    entry = (rf_activities or {}).get(str(activity_id)) or (rf_activities or {}).get("-1") or {}
     out: dict[str, tuple[str, str]] = {}
     for suffix, (candidates, _label) in REMOTE_KEYS.items():
         for cand in candidates:

@@ -29,9 +29,7 @@ def _statements(sql: str) -> list[str]:
     """Split a migration file into individual statements. Whole-line `--` comments
     are stripped FIRST (a `;` inside a comment must not split a statement), then
     the remaining code is split on `;`. Our DDL never embeds a `;` inside a statement."""
-    code = "\n".join(
-        line for line in sql.splitlines() if not line.strip().startswith("--")
-    )
+    code = "\n".join(line for line in sql.splitlines() if not line.strip().startswith("--"))
     return [s.strip() for s in code.split(";") if s.strip()]
 
 
@@ -47,7 +45,9 @@ async def apply_ch_migrations(client, migrations_dir: str | os.PathLike | None =
     d = Path(migrations_dir or DEFAULT_DIR)
     files = await asyncio.to_thread(_read_migrations, d)
     if not files:
-        raise RuntimeError(f"no ClickHouse migration files in {d} — refusing to run against an unmanaged schema")
+        raise RuntimeError(
+            f"no ClickHouse migration files in {d} — refusing to run against an unmanaged schema"
+        )
 
     await client.command(
         "CREATE TABLE IF NOT EXISTS ch_schema_migrations ("

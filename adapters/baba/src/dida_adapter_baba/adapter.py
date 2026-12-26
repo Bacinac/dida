@@ -89,15 +89,16 @@ log = logging.getLogger("dida.adapter.baba")
 
 
 def _spell_duration(seconds) -> str:
-    """"14 h 50 min" — the stay, as a phrase, for the line that reports it."""
+    """ "14 h 50 min" — the stay, as a phrase, for the line that reports it."""
     try:
         total = int(seconds)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return ""
     if total < 60:
         return f"{total} s"
     h, m = divmod(total // 60, 60)
     return f"{h} h {m} min" if h else f"{m} min"
+
 
 NAMESPACE = "baba"
 
@@ -167,8 +168,10 @@ _HEALTH_PARTS = {"watchdog": "Service watchdog", "backup": "Backup"}
 # The states BABA itself calls a fault (`ok` is false for them, routes_health.py).
 # `off`/`none` mean the safety net is not installed on that host, which is a fact
 # about the host, not a failure.
-_HEALTH_FAULTS = {"watchdog": frozenset({"gave_up", "stale"}),
-                  "backup": frozenset({"failed", "overdue"})}
+_HEALTH_FAULTS = {
+    "watchdog": frozenset({"gave_up", "stale"}),
+    "backup": frozenset({"failed", "overdue"}),
+}
 # BABA reads the lamp off the DEVICE on every request, so this is how quickly DIDA
 # learns about a change made outside it — the vendor's app, or the camera's own
 # schedule, which stays in place as the fallback for the nights DIDA is down.
@@ -208,8 +211,9 @@ def _descriptor_site(value: object) -> str | None:
 
 # go2rtc (host-net on the BABA box) exposes each camera under its stream name.
 # These are the canonical API paths; the UI pulls pixels straight from here.
-def _descriptor(go2rtc: str, name: str, api_url: str = "", baba_id: str = "",
-                site: str = "") -> str:
+def _descriptor(
+    go2rtc: str, name: str, api_url: str = "", baba_id: str = "", site: str = ""
+) -> str:
     base = go2rtc.rstrip("/")
     desc: dict[str, str] = {
         "stream": name,
@@ -316,13 +320,13 @@ class BabaAdapter:
         # Identity: BABA's camera UUID — unique across installs, so every catalog
         # below stays flat. Only the slug -> uuid map (the media plane's, since
         # go2rtc knows slugs) is per install: slugs collide between two BABAs.
-        self._sites: dict[str, _Site] = {}       # site key -> live location
+        self._sites: dict[str, _Site] = {}  # site key -> live location
         self._camera_names: dict[str, str] = {}  # uuid -> authoritative BABA name
         # Identity is the UUID one level down too: the state snapshot keys zones and
         # scenes by THEIR uuid, and the roster maps that uuid -> display name. So a
         # zone/scene rename in BABA is pure display here — it never re-keys.
-        self._zone_names: dict[str, str] = {}    # zone uuid -> name
-        self._scene_names: dict[str, str] = {}   # scene-region uuid -> name
+        self._zone_names: dict[str, str] = {}  # zone uuid -> name
+        self._scene_names: dict[str, str] = {}  # scene-region uuid -> name
         # scene-region uuid -> the PLACE it watches (None for a region that
         # stands for itself, like a gate). `scenes` is keyed by region uuid and
         # `parked` by place, and this is the only thing that joins them: two
@@ -336,11 +340,11 @@ class BabaAdapter:
         # Zones BABA's roster declares switched off. BABA stops evaluating them, so
         # the last value it sent would otherwise stand forever.
         self._disabled_zones: set[str] = set()
-        self._known_cameras: set[str] = set()    # uuids announced
-        self._known_zones: set[str] = set()      # zone entity_ids announced
-        self._known_scenes: set[str] = set()     # scene-region entity_ids announced
-        self._known_bells: set[str] = set()      # bell entity_ids announced
-        self._known_lenses: set[str] = set()     # lens entity_ids announced
+        self._known_cameras: set[str] = set()  # uuids announced
+        self._known_zones: set[str] = set()  # zone entity_ids announced
+        self._known_scenes: set[str] = set()  # scene-region entity_ids announced
+        self._known_bells: set[str] = set()  # bell entity_ids announced
+        self._known_lenses: set[str] = set()  # lens entity_ids announced
         self._known_site_health: set[str] = set()  # install health entity_ids announced
         # (site key, part) -> the state last journalled, seeded from current_state so
         # a restart neither repeats a fault nor misses one that began while down.
@@ -349,23 +353,25 @@ class BabaAdapter:
         # (`toggle` has to know what it is toggling), and which cameras have a lamp
         # at all. The state cache is a mirror of the device, never a substitute for
         # it — every command reads the answer back and publishes THAT.
-        self._known_lights: set[str] = set()     # light entity_ids announced
+        self._known_lights: set[str] = set()  # light entity_ids announced
         self._light_state: dict[str, tuple[bool, int]] = {}  # camera uuid -> (on, bright)
-        self._has_light: dict[str, bool] = {}    # camera uuid -> the device has a lamp
+        self._has_light: dict[str, bool] = {}  # camera uuid -> the device has a lamp
         self._lamp_recheck: dict[str, float] = {}  # camera uuid -> not before this monotonic time
-        self._light_fails: dict[str, int] = {}   # camera uuid -> reads that failed in a row
-        self._light_said: dict[str, float] = {}  # camera uuid -> when it may be complained about again
-        self._drop_said: dict[str, float] = {}   # kind of drop -> when it may be warned about again
+        self._light_fails: dict[str, int] = {}  # camera uuid -> reads that failed in a row
+        self._light_said: dict[
+            str, float
+        ] = {}  # camera uuid -> when it may be complained about again
+        self._drop_said: dict[str, float] = {}  # kind of drop -> when it may be warned about again
         # Persons are NOT roster catalog — they appear inline in the state snapshot
         # (identities: {gid: name}), so they self-manage: announced on first sight,
         # set "absent" when a snapshot no longer lists them, dropped only with their
         # camera. gid is a STABLE re-ID id, so a person keeps one entity per camera.
-        self._known_persons: set[str] = set()    # person entity_ids announced
+        self._known_persons: set[str] = set()  # person entity_ids announced
         self._person_names: dict[str, str] = {}  # gid -> name (last inline value, for absent pubs)
         # Pets/vehicles mirror the person model exactly, but from the parallel
         # `object_identities` map (kept separate from `identities` so people-logic
         # never sees a car as a person). Same self-managing lifecycle.
-        self._known_objects: set[str] = set()    # pet/vehicle entity_ids announced
+        self._known_objects: set[str] = set()  # pet/vehicle entity_ids announced
         self._object_names: dict[str, str] = {}  # gid -> name (last inline value)
         self._last: dict[tuple[str, str], object] = {}  # (entity, cap) -> last published
         self._reach: dict[str, bool] = {}  # camera uuid -> reachability last asserted
@@ -399,8 +405,10 @@ class BabaAdapter:
         incomplete = self._incomplete_sites()
         if incomplete:
             self.status.error(
-                " · ".join(f"{n}: no NATS address — the location cannot connect"
-                           for n in incomplete))
+                " · ".join(
+                    f"{n}: no NATS address — the location cannot connect" for n in incomplete
+                )
+            )
             return
         if not self._sites:
             # An installation with no location yet is onboarding, not broken — that
@@ -412,8 +420,11 @@ class BabaAdapter:
             else:
                 self.status.idle("add a BABA location in Settings → Adapters")
             return
-        broken = [f"{s.name}: {s.error or s.media_error}"
-                  for s in self._sites.values() if s.error or s.media_error]
+        broken = [
+            f"{s.name}: {s.error or s.media_error}"
+            for s in self._sites.values()
+            if s.error or s.media_error
+        ]
         if broken:
             self.status.error(" · ".join(broken))
             return
@@ -426,7 +437,6 @@ class BabaAdapter:
     def _cam_dev(self, camera_id: str) -> str:
         """`baba:<UUID>` — the stable entity id. BABA's UUID IS the identity."""
         return f"{NAMESPACE}:{camera_id}"
-
 
     # ---------------------------------------------------------------- discovery
     # A BABA install names itself: its api answers /version on 8080 with
@@ -449,7 +459,7 @@ class BabaAdapter:
     async def _port_open(ip: str, port: int, timeout_s: float = 0.6) -> bool:
         try:
             _, w = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout=timeout_s)
-        except (OSError, TimeoutError):
+        except OSError, TimeoutError:
             return False
         w.close()
         with contextlib.suppress(Exception):
@@ -461,10 +471,11 @@ class BabaAdapter:
             return None
         assert self._session is not None
         try:
-            async with self._session.get(f"http://{ip}:{self.API_PORT}/version",
-                                         timeout=aiohttp.ClientTimeout(total=4)) as r:
+            async with self._session.get(
+                f"http://{ip}:{self.API_PORT}/version", timeout=aiohttp.ClientTimeout(total=4)
+            ) as r:
                 about = await r.json() if r.status == 200 else None
-        except (aiohttp.ClientError, TimeoutError, ValueError):
+        except aiohttp.ClientError, TimeoutError, ValueError:
             return None
         if not isinstance(about, dict) or about.get("product") != "baba":
             return None
@@ -485,18 +496,23 @@ class BabaAdapter:
             if ip in configured:
                 continue
             ver = f" · v{f['version']}" if f["version"] else ""
-            note = ("" if f["nats_url"]
-                    else " · no reachable NATS port — enter its address yourself")
-            devices.append({
-                "label": f"BABA at {ip}{ver}{note}",
-                "appendJson": {"sites": {
-                    "name": f"BABA {ip.rsplit('.', 1)[-1]}",
-                    "nats_url": f["nats_url"],
-                    "api_url": f"http://{ip}:{self.API_PORT}",
-                    "go2rtc": f"http://{ip}:{self.GO2RTC_PORT}",
-                }},
-            })
-        log.info("baba discover: %d install(s) across %s", len(devices), ", ".join(subnets) or "nothing")
+            note = "" if f["nats_url"] else " · no reachable NATS port — enter its address yourself"
+            devices.append(
+                {
+                    "label": f"BABA at {ip}{ver}{note}",
+                    "appendJson": {
+                        "sites": {
+                            "name": f"BABA {ip.rsplit('.', 1)[-1]}",
+                            "nats_url": f["nats_url"],
+                            "api_url": f"http://{ip}:{self.API_PORT}",
+                            "go2rtc": f"http://{ip}:{self.GO2RTC_PORT}",
+                        }
+                    },
+                }
+            )
+        log.info(
+            "baba discover: %d install(s) across %s", len(devices), ", ".join(subnets) or "nothing"
+        )
         return {"devices": devices}
 
     # ------------------------------------------------------------------- start
@@ -546,7 +562,8 @@ class BabaAdapter:
                         except Exception as exc:
                             await self._cameras_unreachable(
                                 await self._cameras_of(cfg.name),
-                                f"{cfg.name}: cannot connect ({exc})")
+                                f"{cfg.name}: cannot connect ({exc})",
+                            )
                             raise
                         # Mark active ONLY after a successful connect — else a failed
                         # first connect (that box down) would leave cfg == active,
@@ -638,10 +655,14 @@ class BabaAdapter:
         await site.nc.subscribe(HEALTH_SUBJECT, cb=partial(self._on_health, site))
         # Names every subject, so this line stays the answer to "what is this
         # mirror actually reading" — it listed three while subscribing to four.
-        log.info("baba: subscribed %s on %s (%s)",
-                 " + ".join((STATE_SUBJECT, BELL_SUBJECT, PLACE_SUBJECT, HEALTH_SUBJECT,
-                             ROSTER_SUBJECT)),
-                 host, site.name)
+        log.info(
+            "baba: subscribed %s on %s (%s)",
+            " + ".join(
+                (STATE_SUBJECT, BELL_SUBJECT, PLACE_SUBJECT, HEALTH_SUBJECT, ROSTER_SUBJECT)
+            ),
+            host,
+            site.name,
+        )
         self._ok_status()
 
     async def _request_roster(self, site: _Site) -> None:
@@ -652,9 +673,12 @@ class BabaAdapter:
         try:
             reply = await site.nc.request(ROSTER_REQUEST, b"", timeout=8)
         except (nats.errors.NoRespondersError, nats.errors.TimeoutError) as exc:
-            log.warning("baba: roster request got no reply from %s (%s) — zones and scenes "
-                        "stay unnamed and their state is skipped until it publishes one",
-                        site.name, exc)
+            log.warning(
+                "baba: roster request got no reply from %s (%s) — zones and scenes "
+                "stay unnamed and their state is skipped until it publishes one",
+                site.name,
+                exc,
+            )
             return
         await self._on_roster(site, reply)
 
@@ -666,10 +690,12 @@ class BabaAdapter:
                 quiet = now - site.heard
                 if quiet > SILENCE_S:
                     await self._cameras_unreachable(
-                        site.roster, f"{site.name}: no state from BABA for {int(quiet)} s")
+                        site.roster, f"{site.name}: no state from BABA for {int(quiet)} s"
+                    )
                 if site.health_heard is not None and now - site.health_heard > SILENCE_S:
                     await self._site_unreachable(
-                        site, f"no health report from BABA for {int(now - site.health_heard)} s")
+                        site, f"no health report from BABA for {int(now - site.health_heard)} s"
+                    )
 
     async def _cameras_of(self, site_name: str) -> list[str]:
         """The cameras a location reported before, from their descriptors — all
@@ -677,8 +703,11 @@ class BabaAdapter:
         if self.broker is None:
             return []
         rows = await self.broker.call("state", prefix=f"{NAMESPACE}:", capabilities=["camera"])
-        return [r["entity_id"].removeprefix(f"{NAMESPACE}:") for r in rows
-                if _descriptor_site(r["value"]) == site_name]
+        return [
+            r["entity_id"].removeprefix(f"{NAMESPACE}:")
+            for r in rows
+            if _descriptor_site(r["value"]) == site_name
+        ]
 
     async def _cameras_unreachable(self, cameras, detail: str) -> None:
         """Every camera of a location that stopped talking: its last snapshot is no
@@ -703,7 +732,7 @@ class BabaAdapter:
         site.heard = time.monotonic()
         try:
             st = json.loads(msg.data)
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             self._dropped(f"state:{msg.subject}", "baba: undecodable state on %s", msg.subject)
             return
         cid = st.get("camera_id") if isinstance(st, dict) else None
@@ -742,7 +771,11 @@ class BabaAdapter:
         if self._reach.get(cid) is reachable:
             return
         self._reach[cid] = reachable
-        detail = "" if reachable else f"{self._camera_names.get(cid, cid)}: BABA has no picture from the camera"
+        detail = (
+            ""
+            if reachable
+            else f"{self._camera_names.get(cid, cid)}: BABA has no picture from the camera"
+        )
         if not reachable:
             log.warning("baba: %s (since %s)", detail, st.get("since"))
         await set_reachable(self._bus, dev, NAMESPACE, reachable, detail=detail)
@@ -757,13 +790,20 @@ class BabaAdapter:
         if isinstance(zones, dict):
             for zid, occupied in zones.items():
                 if str(zid) not in self._zone_names:
-                    log.warning("baba: state has zone %s on %s, roster does not — skipping",
-                                zid, self._camera_names.get(cid, cid))
+                    log.warning(
+                        "baba: state has zone %s on %s, roster does not — skipping",
+                        zid,
+                        self._camera_names.get(cid, cid),
+                    )
                     continue
                 self._register_zone(cid, str(zid))
-                self._pub(f"{dev}:zone:{zid}", "occupancy",
-                          bool(occupied) and str(zid) not in self._disabled_zones,
-                          name=self._zone_names[str(zid)], device=dev)
+                self._pub(
+                    f"{dev}:zone:{zid}",
+                    "occupancy",
+                    bool(occupied) and str(zid) not in self._disabled_zones,
+                    name=self._zone_names[str(zid)],
+                    device=dev,
+                )
 
     def _mirror_scenes(self, st: dict, cid: str, dev: str) -> None:
         # `scenes` only appears once a region has an evaluated state — BABA omits
@@ -784,13 +824,15 @@ class BabaAdapter:
         if isinstance(scenes, dict):
             for rid, value in scenes.items():
                 if str(rid) not in self._scene_names:
-                    log.warning("baba: state has scene %s on %s, roster does not — skipping",
-                                rid, self._camera_names.get(cid, cid))
+                    log.warning(
+                        "baba: state has scene %s on %s, roster does not — skipping",
+                        rid,
+                        self._camera_names.get(cid, cid),
+                    )
                     continue
                 self._register_scene(cid, str(rid))
                 label = self._scene_names[str(rid)]
-                self._pub(f"{dev}:scene:{rid}", "scene_state", str(value),
-                          name=label, device=dev)
+                self._pub(f"{dev}:scene:{rid}", "scene_state", str(value), name=label, device=dev)
                 # Occupied-but-unnamed is a real state, distinct from empty:
                 # BABA's registry holds `unknown` from the moment a car parks
                 # until its plate is read minutes later, and mapping that to ""
@@ -805,8 +847,7 @@ class BabaAdapter:
                     if isinstance(pv, dict)
                     else ""
                 )
-                self._pub(f"{dev}:scene:{rid}", "parked_vehicle", vehicle,
-                          name=label, device=dev)
+                self._pub(f"{dev}:scene:{rid}", "parked_vehicle", vehicle, name=label, device=dev)
 
     def _mirror_identities(self, st: dict, cid: str, dev: str) -> None:
         # `identities` = {gid: name} lists the people PRESENT right now; the parallel
@@ -830,24 +871,34 @@ class BabaAdapter:
                 if src not in ("face", "body"):
                     # BABA lists a present person but no valid source — mirror presence
                     # at the weaker rung rather than drop the sighting or invent "face".
-                    self._dropped(f"source:{cid}", "baba: identity %s on %s has source %r — treating as body",
-                                  gid, self._camera_names.get(cid, cid), src)
+                    self._dropped(
+                        f"source:{cid}",
+                        "baba: identity %s on %s has source %r — treating as body",
+                        gid,
+                        self._camera_names.get(cid, cid),
+                        src,
+                    )
                     src = "body"
                 self._person_names[gid] = str(pname) if pname else gid
                 eid = f"{dev}:person:{gid}"
                 present.add(eid)
                 self._register_person(cid, gid)
                 self._pub(eid, "identity_presence", src, name=self._person_names[gid], device=dev)
-                self._pub(eid, "identity_since", str(sinces.get(gid) or ""),
-                          name=self._person_names[gid], device=dev)
+                self._pub(
+                    eid,
+                    "identity_since",
+                    str(sinces.get(gid) or ""),
+                    name=self._person_names[gid],
+                    device=dev,
+                )
         # Anyone previously seen on THIS camera but not in this snapshot → absent.
         for eid in self._known_persons:
             if eid.startswith(f"{dev}:person:") and eid not in present:
                 gid = eid.rsplit(":", 1)[-1]
-                self._pub(eid, "identity_presence", "absent",
-                          name=self._person_names.get(gid), device=dev)
-                self._pub(eid, "identity_since", "",
-                          name=self._person_names.get(gid), device=dev)
+                self._pub(
+                    eid, "identity_presence", "absent", name=self._person_names.get(gid), device=dev
+                )
+                self._pub(eid, "identity_since", "", name=self._person_names.get(gid), device=dev)
 
     def _mirror_objects(self, st: dict, cid: str, dev: str) -> None:
         # `object_identities` = {gid: name} lists the PET/VEHICLE subjects present now;
@@ -867,8 +918,13 @@ class BabaAdapter:
                     # The value IS the kind; without a valid one there's nothing sound
                     # to publish. BABA always sends the parallel kind, so this is a real
                     # inconsistency — skip loudly rather than invent one.
-                    self._dropped(f"kind:{cid}", "baba: object %s on %s has kind %r — skipping",
-                                  gid, self._camera_names.get(cid, cid), kind)
+                    self._dropped(
+                        f"kind:{cid}",
+                        "baba: object %s on %s has kind %r — skipping",
+                        gid,
+                        self._camera_names.get(cid, cid),
+                        kind,
+                    )
                     continue
                 self._object_names[gid] = str(oname) if oname else gid
                 eid = f"{dev}:object:{gid}"
@@ -878,14 +934,15 @@ class BabaAdapter:
         for eid in self._known_objects:
             if eid.startswith(f"{dev}:object:") and eid not in present_obj:
                 gid = eid.rsplit(":", 1)[-1]
-                self._pub(eid, "object_presence", "absent",
-                          name=self._object_names.get(gid), device=dev)
+                self._pub(
+                    eid, "object_presence", "absent", name=self._object_names.get(gid), device=dev
+                )
 
     async def _on_bell(self, site: _Site, msg) -> None:
         """A doorbell press — momentary, so never deduped."""
         try:
             ev = json.loads(msg.data)
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(ev, dict):
             return
@@ -900,8 +957,7 @@ class BabaAdapter:
             return
         dev = self._cam_dev(cid)
         self._announce_bell(cid)
-        self._pub(f"{dev}:bell", "button", action,
-                  name="Doorbell button", device=dev, dedup=False)
+        self._pub(f"{dev}:bell", "button", action, name="Doorbell button", device=dev, dedup=False)
 
     async def _on_place(self, site: _Site, msg) -> None:
         """A car arrived at a place, or left it — onto that place's timeline.
@@ -917,7 +973,7 @@ class BabaAdapter:
         """
         try:
             ev = json.loads(msg.data)
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(ev, dict):
             return
@@ -925,34 +981,54 @@ class BabaAdapter:
         if not all(isinstance(v, str) and v for v in (cid, place, kind)):
             return
         if kind not in PLACE_KINDS:
-            log.warning("baba: place event of unknown kind %r from %s — skipping", kind, msg.subject)
+            log.warning(
+                "baba: place event of unknown kind %r from %s — skipping", kind, msg.subject
+            )
             return
-        rid = next((r for r, pl in self._scene_places.items() if pl == place
-                    and self._scene_cams.get(r) == cid and r in self._scene_names), None)
+        rid = next(
+            (
+                r
+                for r, pl in self._scene_places.items()
+                if pl == place and self._scene_cams.get(r) == cid and r in self._scene_names
+            ),
+            None,
+        )
         if rid is None:
-            log.warning("baba: %s for place %s on %s, no region of that camera watches it — skipping",
-                        kind, place, self._camera_names.get(cid, cid))
+            log.warning(
+                "baba: %s for place %s on %s, no region of that camera watches it — skipping",
+                kind,
+                place,
+                self._camera_names.get(cid, cid),
+            )
             return
         dev = self._cam_dev(cid)
         who = ev.get("name") or ""
         stood = ev.get("stood_s")
         if kind == "vehicle_left":
-            message = (f"{who or 'A vehicle'} left {place}"
-                       + (f" after {_spell_duration(stood)}" if stood else ""))
+            message = f"{who or 'A vehicle'} left {place}" + (
+                f" after {_spell_duration(stood)}" if stood else ""
+            )
         else:
             message = f"{who or 'A vehicle'} arrived at {place}"
         await emit_journal(
-            self._bus, kind, entity_id=f"{dev}:scene:{rid}", device_key=dev,
-            source=f"adapter:{NAMESPACE}", severity="notice", message=message,
-            data={k: ev.get(k) for k in
-                  ("place", "name", "stood_s", "started_at", "ended_at", "evidence")},
+            self._bus,
+            kind,
+            entity_id=f"{dev}:scene:{rid}",
+            device_key=dev,
+            source=f"adapter:{NAMESPACE}",
+            severity="notice",
+            message=message,
+            data={
+                k: ev.get(k)
+                for k in ("place", "name", "stood_s", "started_at", "ended_at", "evidence")
+            },
         )
 
     # ------------------------------------------------------------ roster plane
     async def _on_roster(self, site: _Site, msg) -> None:
         try:
             r = json.loads(msg.data)
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             self._dropped(f"roster:{site.key}", "baba: undecodable roster from %s", site.name)
             return
         if not isinstance(r, dict):
@@ -1006,8 +1082,13 @@ class BabaAdapter:
             subs.add(f"{dev}:zone:{zid}")
             if z.get("enabled") is False:
                 self._disabled_zones.add(zid)
-                self._pub(f"{dev}:zone:{zid}", "occupancy", False,
-                          name=self._zone_names.get(zid), device=dev)
+                self._pub(
+                    f"{dev}:zone:{zid}",
+                    "occupancy",
+                    False,
+                    name=self._zone_names.get(zid),
+                    device=dev,
+                )
             else:
                 self._disabled_zones.discard(zid)
         return subs
@@ -1068,12 +1149,18 @@ class BabaAdapter:
             return
         live: set[str] = set().union(*(s.roster for s in self._sites.values()))
         live_subs: set[str] = set().union(*(s.live_subs for s in self._sites.values()))
-        keys = {dk for r in await self.broker.call("entities", own=True)
-                if (dk := r["device_key"]) and dk.startswith("baba:")}
+        keys = {
+            dk
+            for r in await self.broker.call("entities", own=True)
+            if (dk := r["device_key"]) and dk.startswith("baba:")
+        }
         # An install device is not a camera: it leaves with its location
         # (Settings → Adapters), never because a roster does not list it.
-        stale = sorted(dk for dk in keys
-                       if dk.removeprefix("baba:") not in live and not dk.startswith(_SITE_PREFIX))
+        stale = sorted(
+            dk
+            for dk in keys
+            if dk.removeprefix("baba:") not in live and not dk.startswith(_SITE_PREFIX)
+        )
         for dk in stale:
             # A PLACED entity outlives the prune. Its floor-plan spot and its room
             # are the operator's work, and BABA cannot give either back — so a
@@ -1106,16 +1193,23 @@ class BabaAdapter:
             self._known_objects = {o for o in self._known_objects if not o.startswith(f"{dk}:")}
             self._last = {k: v for k, v in self._last.items() if not k[0].startswith(dk)}
             if kept:
-                log.info("baba: pruned stale camera %s — kept %d placed entit%s "
-                         "(floor-plan/area placement survives; remove them in the UI)",
-                         dk, kept, "y" if kept == 1 else "ies")
+                log.info(
+                    "baba: pruned stale camera %s — kept %d placed entit%s "
+                    "(floor-plan/area placement survives; remove them in the UI)",
+                    dk,
+                    kept,
+                    "y" if kept == 1 else "ies",
+                )
             else:
                 log.info("baba: pruned stale camera %s (gone from roster)", dk)
 
         # Level 2: a zone/scene/bell a LIVE camera no longer has (typically renamed
         # in BABA — its name IS its key here, so the old one is left behind).
-        subs = [r for r in await self.broker.call("entities", own=True)
-                if (r["device_key"] or "").startswith("baba:") and r["entity_id"] != r["device_key"]]
+        subs = [
+            r
+            for r in await self.broker.call("entities", own=True)
+            if (r["device_key"] or "").startswith("baba:") and r["entity_id"] != r["device_key"]
+        ]
         for r in subs:
             eid, dk = r["entity_id"], r["device_key"]
             if not dk or dk.removeprefix("baba:") not in live:
@@ -1136,7 +1230,9 @@ class BabaAdapter:
                 continue
             # Same rule as the camera level: drop the value it can no longer
             # stand behind, but keep a row somebody placed on the plan.
-            placed = (await self.broker.call("forget", entity_ids=[eid], keep_placed=True))["kept"] > 0
+            placed = (await self.broker.call("forget", entity_ids=[eid], keep_placed=True))[
+                "kept"
+            ] > 0
             # Forgotten either way, so a region switched back on re-announces itself
             # onto the row (and the placement) that was waiting for it.
             self._known_zones.discard(eid)
@@ -1144,8 +1240,11 @@ class BabaAdapter:
             self._known_bells.discard(eid)
             self._last = {k: v for k, v in self._last.items() if k[0] != eid}
             if placed:
-                log.info("baba: %s gone from its camera's roster — kept, it is placed "
-                         "on the floor plan; remove it in the UI if it is really gone", eid)
+                log.info(
+                    "baba: %s gone from its camera's roster — kept, it is placed "
+                    "on the floor plan; remove it in the UI if it is really gone",
+                    eid,
+                )
             else:
                 log.info("baba: pruned stale %s (gone from its camera's roster)", eid)
 
@@ -1172,8 +1271,12 @@ class BabaAdapter:
                 except Exception as exc:
                     # Name the location: with several installs "media plane failed"
                     # alone leaves you guessing whose camera wall went dark.
-                    log.warning("baba: go2rtc failed for %s (retrying in 20s): %s",
-                                site.name, exc, exc_info=True)
+                    log.warning(
+                        "baba: go2rtc failed for %s (retrying in 20s): %s",
+                        site.name,
+                        exc,
+                        exc_info=True,
+                    )
                     # …and say it on the CARD, not only in the log. The badge read
                     # "ok · Cabin: 2 cams" for ten minutes while go2rtc rejected every
                     # request: the state plane was fine, so the count looked healthy,
@@ -1195,7 +1298,8 @@ class BabaAdapter:
         # media path with no `src` passes the same credential check and then answers
         # "stream not found" without opening a camera.
         async with self._session.get(  # type: ignore[union-attr]
-            f"{go2rtc.rstrip('/')}/api/stream.mp4", timeout=aiohttp.ClientTimeout(total=8),
+            f"{go2rtc.rstrip('/')}/api/stream.mp4",
+            timeout=aiohttp.ClientTimeout(total=8),
             headers=headers,
         ) as resp:
             if resp.status in (401, 403):
@@ -1211,8 +1315,13 @@ class BabaAdapter:
         api_url = site.cfg.api_url
         for slug, cid in site.camera_ids.items():
             dev = self._cam_dev(cid)
-            self._pub(dev, "camera", _descriptor(go2rtc, slug, api_url, cid, site.name),
-                      name=self._camera_names.get(cid), device=dev)
+            self._pub(
+                dev,
+                "camera",
+                _descriptor(go2rtc, slug, api_url, cid, site.name),
+                name=self._camera_names.get(cid),
+                device=dev,
+            )
         self._ok_status()
 
     # --------------------------------------------------------------- announcing
@@ -1232,11 +1341,26 @@ class BabaAdapter:
             return
         self._known_cameras.add(camera_id)
         self._last[key] = name
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=dev, adapter=NAMESPACE,
-            capabilities=["camera", "motion", "person_count", "object_class", "light_condition"],
-            name=name, device=dev, device_name=name,
-        )), log=log, name=f"announce {dev}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=dev,
+                    adapter=NAMESPACE,
+                    capabilities=[
+                        "camera",
+                        "motion",
+                        "person_count",
+                        "object_class",
+                        "light_condition",
+                    ],
+                    name=name,
+                    device=dev,
+                    device_name=name,
+                )
+            ),
+            log=log,
+            name=f"announce {dev}",
+        )
 
     def _register_zone(self, camera_id: str, zone_id: str) -> None:
         """A zone is a single-capability (occupancy) entity so the UI shows its NAME
@@ -1256,10 +1380,20 @@ class BabaAdapter:
             return
         self._known_zones.add(zid)
         self._last[key] = name
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=zid, adapter=NAMESPACE, capabilities=["occupancy"],
-            name=name, device=dev, device_name=self._camera_names.get(camera_id),
-        )), log=log, name=f"announce {zid}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=zid,
+                    adapter=NAMESPACE,
+                    capabilities=["occupancy"],
+                    name=name,
+                    device=dev,
+                    device_name=self._camera_names.get(camera_id),
+                )
+            ),
+            log=log,
+            name=f"announce {zid}",
+        )
 
     def _register_scene(self, camera_id: str, region_id: str) -> None:
         """A scene region is a single-capability (scene_state) entity, keyed by its
@@ -1282,10 +1416,20 @@ class BabaAdapter:
             return
         self._known_scenes.add(sid)
         self._last[key] = label
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=sid, adapter=NAMESPACE, capabilities=["scene_state", "parked_vehicle"],
-            name=label, device=dev, device_name=self._camera_names.get(camera_id),
-        )), log=log, name=f"announce {sid}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=sid,
+                    adapter=NAMESPACE,
+                    capabilities=["scene_state", "parked_vehicle"],
+                    name=label,
+                    device=dev,
+                    device_name=self._camera_names.get(camera_id),
+                )
+            ),
+            log=log,
+            name=f"announce {sid}",
+        )
 
     async def _rebuild_known_persons(self) -> None:
         """Reload the person entities we've already announced from the DB, so the
@@ -1296,8 +1440,11 @@ class BabaAdapter:
         if self.broker is None:
             return
         try:
-            rows = [r for r in await self.broker.call("entities", prefix=f"{NAMESPACE}:")
-                    if ":person:" in r["entity_id"]]
+            rows = [
+                r
+                for r in await self.broker.call("entities", prefix=f"{NAMESPACE}:")
+                if ":person:" in r["entity_id"]
+            ]
         except Exception:
             log.exception("baba: could not reload known persons from DB")
             return
@@ -1326,10 +1473,20 @@ class BabaAdapter:
             return
         self._known_persons.add(pid)
         self._last[key] = name
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=pid, adapter=NAMESPACE, capabilities=["identity_presence", "identity_since"],
-            name=name, device=dev, device_name=self._camera_names.get(camera_id),
-        )), log=log, name=f"announce {pid}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=pid,
+                    adapter=NAMESPACE,
+                    capabilities=["identity_presence", "identity_since"],
+                    name=name,
+                    device=dev,
+                    device_name=self._camera_names.get(camera_id),
+                )
+            ),
+            log=log,
+            name=f"announce {pid}",
+        )
 
     async def _rebuild_known_objects(self) -> None:
         """Reload announced pet/vehicle entities from the DB so presence survives a
@@ -1337,8 +1494,11 @@ class BabaAdapter:
         if self.broker is None:
             return
         try:
-            rows = [r for r in await self.broker.call("entities", prefix=f"{NAMESPACE}:")
-                    if ":object:" in r["entity_id"]]
+            rows = [
+                r
+                for r in await self.broker.call("entities", prefix=f"{NAMESPACE}:")
+                if ":object:" in r["entity_id"]
+            ]
         except Exception:
             log.exception("baba: could not reload known objects from DB")
             return
@@ -1365,10 +1525,20 @@ class BabaAdapter:
             return
         self._known_objects.add(oid)
         self._last[key] = name
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=oid, adapter=NAMESPACE, capabilities=["object_presence"],
-            name=name, device=dev, device_name=self._camera_names.get(camera_id),
-        )), log=log, name=f"announce {oid}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=oid,
+                    adapter=NAMESPACE,
+                    capabilities=["object_presence"],
+                    name=name,
+                    device=dev,
+                    device_name=self._camera_names.get(camera_id),
+                )
+            ),
+            log=log,
+            name=f"announce {oid}",
+        )
 
     def _announce_bell(self, camera_id: str) -> None:
         """A camera with a physical doorbell button gets a dedicated single-cap
@@ -1378,11 +1548,20 @@ class BabaAdapter:
         if bell in self._known_bells or self._bus is None:
             return
         self._known_bells.add(bell)
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=bell, adapter=NAMESPACE, capabilities=["button"],
-            name="Doorbell button", device=dev,
-            device_name=self._camera_names.get(camera_id),
-        )), log=log, name=f"announce {bell}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=bell,
+                    adapter=NAMESPACE,
+                    capabilities=["button"],
+                    name="Doorbell button",
+                    device=dev,
+                    device_name=self._camera_names.get(camera_id),
+                )
+            ),
+            log=log,
+            name=f"announce {bell}",
+        )
 
     def _announce_light(self, camera_id: str) -> None:
         """A camera's floodlight: an entity beside the camera, grouped under its card,
@@ -1394,11 +1573,20 @@ class BabaAdapter:
         if lamp in self._known_lights or self._bus is None:
             return
         self._known_lights.add(lamp)
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=lamp, adapter=NAMESPACE, capabilities=["on_off", "brightness", "binary"],
-            name=_LIGHT_NAME, device=dev,
-            device_name=self._camera_names.get(camera_id),
-        )), log=log, name=f"announce {lamp}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=lamp,
+                    adapter=NAMESPACE,
+                    capabilities=["on_off", "brightness", "binary"],
+                    name=_LIGHT_NAME,
+                    device=dev,
+                    device_name=self._camera_names.get(camera_id),
+                )
+            ),
+            log=log,
+            name=f"announce {lamp}",
+        )
 
     def _announce_lens(self, camera_id: str) -> None:
         dev = self._cam_dev(camera_id)
@@ -1406,11 +1594,20 @@ class BabaAdapter:
         if lens in self._known_lenses or self._bus is None:
             return
         self._known_lenses.add(lens)
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=lens, adapter=NAMESPACE, capabilities=["binary"],
-            name=_LENS_NAME, device=dev,
-            device_name=self._camera_names.get(camera_id),
-        )), log=log, name=f"announce {lens}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=lens,
+                    adapter=NAMESPACE,
+                    capabilities=["binary"],
+                    name=_LENS_NAME,
+                    device=dev,
+                    device_name=self._camera_names.get(camera_id),
+                )
+            ),
+            log=log,
+            name=f"announce {lens}",
+        )
 
     # ------------------------------------------------------------ health plane
     @staticmethod
@@ -1437,11 +1634,15 @@ class BabaAdapter:
         journal, which is the record a live state cannot be."""
         try:
             snap = json.loads(msg.data)
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
-            self._dropped(f"health:{site.key}", "baba: undecodable health snapshot from %s", site.name)
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
+            self._dropped(
+                f"health:{site.key}", "baba: undecodable health snapshot from %s", site.name
+            )
             return
         if not isinstance(snap, dict):
-            self._dropped(f"health:{site.key}", "baba: health snapshot from %s is not an object", site.name)
+            self._dropped(
+                f"health:{site.key}", "baba: health snapshot from %s is not an object", site.name
+            )
             return
         site.health_heard = time.monotonic()
         dev = self._site_dev(site)
@@ -1449,8 +1650,12 @@ class BabaAdapter:
             body = snap.get(part)
             state = body.get("state") if isinstance(body, dict) else None
             if not isinstance(state, str) or not state:
-                self._dropped(f"health:{site.key}:{part}",
-                              "baba: health snapshot from %s carries no %s state", site.name, part)
+                self._dropped(
+                    f"health:{site.key}:{part}",
+                    "baba: health snapshot from %s carries no %s state",
+                    site.name,
+                    part,
+                )
                 continue
             eid = f"{dev}:{part}"
             self._announce_site_health(site, eid, label)
@@ -1465,10 +1670,20 @@ class BabaAdapter:
         if eid in self._known_site_health or self._bus is None:
             return
         self._known_site_health.add(eid)
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=eid, adapter=NAMESPACE, capabilities=["text"],
-            name=label, device=self._site_dev(site), device_name=f"BABA {site.name}",
-        )), log=log, name=f"announce {eid}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=eid,
+                    adapter=NAMESPACE,
+                    capabilities=["text"],
+                    name=label,
+                    device=self._site_dev(site),
+                    device_name=f"BABA {site.name}",
+                )
+            ),
+            log=log,
+            name=f"announce {eid}",
+        )
 
     async def _journal_health(self, site: _Site, part: str, state: str, body: dict) -> None:
         k = (site.key, part)
@@ -1483,8 +1698,11 @@ class BabaAdapter:
         if failed:
             message = f"{site.name}: {_HEALTH_PARTS[part].lower()} {state}"
             if part == "watchdog":
-                gave_up = [c.get("name") for c in body.get("containers") or []
-                           if isinstance(c, dict) and c.get("gave_up")]
+                gave_up = [
+                    c.get("name")
+                    for c in body.get("containers") or []
+                    if isinstance(c, dict) and c.get("gave_up")
+                ]
                 if gave_up:
                     message += f" ({', '.join(str(n) for n in gave_up)})"
             elif body.get("error"):
@@ -1492,11 +1710,19 @@ class BabaAdapter:
         else:
             message = f"{site.name}: {_HEALTH_PARTS[part].lower()} {state} again"
         await emit_journal(
-            self._bus, "health_failed" if failed else "health_recovered",
-            entity_id=f"{dev}:{part}", device_key=dev, source=f"adapter:{NAMESPACE}",
-            severity="error" if failed else "notice", message=message,
-            data={"part": part, "state": state, "was": was, **{
-                f: body.get(f) for f in ("at", "last_ok_at", "next_at", "error") if f in body}},
+            self._bus,
+            "health_failed" if failed else "health_recovered",
+            entity_id=f"{dev}:{part}",
+            device_key=dev,
+            source=f"adapter:{NAMESPACE}",
+            severity="error" if failed else "notice",
+            message=message,
+            data={
+                "part": part,
+                "state": state,
+                "was": was,
+                **{f: body.get(f) for f in ("at", "last_ok_at", "next_at", "error") if f in body},
+            },
         )
 
     async def _site_unreachable(self, site: _Site, detail: str) -> None:
@@ -1526,7 +1752,9 @@ class BabaAdapter:
         return f"{site.cfg.api_url}/cameras/{camera_id}/light", site.cfg.archive_headers()
 
     async def _read_light(
-        self, site: _Site, camera_id: str,
+        self,
+        site: _Site,
+        camera_id: str,
     ) -> tuple[bool, int | None, bool | None] | None:
         """The lamp as the DEVICE has it (BABA reads through to the camera on every
         request), or None when this camera model has none. Raises on anything else —
@@ -1536,7 +1764,9 @@ class BabaAdapter:
             return None
         url, headers = target
         async with self._session.get(  # type: ignore[union-attr]
-            url, headers=headers, timeout=aiohttp.ClientTimeout(total=10),
+            url,
+            headers=headers,
+            timeout=aiohttp.ClientTimeout(total=10),
         ) as resp:
             if resp.status == _NO_LIGHT:
                 self._has_light[camera_id] = False
@@ -1600,14 +1830,20 @@ class BabaAdapter:
         self._light_fails[camera_id] = fails
         now = time.monotonic()
         if now >= self._light_said.get(camera_id, 0.0):
-            log.warning("baba: could not read %s's light at %s (%d in a row): %s",
-                        self._camera_names.get(camera_id, camera_id), site.name, fails, exc)
+            log.warning(
+                "baba: could not read %s's light at %s (%d in a row): %s",
+                self._camera_names.get(camera_id, camera_id),
+                site.name,
+                fails,
+                exc,
+            )
             self._light_said[camera_id] = now + _LIGHT_COMPLAIN_S
         if fails >= _LIGHT_FAILS_BEFORE_REST and not self._has_light.get(camera_id):
             self._lamp_recheck[camera_id] = now + _NO_LIGHT_RECHECK_S
 
-    def _publish_light(self, camera_id: str, on: bool, bright: int | None,
-                       lit: bool | None = None) -> None:
+    def _publish_light(
+        self, camera_id: str, on: bool, bright: int | None, lit: bool | None = None
+    ) -> None:
         """Announce the lamp (first sight) and mirror what the device answered."""
         self._announce_light(camera_id)
         dev = self._cam_dev(camera_id)
@@ -1618,7 +1854,10 @@ class BabaAdapter:
         if lit is not None:
             self._pub(lamp, "binary", lit, name=_LIGHT_NAME, device=dev)
         known = self._light_state.get(camera_id)
-        self._light_state[camera_id] = (on, bright if bright is not None else (known[1] if known else 0))
+        self._light_state[camera_id] = (
+            on,
+            bright if bright is not None else (known[1] if known else 0),
+        )
 
     async def _drive_light(self, command: Command, camera_id: str) -> None:
         """Turn a camera's floodlight on or off, or set its brightness, through the
@@ -1632,8 +1871,9 @@ class BabaAdapter:
             return
         target = self._light_endpoint(site, camera_id)
         if target is None:
-            log.warning("baba: %s has no API address configured — cannot drive its light",
-                        site.name)
+            log.warning(
+                "baba: %s has no API address configured — cannot drive its light", site.name
+            )
             return
         url, headers = target
         known = self._light_state.get(camera_id)
@@ -1655,23 +1895,43 @@ class BabaAdapter:
                 return
             # Brightness alone must not light a dark lamp, nor darken a lit one: the
             # lamp keeps the state it has, and the state it has is the device's.
-            body = {"on": bool(known[0]) if known else False, "bright": max(0, min(100, int(value)))}
+            body = {
+                "on": bool(known[0]) if known else False,
+                "bright": max(0, min(100, int(value))),
+            }
         async with self._session.post(  # type: ignore[union-attr]
-            url, headers=headers, json=body, timeout=aiohttp.ClientTimeout(total=15),
+            url,
+            headers=headers,
+            json=body,
+            timeout=aiohttp.ClientTimeout(total=15),
         ) as resp:
             if resp.status >= 400:
                 # Loud: a light that did not come on is the whole point of the rule
                 # that asked for it, and BABA answers with the camera's own words.
                 detail = (await resp.text())[:200]
-                log.warning("baba: %s refused %s on %s (%s): %s", site.name, command.command,
-                            self._camera_names.get(camera_id, camera_id), resp.status, detail)
+                log.warning(
+                    "baba: %s refused %s on %s (%s): %s",
+                    site.name,
+                    command.command,
+                    self._camera_names.get(camera_id, camera_id),
+                    resp.status,
+                    detail,
+                )
                 return
             state = _light_values(await resp.json(content_type=None))
         self._has_light[camera_id] = True
         self._publish_light(camera_id, *state)
 
-    def _pub(self, entity_id: str, capability: str, value, *,
-             name: str | None = None, device: str | None = None, dedup: bool = True) -> None:
+    def _pub(
+        self,
+        entity_id: str,
+        capability: str,
+        value,
+        *,
+        name: str | None = None,
+        device: str | None = None,
+        dedup: bool = True,
+    ) -> None:
         if self._bus is None:
             return
         key = (entity_id, capability)
@@ -1687,10 +1947,17 @@ class BabaAdapter:
         async def _publish() -> None:
             # Cache as "published" ONLY after the publish succeeds, so a failed send
             # is retried by the next snapshot instead of being swallowed by dedup.
-            await bus.publish_state(StateUpdate(
-                entity_id=entity_id, capability=capability, value=value,
-                adapter=NAMESPACE, ts_ns=ts, name=name, device=device,
-            ))
+            await bus.publish_state(
+                StateUpdate(
+                    entity_id=entity_id,
+                    capability=capability,
+                    value=value,
+                    adapter=NAMESPACE,
+                    ts_ns=ts,
+                    name=name,
+                    device=device,
+                )
+            )
             if dedup:
                 self._last[key] = (value, name)
 
@@ -1705,7 +1972,7 @@ class BabaAdapter:
             raise CommandRejected(f"{eid} is not writable from DIDA")
         if self._session is None:
             raise CommandRejected("adapter not started")
-        camera_id = eid[len(NAMESPACE) + 1:-len(_LIGHT_SUFFIX)]
+        camera_id = eid[len(NAMESPACE) + 1 : -len(_LIGHT_SUFFIX)]
         try:
             validate_command(command.capability, command.command)
         except CapabilityError as exc:

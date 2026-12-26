@@ -36,7 +36,8 @@ def setup_logging(*, default: str = "INFO", env: str = "DIDA_LOG_LEVEL") -> int:
     if raw not in LEVELS:
         logging.basicConfig(level=logging.INFO, format=FORMAT)
         logging.getLogger("dida.logsetup").error(
-            "%s=%r is not one of %s — falling back to INFO", env, raw, ", ".join(LEVELS))
+            "%s=%r is not one of %s — falling back to INFO", env, raw, ", ".join(LEVELS)
+        )
         return logging.INFO
     level = getattr(logging, raw)
     logging.basicConfig(level=level, format=FORMAT)

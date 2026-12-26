@@ -25,8 +25,7 @@ log = logging.getLogger("dida.api.automations")
 
 router = APIRouter(prefix="/automations", tags=["automations"])
 
-_COLS = ("id, name, enabled, definition, last_triggered_at, last_error, "
-         "created_at, updated_at")
+_COLS = "id, name, enabled, definition, last_triggered_at, last_error, created_at, updated_at"
 
 
 class AutomationIn(BaseModel):
@@ -64,14 +63,20 @@ def _validate_def_or_400(definition: dict) -> None:
 # heavier per-entity definition filter) matches the product intent and keeps the
 # router uniformly admin.
 @router.get("")
-async def list_automations(request: Request, _admin: AuthUser = Depends(require_admin)) -> list[dict]:
+async def list_automations(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> list[dict]:
     rows = await request.app.state.pool.fetch(f"SELECT {_COLS} FROM automations ORDER BY id")  # noqa: S608
     return [dict(r) for r in rows]
 
 
 @router.get("/runs")
-async def list_runs(request: Request, limit: int = 100, automation_id: int | None = None,
-                    _admin: AuthUser = Depends(require_admin)) -> list[dict]:
+async def list_runs(
+    request: Request,
+    limit: int = 100,
+    automation_id: int | None = None,
+    _admin: AuthUser = Depends(require_admin),
+) -> list[dict]:
     """Recent automation runs (append-only log), newest first — the full history,
     not just each rule's LAST run. Optionally filter to one rule via automation_id.
     Admin-only for the same reason as list_automations (a run row carries the rule
@@ -81,37 +86,52 @@ async def list_runs(request: Request, limit: int = 100, automation_id: int | Non
     if automation_id is not None:
         rows = await pool.fetch(
             "SELECT id, automation_id, name, outcome, detail, fired_at FROM automation_runs "
-            "WHERE automation_id = $1 ORDER BY fired_at DESC LIMIT $2", automation_id, lim)
+            "WHERE automation_id = $1 ORDER BY fired_at DESC LIMIT $2",
+            automation_id,
+            lim,
+        )
     else:
         rows = await pool.fetch(
             "SELECT id, automation_id, name, outcome, detail, fired_at FROM automation_runs "
-            "ORDER BY fired_at DESC LIMIT $1", lim)
+            "ORDER BY fired_at DESC LIMIT $1",
+            lim,
+        )
     return [dict(r) for r in rows]
 
 
 @router.post("", status_code=201)
-async def create_automation(body: AutomationIn, request: Request,
-                            _admin: AuthUser = Depends(require_admin)) -> dict:
+async def create_automation(
+    body: AutomationIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     _validate_def_or_400(body.definition)
     # Pass the dict directly: the pool's jsonb codec (encoder=json.dumps)
     # serialises it. Calling json.dumps here too would double-encode it.
     row = await request.app.state.pool.fetchrow(
         f"INSERT INTO automations (name, enabled, definition) VALUES ($1, $2, $3::jsonb) "  # noqa: S608
         f"RETURNING {_COLS}",
-        body.name, body.enabled, body.definition,
+        body.name,
+        body.enabled,
+        body.definition,
     )
     return dict(row)
 
 
 @router.put("/{automation_id}")
-async def update_automation(automation_id: int, body: AutomationIn, request: Request,
-                            _admin: AuthUser = Depends(require_admin)) -> dict:
+async def update_automation(
+    automation_id: int,
+    body: AutomationIn,
+    request: Request,
+    _admin: AuthUser = Depends(require_admin),
+) -> dict:
     _validate_def_or_400(body.definition)
     row = await request.app.state.pool.fetchrow(
         f"UPDATE automations SET name = $2, enabled = $3, definition = $4::jsonb, "  # noqa: S608
         f"       updated_at = now(), last_error = NULL "
         f"WHERE id = $1 RETURNING {_COLS}",
-        automation_id, body.name, body.enabled, body.definition,
+        automation_id,
+        body.name,
+        body.enabled,
+        body.definition,
     )
     if row is None:
         raise Refusal(404, "automation.not_found")
@@ -131,7 +151,8 @@ async def set_enabled(pool, automation_id: int, enabled: bool) -> dict:
         f"UPDATE automations SET enabled = $2, updated_at = now(), "  # noqa: S608
         f"       last_error = CASE WHEN $2 THEN NULL ELSE last_error END "
         f"WHERE id = $1 RETURNING {_COLS}",
-        automation_id, enabled,
+        automation_id,
+        enabled,
     )
     if row is None:
         raise CapabilityError("automation not found")
@@ -155,8 +176,12 @@ async def run_now(pool, bus, automation_id: int) -> dict:
 
 
 @router.patch("/{automation_id}")
-async def set_automation_enabled(automation_id: int, body: EnabledPatch, request: Request,
-                                 _admin: AuthUser = Depends(require_admin)) -> dict:
+async def set_automation_enabled(
+    automation_id: int,
+    body: EnabledPatch,
+    request: Request,
+    _admin: AuthUser = Depends(require_admin),
+) -> dict:
     """Toggle enabled. Re-enabling also clears a tripped breaker's last_error."""
     try:
         return await set_enabled(request.app.state.pool, automation_id, body.enabled)
@@ -165,8 +190,9 @@ async def set_automation_enabled(automation_id: int, body: EnabledPatch, request
 
 
 @router.delete("/{automation_id}", status_code=204)
-async def delete_automation(automation_id: int, request: Request,
-                            _admin: AuthUser = Depends(require_admin)) -> None:
+async def delete_automation(
+    automation_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     result = await request.app.state.pool.execute(
         "DELETE FROM automations WHERE id = $1", automation_id
     )
@@ -175,8 +201,9 @@ async def delete_automation(automation_id: int, request: Request,
 
 
 @router.post("/synthesize")
-async def synthesize_automation(body: SynthesizeIn, request: Request,
-                                _admin: AuthUser = Depends(require_admin)) -> dict:
+async def synthesize_automation(
+    body: SynthesizeIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Draft an automation from a natural-language description — Claude synthesises
     it, the boundary validates it, but it is NOT saved. mode='typed' →
     Trigger→Condition→Action; mode='starlark' → a Layer-2 script, sandbox-checked
@@ -186,22 +213,28 @@ async def synthesize_automation(body: SynthesizeIn, request: Request,
     author = await llm_for(request.app.state, "author")
     try:
         definition = await synthesize_definition(
-            author, request.app.state.pool, body.description,
-            bus=request.app.state.bus, mode=body.mode,
+            author,
+            request.app.state.pool,
+            body.description,
+            bus=request.app.state.bus,
+            mode=body.mode,
         )
     except CapabilityError as exc:
         raise Refusal(422, "automation.ai_invalid", detail=str(exc)) from exc
     except APIError:
         raise
-    except Exception as exc:  # malformed model output / timeout / SDK error → clean 502, not a raw 500
+    except (
+        Exception
+    ) as exc:  # malformed model output / timeout / SDK error → clean 502, not a raw 500
         log.exception("automation synthesis failed (mode=%s)", body.mode)
         raise Refusal(502, "automation.ai_failed") from exc
     return {"definition": definition}
 
 
 @router.post("/{automation_id}/explain")
-async def explain_automation_endpoint(automation_id: int, request: Request,
-                                      _admin: AuthUser = Depends(require_admin)) -> dict:
+async def explain_automation_endpoint(
+    automation_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Plain-language explanation of a rule + a 'would it fire now / why not'
     diagnosis grounded in the live state of the entities it observes."""
     chat = await llm_for(request.app.state, "chat")
@@ -213,8 +246,9 @@ async def explain_automation_endpoint(automation_id: int, request: Request,
 
 
 @router.post("/{automation_id}/run")
-async def run_automation_now(automation_id: int, request: Request,
-                             _admin: AuthUser = Depends(require_admin)) -> dict:
+async def run_automation_now(
+    automation_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Force-run a rule's actions now (skip trigger + conditions), like HA's 'Run'.
     NOTE: this drives real devices (running the gate rule opens the gate)."""
     try:
@@ -226,8 +260,9 @@ async def run_automation_now(automation_id: int, request: Request,
 
 
 @router.post("/check-script")
-async def check_script(body: CheckScriptIn, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> dict:
+async def check_script(
+    body: CheckScriptIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Compile + dry-run a Starlark script via the automation service (which owns
     the sandbox) and return {ok, error?, commands?}. The editor's Check button
     calls this so a script is validated — syntax AND the commands it would emit,

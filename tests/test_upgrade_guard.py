@@ -24,6 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 UPGRADE = ROOT / "deploy" / "upgrade.sh"
 PROD = ROOT / "deploy" / "prod.sh"
 
+
 def _code(src: str) -> str:
     """The script with its comments stripped.
 
@@ -53,14 +54,14 @@ def _pattern() -> str:
 
 
 def _is_destructive(path: pathlib.Path) -> bool:
-    return subprocess.run(
-        ["grep", "-qiE", _pattern(), str(path)], check=False
-    ).returncode == 0
+    return subprocess.run(["grep", "-qiE", _pattern(), str(path)], check=False).returncode == 0
 
 
 def test_every_known_destructive_migration_is_detected():
     """Miss one and the rollback happily puts old code on a schema without it."""
-    missed = [n for n in sorted(KNOWN_DESTRUCTIVE) if not _is_destructive(ROOT / "db/migrations" / n)]
+    missed = [
+        n for n in sorted(KNOWN_DESTRUCTIVE) if not _is_destructive(ROOT / "db/migrations" / n)
+    ]
     assert not missed, f"destructive migrations the guard would wave through: {missed}"
 
 
@@ -84,7 +85,9 @@ def test_the_guard_does_not_flag_the_whole_migration_set():
 def test_the_false_additive_claim_is_gone():
     """The comment that made the old rollback look safe."""
     for script in (UPGRADE, PROD):
-        assert "migrations are forward-only, but dida's are additive" not in script.read_text().lower()
+        assert (
+            "migrations are forward-only, but dida's are additive" not in script.read_text().lower()
+        )
 
 
 def test_the_backup_happens_before_anything_can_change():
@@ -94,7 +97,11 @@ def test_the_backup_happens_before_anything_can_change():
     # Anchor on the COMMAND, not the word: `pg_dump` is named in the comments above
     # it, and anchoring there let a version with the dump moved after the build pass.
     dump = src.index("docker compose exec -T postgres pg_dump")
-    for later in ("git reset --hard", "docker compose --profile bases build", "docker compose up -d"):
+    for later in (
+        "git reset --hard",
+        "docker compose --profile bases build",
+        "docker compose up -d",
+    ):
         assert dump < src.index(later), f"the dump must be taken before `{later}`"
 
 
@@ -102,7 +109,7 @@ def test_a_failed_backup_stops_the_upgrade():
     """Logged-and-continued is how installations lose their only way back."""
     src = UPGRADE.read_text()
     assert "refusing to upgrade without a backup" in src
-    block = src[src.index("== backing up"):src.index("== fetching")]
+    block = src[src.index("== backing up") : src.index("== fetching")]
     assert block.count("exit 1") >= 2, "both the dump failure and the verify failure must exit"
 
 
@@ -122,7 +129,7 @@ def test_the_dump_is_piped_not_named_as_a_path():
     """`pg_restore /dev/stdin` cannot seek and rejects a perfectly good archive —
     it would have aborted every upgrade at the backup step."""
     src = UPGRADE.read_text()
-    block = _code(src[src.index("== backing up"):src.index("== fetching")])
+    block = _code(src[src.index("== backing up") : src.index("== fetching")])
     assert "/dev/stdin" not in block
 
 
@@ -137,9 +144,10 @@ def test_the_backup_size_is_reported_as_the_real_size():
 
 def test_the_destructive_branch_refuses_instead_of_restoring_images():
     src = UPGRADE.read_text()
-    branch = src[src.index("== NOT rolling back"):]
-    assert "docker tag" not in branch.split("exit 1")[0], \
+    branch = src[src.index("== NOT rolling back") :]
+    assert "docker tag" not in branch.split("exit 1")[0], (
         "the destructive branch must not restore images"
+    )
 
 
 def test_no_container_is_signalled_through_docker_kill():
@@ -148,16 +156,18 @@ def test_no_container_is_signalled_through_docker_kill():
     bus stayed down after mlaka's weekly reboot on 2026-09-27 and took the house
     with it. A reload is signalled from inside the container."""
     code = _code(UPGRADE.read_text())
-    assert not re.search(r"docker (compose )?kill", code), \
+    assert not re.search(r"docker (compose )?kill", code), (
         "signal from inside the container (docker compose exec … pkill), not docker kill"
+    )
 
 
 def test_prod_and_operator_upgrade_are_the_same_script():
     """Two copies of the upgrade would let the operator's path rot unnoticed."""
     prod = PROD.read_text()
     assert "upgrade.sh" in prod
-    assert "docker compose --profile bases build base" not in prod, \
+    assert "docker compose --profile bases build base" not in prod, (
         "prod.sh must not carry its own copy of the build sequence"
+    )
 
 
 # --- the slow-link build -------------------------------------------------------
@@ -173,8 +183,7 @@ def test_the_build_is_retried():
     progressive, so each attempt starts further along."""
     code = _code(UPGRADE.read_text())
     assert "build_retry" in code
-    for cmd in ("docker compose --profile bases build base",
-                'docker compose --profile "*" build'):
+    for cmd in ("docker compose --profile bases build base", 'docker compose --profile "*" build'):
         assert f"build_retry {cmd}" in code, f"`{cmd}` is not retried"
 
 
@@ -182,7 +191,7 @@ def test_the_retry_is_BOUNDED():
     """An unbounded loop over a link that is genuinely down is a hang, not a retry —
     and a hang is the one failure mode this whole script exists to avoid."""
     src = UPGRADE.read_text()
-    block = src[src.index("build_retry() {"):src.index("echo \"== building base ==\"")]
+    block = src[src.index("build_retry() {") : src.index('echo "== building base =="')]
     assert "-ge 3" in block, "the retry has no attempt ceiling"
     assert "return 1" in block, "exhausting the retries must fail, not fall through"
 
@@ -191,8 +200,7 @@ def test_uv_is_given_a_timeout_that_fits_the_slow_link():
     """uv's 30 s default is a bandwidth assumption in disguise: a 3.3 MiB wheel needs
     ~35 s at 0.79 Mbit/s. Set in BOTH bases — planvision builds on its own and
     inherits nothing."""
-    for path in (ROOT / "docker/base.Dockerfile",
-                 ROOT / "services/planvision/Dockerfile"):
+    for path in (ROOT / "docker/base.Dockerfile", ROOT / "services/planvision/Dockerfile"):
         text = path.read_text()
         assert "UV_HTTP_TIMEOUT" in text, f"{path.name} has no download timeout"
         value = int(re.search(r"UV_HTTP_TIMEOUT=(\d+)", text).group(1))
@@ -222,13 +230,12 @@ def _required_images() -> list[str]:
 
 def _dockerfile_for(name: str) -> pathlib.Path:
     if name.startswith("adapter-"):
-        return ROOT / "adapters" / name[len("adapter-"):] / "Dockerfile"
+        return ROOT / "adapters" / name[len("adapter-") :] / "Dockerfile"
     return ROOT / "services" / name / "Dockerfile"
 
 
 def test_every_required_image_has_a_dockerfile_where_the_mapping_looks():
-    missing = [n for n in _required_images()
-               if n != "base" and not _dockerfile_for(n).is_file()]
+    missing = [n for n in _required_images() if n != "base" and not _dockerfile_for(n).is_file()]
     assert not missing, f"CI's derivation would fail to build: {missing}"
 
 
@@ -236,13 +243,15 @@ def test_ci_derives_the_build_list_instead_of_repeating_it():
     """A second copy of the list is the thing that drifted. If one reappears, this
     fails — the point is that there is nothing left to keep in sync."""
     ci = CI_YML.read_text()
-    assert 'required=$(sh tests/image-catalog.sh --list)' in ci, \
+    assert "required=$(sh tests/image-catalog.sh --list)" in ci, (
         "CI no longer derives the image list from the gate's REQUIRED set"
+    )
     for name in _required_images():
         if name == "base":
             continue
-        assert f"{name}:services/" not in ci and f"{name}:adapters/" not in ci, \
+        assert f"{name}:services/" not in ci and f"{name}:adapters/" not in ci, (
             f"{name} is hard-coded in CI again"
+        )
 
 
 def test_ci_still_builds_the_base_image_itself():
@@ -256,7 +265,7 @@ def test_ci_fails_loudly_when_a_dockerfile_is_absent():
     """Silently skipping an image would put the failure back where it was: a green
     CI run over images that were never built."""
     ci = CI_YML.read_text()
-    assert 'no Dockerfile for dida/$name' in ci
+    assert "no Dockerfile for dida/$name" in ci
     assert "exit 1" in ci
 
 
@@ -266,7 +275,7 @@ def test_missing_used_image_fails_before_the_gate_runs_any_container(tmp_path, m
     match = re.search(r'^REQUIRED="(.*?)"$', gate, re.S | re.M)
     assert match is not None
     declaration = match.group(0).replace(missing, "")
-    gate = gate[:match.start()] + declaration + gate[match.end():]
+    gate = gate[: match.start()] + declaration + gate[match.end() :]
     tests = tmp_path / "tests"
     tests.mkdir()
     (tests / "run.sh").write_text(gate)
@@ -278,30 +287,43 @@ def test_missing_used_image_fails_before_the_gate_runs_any_container(tmp_path, m
     assert "docker" not in result.stderr
 
 
-@pytest.mark.parametrize("invocation", ["$RUN dida/adapter-future:latest -c 'true'", "adapter_test future"])
+@pytest.mark.parametrize(
+    "invocation", ["$RUN dida/adapter-future:latest -c 'true'", "adapter_test future"]
+)
 def test_the_catalog_detects_new_direct_and_generated_suite_images(tmp_path, invocation):
     gate = tmp_path / "run.sh"
     gate.write_text((ROOT / "tests/run.sh").read_text() + "\n" + invocation + "\n")
-    result = subprocess.run(["sh", str(ROOT / "tests/image-catalog.sh"), "--check", str(gate)],
-                            capture_output=True, text=True)
+    result = subprocess.run(
+        ["sh", str(ROOT / "tests/image-catalog.sh"), "--check", str(gate)],
+        capture_output=True,
+        text=True,
+    )
     assert result.returncode == 1
     assert "entries: adapter-future" in result.stderr
 
 
 def test_ci_checks_the_catalog_before_building_and_test_images_cannot_be_pulled():
     ci = CI_YML.read_text()
-    assert ci.index("run: sh tests/image-catalog.sh --check") < ci.index("docker build -f docker/base.Dockerfile")
+    assert ci.index("run: sh tests/image-catalog.sh --check") < ci.index(
+        "docker build -f docker/base.Dockerfile"
+    )
     gate = (ROOT / "tests/run.sh").read_text()
     assert 'RUN="docker run --rm --pull=never ' in gate
-    catalog = subprocess.run(["sh", str(ROOT / "tests/image-catalog.sh"), "--list"],
-                             capture_output=True, text=True, check=True).stdout.split()
+    catalog = subprocess.run(
+        ["sh", str(ROOT / "tests/image-catalog.sh"), "--list"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
     assert set(catalog) == set(_required_images())
     assert "adapter-unifi" in catalog
 
 
 def test_incus_transport_passes_stdin_and_leaves_shell_syntax_to_the_guest():
     remote = re.search(r"(?ms)^remote\(\).*?^}$", PROD.read_text()).group(0)
-    script = remote + r"""
+    script = (
+        remote
+        + r"""
 set -eu
 ssh() {
     [[ "${@: -2:1}" == gateway ]] || exit 20
@@ -317,20 +339,26 @@ export EXPECTED='cat && printf "%s" "$GUEST"'
 export GUEST=inside
 remote incus:gateway:guest 15 "$EXPECTED"
 """
-    result = subprocess.run(["bash", "-c", script], input="upload\n", capture_output=True, text=True, timeout=10)
+    )
+    result = subprocess.run(
+        ["bash", "-c", script], input="upload\n", capture_output=True, text=True, timeout=10
+    )
     assert result.returncode == 0, result.stderr
     assert result.stdout == "upload\ninside"
 
 
 @pytest.mark.parametrize("fail_ssh", [False, True])
-def test_instance_lock_is_held_during_deploy_and_released_before_background_work(tmp_path, fail_ssh):
+def test_instance_lock_is_held_during_deploy_and_released_before_background_work(
+    tmp_path, fail_ssh
+):
     source = PROD.read_text()
     functions = []
     for name in ("remote", "lock_instance", "deploy_one"):
         match = re.search(rf"(?ms)^{name}\(\).*?^[}})]$", source)
         assert match is not None
         functions.append(match.group(0))
-    script = """set -euo pipefail
+    script = (
+        """set -euo pipefail
 REPO_ROOT=$1
 FAIL_SSH=$2
 DRY_RUN=0
@@ -346,14 +374,22 @@ ssh() {
 }
 sleep() { :; }
 seq() { echo 1; }
-""" + "\n".join(functions) + """
+"""
+        + "\n".join(functions)
+        + """
 result=0
 deploy_one home || result=$?
 [[ "$result" == "$FAIL_SSH" ]]
 flock -n "$REPO_ROOT/.deploy.lock.home" true
 """
-    result = subprocess.run(["bash", "-s", str(tmp_path), str(int(fail_ssh))], input=script,
-                            capture_output=True, text=True, timeout=10)
+    )
+    result = subprocess.run(
+        ["bash", "-s", str(tmp_path), str(int(fail_ssh))],
+        input=script,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
     assert result.returncode == 0, result.stderr
     assert "UNLOCKED" not in result.stderr
 
@@ -373,8 +409,12 @@ PS
 esac
 """)
     fake.chmod(0o755)
-    run = subprocess.run(["sh", "-c", f'PATH="{tmp_path}:$PATH"\n{body}\nhealth_bad'],
-                         capture_output=True, text=True, check=True)
+    run = subprocess.run(
+        ["sh", "-c", f'PATH="{tmp_path}:$PATH"\n{body}\nhealth_bad'],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     return run.stdout.strip()
 
 
@@ -385,15 +425,25 @@ engine dida-engine {engine}"""
 
 
 def test_a_stopped_container_of_a_profile_switched_off_is_not_a_failure(tmp_path):
-    assert _health_bad(tmp_path, "api keys engine", _PS.format(engine="Up 2 minutes (healthy)")) == ""
+    assert (
+        _health_bad(tmp_path, "api keys engine", _PS.format(engine="Up 2 minutes (healthy)")) == ""
+    )
 
 
 def test_a_stopped_service_the_profiles_enable_still_fails(tmp_path):
-    assert _health_bad(tmp_path, "api keys engine", _PS.format(engine="Exited (1) 5 seconds ago")) \
+    assert (
+        _health_bad(tmp_path, "api keys engine", _PS.format(engine="Exited (1) 5 seconds ago"))
         == "dida-engine Exited (1) 5 seconds ago"
-    assert _health_bad(tmp_path, "api keys engine cloudflared",
-                       _PS.format(engine="Up 2 minutes (healthy)")) == "dida-cloudflared Exited (0) 3 days ago"
+    )
+    assert (
+        _health_bad(
+            tmp_path, "api keys engine cloudflared", _PS.format(engine="Up 2 minutes (healthy)")
+        )
+        == "dida-cloudflared Exited (0) 3 days ago"
+    )
 
 
 def test_an_unreadable_service_list_fails_the_gate(tmp_path):
-    assert "cannot tell which services" in _health_bad(tmp_path, None, _PS.format(engine="Up (healthy)"))
+    assert "cannot tell which services" in _health_bad(
+        tmp_path, None, _PS.format(engine="Up (healthy)")
+    )

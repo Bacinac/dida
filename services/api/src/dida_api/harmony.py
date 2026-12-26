@@ -24,6 +24,7 @@ machine, baked into the hub device's headers when the device is provisioned. The
 endpoint is token-scoped — it cannot log into the UI — and bad attempts are
 rate-limited per IP.
 """
+
 from __future__ import annotations
 
 import logging
@@ -101,16 +102,30 @@ async def harmony_button(body: ButtonPress, request: Request) -> dict:
     name = f"{hub} — {body.button}"
     if eid not in _announced:
         _announced.add(eid)
-        await state.bus.publish_entity(EntityInfo(
-            entity_id=eid, adapter=NAMESPACE, name=name, device_type="button",
-            device=HUB_ENTITY, device_name=hub, capabilities=["button"],
-        ))
+        await state.bus.publish_entity(
+            EntityInfo(
+                entity_id=eid,
+                adapter=NAMESPACE,
+                name=name,
+                device_type="button",
+                device=HUB_ENTITY,
+                device_name=hub,
+                capabilities=["button"],
+            )
+        )
     value = body.button if body.action == "press" else f"{body.button}:{body.action}"
-    await state.bus.publish_state(StateUpdate(
-        entity_id=eid, capability="button", value=value,
-        adapter=NAMESPACE, ts_ns=time.time_ns(), name=name,
-        device=HUB_ENTITY, device_name=hub,
-    ))
+    await state.bus.publish_state(
+        StateUpdate(
+            entity_id=eid,
+            capability="button",
+            value=value,
+            adapter=NAMESPACE,
+            ts_ns=time.time_ns(),
+            name=name,
+            device=HUB_ENTITY,
+            device_name=hub,
+        )
+    )
     await state.bus.flush()
     log.info("harmony: custom button %r (%s) -> %s [%s]", body.button, body.action, eid, ip)
     return {"ok": True, "entity_id": eid}

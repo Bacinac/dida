@@ -18,13 +18,14 @@ Run in an image with numpy+opencv (planvision or api):
       -e PYTHONPATH=/w/core/src:/w/services/planvision/src \
       --entrypoint sh dida/planvision:latest -c "python -m pytest tests/test_planvision.py"
 """
+
 import cv2
 import numpy as np
 from dida_planvision.pipeline import extract_borders, rooms_from_borders
 
-W = H = 500      # canvas
-MARGIN = 60      # wall outline inset
-THICK = 5        # wall thickness (< the segment-open kernel → sides stay separable)
+W = H = 500  # canvas
+MARGIN = 60  # wall outline inset
+THICK = 5  # wall thickness (< the segment-open kernel → sides stay separable)
 
 
 def _frame_raster(divider: bool = False) -> np.ndarray:

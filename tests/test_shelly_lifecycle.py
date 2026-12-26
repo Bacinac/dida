@@ -61,8 +61,10 @@ def _adapter(ws):
     adapter._bus = bus = _Bus()
 
     async def rpc(ip, method, params=None):
-        return {"Shelly.GetDeviceInfo": {"id": DEV, "model": "S4SW-001X16EU"},
-                "Shelly.GetConfig": {}}[method]
+        return {
+            "Shelly.GetDeviceInfo": {"id": DEV, "model": "S4SW-001X16EU"},
+            "Shelly.GetConfig": {},
+        }[method]
 
     adapter._rpc = rpc
     return adapter, bus
@@ -76,10 +78,16 @@ async def _listen(adapter):
 
 
 async def test_the_socket_speaks_first_and_hears_the_change():
-    ws = _Ws([
-        {"id": 1, "src": DEV, "result": {"switch:0": {"id": 0, "output": False}}},
-        {"src": DEV, "method": "NotifyStatus", "params": {"switch:0": {"id": 0, "output": True}}},
-    ])
+    ws = _Ws(
+        [
+            {"id": 1, "src": DEV, "result": {"switch:0": {"id": 0, "output": False}}},
+            {
+                "src": DEV,
+                "method": "NotifyStatus",
+                "params": {"switch:0": {"id": 0, "output": True}},
+            },
+        ]
+    )
     adapter, bus = _adapter(ws)
     await _listen(adapter)
     assert ws.sent and ws.sent[0].get("src"), "without a src the device never pushes"

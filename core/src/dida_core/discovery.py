@@ -40,8 +40,9 @@ _IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
 MAX_SCAN_ADDRESSES = 1024
 
 
-async def answer_discover(bus, msg, name: str,
-                          discover: Callable[[list[str]], Awaitable[dict]]) -> None:
+async def answer_discover(
+    bus, msg, name: str, discover: Callable[[list[str]], Awaitable[dict]]
+) -> None:
     """Answer a `dida.discover.<name>` request with what `discover(subnets)` found;
     a failure goes back to the asker as {"error": …}."""
     try:
@@ -65,13 +66,16 @@ def subnet_hosts(subnets: Iterable[str]) -> list[str]:
             raise ValueError(f"not a subnet: {cidr!r}") from None
     size = sum(n.num_addresses for n in nets)
     if size > MAX_SCAN_ADDRESSES:
-        raise ValueError(f"{', '.join(map(str, nets))} spans {size} addresses; "
-                         f"a network scan covers at most {MAX_SCAN_ADDRESSES}")
+        raise ValueError(
+            f"{', '.join(map(str, nets))} spans {size} addresses; "
+            f"a network scan covers at most {MAX_SCAN_ADDRESSES}"
+        )
     return list(dict.fromkeys(str(h) for n in nets for h in n.hosts()))
 
 
-async def probe_hosts[T](hosts: Iterable[str], probe: Callable[[str], Awaitable[T | None]],
-                         concurrency: int = 64) -> list[T]:
+async def probe_hosts[T](
+    hosts: Iterable[str], probe: Callable[[str], Awaitable[T | None]], concurrency: int = 64
+) -> list[T]:
     """Run `probe` on every host, `concurrency` at a time; the non-None answers, in
     host order."""
     sem = asyncio.Semaphore(concurrency)
@@ -162,7 +166,7 @@ def ssdp_msearch(
     while time.monotonic() < deadline:
         try:
             data, addr = s.recvfrom(65535)
-        except (TimeoutError, OSError):
+        except TimeoutError, OSError:
             continue
         out.append((addr[0], data))
         if stop_on_first:

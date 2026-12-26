@@ -68,13 +68,17 @@ class JournalWriter:
         self._connecting = asyncio.Lock()
 
     def stats(self) -> dict:
-        return {"written": self._written, "failed": self._failed, "connected": self._client is not None}
+        return {
+            "written": self._written,
+            "failed": self._failed,
+            "connected": self._client is not None,
+        }
 
     async def _ensure(self):
         if self._client is not None:
             return self._client
         async with self._connecting:
-            if self._client is None:          # another consumer may have won the race
+            if self._client is None:  # another consumer may have won the race
                 self._client = await ch_client()
         return self._client
 
@@ -88,8 +92,13 @@ class JournalWriter:
         """Raises on failure — that is the point: the caller naks and redelivers."""
         row = [
             datetime.fromtimestamp(event.ts_ns / 1e9, tz=UTC),
-            event.entity_id, event.device_key, event.source,
-            event.kind, event.severity, event.message, event.data,
+            event.entity_id,
+            event.device_key,
+            event.source,
+            event.kind,
+            event.severity,
+            event.message,
+            event.data,
         ]
         try:
             client = await self._ensure()
@@ -110,8 +119,15 @@ class JournalWriter:
         if not records:
             return
         rows = [
-            [datetime.fromtimestamp(r.ts_ns / 1e9, tz=UTC), r.service, r.level,
-             r.logger, r.entity_id, r.message, r.exc]
+            [
+                datetime.fromtimestamp(r.ts_ns / 1e9, tz=UTC),
+                r.service,
+                r.level,
+                r.logger,
+                r.entity_id,
+                r.message,
+                r.exc,
+            ]
             for r in records
         ]
         try:

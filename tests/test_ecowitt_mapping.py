@@ -10,6 +10,7 @@ The allowlist is a security boundary: the push receiver listens on the IoT VLAN
 with no authentication, so without it any host on that network could mint
 arbitrary `ecowitt:<anything>:*` entities.
 """
+
 from __future__ import annotations
 
 import logging
@@ -26,6 +27,7 @@ from dida_adapter_ecowitt.adapter import (
 )
 
 # --- unit conversions ---------------------------------------------------------
+
 
 def test_fahrenheit_becomes_celsius():
     assert _f_to_c(32) == 0.0
@@ -55,6 +57,7 @@ def test_conversions_accept_the_STRINGS_the_gateway_actually_sends():
 
 def test_every_mapped_field_names_a_real_capability():
     from dida_core.capabilities import CAPABILITIES
+
     for field, (suffix, cap, _conv) in _PUSH_MAP.items():
         assert cap in CAPABILITIES, f"{field} maps to unregistered capability {cap!r}"
         assert suffix in ("outdoor", "indoor")
@@ -67,6 +70,7 @@ def test_a_number_is_extracted_from_a_unit_suffixed_reading():
 
 
 # --- the push allowlist: an unauthenticated LAN receiver -----------------------
+
 
 class StubStatus:
     """What `adapter_runner` injects as `adapter.status`. Every adapter reports its
@@ -124,6 +128,7 @@ def test_the_allowlist_tolerates_spacing_and_empty_entries():
 
 # --- emitting ------------------------------------------------------------------
 
+
 class StubBus:
     def __init__(self):
         self.states = []
@@ -141,9 +146,17 @@ def _emitting(stations=None):
 @pytest.mark.asyncio
 async def test_a_push_becomes_metric_capabilities_on_one_named_device():
     import asyncio
+
     a = _emitting()
-    a._emit_push({"model": "GW2000A", "tempf": "68", "humidity": "55",
-                  "tempinf": "70", "baromrelin": "29.92"})
+    a._emit_push(
+        {
+            "model": "GW2000A",
+            "tempf": "68",
+            "humidity": "55",
+            "tempinf": "70",
+            "baromrelin": "29.92",
+        }
+    )
     for _ in range(6):
         await asyncio.sleep(0)
     by = {(u.entity_id, u.capability): u.value for u in a._bus.states}
@@ -159,6 +172,7 @@ async def test_a_firmware_suffix_does_not_rename_every_entity():
     """An OTA bump changes `model` from EasyWeatherPro_V5.2.1 to _V5.3.0. Left in
     the entity id, that would create a whole new device and split its history."""
     import asyncio
+
     for model in ("EasyWeatherPro_V5.2.1", "EasyWeatherPro_V5.3.0", "EasyWeatherPro"):
         a = _emitting()
         a._emit_push({"model": model, "tempf": "68"})
@@ -170,6 +184,7 @@ async def test_a_firmware_suffix_does_not_rename_every_entity():
 @pytest.mark.asyncio
 async def test_a_rejected_station_emits_NOTHING_and_warns_once(caplog):
     import asyncio
+
     a = _emitting("known")
     with caplog.at_level(logging.WARNING, logger="dida.adapter.ecowitt"):
         a._emit_push({"model": "intruder", "tempf": "68"})
@@ -184,6 +199,7 @@ async def test_a_rejected_station_emits_NOTHING_and_warns_once(caplog):
 @pytest.mark.asyncio
 async def test_missing_and_unparseable_fields_are_skipped_not_published_as_junk():
     import asyncio
+
     a = _emitting()
     a._emit_push({"model": "gw", "tempf": "", "humidity": None, "baromrelin": "n/a", "uv": "3"})
     for _ in range(4):

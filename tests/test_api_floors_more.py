@@ -11,6 +11,7 @@ directly. `_DIR` is repointed at a scratch dir and `_PLANVISION` at a dead port
 so nothing touches the real state mount or the network. rate_limit.LOGIN is reset
 per-test by tests/conftest.py.
 """
+
 import json
 import shutil
 import tempfile
@@ -42,7 +43,9 @@ class _PlanvisionHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("content-length", 0) or 0))
-        payload = json.dumps({"borders": [[1, 2, 3, 4]], "removed": [], "rooms": [[[0, 0], [1, 1]]]}).encode()
+        payload = json.dumps(
+            {"borders": [[1, 2, 3, 4]], "removed": [], "rooms": [[[0, 0], [1, 1]]]}
+        ).encode()
         self.send_response(200)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(payload)))
@@ -77,7 +80,9 @@ async def test_floors_image_lifecycle():
     floorsmod._PLANVISION = "http://127.0.0.1:1"  # closed port → ConnectError → 502
 
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             r = await c.post("/auth/login", json={"username": "flradmin2", "password": "adminpw12"})
             assert r.status_code == 200, "admin login"
 
@@ -91,21 +96,30 @@ async def test_floors_image_lifecycle():
             assert r.status_code == 404, "no-image floor serves 404"
 
             # upload: wrong content-type → 415
-            r = await c.put(f"/floors/{fid}/image", content=PNG, headers={"content-type": "text/plain"})
+            r = await c.put(
+                f"/floors/{fid}/image", content=PNG, headers={"content-type": "text/plain"}
+            )
             assert r.status_code == 415, "non-image content-type rejected"
 
             # upload: empty body → 400
-            r = await c.put(f"/floors/{fid}/image", content=b"", headers={"content-type": "image/png"})
+            r = await c.put(
+                f"/floors/{fid}/image", content=b"", headers={"content-type": "image/png"}
+            )
             assert r.status_code == 400, "empty body rejected"
 
             # upload: over the 25 MB cap → 413
             big = b"\x00" * (floorsmod._MAX_BYTES + 1)
-            r = await c.put(f"/floors/{fid}/image", content=big, headers={"content-type": "image/png"})
+            r = await c.put(
+                f"/floors/{fid}/image", content=big, headers={"content-type": "image/png"}
+            )
             assert r.status_code == 413, "oversized image rejected"
 
             # upload: valid PNG with sane dims → 200, dims stored
-            r = await c.put(f"/floors/{fid}/image?w=800&h=600", content=PNG,
-                            headers={"content-type": "image/png"})
+            r = await c.put(
+                f"/floors/{fid}/image?w=800&h=600",
+                content=PNG,
+                headers={"content-type": "image/png"},
+            )
             assert r.status_code == 200
             body = r.json()
             assert body["img_path"] == f"{key}.png", "img_path is <key>.<ext>"
@@ -119,27 +133,41 @@ async def test_floors_image_lifecycle():
             assert r.content == PNG, "served bytes round-trip"
 
             # w= non-numeric → ValueError branch drops BOTH dims to None
-            r = await c.put(f"/floors/{fid}/image?w=abc&h=600", content=PNG,
-                            headers={"content-type": "image/png"})
+            r = await c.put(
+                f"/floors/{fid}/image?w=abc&h=600",
+                content=PNG,
+                headers={"content-type": "image/png"},
+            )
             assert r.status_code == 200
-            assert r.json()["img_w"] is None and r.json()["img_h"] is None, "unparseable dims → None"
+            assert r.json()["img_w"] is None and r.json()["img_h"] is None, (
+                "unparseable dims → None"
+            )
 
             # dims out of the 1..8192 range → clamped to None (both)
-            r = await c.put(f"/floors/{fid}/image?w=99999&h=99999", content=PNG,
-                            headers={"content-type": "image/png"})
+            r = await c.put(
+                f"/floors/{fid}/image?w=99999&h=99999",
+                content=PNG,
+                headers={"content-type": "image/png"},
+            )
             assert r.status_code == 200
-            assert r.json()["img_w"] is None and r.json()["img_h"] is None, "out-of-range dims → None"
+            assert r.json()["img_w"] is None and r.json()["img_h"] is None, (
+                "out-of-range dims → None"
+            )
 
             # upload a DIFFERENT type → the stale .png is dropped, img_path becomes .jpg
-            r = await c.put(f"/floors/{fid}/image?w=100&h=100", content=JPG,
-                            headers={"content-type": "image/jpeg"})
+            r = await c.put(
+                f"/floors/{fid}/image?w=100&h=100",
+                content=JPG,
+                headers={"content-type": "image/jpeg"},
+            )
             assert r.status_code == 200
             assert r.json()["img_path"] == f"{key}.jpg", "new type replaces img_path"
             assert not (tmp / f"{key}.png").exists(), "stale .png of the old type is unlinked"
 
             # upload to a non-existent floor → 404
-            r = await c.put("/floors/999999999/image", content=PNG,
-                            headers={"content-type": "image/png"})
+            r = await c.put(
+                "/floors/999999999/image", content=PNG, headers={"content-type": "image/png"}
+            )
             assert r.status_code == 404, "upload to a gone floor is 404"
 
             # detect-borders with the scaffold present → planvision down → 502
@@ -222,19 +250,29 @@ async def test_floors_planvision_success():
     th.start()
 
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             r = await c.post("/auth/login", json={"username": "flrpv", "password": "adminpw12"})
             assert r.status_code == 200, "admin login"
 
             r = await c.post("/floors/zzpv-floor/detect-borders")
-            assert r.status_code == 200 and r.json()["borders"] == [[1, 2, 3, 4]], "detect returns planvision borders"
+            assert r.status_code == 200 and r.json()["borders"] == [[1, 2, 3, 4]], (
+                "detect returns planvision borders"
+            )
 
-            r = await c.post("/floors/zzpv-floor/rooms-from-borders", json={"borders": [[1, 2, 3, 4]]})
-            assert r.status_code == 200 and "rooms" in r.json(), "rooms-from-borders returns planvision rooms"
+            r = await c.post(
+                "/floors/zzpv-floor/rooms-from-borders", json={"borders": [[1, 2, 3, 4]]}
+            )
+            assert r.status_code == 200 and "rooms" in r.json(), (
+                "rooms-from-borders returns planvision rooms"
+            )
 
             two = [[[0, 0], [10, 0], [10, 10]], [[10, 0], [20, 0], [20, 10]]]
             r = await c.post("/floors/zzpv-floor/erase-border", json={"borders": [], "polys": two})
-            assert r.status_code == 200 and "removed" in r.json(), "erase-border returns planvision payload"
+            assert r.status_code == 200 and "removed" in r.json(), (
+                "erase-border returns planvision payload"
+            )
     finally:
         srv.shutdown()
         floorsmod._DIR, floorsmod._PLANVISION = orig_dir, orig_pv
@@ -255,7 +293,8 @@ async def test_floors_access_boundary():
     await pool.execute(
         "INSERT INTO users (username, password_hash, role, allowed_pages) "
         "VALUES ('flrscoped', $1, 'user', $2)",
-        await hash_password("userpw123"), ["media"],
+        await hash_password("userpw123"),
+        ["media"],
     )
     fid = await pool.fetchval(
         "INSERT INTO floors (key, name, sort_order, img_path) VALUES ('zzacl-floor', 'zzacl', 90, 'zzacl-floor.png') "
@@ -269,7 +308,9 @@ async def test_floors_access_boundary():
     (tmp / "zzacl-floor.png").write_bytes(PNG)
 
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             r = await c.post("/auth/login", json={"username": "flrscoped", "password": "userpw123"})
             assert r.status_code == 200, "scoped user login"
 

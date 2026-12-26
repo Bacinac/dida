@@ -57,10 +57,12 @@ _TOKEN = "https://oauth2.googleapis.com/token"
 # What the write scope does NOT do is let the daily read write. The sync only ever
 # reads. Changes leave this house from one place, the maintenance page, one
 # confirmed line at a time — DIDA proposes, a person decides, Google keeps.
-_SCOPE = " ".join((
-    "https://www.googleapis.com/auth/contacts",
-    "https://www.googleapis.com/auth/calendar.readonly",
-))
+_SCOPE = " ".join(
+    (
+        "https://www.googleapis.com/auth/contacts",
+        "https://www.googleapis.com/auth/calendar.readonly",
+    )
+)
 # An export is a text file of a few hundred contacts; anything far past that is a
 # mistake, not a book.
 _MAX_EXPORT = 8 * 1024 * 1024
@@ -72,8 +74,9 @@ async def _cfg(request: Request) -> dict:
         **cfg,
         "source": d.get("source") or "google",
         "ponistra_url": (d.get("ponistra_url") or "").strip(),
-        "ponistra_signed": bool(d.get("ponistra_url") and d.get("ponistra_email")
-                                and d.get("ponistra_password")),
+        "ponistra_signed": bool(
+            d.get("ponistra_url") and d.get("ponistra_email") and d.get("ponistra_password")
+        ),
     }
 
 
@@ -86,14 +89,13 @@ async def status(request: Request, _admin: AuthUser = Depends(require_admin)) ->
     raw = await pool.fetchval("SELECT value FROM app_settings WHERE key = 'contacts_last_sync'")
     try:
         last = json.loads(raw) if raw else None
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         last = None
     ponistra = cfg["source"] == "ponistra"
     return {
         "source": cfg["source"],
         "ponistra_url": cfg["ponistra_url"],
-        "configured": cfg["ponistra_signed"] if ponistra else
-            client_ready(cfg),
+        "configured": cfg["ponistra_signed"] if ponistra else client_ready(cfg),
         "connected": cfg["ponistra_signed"] if ponistra else cfg["connected"],
         "redirect_uri": cfg["redirect_uri"],
         "people": await pool.fetchval("SELECT count(*) FROM people"),
@@ -105,7 +107,11 @@ async def status(request: Request, _admin: AuthUser = Depends(require_admin)) ->
 @router.get("/login")
 async def login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     return await consent_url(
-        request, _admin, "contacts", authorize=_CONSENT, scope=_SCOPE,
+        request,
+        _admin,
+        "contacts",
+        authorize=_CONSENT,
+        scope=_SCOPE,
         not_ready=Refusal(503, "oauth.client_required"),
         # Both, or Google hands back an access token and no way to ask again.
         extra={"access_type": "offline", "prompt": "consent"},
@@ -119,8 +125,15 @@ async def callback(
     # Without a refresh token the grant is a one-hour access token and no way to ask
     # again — the same end state as never connecting, reached an hour later.
     return await finish_consent(
-        request, "contacts", code=code, state=state, error=error,
-        token_url=_TOKEN, client_auth="body", required=("refresh_token",), missing="offline",
+        request,
+        "contacts",
+        code=code,
+        state=state,
+        error=error,
+        token_url=_TOKEN,
+        client_auth="body",
+        required=("refresh_token",),
+        missing="offline",
         keep=lambda tok: {"refresh_token": tok["refresh_token"]},
     )
 
@@ -161,14 +174,17 @@ async def list_people(request: Request, _admin: AuthUser = Depends(require_admin
 
 @router.patch("/people/{person_id}")
 async def set_announce(
-    person_id: int, patch: AnnouncePatch, request: Request,
+    person_id: int,
+    patch: AnnouncePatch,
+    request: Request,
     _admin: AuthUser = Depends(require_admin),
 ) -> dict:
     """Whose birthday the house says out loud. The book holds everyone; the kitchen
     speaker is for the household, so this is opted into per person."""
     row = await request.app.state.pool.fetchrow(
         "UPDATE people SET announce = $2, updated_at = now() WHERE id = $1 RETURNING id",
-        person_id, patch.announce,
+        person_id,
+        patch.announce,
     )
     if row is None:
         raise Refusal(404, "person_not_found")
@@ -182,9 +198,7 @@ async def set_announce(
 
 
 @router.get("/person")
-async def person(
-    name: str, request: Request, _user: AuthUser = Depends(current_user)
-) -> dict:
+async def person(name: str, request: Request, _user: AuthUser = Depends(current_user)) -> dict:
     """A person's birth date, looked up by name.
 
     Matched on the accent-, case- and order-free form: a caller holding a photo
@@ -200,8 +214,11 @@ async def person(
             raise Refusal(404, "ambiguous")
         raise Refusal(404, "unknown")
     row = rows[0]
-    return {"name": row["name"], "born_on": row["born_on"].isoformat(),
-            "contact_id": row["contact_id"]}
+    return {
+        "name": row["name"],
+        "born_on": row["born_on"].isoformat(),
+        "contact_id": row["contact_id"],
+    }
 
 
 @router.get("/birthdays")
@@ -225,12 +242,14 @@ async def birthdays(
         offset = birthday_offset(r["born_on"], today, within)
         if offset is None:
             continue
-        out.append({
-            "name": r["name"],
-            "born_on": r["born_on"].isoformat(),
-            "on": (today + datetime.timedelta(days=offset)).isoformat(),
-            "in_days": offset,
-            "turns": age_turning(r["born_on"], today, offset),
-            "announce": r["announce"],
-        })
+        out.append(
+            {
+                "name": r["name"],
+                "born_on": r["born_on"].isoformat(),
+                "on": (today + datetime.timedelta(days=offset)).isoformat(),
+                "in_days": offset,
+                "turns": age_turning(r["born_on"], today, offset),
+                "announce": r["announce"],
+            }
+        )
     return sorted(out, key=lambda p: (p["in_days"], p["name"]))

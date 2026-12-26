@@ -97,8 +97,8 @@ class CapabilityKind(StrEnum):
     MOWER_ERROR = "mower_error"  # last fault the mower reported, verbatim ("no error" when clear)
     # --- robotic vacuum ---
     VACUUM = "vacuum"
-    VACUUM_MODE = "vacuum_mode"                 # what the robot does to the floor
-    VACUUM_MODE_OPTIONS = "vacuum_mode_options" # JSON list of the modes this robot has  # state string (idle/cleaning/docked/returning/paused/error) + start/pause/dock
+    VACUUM_MODE = "vacuum_mode"  # what the robot does to the floor
+    VACUUM_MODE_OPTIONS = "vacuum_mode_options"  # JSON list of the modes this robot has  # state string (idle/cleaning/docked/returning/paused/error) + start/pause/dock
     # --- notifier (push without HA: ntfy / Gotify) ---
     # WRITE-only: an automation fires `notify` with args {message, title?, camera?}
     # and the notify adapter pushes it to a phone; `camera` (a camera entity, or any
@@ -151,8 +151,12 @@ class CapabilityKind(StrEnum):
     MEDIA_QUEUE = "media_queue"  # JSON {items:[{title,artist,art}], current:int} — the play queue
     MEDIA_DURATION = "media_duration"  # seconds (0/absent → live stream)
     MEDIA_POSITION = "media_position"  # seconds; published sparsely, UI extrapolates
-    MEDIA_FAVORITES = "media_favorites"  # JSON list of presets [{name,image,preset}] (runtime metadata)
-    MEDIA_DISPLAY = "media_display"  # true → this player has a screen (can show video / the wall panel).
+    MEDIA_FAVORITES = (
+        "media_favorites"  # JSON list of presets [{name,image,preset}] (runtime metadata)
+    )
+    MEDIA_DISPLAY = (
+        "media_display"  # true → this player has a screen (can show video / the wall panel).
+    )
     # Static device property, not a live reading (a speaker never reports it). Lets the
     # UI offer only screen-capable players where a display is required (e.g. the wall panel).
     # --- selectable input (AV receiver source, etc.) ---
@@ -317,9 +321,9 @@ class CapabilitySpec:
     # numbers): a closed value set, a regex, or a JSON-blob check. Empty/None = no
     # extra rule. max_len bounds any string so a buggy adapter can't stream a
     # multi-MB value into current_state.
-    choices: tuple[str, ...] = ()      # allowed values for an enum-like string
-    pattern: str | None = None         # regex the whole string must match
-    is_json: bool = False              # value must parse as JSON (metadata blobs)
+    choices: tuple[str, ...] = ()  # allowed values for an enum-like string
+    pattern: str | None = None  # regex the whole string must match
+    is_json: bool = False  # value must parse as JSON (metadata blobs)
     max_len: int = 4096
 
     def validate(self, value: Value) -> Value:
@@ -331,13 +335,19 @@ class CapabilitySpec:
         vt = self.value_type
         if vt is ValueType.BOOL:
             if not isinstance(value, bool):
-                raise CapabilityError(f"{self.kind.value}: expected bool, got {type(value).__name__}")
+                raise CapabilityError(
+                    f"{self.kind.value}: expected bool, got {type(value).__name__}"
+                )
             return value
         if vt is ValueType.STRING:
             if not isinstance(value, str):
-                raise CapabilityError(f"{self.kind.value}: expected str, got {type(value).__name__}")
+                raise CapabilityError(
+                    f"{self.kind.value}: expected str, got {type(value).__name__}"
+                )
             if len(value) > self.max_len:
-                raise CapabilityError(f"{self.kind.value}: string too long ({len(value)} > {self.max_len})")
+                raise CapabilityError(
+                    f"{self.kind.value}: string too long ({len(value)} > {self.max_len})"
+                )
             if self.choices and value not in self.choices:
                 raise CapabilityError(f"{self.kind.value}: {value!r} not one of {self.choices}")
             if self.pattern is not None and not re.fullmatch(self.pattern, value):
@@ -373,372 +383,700 @@ class CapabilitySpec:
 # reports brightness 0..254 is rescaled to 0..100 in the adapter, never here.
 CAPABILITIES: dict[CapabilityKind, CapabilitySpec] = {
     CapabilityKind.ON_OFF: CapabilitySpec(
-        CapabilityKind.ON_OFF, ValueType.BOOL, Access.READ_WRITE,
+        CapabilityKind.ON_OFF,
+        ValueType.BOOL,
+        Access.READ_WRITE,
         commands=("turn_on", "turn_off", "toggle"),
     ),
     CapabilityKind.BRIGHTNESS: CapabilitySpec(
-        CapabilityKind.BRIGHTNESS, ValueType.INT, Access.READ_WRITE, unit="%",
-        minimum=0, maximum=100, commands=("set_brightness",),
+        CapabilityKind.BRIGHTNESS,
+        ValueType.INT,
+        Access.READ_WRITE,
+        unit="%",
+        minimum=0,
+        maximum=100,
+        commands=("set_brightness",),
     ),
     CapabilityKind.COLOR_TEMP: CapabilitySpec(
-        CapabilityKind.COLOR_TEMP, ValueType.INT, Access.READ_WRITE, unit="K",
-        minimum=1700, maximum=6535, commands=("set_color_temp",),
+        CapabilityKind.COLOR_TEMP,
+        ValueType.INT,
+        Access.READ_WRITE,
+        unit="K",
+        minimum=1700,
+        maximum=6535,
+        commands=("set_color_temp",),
     ),
     # set_color carries args {value: "#RRGGBB"} (a hex colour).
     CapabilityKind.COLOR_RGB: CapabilitySpec(
-        CapabilityKind.COLOR_RGB, ValueType.STRING, Access.READ_WRITE,
-        commands=("set_color",), pattern=r"#[0-9a-fA-F]{6}",
+        CapabilityKind.COLOR_RGB,
+        ValueType.STRING,
+        Access.READ_WRITE,
+        commands=("set_color",),
+        pattern=r"#[0-9a-fA-F]{6}",
     ),
     # set_effect carries args {value: "<effect name>"} from effect_options.
     CapabilityKind.EFFECT: CapabilitySpec(
-        CapabilityKind.EFFECT, ValueType.STRING, Access.READ_WRITE,
+        CapabilityKind.EFFECT,
+        ValueType.STRING,
+        Access.READ_WRITE,
         commands=("set_effect",),
     ),
     CapabilityKind.EFFECT_OPTIONS: CapabilitySpec(
-        CapabilityKind.EFFECT_OPTIONS, ValueType.STRING, Access.READ, is_json=True,
+        CapabilityKind.EFFECT_OPTIONS,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
     ),
     CapabilityKind.OPEN_CLOSE: CapabilitySpec(
-        CapabilityKind.OPEN_CLOSE, ValueType.INT, Access.READ_WRITE, unit="%",
-        minimum=0, maximum=100, commands=("open", "close", "stop", "set_position"),
+        CapabilityKind.OPEN_CLOSE,
+        ValueType.INT,
+        Access.READ_WRITE,
+        unit="%",
+        minimum=0,
+        maximum=100,
+        commands=("open", "close", "stop", "set_position"),
     ),
     CapabilityKind.LOCK: CapabilitySpec(
-        CapabilityKind.LOCK, ValueType.BOOL, Access.READ_WRITE,
+        CapabilityKind.LOCK,
+        ValueType.BOOL,
+        Access.READ_WRITE,
         commands=("lock", "unlock"),
     ),
     # Generic state for virtual entities ("helpers") and device modes.
     CapabilityKind.BOOLEAN: CapabilitySpec(
-        CapabilityKind.BOOLEAN, ValueType.BOOL, Access.READ_WRITE,
+        CapabilityKind.BOOLEAN,
+        ValueType.BOOL,
+        Access.READ_WRITE,
         commands=("turn_on", "turn_off", "toggle"),
     ),
     CapabilityKind.ENUM: CapabilitySpec(
-        CapabilityKind.ENUM, ValueType.STRING, Access.READ_WRITE,
+        CapabilityKind.ENUM,
+        ValueType.STRING,
+        Access.READ_WRITE,
         commands=("set_option",),
     ),
     CapabilityKind.ENUM_OPTIONS: CapabilitySpec(
-        CapabilityKind.ENUM_OPTIONS, ValueType.STRING, Access.READ, is_json=True,
+        CapabilityKind.ENUM_OPTIONS,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
     ),
     CapabilityKind.NUMBER: CapabilitySpec(
-        CapabilityKind.NUMBER, ValueType.FLOAT, Access.READ_WRITE,
+        CapabilityKind.NUMBER,
+        ValueType.FLOAT,
+        Access.READ_WRITE,
         commands=("set_value",),
     ),
     CapabilityKind.TIME: CapabilitySpec(
-        CapabilityKind.TIME, ValueType.INT, Access.READ_WRITE, unit="min",
-        minimum=0, maximum=1439, commands=("set_time",),
+        CapabilityKind.TIME,
+        ValueType.INT,
+        Access.READ_WRITE,
+        unit="min",
+        minimum=0,
+        maximum=1439,
+        commands=("set_time",),
     ),
     CapabilityKind.NUMBER_OPTIONS: CapabilitySpec(
-        CapabilityKind.NUMBER_OPTIONS, ValueType.STRING, Access.READ, is_json=True,
+        CapabilityKind.NUMBER_OPTIONS,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
     ),
     # Climate (AC / heat pump / thermostat). Modes are a closed set (union of what
     # the midea + esphome adapters emit) — a typo like "colling" is rejected loud
     # rather than silently breaking a mode-comparing automation.
     CapabilityKind.HVAC_MODE: CapabilitySpec(
-        CapabilityKind.HVAC_MODE, ValueType.STRING, Access.READ_WRITE,
+        CapabilityKind.HVAC_MODE,
+        ValueType.STRING,
+        Access.READ_WRITE,
         commands=("set_hvac_mode",),
         choices=("off", "cool", "heat", "auto", "dry", "fan_only", "heat_cool"),
     ),
     CapabilityKind.HVAC_MODE_OPTIONS: CapabilitySpec(
-        CapabilityKind.HVAC_MODE_OPTIONS, ValueType.STRING, Access.READ, is_json=True,
+        CapabilityKind.HVAC_MODE_OPTIONS,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
     ),
     CapabilityKind.TARGET_TEMPERATURE: CapabilitySpec(
-        CapabilityKind.TARGET_TEMPERATURE, ValueType.FLOAT, Access.READ_WRITE, unit="°C",
-        minimum=4, maximum=35, commands=("set_temperature",),
+        CapabilityKind.TARGET_TEMPERATURE,
+        ValueType.FLOAT,
+        Access.READ_WRITE,
+        unit="°C",
+        minimum=4,
+        maximum=35,
+        commands=("set_temperature",),
     ),
     CapabilityKind.FAN_MODE: CapabilitySpec(
-        CapabilityKind.FAN_MODE, ValueType.STRING, Access.READ_WRITE,
+        CapabilityKind.FAN_MODE,
+        ValueType.STRING,
+        Access.READ_WRITE,
         commands=("set_fan_mode",),
-        choices=("auto", "low", "medium", "high", "silent", "max",
-                 "on", "off", "middle", "focus", "diffuse", "quiet", "custom"),
+        choices=(
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "silent",
+            "max",
+            "on",
+            "off",
+            "middle",
+            "focus",
+            "diffuse",
+            "quiet",
+            "custom",
+        ),
     ),
     CapabilityKind.FAN_MODE_OPTIONS: CapabilitySpec(
-        CapabilityKind.FAN_MODE_OPTIONS, ValueType.STRING, Access.READ, is_json=True,
+        CapabilityKind.FAN_MODE_OPTIONS,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
     ),
     CapabilityKind.FAN_SPEED: CapabilitySpec(
-        CapabilityKind.FAN_SPEED, ValueType.INT, Access.READ_WRITE, unit="%",
-        minimum=0, maximum=100, commands=("set_fan_speed",),
+        CapabilityKind.FAN_SPEED,
+        ValueType.INT,
+        Access.READ_WRITE,
+        unit="%",
+        minimum=0,
+        maximum=100,
+        commands=("set_fan_speed",),
     ),
     CapabilityKind.MOWER: CapabilitySpec(
-        CapabilityKind.MOWER, ValueType.STRING, Access.READ_WRITE,
+        CapabilityKind.MOWER,
+        ValueType.STRING,
+        Access.READ_WRITE,
         commands=("start", "pause", "dock"),
         # "charging" is a real landroid state (on-base, charging) — its absence
         # here had the engine rejecting every such report at the boundary.
-        choices=("idle", "mowing", "docked", "returning", "paused", "error", "starting", "leaving", "charging"),
+        choices=(
+            "idle",
+            "mowing",
+            "docked",
+            "returning",
+            "paused",
+            "error",
+            "starting",
+            "leaving",
+            "charging",
+        ),
     ),
     CapabilityKind.MOWER_ERROR: CapabilitySpec(
-        CapabilityKind.MOWER_ERROR, ValueType.STRING, Access.READ,
+        CapabilityKind.MOWER_ERROR,
+        ValueType.STRING,
+        Access.READ,
         # Deliberately unconstrained: the fault vocabulary is the vendor's and grows
         # with firmware. Pinning choices here would reject an unseen fault at the
         # boundary — precisely the report worth having.
     ),
     CapabilityKind.VACUUM: CapabilitySpec(
-        CapabilityKind.VACUUM, ValueType.STRING, Access.READ_WRITE,
+        CapabilityKind.VACUUM,
+        ValueType.STRING,
+        Access.READ_WRITE,
         # clean_area sends the robot to one spot on the FLOOR PLAN — args {x, y} in
         # plan percent, optional {size_m}. The plan is the only frame the house
         # speaks; translating it into whatever the robot uses is the adapter's job,
         # and it does that from the robot's own map laid over the plan.
         commands=("start", "pause", "dock", "clean_area"),
-        choices=("idle", "cleaning", "docked", "returning", "paused", "error", "starting", "charging"),
+        choices=(
+            "idle",
+            "cleaning",
+            "docked",
+            "returning",
+            "paused",
+            "error",
+            "starting",
+            "charging",
+        ),
     ),
     # Vacuuming and mopping are separate jobs on a robot that carries both, and which
     # ones it does is a setting in the same rank as the suction level — not a mode of
     # the run. Closed vocabulary; a robot advertises the subset it has in
     # VACUUM_MODE_OPTIONS, the way a climate device advertises its hvac modes.
     CapabilityKind.VACUUM_MODE: CapabilitySpec(
-        CapabilityKind.VACUUM_MODE, ValueType.STRING, Access.READ_WRITE,
+        CapabilityKind.VACUUM_MODE,
+        ValueType.STRING,
+        Access.READ_WRITE,
         commands=("set_vacuum_mode",),
         choices=("sweeping", "mopping", "sweeping and mopping", "mopping after sweeping"),
     ),
     CapabilityKind.VACUUM_MODE_OPTIONS: CapabilitySpec(
-        CapabilityKind.VACUUM_MODE_OPTIONS, ValueType.STRING, Access.READ, is_json=True,
+        CapabilityKind.VACUUM_MODE_OPTIONS,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
     ),
     CapabilityKind.NOTIFY: CapabilitySpec(
-        CapabilityKind.NOTIFY, ValueType.STRING, Access.WRITE,
+        CapabilityKind.NOTIFY,
+        ValueType.STRING,
+        Access.WRITE,
         commands=("notify",),
     ),
     CapabilityKind.NOTIFY_STATE: CapabilitySpec(
-        CapabilityKind.NOTIFY_STATE, ValueType.STRING, Access.READ,
+        CapabilityKind.NOTIFY_STATE,
+        ValueType.STRING,
+        Access.READ,
         choices=("sending", "shown", "failed"),
     ),
     CapabilityKind.NOTIFY_ERROR: CapabilitySpec(
-        CapabilityKind.NOTIFY_ERROR, ValueType.STRING, Access.READ,
+        CapabilityKind.NOTIFY_ERROR,
+        ValueType.STRING,
+        Access.READ,
         choices=("", "asleep", "out_of_range", "busy", "remote", "hub"),
     ),
     CapabilityKind.CORNER: CapabilitySpec(
-        CapabilityKind.CORNER, ValueType.STRING, Access.READ_WRITE,
+        CapabilityKind.CORNER,
+        ValueType.STRING,
+        Access.READ_WRITE,
         commands=("show", "close"),
         pattern=r"|[a-z][a-z0-9_-]*:[A-Za-z0-9_.:-]{1,160}",
         max_len=200,
     ),
     CapabilityKind.CORNER_STATE: CapabilitySpec(
-        CapabilityKind.CORNER_STATE, ValueType.STRING, Access.READ,
+        CapabilityKind.CORNER_STATE,
+        ValueType.STRING,
+        Access.READ,
         choices=("idle", "starting", "playing", "failed"),
     ),
     CapabilityKind.CORNER_ERROR: CapabilitySpec(
-        CapabilityKind.CORNER_ERROR, ValueType.STRING, Access.READ,
+        CapabilityKind.CORNER_ERROR,
+        ValueType.STRING,
+        Access.READ,
         choices=("", "asleep", "source", "remote"),
     ),
     CapabilityKind.CORNER_SOUND: CapabilitySpec(
-        CapabilityKind.CORNER_SOUND, ValueType.BOOL, Access.READ_WRITE,
+        CapabilityKind.CORNER_SOUND,
+        ValueType.BOOL,
+        Access.READ_WRITE,
         commands=("set_corner_sound",),
     ),
     CapabilityKind.HOUSE_STATE: CapabilitySpec(
-        CapabilityKind.HOUSE_STATE, ValueType.STRING, Access.WRITE,
+        CapabilityKind.HOUSE_STATE,
+        ValueType.STRING,
+        Access.WRITE,
         commands=("house_state",),
     ),
     CapabilityKind.ANNOUNCE: CapabilitySpec(
-        CapabilityKind.ANNOUNCE, ValueType.STRING, Access.READ_WRITE,
+        CapabilityKind.ANNOUNCE,
+        ValueType.STRING,
+        Access.READ_WRITE,
         commands=("say",),
     ),
     # Media player. `play_media` carries args {uri, title?, art?, mime?} on the
     # Command — the URL/stream to cast; the adapter sets it on the renderer.
     CapabilityKind.MEDIA_TRANSPORT: CapabilitySpec(
-        CapabilityKind.MEDIA_TRANSPORT, ValueType.STRING, Access.READ_WRITE,
-        commands=("play", "pause", "play_pause", "stop", "next", "previous", "play_media", "play_preset", "play_queue", "play_index"),
+        CapabilityKind.MEDIA_TRANSPORT,
+        ValueType.STRING,
+        Access.READ_WRITE,
+        commands=(
+            "play",
+            "pause",
+            "play_pause",
+            "stop",
+            "next",
+            "previous",
+            "play_media",
+            "play_preset",
+            "play_queue",
+            "play_index",
+        ),
         choices=("playing", "paused", "stopped", "idle", "buffering"),
     ),
     CapabilityKind.VOLUME: CapabilitySpec(
-        CapabilityKind.VOLUME, ValueType.INT, Access.READ_WRITE, unit="%",
-        minimum=0, maximum=100, commands=("set_volume", "volume_up", "volume_down"),
+        CapabilityKind.VOLUME,
+        ValueType.INT,
+        Access.READ_WRITE,
+        unit="%",
+        minimum=0,
+        maximum=100,
+        commands=("set_volume", "volume_up", "volume_down"),
     ),
     CapabilityKind.MUTE: CapabilitySpec(
-        CapabilityKind.MUTE, ValueType.BOOL, Access.READ_WRITE,
+        CapabilityKind.MUTE,
+        ValueType.BOOL,
+        Access.READ_WRITE,
         commands=("mute", "unmute", "toggle"),
     ),
     CapabilityKind.MEDIA_TITLE: CapabilitySpec(
-        CapabilityKind.MEDIA_TITLE, ValueType.STRING, Access.READ,
+        CapabilityKind.MEDIA_TITLE,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.MEDIA_ARTIST: CapabilitySpec(
-        CapabilityKind.MEDIA_ARTIST, ValueType.STRING, Access.READ,
+        CapabilityKind.MEDIA_ARTIST,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.MEDIA_ALBUM: CapabilitySpec(
-        CapabilityKind.MEDIA_ALBUM, ValueType.STRING, Access.READ,
+        CapabilityKind.MEDIA_ALBUM,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.MEDIA_ART: CapabilitySpec(
-        CapabilityKind.MEDIA_ART, ValueType.STRING, Access.READ,
+        CapabilityKind.MEDIA_ART,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.MEDIA_QUALITY: CapabilitySpec(
-        CapabilityKind.MEDIA_QUALITY, ValueType.STRING, Access.READ,
+        CapabilityKind.MEDIA_QUALITY,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.MEDIA_SOURCE: CapabilitySpec(
-        CapabilityKind.MEDIA_SOURCE, ValueType.STRING, Access.READ,
+        CapabilityKind.MEDIA_SOURCE,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.MEDIA_QUEUE: CapabilitySpec(
-        CapabilityKind.MEDIA_QUEUE, ValueType.STRING, Access.READ, is_json=True,
+        CapabilityKind.MEDIA_QUEUE,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
     ),
     CapabilityKind.MEDIA_DURATION: CapabilitySpec(
-        CapabilityKind.MEDIA_DURATION, ValueType.INT, Access.READ, unit="s", minimum=0,
+        CapabilityKind.MEDIA_DURATION,
+        ValueType.INT,
+        Access.READ,
+        unit="s",
+        minimum=0,
     ),
     CapabilityKind.MEDIA_POSITION: CapabilitySpec(
-        CapabilityKind.MEDIA_POSITION, ValueType.INT, Access.READ, unit="s", minimum=0,
+        CapabilityKind.MEDIA_POSITION,
+        ValueType.INT,
+        Access.READ,
+        unit="s",
+        minimum=0,
     ),
     CapabilityKind.MEDIA_FAVORITES: CapabilitySpec(
-        CapabilityKind.MEDIA_FAVORITES, ValueType.STRING, Access.READ, is_json=True,
+        CapabilityKind.MEDIA_FAVORITES,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
     ),
     CapabilityKind.MEDIA_DISPLAY: CapabilitySpec(
-        CapabilityKind.MEDIA_DISPLAY, ValueType.BOOL, Access.READ,
+        CapabilityKind.MEDIA_DISPLAY,
+        ValueType.BOOL,
+        Access.READ,
     ),
     CapabilityKind.SOURCE: CapabilitySpec(
-        CapabilityKind.SOURCE, ValueType.STRING, Access.READ_WRITE,
+        CapabilityKind.SOURCE,
+        ValueType.STRING,
+        Access.READ_WRITE,
         commands=("set_source",),
     ),
     CapabilityKind.VIDEO_OUTPUT: CapabilitySpec(
-        CapabilityKind.VIDEO_OUTPUT, ValueType.STRING, Access.WRITE,
-        commands=("set_video_output",), choices=("tv", "projector"),
+        CapabilityKind.VIDEO_OUTPUT,
+        ValueType.STRING,
+        Access.WRITE,
+        commands=("set_video_output",),
+        choices=("tv", "projector"),
     ),
     CapabilityKind.VIDEO_SELECT: CapabilitySpec(
-        CapabilityKind.VIDEO_SELECT, ValueType.STRING, Access.WRITE,
+        CapabilityKind.VIDEO_SELECT,
+        ValueType.STRING,
+        Access.WRITE,
         commands=("set_video_select",),
     ),
     CapabilityKind.SOURCE_OPTIONS: CapabilitySpec(
-        CapabilityKind.SOURCE_OPTIONS, ValueType.STRING, Access.READ, is_json=True,
+        CapabilityKind.SOURCE_OPTIONS,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
     ),
     CapabilityKind.SOURCE_LABELS: CapabilitySpec(
-        CapabilityKind.SOURCE_LABELS, ValueType.STRING, Access.READ, is_json=True,
+        CapabilityKind.SOURCE_LABELS,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
     ),
     # Tune a channel — the value is app-specific (a number for an IPTV app the
     # adapter types on the device). Options come from curated config, not the device.
     CapabilityKind.CHANNEL: CapabilitySpec(
-        CapabilityKind.CHANNEL, ValueType.STRING, Access.READ_WRITE, commands=("set_channel",),
+        CapabilityKind.CHANNEL,
+        ValueType.STRING,
+        Access.READ_WRITE,
+        commands=("set_channel",),
     ),
     CapabilityKind.TEMPERATURE: CapabilitySpec(
-        CapabilityKind.TEMPERATURE, ValueType.FLOAT, Access.READ, unit="°C",
-        minimum=-60, maximum=125,
+        CapabilityKind.TEMPERATURE,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="°C",
+        minimum=-60,
+        maximum=125,
     ),
     CapabilityKind.HUMIDITY: CapabilitySpec(
-        CapabilityKind.HUMIDITY, ValueType.FLOAT, Access.READ, unit="%",
-        minimum=0, maximum=100,
+        CapabilityKind.HUMIDITY,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="%",
+        minimum=0,
+        maximum=100,
     ),
     CapabilityKind.ILLUMINANCE: CapabilitySpec(
-        CapabilityKind.ILLUMINANCE, ValueType.FLOAT, Access.READ, unit="lx", minimum=0,
+        CapabilityKind.ILLUMINANCE,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="lx",
+        minimum=0,
     ),
     CapabilityKind.PM25: CapabilitySpec(
-        CapabilityKind.PM25, ValueType.FLOAT, Access.READ, unit="µg/m³", minimum=0,
+        CapabilityKind.PM25,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="µg/m³",
+        minimum=0,
     ),
     CapabilityKind.VOC_INDEX: CapabilitySpec(
-        CapabilityKind.VOC_INDEX, ValueType.FLOAT, Access.READ, minimum=0,
+        CapabilityKind.VOC_INDEX,
+        ValueType.FLOAT,
+        Access.READ,
+        minimum=0,
     ),
     CapabilityKind.PRESSURE: CapabilitySpec(
-        CapabilityKind.PRESSURE, ValueType.FLOAT, Access.READ, unit="hPa", minimum=0,
+        CapabilityKind.PRESSURE,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="hPa",
+        minimum=0,
     ),
     CapabilityKind.WIND_GUST: CapabilitySpec(
-        CapabilityKind.WIND_GUST, ValueType.FLOAT, Access.READ, unit="m/s", minimum=0,
+        CapabilityKind.WIND_GUST,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="m/s",
+        minimum=0,
         maximum=120,
     ),
     CapabilityKind.WIND_DIRECTION: CapabilitySpec(
-        CapabilityKind.WIND_DIRECTION, ValueType.FLOAT, Access.READ, unit="°",
-        minimum=0, maximum=360,
+        CapabilityKind.WIND_DIRECTION,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="°",
+        minimum=0,
+        maximum=360,
     ),
     CapabilityKind.DEW_POINT: CapabilitySpec(
-        CapabilityKind.DEW_POINT, ValueType.FLOAT, Access.READ, unit="°C",
-        minimum=-80, maximum=60,
+        CapabilityKind.DEW_POINT,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="°C",
+        minimum=-80,
+        maximum=60,
     ),
     CapabilityKind.WIND_SPEED: CapabilitySpec(
-        CapabilityKind.WIND_SPEED, ValueType.FLOAT, Access.READ, unit="m/s", minimum=0,
+        CapabilityKind.WIND_SPEED,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="m/s",
+        minimum=0,
     ),
     CapabilityKind.SOLAR_RADIATION: CapabilitySpec(
-        CapabilityKind.SOLAR_RADIATION, ValueType.FLOAT, Access.READ, unit="W/m²", minimum=0,
+        CapabilityKind.SOLAR_RADIATION,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="W/m²",
+        minimum=0,
     ),
     CapabilityKind.UV_INDEX: CapabilitySpec(
-        CapabilityKind.UV_INDEX, ValueType.FLOAT, Access.READ, minimum=0,
+        CapabilityKind.UV_INDEX,
+        ValueType.FLOAT,
+        Access.READ,
+        minimum=0,
     ),
     CapabilityKind.RAIN_RATE: CapabilitySpec(
-        CapabilityKind.RAIN_RATE, ValueType.FLOAT, Access.READ, unit="mm/h", minimum=0,
+        CapabilityKind.RAIN_RATE,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="mm/h",
+        minimum=0,
     ),
     CapabilityKind.RAIN_DAILY: CapabilitySpec(
-        CapabilityKind.RAIN_DAILY, ValueType.FLOAT, Access.READ, unit="mm", minimum=0,
+        CapabilityKind.RAIN_DAILY,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="mm",
+        minimum=0,
     ),
     CapabilityKind.POWER: CapabilitySpec(
-        CapabilityKind.POWER, ValueType.FLOAT, Access.READ, unit="W",
+        CapabilityKind.POWER,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="W",
     ),
     CapabilityKind.ENERGY: CapabilitySpec(
-        CapabilityKind.ENERGY, ValueType.FLOAT, Access.READ, unit="kWh", minimum=0,
+        CapabilityKind.ENERGY,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="kWh",
+        minimum=0,
     ),
     CapabilityKind.VOLTAGE: CapabilitySpec(
-        CapabilityKind.VOLTAGE, ValueType.FLOAT, Access.READ, unit="V", minimum=0,
+        CapabilityKind.VOLTAGE,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="V",
+        minimum=0,
     ),
     CapabilityKind.CURRENT: CapabilitySpec(
-        CapabilityKind.CURRENT, ValueType.FLOAT, Access.READ, unit="A", minimum=0,
+        CapabilityKind.CURRENT,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="A",
+        minimum=0,
     ),
     CapabilityKind.FREQUENCY: CapabilitySpec(
-        CapabilityKind.FREQUENCY, ValueType.FLOAT, Access.READ, unit="Hz", minimum=0,
+        CapabilityKind.FREQUENCY,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="Hz",
+        minimum=0,
     ),
     CapabilityKind.POWER_FACTOR: CapabilitySpec(
-        CapabilityKind.POWER_FACTOR, ValueType.FLOAT, Access.READ, minimum=-1, maximum=1,
+        CapabilityKind.POWER_FACTOR,
+        ValueType.FLOAT,
+        Access.READ,
+        minimum=-1,
+        maximum=1,
     ),
     CapabilityKind.BATTERY: CapabilitySpec(
-        CapabilityKind.BATTERY, ValueType.FLOAT, Access.READ, unit="%",
-        minimum=0, maximum=100,
+        CapabilityKind.BATTERY,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="%",
+        minimum=0,
+        maximum=100,
     ),
     CapabilityKind.SIGNAL: CapabilitySpec(
-        CapabilityKind.SIGNAL, ValueType.FLOAT, Access.READ, unit="dBm",
+        CapabilityKind.SIGNAL,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="dBm",
     ),
     CapabilityKind.DURATION: CapabilitySpec(
-        CapabilityKind.DURATION, ValueType.FLOAT, Access.READ, unit="s", minimum=0,
+        CapabilityKind.DURATION,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="s",
+        minimum=0,
     ),
     CapabilityKind.REMAINING: CapabilitySpec(
-        CapabilityKind.REMAINING, ValueType.FLOAT, Access.READ, unit="s", minimum=0,
+        CapabilityKind.REMAINING,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="s",
+        minimum=0,
     ),
     CapabilityKind.SUN_ELEVATION: CapabilitySpec(
-        CapabilityKind.SUN_ELEVATION, ValueType.FLOAT, Access.READ, unit="°",
-        minimum=-90, maximum=90,
+        CapabilityKind.SUN_ELEVATION,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="°",
+        minimum=-90,
+        maximum=90,
     ),
     CapabilityKind.SUN_STATE: CapabilitySpec(
-        CapabilityKind.SUN_STATE, ValueType.STRING, Access.READ,
+        CapabilityKind.SUN_STATE,
+        ValueType.STRING,
+        Access.READ,
         choices=("night", "dawn", "day", "dusk"),
     ),
     CapabilityKind.NEXT_OCCURRENCE: CapabilitySpec(
-        CapabilityKind.NEXT_OCCURRENCE, ValueType.STRING, Access.READ,
+        CapabilityKind.NEXT_OCCURRENCE,
+        ValueType.STRING,
+        Access.READ,
         pattern=r"(?:\d{4}-\d{2}-\d{2})?",
     ),
     CapabilityKind.TIME_OF_DAY: CapabilitySpec(
-        CapabilityKind.TIME_OF_DAY, ValueType.INT, Access.READ, unit="min",
-        minimum=0, maximum=1439,
+        CapabilityKind.TIME_OF_DAY,
+        ValueType.INT,
+        Access.READ,
+        unit="min",
+        minimum=0,
+        maximum=1439,
     ),
     CapabilityKind.CONTACT: CapabilitySpec(
-        CapabilityKind.CONTACT, ValueType.BOOL, Access.READ,
+        CapabilityKind.CONTACT,
+        ValueType.BOOL,
+        Access.READ,
     ),
     CapabilityKind.MOTION: CapabilitySpec(
-        CapabilityKind.MOTION, ValueType.BOOL, Access.READ,
+        CapabilityKind.MOTION,
+        ValueType.BOOL,
+        Access.READ,
     ),
     CapabilityKind.OCCUPANCY: CapabilitySpec(
-        CapabilityKind.OCCUPANCY, ValueType.BOOL, Access.READ,
+        CapabilityKind.OCCUPANCY,
+        ValueType.BOOL,
+        Access.READ,
     ),
     CapabilityKind.SMOKE: CapabilitySpec(
-        CapabilityKind.SMOKE, ValueType.BOOL, Access.READ,
+        CapabilityKind.SMOKE,
+        ValueType.BOOL,
+        Access.READ,
     ),
     CapabilityKind.WATER_LEAK: CapabilitySpec(
-        CapabilityKind.WATER_LEAK, ValueType.BOOL, Access.READ,
+        CapabilityKind.WATER_LEAK,
+        ValueType.BOOL,
+        Access.READ,
     ),
     CapabilityKind.CONNECTIVITY: CapabilitySpec(
-        CapabilityKind.CONNECTIVITY, ValueType.BOOL, Access.READ,
+        CapabilityKind.CONNECTIVITY,
+        ValueType.BOOL,
+        Access.READ,
     ),
     CapabilityKind.SCHEDULE_ACTIVE: CapabilitySpec(
-        CapabilityKind.SCHEDULE_ACTIVE, ValueType.BOOL, Access.READ,
+        CapabilityKind.SCHEDULE_ACTIVE,
+        ValueType.BOOL,
+        Access.READ,
     ),
     CapabilityKind.BUTTON: CapabilitySpec(
-        CapabilityKind.BUTTON, ValueType.STRING, Access.READ,
+        CapabilityKind.BUTTON,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.PRESS: CapabilitySpec(
-        CapabilityKind.PRESS, ValueType.STRING, Access.WRITE, commands=("press",),
+        CapabilityKind.PRESS,
+        ValueType.STRING,
+        Access.WRITE,
+        commands=("press",),
     ),
     CapabilityKind.TEXT: CapabilitySpec(
-        CapabilityKind.TEXT, ValueType.STRING, Access.READ,
+        CapabilityKind.TEXT,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.BINARY: CapabilitySpec(
-        CapabilityKind.BINARY, ValueType.BOOL, Access.READ,
+        CapabilityKind.BINARY,
+        ValueType.BOOL,
+        Access.READ,
     ),
     CapabilityKind.MEASUREMENT: CapabilitySpec(
-        CapabilityKind.MEASUREMENT, ValueType.FLOAT, Access.READ,
+        CapabilityKind.MEASUREMENT,
+        ValueType.FLOAT,
+        Access.READ,
     ),
     CapabilityKind.LOCATION: CapabilitySpec(
-        CapabilityKind.LOCATION, ValueType.STRING, Access.READ,
+        CapabilityKind.LOCATION,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.LATITUDE: CapabilitySpec(
-        CapabilityKind.LATITUDE, ValueType.FLOAT, Access.READ, unit="°",
-        minimum=-90, maximum=90,
+        CapabilityKind.LATITUDE,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="°",
+        minimum=-90,
+        maximum=90,
     ),
     CapabilityKind.LONGITUDE: CapabilitySpec(
-        CapabilityKind.LONGITUDE, ValueType.FLOAT, Access.READ, unit="°",
-        minimum=-180, maximum=180,
+        CapabilityKind.LONGITUDE,
+        ValueType.FLOAT,
+        Access.READ,
+        unit="°",
+        minimum=-180,
+        maximum=180,
     ),
     # Vision (BABA). All READ — DIDA never commands the NVR (v1); it consumes.
     # `camera` is a JSON descriptor (max_len guards a buggy publisher). The
@@ -746,34 +1084,55 @@ CAPABILITIES: dict[CapabilityKind, CapabilitySpec] = {
     # onto one of these at the boundary, so a novel class is folded to "other"
     # rather than rejected. "none" is the cleared state (nothing in view).
     CapabilityKind.CAMERA: CapabilitySpec(
-        CapabilityKind.CAMERA, ValueType.STRING, Access.READ, is_json=True, max_len=2048,
+        CapabilityKind.CAMERA,
+        ValueType.STRING,
+        Access.READ,
+        is_json=True,
+        max_len=2048,
     ),
     CapabilityKind.PERSON_COUNT: CapabilitySpec(
-        CapabilityKind.PERSON_COUNT, ValueType.INT, Access.READ, minimum=0,
+        CapabilityKind.PERSON_COUNT,
+        ValueType.INT,
+        Access.READ,
+        minimum=0,
     ),
     CapabilityKind.OBJECT_CLASS: CapabilitySpec(
-        CapabilityKind.OBJECT_CLASS, ValueType.STRING, Access.READ,
+        CapabilityKind.OBJECT_CLASS,
+        ValueType.STRING,
+        Access.READ,
         choices=("person", "vehicle", "animal", "other", "none"),
     ),
     CapabilityKind.SCENE_STATE: CapabilitySpec(
-        CapabilityKind.SCENE_STATE, ValueType.STRING, Access.READ,
+        CapabilityKind.SCENE_STATE,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.LIGHT_CONDITION: CapabilitySpec(
-        CapabilityKind.LIGHT_CONDITION, ValueType.STRING, Access.READ,
+        CapabilityKind.LIGHT_CONDITION,
+        ValueType.STRING,
+        Access.READ,
         choices=("ir", "dark", "dim", "normal", "bright"),
     ),
     CapabilityKind.PARKED_VEHICLE: CapabilitySpec(
-        CapabilityKind.PARKED_VEHICLE, ValueType.STRING, Access.READ,
+        CapabilityKind.PARKED_VEHICLE,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.IDENTITY_PRESENCE: CapabilitySpec(
-        CapabilityKind.IDENTITY_PRESENCE, ValueType.STRING, Access.READ,
+        CapabilityKind.IDENTITY_PRESENCE,
+        ValueType.STRING,
+        Access.READ,
         choices=("absent", "body", "face"),
     ),
     CapabilityKind.IDENTITY_SINCE: CapabilitySpec(
-        CapabilityKind.IDENTITY_SINCE, ValueType.STRING, Access.READ,
+        CapabilityKind.IDENTITY_SINCE,
+        ValueType.STRING,
+        Access.READ,
     ),
     CapabilityKind.OBJECT_PRESENCE: CapabilitySpec(
-        CapabilityKind.OBJECT_PRESENCE, ValueType.STRING, Access.READ,
+        CapabilityKind.OBJECT_PRESENCE,
+        ValueType.STRING,
+        Access.READ,
         choices=("absent", "pet", "vehicle"),
     ),
 }
@@ -827,11 +1186,13 @@ def validate_runtime_options(capability: str, value: Value, options: str | None)
         return
     try:
         parsed = json.loads(options)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return  # malformed metadata is the adapter's bug, not a reason to block a command
     if capability == CapabilityKind.ENUM.value:
         if isinstance(parsed, list) and parsed and value not in parsed:
-            raise CapabilityError(f"{capability}: {value!r} is not one of the device's options {parsed}")
+            raise CapabilityError(
+                f"{capability}: {value!r} is not one of the device's options {parsed}"
+            )
         return
     if capability == CapabilityKind.NUMBER.value and isinstance(parsed, dict):
         if not isinstance(value, int | float) or isinstance(value, bool):
@@ -843,8 +1204,9 @@ def validate_runtime_options(capability: str, value: Value, options: str | None)
             raise CapabilityError(f"{capability}: {value} is above the device maximum {hi}")
 
 
-def validate_command_args(capability: str, command: str, args: dict | None,
-                          options: str | None = None) -> None:
+def validate_command_args(
+    capability: str, command: str, args: dict | None, options: str | None = None
+) -> None:
     """Validate a command AND its arguments before it's published to the bus.
 
     `validate_command` only checks the command name; this also range/type-checks
@@ -862,7 +1224,8 @@ def validate_command_args(capability: str, command: str, args: dict | None,
     for k, v in (args or {}).items():
         if not isinstance(v, bool | int | float | str):
             raise CapabilityError(
-                f"argument {k!r} must be a scalar (bool/int/float/str), got {type(v).__name__}")
+                f"argument {k!r} must be a scalar (bool/int/float/str), got {type(v).__name__}"
+            )
     if command.startswith("set_"):
         # Every set_<x> REQUIRES its value — an argless or mis-keyed setter
         # (set_brightness {}, set_position {position: 50}) must be rejected here,
@@ -972,7 +1335,7 @@ def command_vocabulary() -> str:
             # Name the setter only when the capability has more than one command;
             # repeating it for a lone `set_x` is noise the model pays for.
             which = "" if len(spec.commands) == 1 else f"{setter} "
-            line += f'  [{which}value: {_value_hint(spec)}]'
+            line += f"  [{which}value: {_value_hint(spec)}]"
         lines.append(line)
     return "\n".join(lines)
 
@@ -991,9 +1354,7 @@ def readable_capabilities() -> str:
     for kind, spec in sorted(CAPABILITIES.items(), key=lambda kv: kv[0].value):
         if spec.access is not Access.READ:
             continue
-        parts.append(
-            f"{kind.value} ({'|'.join(spec.choices)})" if spec.choices else kind.value
-        )
+        parts.append(f"{kind.value} ({'|'.join(spec.choices)})" if spec.choices else kind.value)
     return ", ".join(parts)
 
 
@@ -1012,21 +1373,48 @@ DEVICE_TYPES: frozenset[str] = frozenset(
 # Capabilities that alone mark an entity as a sensor — the catch-all AFTER the
 # actuator checks below (a light also reports power, so on_off wins first).
 # Mirrors SENSOR_CAPS in the frontend.
-_SENSOR_CAPS: frozenset[str] = frozenset({
-    "temperature", "humidity", "illuminance", "power", "energy", "voltage",
-    "current", "frequency", "power_factor", "battery", "signal", "duration",
-    "contact", "motion", "occupancy", "connectivity", "text", "light_condition",
-    "wind_gust", "wind_direction", "dew_point",
-})
+_SENSOR_CAPS: frozenset[str] = frozenset(
+    {
+        "temperature",
+        "humidity",
+        "illuminance",
+        "power",
+        "energy",
+        "voltage",
+        "current",
+        "frequency",
+        "power_factor",
+        "battery",
+        "signal",
+        "duration",
+        "contact",
+        "motion",
+        "occupancy",
+        "connectivity",
+        "text",
+        "light_condition",
+        "wind_gust",
+        "wind_direction",
+        "dew_point",
+    }
+)
 
 # Adapter-native type hint → our canonical DeviceType. An on/off light and a
 # relay both expose only `on_off`, so caps can't tell them apart — the adapter's
 # hint can (ESPHome's `light` platform → "light"). Mirrors ETYPE_ICON.
 _ADAPTER_TYPE: dict[str, str] = {
-    "light": "light", "switch": "switch", "cover": "cover", "lock": "lock",
-    "sensor": "sensor", "binary_sensor": "sensor", "button": "button",
-    "media_player": "media", "media": "media", "remote": "remote",
-    "presence": "presence", "other": "other",
+    "light": "light",
+    "switch": "switch",
+    "cover": "cover",
+    "lock": "lock",
+    "sensor": "sensor",
+    "binary_sensor": "sensor",
+    "button": "button",
+    "media_player": "media",
+    "media": "media",
+    "remote": "remote",
+    "presence": "presence",
+    "other": "other",
 }
 
 

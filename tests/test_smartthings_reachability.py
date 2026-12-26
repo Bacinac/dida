@@ -112,17 +112,25 @@ async def test_no_reading_flags_its_device_as_diagnostic_or_config():
 
     class _Appliance(_ST):
         async def get_raw_device_status(self, device_id):
-            return {"components": {"main": {
-                "switch": {"switch": {"value": "on"}},
-                "battery": {"battery": {"value": 55}},
-                "powerConsumptionReport": {
-                    "powerConsumption": {"value": {"power": 150.0, "energy": 2500}}},
-            }}}
+            return {
+                "components": {
+                    "main": {
+                        "switch": {"switch": {"value": "on"}},
+                        "battery": {"battery": {"value": 55}},
+                        "powerConsumptionReport": {
+                            "powerConsumption": {"value": {"power": 150.0, "energy": 2500}}
+                        },
+                    }
+                }
+            }
 
     a = SmartThingsAdapter()
     a._bus = bus = _Recording()
     a._st = _Appliance({"washer": "ONLINE"}, ["washer"])
     await a._poll_once()
     assert {u.capability for u in bus.states} >= {"on_off", "battery", "power", "energy"}
-    assert [(u.capability, u.category, u.diagnostic) for u in bus.states
-            if u.diagnostic or u.category not in (None, "control")] == []
+    assert [
+        (u.capability, u.category, u.diagnostic)
+        for u in bus.states
+        if u.diagnostic or u.category not in (None, "control")
+    ] == []

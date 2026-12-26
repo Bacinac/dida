@@ -4,6 +4,7 @@ The People API half is a translation layer like any adapter's — a person with 
 birthday is not a person this cares about, and pagination that stops early would
 look, to the pruning caller, exactly like people leaving the book.
 """
+
 import datetime
 import json
 
@@ -42,15 +43,26 @@ async def _patched_read(monkeypatch, pages):
 
 async def test_the_book_is_read_to_the_last_page(monkeypatch):
     pages = [
-        {"connections": [
-            {"resourceName": "people/c1", "names": [{"displayName": "Ana Horvat"}],
-             "birthdays": [{"date": {"year": 1992, "month": 6, "day": 15}}]},
-            {"resourceName": "people/c2", "names": [{"displayName": "Bez Rodjendana"}]},
-        ], "nextPageToken": "p2"},
-        {"connections": [
-            {"resourceName": "people/c3", "names": [{"displayName": "Marko Marić"}],
-             "birthdays": [{"date": {"month": 6, "day": 16}, "text": "--06-16"}]},
-        ]},
+        {
+            "connections": [
+                {
+                    "resourceName": "people/c1",
+                    "names": [{"displayName": "Ana Horvat"}],
+                    "birthdays": [{"date": {"year": 1992, "month": 6, "day": 15}}],
+                },
+                {"resourceName": "people/c2", "names": [{"displayName": "Bez Rodjendana"}]},
+            ],
+            "nextPageToken": "p2",
+        },
+        {
+            "connections": [
+                {
+                    "resourceName": "people/c3",
+                    "names": [{"displayName": "Marko Marić"}],
+                    "birthdays": [{"date": {"month": 6, "day": 16}, "text": "--06-16"}],
+                },
+            ]
+        },
     ]
     book, seen = await _patched_read(monkeypatch, pages)
     assert seen["calls"] == 2, "a book read only to page one would prune the rest away"
@@ -68,8 +80,11 @@ async def test_a_page_that_fails_takes_the_whole_read_with_it(monkeypatch):
         return httpx.Response(503, text="backend error")
 
     real = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient",
-                        lambda *a, **k: real(*a, **{**k, "transport": httpx.MockTransport(handler)}))
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *a, **k: real(*a, **{**k, "transport": httpx.MockTransport(handler)}),
+    )
     with pytest.raises(httpx.HTTPStatusError):
         await read_book("cid", "csecret", "rtok")
 
@@ -79,8 +94,11 @@ async def test_a_refused_refresh_token_says_what_google_said(monkeypatch):
         return httpx.Response(400, text='{"error": "invalid_grant"}')
 
     real = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient",
-                        lambda *a, **k: real(*a, **{**k, "transport": httpx.MockTransport(handler)}))
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *a, **k: real(*a, **{**k, "transport": httpx.MockTransport(handler)}),
+    )
     with pytest.raises(RuntimeError, match="invalid_grant"):
         await read_book("cid", "csecret", "dead-token")
 
@@ -117,8 +135,12 @@ def test_the_daily_read_happens_once_a_day_and_not_before_its_hour():
 def test_the_report_survives_being_written_as_json():
     # store_book hands back real dates in `changed`/`no_year`; app_settings takes
     # text, and a TypeError here would lose the whole sync report silently.
-    report = {"read": 2, "added": 1, "no_year": [{"name": "X", "says": "--06-16"}],
-              "at": datetime.datetime(2026, 6, 15, 4, 0).isoformat()}
+    report = {
+        "read": 2,
+        "added": 1,
+        "no_year": [{"name": "X", "says": "--06-16"}],
+        "at": datetime.datetime(2026, 6, 15, 4, 0).isoformat(),
+    }
     assert json.loads(json.dumps(report, default=str))["at"].startswith("2026-06-15")
 
 
@@ -136,8 +158,12 @@ class _Bus:
 
 def _people(*rows):
     """The api's answer to `people`: who is announced (dates as ISO, the wire form)."""
-    return FakeBroker(people={"announced": [{"name": n, "born_on": b.isoformat()} for n, b in rows],
-                              "total": len(rows)})
+    return FakeBroker(
+        people={
+            "announced": [{"name": n, "born_on": b.isoformat()} for n, b in rows],
+            "total": len(rows),
+        }
+    )
 
 
 async def test_only_the_opted_in_reach_the_speaker_and_only_once():
@@ -223,22 +249,31 @@ def _ponistra(cards: str, status: int = 207):
             return httpx.Response(status)
         path = request.url.path
         if path == "/.well-known/carddav":
-            body = '<d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:current-user-principal>' \
-                   '<d:href>/dav/principals/7/</d:href></d:current-user-principal></d:prop></d:propstat></d:response>'
+            body = (
+                "<d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:current-user-principal>"
+                "<d:href>/dav/principals/7/</d:href></d:current-user-principal></d:prop></d:propstat></d:response>"
+            )
         elif path == "/dav/principals/7/":
-            body = '<d:response><d:href>/dav/principals/7/</d:href><d:propstat><d:prop><card:addressbook-home-set>' \
-                   '<d:href>/dav/contacts/7/</d:href></card:addressbook-home-set></d:prop></d:propstat></d:response>'
+            body = (
+                "<d:response><d:href>/dav/principals/7/</d:href><d:propstat><d:prop><card:addressbook-home-set>"
+                "<d:href>/dav/contacts/7/</d:href></card:addressbook-home-set></d:prop></d:propstat></d:response>"
+            )
         elif path == "/dav/contacts/7/" and request.method == "PROPFIND":
             body = "".join(
-                f'<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/>'
-                f'{"<card:addressbook/>" if book else ""}</d:resourcetype><d:displayname>{name}</d:displayname>'
-                f'</d:prop></d:propstat></d:response>'
-                for href, name, book in (("/dav/contacts/7/", "Ponistra", False),
-                                         ("/dav/contacts/7/book/", "Ponistra", True),
-                                         ("/dav/contacts/7/box-9/", "Ured", True)))
+                f"<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/>"
+                f"{'<card:addressbook/>' if book else ''}</d:resourcetype><d:displayname>{name}</d:displayname>"
+                f"</d:prop></d:propstat></d:response>"
+                for href, name, book in (
+                    ("/dav/contacts/7/", "Ponistra", False),
+                    ("/dav/contacts/7/book/", "Ponistra", True),
+                    ("/dav/contacts/7/box-9/", "Ured", True),
+                )
+            )
         elif path == "/dav/contacts/7/book/" and request.method == "REPORT":
-            body = f'<d:response><d:href>/dav/contacts/7/book/a.vcf</d:href><d:propstat><d:prop>' \
-                   f'<card:address-data>{cards}</card:address-data></d:prop></d:propstat></d:response>'
+            body = (
+                f"<d:response><d:href>/dav/contacts/7/book/a.vcf</d:href><d:propstat><d:prop>"
+                f"<card:address-data>{cards}</card:address-data></d:prop></d:propstat></d:response>"
+            )
         else:
             return httpx.Response(404)
         return httpx.Response(207, text=_MS.format(body))
@@ -248,31 +283,49 @@ def _ponistra(cards: str, status: int = 207):
 
 def _patch_client(monkeypatch, transport):
     real = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: real(*a, **{**k, "transport": transport}))
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda *a, **k: real(*a, **{**k, "transport": transport})
+    )
 
 
-_SIGNED = {"source": "ponistra", "ponistra_url": "https://p.example", "ponistra_email": "ivo@example.com",
-           "ponistra_password": "app-pw", "sync_hour": 4}
+_SIGNED = {
+    "source": "ponistra",
+    "ponistra_url": "https://p.example",
+    "ponistra_email": "ivo@example.com",
+    "ponistra_password": "app-pw",
+    "sync_hour": 4,
+}
 
 
 async def test_ponistra_is_read_from_the_users_own_book_and_replaces_google(monkeypatch):
     transport, seen = _ponistra(
-        "BEGIN:VCARD&#13;\nUID:u-1&#13;\nFN:Ana Horvat&#13;\nBDAY;VALUE=date:1990-04-05&#13;\nEND:VCARD&#13;\n")
+        "BEGIN:VCARD&#13;\nUID:u-1&#13;\nFN:Ana Horvat&#13;\nBDAY;VALUE=date:1990-04-05&#13;\nEND:VCARD&#13;\n"
+    )
     _patch_client(monkeypatch, transport)
     a = ContactsAdapter()
     a._cfg = _Cfg(_SIGNED)
     a.broker = FakeBroker(
-        store_book={"read": 1, "added": 0, "updated": 1, "unchanged": 0, "removed": 0,
-                    "retired": 2, "kept": ["Iva Kovač"], "no_year": []},
-        set_setting=None)
+        store_book={
+            "read": 1,
+            "added": 0,
+            "updated": 1,
+            "unchanged": 0,
+            "removed": 0,
+            "retired": 2,
+            "kept": ["Iva Kovač"],
+            "no_year": [],
+        },
+        set_setting=None,
+    )
 
     assert await a._connected() is True
     await a._sync(_at(4))
 
     (call,) = a.broker.asked("store_book")
     assert call["source"] == "ponistra" and call["prune"] is True and call["retire"] == "google"
-    assert call["book"] == [{"name": "Ana Horvat", "born": datetime.date(1990, 4, 5),
-                             "raw": "1990-04-05", "id": "u-1"}]
+    assert call["book"] == [
+        {"name": "Ana Horvat", "born": datetime.date(1990, 4, 5), "raw": "1990-04-05", "id": "u-1"}
+    ]
     assert ("REPORT", "/dav/contacts/7/book/") in [(m, p) for m, p, _ in seen]
     assert all(auth.startswith("Basic ") for _, _, auth in seen)
     assert json.loads(a.broker.asked("set_setting")[0]["value"])["source"] == "ponistra"

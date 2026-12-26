@@ -1,0 +1,19 @@
+# The gate (tests/run.sh) runs shellcheck over every tracked *.sh and git hook
+# with this file; any finding fails the push.
+external-sources=true
+
+enable=add-default-case
+enable=avoid-negated-conditions
+enable=avoid-nullary-conditions
+enable=check-unassigned-uppercase
+enable=deprecate-which
+enable=quote-safe-variables
+enable=useless-use-of-cat
+
+# Left off, each for its reason:
+#   require-variable-braces, require-double-brackets, require-double-equals:
+#     notation only; `$x` and `${x}`, `[` and `[[`, `=` and `==` behave the same
+#     where these scripts use them.
+#   check-set-e-suppressed, check-extra-masked-returns: they flag every function
+#     called in an `if`, `||` or `$(…)`, which is how these scripts test a result
+#     on purpose (`row="$(row_for "$name")" || die …`).

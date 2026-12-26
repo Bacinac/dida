@@ -9,6 +9,7 @@ validated commands/states through the injected API, and a runaway script is
 KILLED (wall-clock cap) rather than hanging the engine — plus that a normal
 script still evaluates under the new RLIMIT_AS memory cap.
 """
+
 import asyncio
 import json
 import struct
@@ -27,25 +28,42 @@ def go(coro):
 def test_injected_api_emits():
     # the injected API produces commands + states
     emitted, states = run(compile_script('turn_on("mqtt:light")'), {}, {})
-    assert emitted == [("mqtt:light", "on_off", "turn_on", {})], "turn_on sugar emits an on_off command"
+    assert emitted == [("mqtt:light", "on_off", "turn_on", {})], (
+        "turn_on sugar emits an on_off command"
+    )
 
-    emitted, states = run(compile_script('command("mqtt:l", "brightness", "set_brightness", 128)'), {}, {})
-    assert emitted == [("mqtt:l", "brightness", "set_brightness", {"value": 128})], "command() maps a scalar to the value arg"
+    emitted, states = run(
+        compile_script('command("mqtt:l", "brightness", "set_brightness", 128)'), {}, {}
+    )
+    assert emitted == [("mqtt:l", "brightness", "set_brightness", {"value": 128})], (
+        "command() maps a scalar to the value arg"
+    )
 
     emitted, states = run(compile_script('notify("notify:all", "T", "M")'), {}, {})
-    assert emitted == [("notify:all", "notify", "notify", {"title": "T", "message": "M"})], "notify() builds the multi-arg map"
+    assert emitted == [("notify:all", "notify", "notify", {"title": "T", "message": "M"})], (
+        "notify() builds the multi-arg map"
+    )
 
-    emitted, states = run(compile_script('notify("notify:all", "T", "M", "baba:cam:zone:z")'), {}, {})
-    assert emitted == [("notify:all", "notify", "notify",
-                        {"title": "T", "message": "M", "camera": "baba:cam:zone:z"})], \
-        "notify() carries the camera whose frame the push should show"
+    emitted, states = run(
+        compile_script('notify("notify:all", "T", "M", "baba:cam:zone:z")'), {}, {}
+    )
+    assert emitted == [
+        (
+            "notify:all",
+            "notify",
+            "notify",
+            {"title": "T", "message": "M", "camera": "baba:cam:zone:z"},
+        )
+    ], "notify() carries the camera whose frame the push should show"
 
     emitted, states = run(compile_script('set_state("virtual:night", "on_off", True)'), {}, {})
     assert states == [("virtual:night", "on_off", True)], "set_state writes a derived state"
 
 
 def test_one_run_emits_a_bounded_amount():
-    emitted, _ = run(compile_script(f'for i in range({MAX_EMITS}):\n    turn_on("mqtt:l%d" % i)'), {}, {})
+    emitted, _ = run(
+        compile_script(f'for i in range({MAX_EMITS}):\n    turn_on("mqtt:l%d" % i)'), {}, {}
+    )
     assert len(emitted) == MAX_EMITS
     flood = f'for i in range({MAX_EMITS}):\n    turn_on("mqtt:l")\nset_state("derived:x", "on_off", True)'
     with pytest.raises(StarlarkError, match=f"at most {MAX_EMITS}"):
@@ -53,9 +71,13 @@ def test_one_run_emits_a_bounded_amount():
 
 
 def test_event_and_state_branching():
-    script = 'if event["value"] and state("sensor:lux", "illuminance") < 10:\n    turn_on("mqtt:lamp")'
+    script = (
+        'if event["value"] and state("sensor:lux", "illuminance") < 10:\n    turn_on("mqtt:lamp")'
+    )
     emitted, _ = run(compile_script(script), {"value": True}, {("sensor:lux", "illuminance"): 5})
-    assert emitted == [("mqtt:lamp", "on_off", "turn_on", {})], "script branches on event + snapshot"
+    assert emitted == [("mqtt:lamp", "on_off", "turn_on", {})], (
+        "script branches on event + snapshot"
+    )
     emitted, _ = run(compile_script(script), {"value": True}, {("sensor:lux", "illuminance"): 500})
     assert emitted == [], "condition not met → nothing emitted"
 
@@ -65,7 +87,9 @@ def test_no_filesystem_io():
     # builtin — it's shadowed, so a script cannot read the filesystem. open() on a
     # path just emits a (nonsense) cover command; no file is ever touched.
     emitted, _ = run(compile_script('x = open("/etc/passwd")'), {}, {})
-    assert emitted == [("/etc/passwd", "open_close", "open", {})], "open() is the cover-open sugar, not filesystem access"
+    assert emitted == [("/etc/passwd", "open_close", "open", {})], (
+        "open() is the cover-open sugar, not filesystem access"
+    )
 
 
 def test_compile_rejects_bad_scripts():
@@ -84,7 +108,9 @@ async def _pool_checks():
     await pool.start()
     try:
         emitted, _ = await pool.run('turn_on("mqtt:x")', {}, {})
-        assert emitted == [("mqtt:x", "on_off", "turn_on", {})], "pool evaluates a normal script under RLIMIT_AS (cap doesn't break eval)"
+        assert emitted == [("mqtt:x", "on_off", "turn_on", {})], (
+            "pool evaluates a normal script under RLIMIT_AS (cap doesn't break eval)"
+        )
 
         # Nested bounded loops (~1e10 iterations, each range within Starlark's i32
         # limit) hold the GIL for far longer than the 1s cap; only the SIGKILL of
@@ -121,10 +147,14 @@ async def _warm_checks():
     deadline too tight for a cold start to fit inside. A pool handing out unwarmed
     workers times out here; a warm one answers in milliseconds.
     """
+
     async def cold_exchange() -> float:
         proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "dida_automation.starlark_worker",
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            sys.executable,
+            "-m",
+            "dida_automation.starlark_worker",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
         )
         req = json.dumps({"script": "pass", "event": {}, "snapshot": []}).encode()
         started = time.monotonic()
@@ -137,8 +167,8 @@ async def _warm_checks():
         await proc.wait()
         return elapsed
 
-    await cold_exchange()          # throwaway: page-cache the interpreter + engine
-    cold = await cold_exchange()   # what a cold worker's first answer really costs
+    await cold_exchange()  # throwaway: page-cache the interpreter + engine
+    cold = await cold_exchange()  # what a cold worker's first answer really costs
 
     pool = StarlarkPool(size=2, timeout=cold * 0.6)
     await pool.start()

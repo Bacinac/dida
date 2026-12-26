@@ -26,10 +26,18 @@ _HINT = "dida_codec"
 # absent here (a query token, a path like /aac-320) tells MPD nothing, so it falls
 # back to the stream's Content-Type on its own and needs no hint from us.
 _SUFFIX_CODEC = {
-    "mp3": "mp3", "mp2": "mp3",
-    "aac": "aac", "m4a": "aac", "mp4": "aac", "aacp": "aac",
-    "ogg": "ogg", "oga": "ogg", "opus": "opus",
-    "flac": "flac", "wav": "wav", "wma": "wma",
+    "mp3": "mp3",
+    "mp2": "mp3",
+    "aac": "aac",
+    "m4a": "aac",
+    "mp4": "aac",
+    "aacp": "aac",
+    "ogg": "ogg",
+    "oga": "ogg",
+    "opus": "opus",
+    "flac": "flac",
+    "wav": "wav",
+    "wma": "wma",
 }
 
 # Volumio playback status → our canonical media_transport vocabulary.
@@ -93,7 +101,7 @@ def mpd_uri(url: str, ext: str) -> str:
     with no suffix, or an honest one, already decodes right and is left untouched.
     """
     if not ext:
-        return url                       # codec unknown — nothing to correct with
+        return url  # codec unknown — nothing to correct with
     tail = url.split("?", 1)[0].split("#", 1)[0].rsplit("/", 1)[-1]
     if "." not in tail:
         return url

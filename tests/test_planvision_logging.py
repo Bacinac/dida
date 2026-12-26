@@ -36,8 +36,15 @@ def test_the_default_is_INFO_when_nothing_is_set(monkeypatch):
 def test_uvicorn_is_not_allowed_to_reinstall_its_own_log_config():
     """`log_config=None` is the whole reason DIDA_LOG_LEVEL governs this service:
     uvicorn's default dictConfig replaces the root logger it just configured."""
-    main = os.path.join(os.path.dirname(__file__), "..", "services", "planvision",
-                        "src", "dida_planvision", "__main__.py")
+    main = os.path.join(
+        os.path.dirname(__file__),
+        "..",
+        "services",
+        "planvision",
+        "src",
+        "dida_planvision",
+        "__main__.py",
+    )
     with open(main) as fh:
         source = fh.read()
     assert "log_config=None" in source

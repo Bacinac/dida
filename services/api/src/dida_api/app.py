@@ -141,7 +141,8 @@ async def connect_clickhouse(app: FastAPI) -> None:
         except Exception:
             log.warning(
                 "clickhouse not ready; /history answers 503, retrying in %d s",
-                CLICKHOUSE_RETRY_S, exc_info=True,
+                CLICKHOUSE_RETRY_S,
+                exc_info=True,
             )
             await asyncio.sleep(CLICKHOUSE_RETRY_S)
     log.info("clickhouse client connected")
@@ -229,7 +230,9 @@ app.include_router(computed_helpers.router)  # computed helpers (pure derivation
 app.include_router(schedules.router)  # calendar/"beat" schedules (list; admin CRUD)
 app.include_router(heating.router)  # heating: house-wide settings + per-room config
 app.include_router(settings.router)  # admin settings (secrets, TTS lang, network)
-app.include_router(ai_router(settings_of), dependencies=[Depends(require_admin)])  # AI key + model per role
+app.include_router(
+    ai_router(settings_of), dependencies=[Depends(require_admin)]
+)  # AI key + model per role
 app.include_router(automations.router)  # automation rules (CRUD, AI synth, run)
 app.include_router(devices.router)  # device list / label+room edit / remove
 app.include_router(entities.router)  # entity + area (room) topology
@@ -244,9 +247,13 @@ app.include_router(adapters.router)  # Settings → Adapters (config, discovery,
 app.include_router(retention_router)  # history retention matrix (admin)
 app.include_router(push.router)  # web-push subscriptions + notify-target directory
 app.include_router(owntracks.router)  # OwnTracks HTTP-mode GPS receiver (Basic auth)
-app.include_router(harmony_router)  # Harmony Elite custom-button webhook (hub HTTP-transport → button event)
+app.include_router(
+    harmony_router
+)  # Harmony Elite custom-button webhook (hub HTTP-transport → button event)
 app.include_router(harmony_hub_router)  # Harmony hub config: live reads, drafts, diff, send
-app.include_router(hub_package_router)  # Harmony hub software: the signed package (public) + its install
+app.include_router(
+    hub_package_router
+)  # Harmony hub software: the signed package (public) + its install
 app.include_router(mobile.router)  # Android companion app: provisioning + APK sideload
 app.include_router(translations.router)  # display-name translations (descriptors → localised)
 app.include_router(backup_router)  # Settings → Backup: pg_dump download + restore (admin)
@@ -292,10 +299,8 @@ def version() -> dict:
     try:
         with open(_REVISION_FILE, encoding="utf-8") as fh:
             return {"product": "dida", **json.load(fh)}
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {"product": "dida", **_DEV_REVISION}
-
-
 
 
 # --- auth ----------------------------------------------------------------
@@ -355,9 +360,14 @@ async def login(
     )
     SESSION_COOKIE.set(response, token, request)
     return MeResponse(
-        id=str(row["id"]), username=row["username"], role=row["role"],
-        allowed_pages=row["allowed_pages"], can_control=row["can_control"],
-        theme=row["theme"], locale=row["locale"], assistant=await _assistant_ready(),
+        id=str(row["id"]),
+        username=row["username"],
+        role=row["role"],
+        allowed_pages=row["allowed_pages"],
+        can_control=row["can_control"],
+        theme=row["theme"],
+        locale=row["locale"],
+        assistant=await _assistant_ready(),
     )
 
 
@@ -376,7 +386,9 @@ class PanelAuthBody(BaseModel):
 
 @app.post("/auth/panel", response_model=MeResponse)
 async def auth_panel(
-    body: PanelAuthBody, request: Request, response: Response,
+    body: PanelAuthBody,
+    request: Request,
+    response: Response,
     _rl: None = Depends(LOGIN.enforce_client),
 ) -> MeResponse:
     """Auto-login for the living-room wall panel. Its cast URL carries the stable
@@ -387,12 +399,19 @@ async def auth_panel(
     user = await verify_panel_key(app.state.pool, body.k)
     if user is None:
         raise Refusal(401, "auth.bad_panel_key")
-    token = encode_session_token(user.id, app.state.secret_key, token_version=user.token_version, ttl=TOKEN_TTL)
+    token = encode_session_token(
+        user.id, app.state.secret_key, token_version=user.token_version, ttl=TOKEN_TTL
+    )
     SESSION_COOKIE.set(response, token, request)
     return MeResponse(
-        id=str(user.id), username=user.username, role=user.role,
-        allowed_pages=user.allowed_pages, can_control=user.can_control,
-        theme=user.theme, locale=user.locale, assistant=await _assistant_ready(),
+        id=str(user.id),
+        username=user.username,
+        role=user.role,
+        allowed_pages=user.allowed_pages,
+        can_control=user.can_control,
+        theme=user.theme,
+        locale=user.locale,
+        assistant=await _assistant_ready(),
     )
 
 
@@ -428,7 +447,8 @@ async def auth_link(
             "WHERE login_token = $1 "
             "  AND (login_token_expires_at IS NULL OR login_token_expires_at > $2) "
             "RETURNING id, username, role, token_version, allowed_pages, can_control",
-            k, datetime.now(UTC),
+            k,
+            datetime.now(UTC),
         )
     if row is None:
         # Bad/expired/rotated/revoked QR → just show the login screen, no cookie.
@@ -451,7 +471,11 @@ async def my_owntracks(user: AuthUser = Depends(current_user)) -> dict:
     pool = app.state.pool
     username, token = await owntracks.ensure_location_token(pool, user.id)
     payload = await owntracks.provision_payload(pool, username, token)
-    return {"inline_url": payload["inline_url"], "reachable": payload["reachable"], "encrypted": payload["encrypted"]}
+    return {
+        "inline_url": payload["inline_url"],
+        "reachable": payload["reachable"],
+        "encrypted": payload["encrypted"],
+    }
 
 
 @app.get("/auth/me", response_model=MeResponse)
@@ -463,9 +487,14 @@ async def me(
     # one still expires after the full TTL.
     refresh_session_cookie(request, response, user, app.state.secret_key)
     return MeResponse(
-        id=str(user.id), username=user.username, role=user.role,
-        allowed_pages=user.allowed_pages, can_control=user.can_control,
-        theme=user.theme, locale=user.locale, assistant=await _assistant_ready(),
+        id=str(user.id),
+        username=user.username,
+        role=user.role,
+        allowed_pages=user.allowed_pages,
+        can_control=user.can_control,
+        theme=user.theme,
+        locale=user.locale,
+        assistant=await _assistant_ready(),
     )
 
 
@@ -492,7 +521,8 @@ async def update_prefs(body: PrefsBody, user: AuthUser = Depends(current_user)) 
         return
     args.append(user.id)
     await app.state.pool.execute(
-        f"UPDATE users SET {', '.join(sets)} WHERE id = ${len(args)}", *args  # noqa: S608
+        f"UPDATE users SET {', '.join(sets)} WHERE id = ${len(args)}",  # noqa: S608
+        *args,
     )
 
 
@@ -521,7 +551,9 @@ async def change_password(
         new_hash,
         user.id,
     )
-    token = encode_session_token(user.id, app.state.secret_key, token_version=int(new_tv), ttl=TOKEN_TTL)
+    token = encode_session_token(
+        user.id, app.state.secret_key, token_version=int(new_tv), ttl=TOKEN_TTL
+    )
     SESSION_COOKIE.set(response, token, request)
     await app.state.hub.disconnect_user(user.id, 1012)
 
@@ -547,8 +579,12 @@ async def presence_report(body: PresenceReportIn, user: AuthUser = Depends(curre
     Returns the resolved zone so the reporting device can show "registered as
     <zone>" — the report is observable, not fire-and-forget."""
     return await presence.publish_report(
-        app.state, user.username, body.latitude, body.longitude,
-        accuracy=body.accuracy, battery=body.battery,
+        app.state,
+        user.username,
+        body.latitude,
+        body.longitude,
+        accuracy=body.accuracy,
+        battery=body.battery,
         observed_ns=presence.timestamp_ns(body.tst),
     )
 
@@ -581,9 +617,7 @@ async def presence_last_locations(user: AuthUser = Depends(current_user)) -> dic
     )
     hidden = await hidden_for(app.state.pool, user)
     return {
-        eid: {"zone": zone, "ts": int(ms)}
-        for eid, zone, ms in res.result_rows
-        if eid not in hidden
+        eid: {"zone": zone, "ts": int(ms)} for eid, zone, ms in res.result_rows if eid not in hidden
     }
 
 
@@ -601,7 +635,7 @@ async def presence_hidden_get(user: AuthUser = Depends(current_user)) -> dict:
     raw = await get_setting(app.state.pool, "presence_hidden")
     try:
         hidden = json.loads(raw) if raw else []
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         hidden = []
     return {"hidden": [h for h in hidden if isinstance(h, str)]}
 
@@ -637,7 +671,6 @@ async def state(user: AuthUser = Depends(current_user)) -> list[dict]:
 app.include_router(history_routes.router)  # /history, /logs, /history/energy
 
 
-
 class CommandIn(BaseModel):
     entity_id: str
     capability: str
@@ -652,8 +685,16 @@ async def command(body: CommandIn, user: AuthUser = Depends(current_user)) -> di
     state here — the resulting value comes back through the normal device →
     adapter → engine → events path, so the UI reflects what actually happened."""
     try:
-        await dispatch_command(app.state.pool, app.state.bus, user, body.entity_id,
-                               body.capability, body.command, body.args, source=f"user:{user.username}")
+        await dispatch_command(
+            app.state.pool,
+            app.state.bus,
+            user,
+            body.entity_id,
+            body.capability,
+            body.command,
+            body.args,
+            source=f"user:{user.username}",
+        )
     except CapabilityError as exc:
         raise Refusal(400, "command.invalid", detail=str(exc)) from exc
     return {"ok": True}
@@ -786,7 +827,9 @@ async def ws(ws: WebSocket) -> None:
             # round-trip liveness signal — a socket a phone's sleep/NAT killed
             # looks OPEN locally, and only a missing pong exposes that.
             try:
-                msg = await asyncio.wait_for(ws.receive_text(), timeout=max(0.01, 15 - (loop.time() - checked_at)))
+                msg = await asyncio.wait_for(
+                    ws.receive_text(), timeout=max(0.01, 15 - (loop.time() - checked_at))
+                )
             except TimeoutError:
                 msg = None
             if not hub.connected(ws):
@@ -797,8 +840,11 @@ async def ws(ws: WebSocket) -> None:
                 except HTTPException:
                     await hub.disconnect(ws, 4401)
                     break
-                if (fresh != user or await hidden_for(app.state.pool, fresh) != hidden
-                        or await page_allowed_ids(app.state.pool, fresh) != allowed):
+                if (
+                    fresh != user
+                    or await hidden_for(app.state.pool, fresh) != hidden
+                    or await page_allowed_ids(app.state.pool, fresh) != allowed
+                ):
                     await hub.disconnect(ws, 1012)
                     break
                 checked_at = loop.time()

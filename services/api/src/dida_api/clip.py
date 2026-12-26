@@ -41,8 +41,14 @@ _CAMERA = re.compile(r"^(baba|frigate):[A-Za-z0-9_.-]{1,120}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_.-]{20,1024}$")
 # What a corner on a television is handed: a picture no larger than the corner
 # needs, in the codec every box decodes beside the programme it plays over.
-_FILM_ASK = {"can_decode": 0, "native": 1, "max_width": 1280, "max_height": 720,
-             "channels": 2, "accepts": "aac"}
+_FILM_ASK = {
+    "can_decode": 0,
+    "native": 1,
+    "max_width": 1280,
+    "max_height": 720,
+    "channels": 2,
+    "accepts": "aac",
+}
 
 
 class ClipRefused(Exception):
@@ -76,8 +82,11 @@ async def mint(pool, secret: str, source: str) -> str:
         ttl = LIVE_TTL_S
     else:
         raise ClipRefused(f"{source!r} is neither a camera nor a film")
-    token = jwt.encode({"aud": AUDIENCE, "src": source, "exp": int(time.time()) + ttl},
-                       _key(secret), algorithm="HS256")
+    token = jwt.encode(
+        {"aud": AUDIENCE, "src": source, "exp": int(time.time()) + ttl},
+        _key(secret),
+        algorithm="HS256",
+    )
     return f"/api/clip/{token}"
 
 
@@ -87,8 +96,13 @@ def source_of(secret: str, token: str) -> str | None:
     if not _TOKEN.match(token or ""):
         return None
     try:
-        claims = jwt.decode(token, _key(secret), algorithms=["HS256"], audience=AUDIENCE,
-                            options={"require": ["exp", "aud"]})
+        claims = jwt.decode(
+            token,
+            _key(secret),
+            algorithms=["HS256"],
+            audience=AUDIENCE,
+            options={"require": ["exp", "aud"]},
+        )
     except jwt.InvalidTokenError:
         return None
     source = claims.get("src")
@@ -98,7 +112,9 @@ def source_of(secret: str, token: str) -> str | None:
 async def require_viewable(pool, user: AuthUser, source: str) -> None:
     """A person may put in a corner only what they may watch themselves: a camera
     only with the cameras page and that camera in their view."""
-    if is_camera(source) and not (can_see_page(user, "cameras") and await can_view_entity(pool, user, source)):
+    if is_camera(source) and not (
+        can_see_page(user, "cameras") and await can_view_entity(pool, user, source)
+    ):
         raise Refusal(404, "camera.not_found")
 
 
@@ -118,7 +134,9 @@ async def serve_clip(token: str, request: Request) -> Response:
     if not url:
         raise Refusal(404, "camera.no_stream")
     if request.method == "HEAD":
-        return Response(status_code=200, media_type="video/mp4", headers={"cache-control": "no-store"})
+        return Response(
+            status_code=200, media_type="video/mp4", headers={"cache-control": "no-store"}
+        )
     return await camera.stream_mp4(pool, desc, url)
 
 
@@ -134,9 +152,14 @@ async def _film(pool, kind: str, item_id: int, request: Request) -> Response:
     client = httpx.AsyncClient(timeout=httpx.Timeout(None, connect=8.0))
     try:
         upstream = await client.send(
-            client.build_request(request.method, f"{base}/api/play/{kind}/{item_id}/stream",
-                                 params=_FILM_ASK, headers=headers),
-            stream=True)
+            client.build_request(
+                request.method,
+                f"{base}/api/play/{kind}/{item_id}/stream",
+                params=_FILM_ASK,
+                headers=headers,
+            ),
+            stream=True,
+        )
     except httpx.HTTPError:
         log.warning("clip: OPUS did not answer for %s %s", kind, item_id, exc_info=True)
         await client.aclose()
@@ -146,8 +169,11 @@ async def _film(pool, kind: str, item_id: int, request: Request) -> Response:
         await upstream.aclose()
         await client.aclose()
         raise Refusal(404, "camera.no_stream")
-    passthrough = {k: v for k, v in upstream.headers.items()
-                   if k.lower() in ("content-type", "content-length", "content-range", "accept-ranges")}
+    passthrough = {
+        k: v
+        for k, v in upstream.headers.items()
+        if k.lower() in ("content-type", "content-length", "content-range", "accept-ranges")
+    }
     passthrough["cache-control"] = "no-store"
 
     async def body():

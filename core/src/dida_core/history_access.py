@@ -24,7 +24,9 @@ async def history_access(pool, *, exclusive: bool = False, recovery: bool = Fals
             if not recovery and await conn.fetchval(
                 "SELECT value FROM app_settings WHERE key = $1", RECOVERY_KEY
             ):
-                raise HistoryRecoveryRequiredError("History restore requires recovery before writes can resume")
+                raise HistoryRecoveryRequiredError(
+                    "History restore requires recovery before writes can resume"
+                )
             yield conn
         finally:
             await conn.execute(f"SELECT pg_advisory_unlock{suffix}($1)", HISTORY_LOCK)

@@ -11,6 +11,7 @@ vocabulary round-trip, and the miio packet codec (encrypt/decrypt round-trip,
 checksum enforcement, hello parsing) — the codec is ours, not a library's, so
 its invariants are gated here.
 """
+
 import hashlib
 import json
 import struct
@@ -29,18 +30,32 @@ def _r(did, value, code=0):
 
 # --- status_caps ---------------------------------------------------------------
 
+
 def test_status_caps_full_poll():
-    caps, fault = status_caps([
-        _r("state", 4), _r("error_code", 0), _r("fanspeed_mode", 2), _r("battery_level", 82),
-    ])
+    caps, fault = status_caps(
+        [
+            _r("state", 4),
+            _r("error_code", 0),
+            _r("fanspeed_mode", 2),
+            _r("battery_level", 82),
+        ]
+    )
     assert caps == {"vacuum": "cleaning", "battery": 82.0, "enum": "basic"}
     assert fault is None, "no fault while the state is not 'error'"
 
 
 def test_status_caps_state_vocabulary():
-    for raw, canonical in [(1, "idle"), (2, "idle"), (3, "paused"), (4, "cleaning"),
-                           (5, "returning"), (6, "charging"), (7, "error"),
-                           (9, "docked"), (11, "paused")]:
+    for raw, canonical in [
+        (1, "idle"),
+        (2, "idle"),
+        (3, "paused"),
+        (4, "cleaning"),
+        (5, "returning"),
+        (6, "charging"),
+        (7, "error"),
+        (9, "docked"),
+        (11, "paused"),
+    ]:
         caps, _ = status_caps([_r("state", raw)])
         assert caps["vacuum"] == canonical, f"state {raw} → {canonical}"
     caps, _ = status_caps([_r("state", 999)])
@@ -92,8 +107,9 @@ def test_codec_round_trip():
     packet = c._build(c._encrypt(body))
     magic, length = struct.unpack(">HH", packet[:4])
     assert magic == 0x2131 and length == len(packet), "header declares the real length"
-    assert c._parse(packet) == {"id": 1, "method": "get_properties", "params": []}, \
+    assert c._parse(packet) == {"id": 1, "method": "get_properties", "params": []}, (
         "encrypt → build → parse is the identity"
+    )
 
 
 def test_codec_rejects_wrong_token():
@@ -135,8 +151,9 @@ def test_action_requires_a_successful_operation_result(monkeypatch, result):
         client.action(2, 1)
 
 
-@pytest.mark.parametrize("result", [None, [], [{}], [{"code": -704030013}],
-                                    [{"code": 0}, {"code": -1}]])
+@pytest.mark.parametrize(
+    "result", [None, [], [{}], [{"code": -704030013}], [{"code": 0}, {"code": -1}]]
+)
 def test_set_property_requires_exactly_one_successful_result(monkeypatch, result):
     client = _client()
     monkeypatch.setattr(client, "request", lambda *args: result)
@@ -170,7 +187,9 @@ def test_poll_and_action_do_not_overlap_the_encrypted_socket(monkeypatch):
             assert release.wait(1)
             request = packets[-1]
             result = [] if request["method"] == "get_properties" else {"code": 0}
-            return client._build(client._encrypt(json.dumps({"id": request["id"], "result": result}).encode())), client._addr
+            return client._build(
+                client._encrypt(json.dumps({"id": request["id"], "result": result}).encode())
+            ), client._addr
 
     monkeypatch.setattr(client, "_socket", lambda: Socket())
     with ThreadPoolExecutor(max_workers=2) as executor:

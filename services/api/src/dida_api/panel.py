@@ -43,11 +43,11 @@ _ENTITY_RE = re.compile(r"^[a-zA-Z0-9_:.-]{1,128}$")
 # merged OVER these, so a new field added here appears on every panel without a
 # migration, and a partial/corrupt stored value never leaves a field undefined.
 DEFAULTS: dict = {
-    "idle_s": 120,           # no touch for this long → screensaver
+    "idle_s": 120,  # no touch for this long → screensaver
     "photo_interval_s": 20,  # screensaver: seconds per photo
     "transition": "kenburns",  # photo transition: kenburns | fade | none
-    "photo_fit": "blur",     # how a photo fills the screen: blur | contain | cover
-    "presence_entity": "",   # sleep the display when this entity is empty ("" → always on)
+    "photo_fit": "blur",  # how a photo fills the screen: blur | contain | cover
+    "presence_entity": "",  # sleep the display when this entity is empty ("" → always on)
 }
 
 
@@ -60,7 +60,7 @@ async def get_panel_config(pool) -> dict:
     if raw:
         try:
             stored = json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
+        except json.JSONDecodeError, TypeError:
             stored = {}
         if isinstance(stored, dict):
             for k in DEFAULTS:
@@ -109,9 +109,7 @@ async def panel_alive(request: Request, user: AuthUser = Depends(current_user)) 
     tab must not keep the watchdog fed while the Hub itself is dead."""
     if user.username != WALLPANEL_USERNAME:
         return
-    await set_app_setting(
-        request.app.state.pool, PANEL_SEEN_KEY, datetime.now(UTC).isoformat()
-    )
+    await set_app_setting(request.app.state.pool, PANEL_SEEN_KEY, datetime.now(UTC).isoformat())
 
 
 async def _panel_room(pool) -> int | None:
@@ -119,6 +117,7 @@ async def _panel_room(pool) -> int | None:
     displayed on (cast adapter's `panel_device`). Used to narrow the presence
     picker to sensors in the panel's own room. None if unconfigured."""
     from dida_core import AdapterConfig
+
     try:
         cfg = AdapterConfig("cast", pool)
         await cfg.load()
@@ -155,7 +154,11 @@ async def set_panel_config(
         raise Refusal(400, "panel.unknown_transition")
     if "photo_fit" in data and data["photo_fit"] not in _FITS:
         raise Refusal(400, "panel.unknown_fit")
-    if "presence_entity" in data and data["presence_entity"] and not _ENTITY_RE.match(data["presence_entity"]):
+    if (
+        "presence_entity" in data
+        and data["presence_entity"]
+        and not _ENTITY_RE.match(data["presence_entity"])
+    ):
         raise Refusal(400, "panel.bad_presence_entity")
     cfg.update(data)
     # Store only the fields we know — never let an unexpected key ride in.

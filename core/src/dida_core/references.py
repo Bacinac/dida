@@ -36,11 +36,21 @@ ENTITY_KEYS = ("entity_id", "entity")
 # `notify` is deliberately ABSENT: its first argument is a delivery target (a user,
 # a topic), not an entity.
 STARLARK_ENTITY_FUNCS = (
-    "state", "command", "set_state",
-    "turn_on", "turn_off", "toggle",
-    "set_brightness", "set_color_temp", "set_color",
-    "set_position", "open", "close", "stop",
-    "lock", "unlock",
+    "state",
+    "command",
+    "set_state",
+    "turn_on",
+    "turn_off",
+    "toggle",
+    "set_brightness",
+    "set_color_temp",
+    "set_color",
+    "set_position",
+    "open",
+    "close",
+    "stop",
+    "lock",
+    "unlock",
 )
 
 # `func("entity:id"` — the first argument only, single or double quoted. A call
@@ -64,8 +74,9 @@ def _walk(obj, found: set[str]) -> None:
                     found.add(value)
                 elif isinstance(value, list):
                     # A picker that allows several targets stores a list.
-                    found.update(v for v in value
-                                 if isinstance(v, str) and _LOOKS_LIKE_EID.match(v))
+                    found.update(
+                        v for v in value if isinstance(v, str) and _LOOKS_LIKE_EID.match(v)
+                    )
             _walk(value, found)
     elif isinstance(obj, list):
         for item in obj:
@@ -106,9 +117,14 @@ def starlark_calls(script: str) -> list[tuple[str, str, tuple[str, ...]]]:
     `command("harmony:hub", "source", "set_source", "4")` gives
     `("command", "harmony:hub", ("source", "set_source", "4"))`."""
     return [
-        (m.group("func"), m.group("eid"),
-         tuple(lit.group(1) if lit.group(1) is not None else lit.group(2)
-               for lit in _LITERAL.finditer(m.group("rest"))))
+        (
+            m.group("func"),
+            m.group("eid"),
+            tuple(
+                lit.group(1) if lit.group(1) is not None else lit.group(2)
+                for lit in _LITERAL.finditer(m.group("rest"))
+            ),
+        )
         for m in _CALL_ARGS.finditer(script or "")
     ]
 
@@ -122,8 +138,10 @@ def _rewrite(obj, mapping: dict[str, str]):
                     out[key] = mapping.get(value, value)
                     continue
                 if isinstance(value, list):
-                    out[key] = [mapping.get(v, v) if isinstance(v, str) else _rewrite(v, mapping)
-                               for v in value]
+                    out[key] = [
+                        mapping.get(v, v) if isinstance(v, str) else _rewrite(v, mapping)
+                        for v in value
+                    ]
                     continue
             out[key] = _rewrite(value, mapping)
         if isinstance(out.get("script"), str):
@@ -153,6 +171,7 @@ def rewrite_starlark(script: str, mapping: dict[str, str]) -> str:
     that is not an entity argument (a notify message naming a device, a comment),
     and rewriting those would corrupt the script's meaning while looking correct.
     Only the first argument of a call in STARLARK_ENTITY_FUNCS is touched."""
+
     def sub(m: re.Match[str]) -> str:
         eid = m.group("eid")
         new = mapping.get(eid)
@@ -179,8 +198,13 @@ WALKED_COLUMNS = (
 # would pass them by — and did: a rename left room configs pointing at the old id.
 AREA_REFERENCES: dict[str, tuple[str, ...]] = {
     "heating_config": (".sensor", ".valves[]"),
-    "media_config": (".sources[].remote", ".sources[].avr", ".sources[].nowplaying",
-                     ".sources[].player", ".sources[].zone"),
+    "media_config": (
+        ".sources[].remote",
+        ".sources[].avr",
+        ".sources[].nowplaying",
+        ".sources[].player",
+        ".sources[].zone",
+    ),
     "sensor_config": (".excluded[]@", ".included[]@"),
 }
 
@@ -198,8 +222,15 @@ SETTING_REFERENCES: dict[str, tuple[str, ...]] = {
     "contacts_sync_requested": (),
     "discovery_subnets": (),
     "energy_config": ("{}",),
-    "entry_controls": (".car", ".pedestrian", ".door", ".state_car", ".state_pedestrian",
-                       ".state_door", ".state_door_fallback"),
+    "entry_controls": (
+        ".car",
+        ".pedestrian",
+        ".door",
+        ".state_car",
+        ".state_pedestrian",
+        ".state_door",
+        ".state_door_fallback",
+    ),
     "fcm_service_account": (),
     "harmony_hook_token": (),
     "heating": (".boiler", ".outdoor", ".away_helper"),
@@ -291,7 +322,7 @@ def _decoded(raw: str):
     # Most settings are JSON; a few are stored as bare text (`radio_player`).
     try:
         return json.loads(raw), True
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return raw, False
 
 

@@ -11,6 +11,7 @@ Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import json
 
 import dida_api.app as appmod
@@ -42,7 +43,8 @@ async def test_entry_config_and_action():
     await apply_migrations(pool, "db/migrations")
     await _cleanup(pool)
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('entryadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('entryadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
     user_id = await pool.fetchval(
         "INSERT INTO users (username, password_hash, role, can_control) VALUES ('entryuser', $1, 'user', false) "
@@ -51,11 +53,13 @@ async def test_entry_config_and_action():
     )
     await pool.execute(
         "INSERT INTO entities (entity_id, adapter, capabilities) VALUES ($1, 'mqtt', $2::jsonb)",
-        "zztest:car_gate", json.dumps(["open_close"]),
+        "zztest:car_gate",
+        json.dumps(["open_close"]),
     )
     await pool.execute(
         "INSERT INTO entities (entity_id, adapter, capabilities) VALUES ($1, 'mqtt', $2::jsonb)",
-        "zztest:door_lock", json.dumps(["lock"]),
+        "zztest:door_lock",
+        json.dumps(["lock"]),
     )
     # entryuser is view-blocked from the door — exercises the is_hidden branch
     # of /entry/action (checked BEFORE require_control).
@@ -98,11 +102,17 @@ async def test_entry_config_and_action():
         slots = {s["slot"]: s for s in cfg["slots"]}
         assert set(slots) == {"car", "door"}, "the ghost pedestrian entity is skipped, not erroring"
         assert slots["car"] == {
-            "slot": "car", "entity_id": "zztest:car_gate", "name": "zztest:car_gate",
-            "kind": "cover", "state_entity": None, "state_fallback": None,
+            "slot": "car",
+            "entity_id": "zztest:car_gate",
+            "name": "zztest:car_gate",
+            "kind": "cover",
+            "state_entity": None,
+            "state_fallback": None,
         }, "car resolves to its open_close entity (cover-kind tile, no live-status source)"
         assert slots["door"]["kind"] == "lock" and slots["door"]["entity_id"] == "zztest:door_lock"
-        assert slots["door"]["state_entity"] == "zztest:door_contact", "state source carried through unvalidated"
+        assert slots["door"]["state_entity"] == "zztest:door_contact", (
+            "state source carried through unvalidated"
+        )
         assert slots["door"]["state_fallback"] is None, "no fallback was configured"
 
         # action: car opens via open_close → the bus gets exactly the resolved command
@@ -110,7 +120,11 @@ async def test_entry_config_and_action():
         assert r.status_code == 200 and r.json() == {"ok": True}
         assert len(bus.commands) == 1
         cmd = bus.commands[0]
-        assert (cmd.entity_id, cmd.capability, cmd.command) == ("zztest:car_gate", "open_close", "open")
+        assert (cmd.entity_id, cmd.capability, cmd.command) == (
+            "zztest:car_gate",
+            "open_close",
+            "open",
+        )
         assert cmd.source == "user:entryadmin:entry"
 
         # action: door opens via lock/unlock AND fires the notify:all broadcast
@@ -119,7 +133,11 @@ async def test_entry_config_and_action():
         assert r.status_code == 200
         assert len(bus.commands) == 3
         door_cmd, notify_cmd = bus.commands[1], bus.commands[2]
-        assert (door_cmd.entity_id, door_cmd.capability, door_cmd.command) == ("zztest:door_lock", "lock", "unlock")
+        assert (door_cmd.entity_id, door_cmd.capability, door_cmd.command) == (
+            "zztest:door_lock",
+            "lock",
+            "unlock",
+        )
         assert notify_cmd.entity_id == "notify:all" and notify_cmd.capability == "notify"
         assert notify_cmd.args["message"] == "Ulazna vrata otvorena — entryadmin"
 

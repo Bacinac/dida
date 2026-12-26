@@ -22,11 +22,12 @@ Value = bool | int | float | str
 
 
 def _parse_hex(s: str) -> tuple[float, float, float]:
-    """"#RRGGBB" (or "RRGGBB") -> (r, g, b) floats in 0..1 for the ESPHome API."""
+    """ "#RRGGBB" (or "RRGGBB") -> (r, g, b) floats in 0..1 for the ESPHome API."""
     h = s.strip().lstrip("#")
     if len(h) != 6:
         raise ValueError(f"bad colour {s!r}")
-    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))  # type: ignore[return-value]
+    return tuple(int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))  # type: ignore[return-value]
+
 
 NAMESPACE = "esphome"
 
@@ -75,7 +76,9 @@ class EntityMap:
 
     key: int
     object_id: str
-    etype: str                 # switch|light|sensor|binary_sensor|cover|lock|number|select|climate|fan|button|event
+    etype: (
+        str  # switch|light|sensor|binary_sensor|cover|lock|number|select|climate|fan|button|event
+    )
     caps: list[str] = field(default_factory=list)
     unit: str | None = None
     has_brightness: bool = False
@@ -83,20 +86,22 @@ class EntityMap:
     has_rgb: bool = False
     effects: list[str] = field(default_factory=list)
     supports_position: bool = False
-    options: list[str] = field(default_factory=list)   # select options
-    number_meta: dict | None = None                    # {min,max,step,unit,mode} for a number
-    climate_modes: list[str] = field(default_factory=list)      # supported hvac modes
+    options: list[str] = field(default_factory=list)  # select options
+    number_meta: dict | None = None  # {min,max,step,unit,mode} for a number
+    climate_modes: list[str] = field(default_factory=list)  # supported hvac modes
     climate_fan_modes: list[str] = field(default_factory=list)  # supported fan modes
-    has_current_temp: bool = False                     # climate reports current temperature
-    fan_speed_count: int = 0                           # fan speed levels (0 = no speed control)
-    name: str = ""             # human-friendly entity name for the UI
-    diagnostic: bool = False   # ESPHome entity_category == DIAGNOSTIC
+    has_current_temp: bool = False  # climate reports current temperature
+    fan_speed_count: int = 0  # fan speed levels (0 = no speed control)
+    name: str = ""  # human-friendly entity name for the UI
+    diagnostic: bool = False  # ESPHome entity_category == DIAGNOSTIC
 
 
 def _map_sensor(info, key, oid) -> EntityMap:
-    kind = _SENSOR_CLASS.get(info.device_class) or _SENSOR_UNIT.get(
-        (info.unit_of_measurement or "").strip()
-    ) or CapabilityKind.MEASUREMENT  # generic numeric fallback — never drop a readable sensor
+    kind = (
+        _SENSOR_CLASS.get(info.device_class)
+        or _SENSOR_UNIT.get((info.unit_of_measurement or "").strip())
+        or CapabilityKind.MEASUREMENT
+    )  # generic numeric fallback — never drop a readable sensor
     return EntityMap(key, oid, "sensor", [kind.value], info.unit_of_measurement or None)
 
 
@@ -116,22 +121,39 @@ def _map_light(info, key, oid) -> EntityMap:
     has_rgb = bool(getattr(info, "legacy_supports_rgb", False)) or any(int(m) & 32 for m in modes)
     effects = [e for e in (getattr(info, "effects", None) or []) if e and e != "None"]
     caps = [CapabilityKind.ON_OFF.value] + [
-        cap.value for cap, present in (
-            (CapabilityKind.BRIGHTNESS, has_b), (CapabilityKind.COLOR_TEMP, has_ct),
-            (CapabilityKind.COLOR_RGB, has_rgb), (CapabilityKind.EFFECT, bool(effects)),
-        ) if present
+        cap.value
+        for cap, present in (
+            (CapabilityKind.BRIGHTNESS, has_b),
+            (CapabilityKind.COLOR_TEMP, has_ct),
+            (CapabilityKind.COLOR_RGB, has_rgb),
+            (CapabilityKind.EFFECT, bool(effects)),
+        )
+        if present
     ]
-    return EntityMap(key, oid, "light", caps, "%" if has_b else None, has_b, has_ct,
-                     has_rgb=has_rgb, effects=effects)
+    return EntityMap(
+        key,
+        oid,
+        "light",
+        caps,
+        "%" if has_b else None,
+        has_b,
+        has_ct,
+        has_rgb=has_rgb,
+        effects=effects,
+    )
 
 
 def _map_number(info, key, oid) -> EntityMap:
     return EntityMap(
-        key, oid, "number",
+        key,
+        oid,
+        "number",
         [CapabilityKind.NUMBER.value, CapabilityKind.NUMBER_OPTIONS.value],
         unit=info.unit_of_measurement or None,
         number_meta={
-            "min": info.min_value, "max": info.max_value, "step": info.step,
+            "min": info.min_value,
+            "max": info.max_value,
+            "step": info.step,
             "unit": info.unit_of_measurement or None,
             "mode": _enum_name(getattr(info, "mode", None)),
         },
@@ -150,7 +172,8 @@ def _map_climate(info, key, oid) -> EntityMap:
     modes = [_enum_name(m) for m in (info.supported_modes or [])]
     fan_modes = [_enum_name(m) for m in (getattr(info, "supported_fan_modes", None) or [])]
     caps = [
-        CapabilityKind.HVAC_MODE.value, CapabilityKind.HVAC_MODE_OPTIONS.value,
+        CapabilityKind.HVAC_MODE.value,
+        CapabilityKind.HVAC_MODE_OPTIONS.value,
         CapabilityKind.TARGET_TEMPERATURE.value,
     ]
     if getattr(info, "supports_current_temperature", False):
@@ -158,7 +181,10 @@ def _map_climate(info, key, oid) -> EntityMap:
     if fan_modes:
         caps += [CapabilityKind.FAN_MODE.value, CapabilityKind.FAN_MODE_OPTIONS.value]
     return EntityMap(
-        key, oid, "climate", caps,
+        key,
+        oid,
+        "climate",
+        caps,
         climate_modes=[m for m in modes if m],
         climate_fan_modes=[m for m in fan_modes if m],
         has_current_temp=bool(getattr(info, "supports_current_temperature", False)),
@@ -166,19 +192,35 @@ def _map_climate(info, key, oid) -> EntityMap:
 
 
 _MAPPERS = {
-    "SwitchInfo": lambda info, key, oid: EntityMap(key, oid, "switch", [CapabilityKind.ON_OFF.value]),
+    "SwitchInfo": lambda info, key, oid: EntityMap(
+        key, oid, "switch", [CapabilityKind.ON_OFF.value]
+    ),
     "SensorInfo": _map_sensor,
-    "TextSensorInfo": lambda info, key, oid: EntityMap(key, oid, "text", [CapabilityKind.TEXT.value]),
+    "TextSensorInfo": lambda info, key, oid: EntityMap(
+        key, oid, "text", [CapabilityKind.TEXT.value]
+    ),
     "BinarySensorInfo": _map_binary_sensor,
     "LightInfo": _map_light,
-    "CoverInfo": lambda info, key, oid: EntityMap(key, oid, "cover", [CapabilityKind.OPEN_CLOSE.value], "%",
-                                                  supports_position=bool(info.supports_position)),
+    "CoverInfo": lambda info, key, oid: EntityMap(
+        key,
+        oid,
+        "cover",
+        [CapabilityKind.OPEN_CLOSE.value],
+        "%",
+        supports_position=bool(info.supports_position),
+    ),
     "LockInfo": lambda info, key, oid: EntityMap(key, oid, "lock", [CapabilityKind.LOCK.value]),
     "NumberInfo": _map_number,
     "SelectInfo": lambda info, key, oid: EntityMap(
-        key, oid, "select", [CapabilityKind.ENUM.value, CapabilityKind.ENUM_OPTIONS.value],
-        options=list(info.options or [])),
-    "ButtonInfo": lambda info, key, oid: EntityMap(key, oid, "button", [CapabilityKind.PRESS.value]),
+        key,
+        oid,
+        "select",
+        [CapabilityKind.ENUM.value, CapabilityKind.ENUM_OPTIONS.value],
+        options=list(info.options or []),
+    ),
+    "ButtonInfo": lambda info, key, oid: EntityMap(
+        key, oid, "button", [CapabilityKind.PRESS.value]
+    ),
     "EventInfo": lambda info, key, oid: EntityMap(key, oid, "event", [CapabilityKind.BUTTON.value]),
     "FanInfo": _map_fan,
     "ClimateInfo": _map_climate,
@@ -210,7 +252,7 @@ def is_diagnostic(info) -> bool:
     try:
         if int(cat) == 2:  # EntityCategory.DIAGNOSTIC
             return True
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         if "DIAGNOSTIC" in str(cat).upper():
             return True
     dc = str(getattr(info, "device_class", "") or "").lower()
@@ -224,7 +266,7 @@ Decoded = list[tuple[str, Value, str | None]]
 def _finite(raw) -> float | None:
     try:
         v = float(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if v != v or v in (float("inf"), float("-inf")):  # NaN / Inf → no reading
         return None
@@ -239,13 +281,21 @@ def _decode_sensor(em: EntityMap, state) -> Decoded:
 def _decode_light(em: EntityMap, state) -> Decoded:
     out: Decoded = [(CapabilityKind.ON_OFF.value, bool(state.state), None)]
     if em.has_brightness:
-        out.append((CapabilityKind.BRIGHTNESS.value, max(0, min(100, round(state.brightness * 100))), "%"))
+        out.append(
+            (CapabilityKind.BRIGHTNESS.value, max(0, min(100, round(state.brightness * 100))), "%")
+        )
     if em.has_color_temp and state.color_temperature and state.color_temperature > 0:
-        out.append((CapabilityKind.COLOR_TEMP.value,
-                    max(1700, min(6535, round(1_000_000 / state.color_temperature))), "K"))
+        out.append(
+            (
+                CapabilityKind.COLOR_TEMP.value,
+                max(1700, min(6535, round(1_000_000 / state.color_temperature))),
+                "K",
+            )
+        )
     if em.has_rgb:
-        r, g, b = (int(max(0, min(255, round(c * 255))) ) for c in
-                   (state.red, state.green, state.blue))
+        r, g, b = (
+            int(max(0, min(255, round(c * 255)))) for c in (state.red, state.green, state.blue)
+        )
         out.append((CapabilityKind.COLOR_RGB.value, f"#{r:02X}{g:02X}{b:02X}", None))
     if em.effects:
         out.append((CapabilityKind.EFFECT.value, str(getattr(state, "effect", "") or ""), None))
@@ -272,16 +322,23 @@ def _decode_number(em: EntityMap, state) -> Decoded:
 def _decode_select(em: EntityMap, state) -> Decoded:
     if state.state is None:
         return []
-    return [(CapabilityKind.ENUM.value, str(state.state), None),
-            (CapabilityKind.ENUM_OPTIONS.value, json.dumps(em.options), None)]
+    return [
+        (CapabilityKind.ENUM.value, str(state.state), None),
+        (CapabilityKind.ENUM_OPTIONS.value, json.dumps(em.options), None),
+    ]
 
 
 def _decode_fan(em: EntityMap, state) -> Decoded:
     out: Decoded = [(CapabilityKind.ON_OFF.value, bool(state.state), None)]
     if em.fan_speed_count and CapabilityKind.FAN_SPEED.value in em.caps:
         lvl = int(getattr(state, "speed_level", 0) or 0)
-        out.append((CapabilityKind.FAN_SPEED.value,
-                    max(0, min(100, round(lvl / em.fan_speed_count * 100))), "%"))
+        out.append(
+            (
+                CapabilityKind.FAN_SPEED.value,
+                max(0, min(100, round(lvl / em.fan_speed_count * 100))),
+                "%",
+            )
+        )
     return out
 
 
@@ -291,7 +348,9 @@ def _decode_climate(em: EntityMap, state) -> Decoded:
     # skip the one field, not raise out of the sync state callback.
     out: Decoded = []
     with contextlib.suppress(ValueError):
-        out.append((CapabilityKind.HVAC_MODE.value, _enum_name(api.ClimateMode(int(state.mode))), None))
+        out.append(
+            (CapabilityKind.HVAC_MODE.value, _enum_name(api.ClimateMode(int(state.mode))), None)
+        )
     out.append((CapabilityKind.HVAC_MODE_OPTIONS.value, json.dumps(em.climate_modes), None))
     tt = getattr(state, "target_temperature", None)
     if tt is not None and tt == tt:  # not NaN
@@ -301,8 +360,13 @@ def _decode_climate(em: EntityMap, state) -> Decoded:
         out.append((CapabilityKind.TEMPERATURE.value, float(ct), "°C"))
     if em.climate_fan_modes:
         with contextlib.suppress(ValueError):
-            out.append((CapabilityKind.FAN_MODE.value,
-                        _enum_name(api.ClimateFanMode(int(state.fan_mode))), None))
+            out.append(
+                (
+                    CapabilityKind.FAN_MODE.value,
+                    _enum_name(api.ClimateFanMode(int(state.fan_mode))),
+                    None,
+                )
+            )
         out.append((CapabilityKind.FAN_MODE_OPTIONS.value, json.dumps(em.climate_fan_modes), None))
     return out
 
@@ -312,15 +376,21 @@ _DECODERS = {
     "switch": lambda em, state: [(CapabilityKind.ON_OFF.value, bool(state.state), None)],
     "binary_sensor": lambda em, state: [(em.caps[0], bool(state.state), None)],
     "sensor": _decode_sensor,
-    "text": lambda em, state: [] if state.state is None else [(CapabilityKind.TEXT.value, str(state.state), None)],
+    "text": lambda em, state: (
+        [] if state.state is None else [(CapabilityKind.TEXT.value, str(state.state), None)]
+    ),
     "light": _decode_light,
     "cover": _decode_cover,
-    "lock": lambda em, state: [(CapabilityKind.LOCK.value, int(state.state) == int(api.LockState.LOCKED), None)],
+    "lock": lambda em, state: [
+        (CapabilityKind.LOCK.value, int(state.state) == int(api.LockState.LOCKED), None)
+    ],
     "number": _decode_number,
     "select": _decode_select,
     "fan": _decode_fan,
     "climate": _decode_climate,
-    "event": lambda em, state: [(CapabilityKind.BUTTON.value, state.event_type, None)] if state.event_type else [],
+    "event": lambda em, state: (
+        [(CapabilityKind.BUTTON.value, state.event_type, None)] if state.event_type else []
+    ),
 }
 
 
@@ -374,7 +444,11 @@ def _send_cover(client, em: EntityMap, command: str, args: dict) -> bool:
     if command == "set_position":
         kwargs = {"position": int(args["value"]) / 100}
     else:
-        kwargs = {"open": {"position": 1.0}, "close": {"position": 0.0}, "stop": {"stop": True}}.get(command)
+        kwargs = {
+            "open": {"position": 1.0},
+            "close": {"position": 0.0},
+            "stop": {"stop": True},
+        }.get(command)
     if kwargs is None:
         return False
     _maybe_await(client.cover_command(em.key, **kwargs))
@@ -451,14 +525,22 @@ def _send_climate(client, em: EntityMap, command: str, args: dict) -> bool:
 
 
 _SENDERS = {
-    "switch": _send_switch, "light": _send_light, "cover": _send_cover, "lock": _send_lock,
-    "number": _send_number, "select": _send_select, "button": _send_button,
-    "fan": _send_fan, "climate": _send_climate,
+    "switch": _send_switch,
+    "light": _send_light,
+    "cover": _send_cover,
+    "lock": _send_lock,
+    "number": _send_number,
+    "select": _send_select,
+    "button": _send_button,
+    "fan": _send_fan,
+    "climate": _send_climate,
 }
 _TOGGLES = {"switch", "light", "fan"}
 
 
-async def send_command(client, em: EntityMap, command: str, args: dict, *, current_on: bool | None) -> bool:
+async def send_command(
+    client, em: EntityMap, command: str, args: dict, *, current_on: bool | None
+) -> bool:
     """Translate a DIDA command into an ESPHome native-API call. Returns False
     if not expressible. `current_on` is the cached on_off state (for toggle)."""
     send = _SENDERS.get(em.etype)

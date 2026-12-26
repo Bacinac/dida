@@ -24,8 +24,9 @@ COMPOSE = ROOT / "docker-compose.yml"
 
 
 def _function(source: str, name: str) -> str:
-    match = re.search(rf"(?m)^{name}\(\) \{{.*\}}$", source) \
-        or re.search(rf"(?ms)^{name}\(\) \{{.*?^\}}\n", source)
+    match = re.search(rf"(?m)^{name}\(\) \{{.*\}}$", source) or re.search(
+        rf"(?ms)^{name}\(\) \{{.*?^\}}\n", source
+    )
     assert match is not None, name
     return match.group(0)
 
@@ -38,7 +39,8 @@ def _house_gone(tmp_path, **world) -> bool:
     state_host = tmp_path / "state"
     (state_host / "zigbee2mqtt").mkdir(parents=True)
     (state_host / "zigbee2mqtt" / "configuration.yaml").write_text(
-        "serial:\n  port: tcp://192.168.20.19:6638\n  adapter: zstack\n")
+        "serial:\n  port: tcp://192.168.20.19:6638\n  adapter: zstack\n"
+    )
     hold = tmp_path / "hold"
     hold.mkdir()
     if w["held"]:
@@ -58,8 +60,17 @@ esac
     for f in bin_.iterdir():
         f.chmod(0o755)
     source = WATCH.read_text()
-    body = "\n".join(_function(source, n) for n in
-                     ("coordinator", "socket_free", "house_answers", "witnesses_answer", "held", "house_gone"))
+    body = "\n".join(
+        _function(source, n)
+        for n in (
+            "coordinator",
+            "socket_free",
+            "house_answers",
+            "witnesses_answer",
+            "held",
+            "house_gone",
+        )
+    )
     script = f"""set -uo pipefail
 PATH="{bin_}:$PATH"
 STATE="{hold}"
@@ -77,33 +88,46 @@ def test_the_house_gone_with_every_condition_is_taken_over(tmp_path):
     assert _house_gone(tmp_path)
 
 
-@pytest.mark.parametrize("flip", [
-    {"socket": 4970},          # the house's z2m is on the coordinator
-    {"house": True},           # the house answers on an address
-    {"witness": False},        # this host is the one cut off
-    {"coordinator": False},    # the coordinator does not answer at all
-    {"held": True},            # the house is being deployed or restarted
-])
+@pytest.mark.parametrize(
+    "flip",
+    [
+        {"socket": 4970},  # the house's z2m is on the coordinator
+        {"house": True},  # the house answers on an address
+        {"witness": False},  # this host is the one cut off
+        {"coordinator": False},  # the coordinator does not answer at all
+        {"held": True},  # the house is being deployed or restarted
+    ],
+)
 def test_any_one_condition_missing_keeps_the_emergency_install_still(tmp_path, flip):
     assert not _house_gone(tmp_path, **flip)
 
 
 def test_an_expired_hold_no_longer_holds(tmp_path):
     (tmp_path / "x").mkdir()
-    script = _function(WATCH.read_text(), "held") + f'\nSTATE="{tmp_path / "x"}"\n' \
+    script = (
+        _function(WATCH.read_text(), "held") + f'\nSTATE="{tmp_path / "x"}"\n'
         f'echo {int(time.time()) - 5} > "$STATE/maintenance-until"\nheld'
+    )
     assert subprocess.run(["bash", "-c", script]).returncode != 0
 
 
 def test_one_bad_reading_decides_nothing():
-    loop = WATCH.read_text().split("answered_since=\"\"\nwhile true; do", 1)[1]
+    loop = WATCH.read_text().split('answered_since=""\nwhile true; do', 1)[1]
     assert re.search(r"for _ in 1 2 3; do\s+house_gone \|\| \{ gone=0; break; \}", loop)
 
 
-def test_a_house_whose_deploy_failed_does_not_pass_its_release_on_to_the_emergency_install(tmp_path):
+def test_a_house_whose_deploy_failed_does_not_pass_its_release_on_to_the_emergency_install(
+    tmp_path,
+):
     source = PROD.read_text()
-    tail = source[source.index('house="$(inventory_rows'):source.index("if (( ${#background[@]} && ! DRY_RUN ))")]
-    helpers = "\n".join(_function(source, n) for n in ("inventory_rows", "emergency_rows", "is_emergency"))
+    tail = source[
+        source.index('house="$(inventory_rows') : source.index(
+            "if (( ${#background[@]} && ! DRY_RUN ))"
+        )
+    ]
+    helpers = "\n".join(
+        _function(source, n) for n in ("inventory_rows", "emergency_rows", "is_emergency")
+    )
     inv = tmp_path / "hosts.conf"
     inv.write_text("home root@h /p apk\ncabin b /p -\nspare root@s /p emergency\n")
     script = f"""set -euo pipefail
@@ -116,11 +140,19 @@ deploy_one() {{ return $HOUSE_FAILS; }}
 {tail}
 echo "BACKGROUND ${{background[*]}}"
 """
-    failed = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                            env={"HOUSE_FAILS": "1", "PATH": "/usr/bin:/bin"})
+    failed = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        env={"HOUSE_FAILS": "1", "PATH": "/usr/bin:/bin"},
+    )
     assert "BACKGROUND cabin" in failed.stdout and "spare" not in failed.stdout, failed.stderr
-    fine = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                          env={"HOUSE_FAILS": "0", "PATH": "/usr/bin:/bin"})
+    fine = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        env={"HOUSE_FAILS": "0", "PATH": "/usr/bin:/bin"},
+    )
     assert "BACKGROUND cabin spare" in fine.stdout, fine.stderr
     # Held before the house is touched, released after it, failed or not.
     for run in (failed, fine):
@@ -130,26 +162,41 @@ echo "BACKGROUND ${{background[*]}}"
 
 def test_a_standing_by_install_only_builds():
     source = UPGRADE.read_text()
-    assert re.search(r'\[ "\$\(env_read DIDA_EMERGENCY\)" = 1 \] && \[ ! -e /run/dida-emergency/active \] '
-                     r'&& STANDING_BY=1', source), "standing by is an emergency install that holds nothing"
+    assert re.search(
+        r'\[ "\$\(env_read DIDA_EMERGENCY\)" = 1 \] && \[ ! -e /run/dida-emergency/active \] '
+        r"&& STANDING_BY=1",
+        source,
+    ), "standing by is an emergency install that holds nothing"
 
     def code(start, end):
-        part = source[source.index(start):source.index(end, source.index(start))]
+        part = source[source.index(start) : source.index(end, source.index(start))]
         return "\n".join(ln for ln in part.splitlines() if not ln.lstrip().startswith("#"))
 
     build = code("# ── 7a.", "# ── 7. start and wait")
     assert 'if [ -n "$STANDING_BY" ]' in build and "exit 0" in build
-    assert "./deploy/emergency/pull.sh || exit 1" in build, "a takeover does not wait on the registry"
+    assert "./deploy/emergency/pull.sh || exit 1" in build, (
+        "a takeover does not wait on the registry"
+    )
     pull = (ROOT / "deploy" / "emergency" / "pull.sh").read_text()
-    assert "docker compose config --images | grep -v '^dida/'" in pull, "our own images are never asked of a registry"
-    assert "docker compose up -d postgres" in build and re.search(r"up -d(?! postgres)", build) is None
+    assert "docker compose config --images | grep -v '^dida/'" in pull, (
+        "our own images are never asked of a registry"
+    )
+    assert (
+        "docker compose up -d postgres" in build and re.search(r"up -d(?! postgres)", build) is None
+    )
 
     # Nothing runs there, so there is no snapshot to demand and a failed release
     # must not start what never ran.
     snap = code("ROLLBACK_MAP=$(mktemp)", "git reset --hard origin/main")
-    assert re.search(r'if \[ -n "\$STANDING_BY" \]; then\n\s*echo [^\n]*\nelse\n[^\n]*\n\s*snapshot_images', snap)
-    fn = source[source.index("roll_back() {"):]
-    back = fn[fn.index('if [ -n "${STANDING_BY:-}" ]'):fn.index('echo "== rolling back to the previous images =="')]
+    assert re.search(
+        r'if \[ -n "\$STANDING_BY" \]; then\n\s*echo [^\n]*\nelse\n[^\n]*\n\s*snapshot_images', snap
+    )
+    fn = source[source.index("roll_back() {") :]
+    back = fn[
+        fn.index('if [ -n "${STANDING_BY:-}" ]') : fn.index(
+            'echo "== rolling back to the previous images =="'
+        )
+    ]
     assert "exit 1" in back
     assert re.search(r"up -d(?! postgres)", back) is None
 
@@ -173,8 +220,12 @@ def _serve(tmp_path, command: str) -> subprocess.CompletedProcess:
     script.write_text((ROOT / "deploy" / "emergency" / "serve.sh").read_text())
     (tmp_path / "backups").mkdir()
     (home / ".env").write_text(f'DIDA_BACKUP_HOST="{tmp_path / "backups"}"\n')
-    return subprocess.run(["sh", str(script)], env={"SSH_ORIGINAL_COMMAND": command, "PATH": "/usr/bin:/bin"},
-                          capture_output=True, text=True)
+    return subprocess.run(
+        ["sh", str(script)],
+        env={"SSH_ORIGINAL_COMMAND": command, "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
 
 
 def test_a_restored_copy_is_marked_where_the_house_api_reads_it(tmp_path):
@@ -193,7 +244,9 @@ def test_the_emergency_key_can_do_nothing_else(tmp_path):
     assert done.returncode == 2 and "refused" in done.stderr
 
 
-@pytest.mark.parametrize("command", ["copied", "copied 142", "copied 142 1.0.142; id", "copied x 1.0.142"])
+@pytest.mark.parametrize(
+    "command", ["copied", "copied 142", "copied 142 1.0.142; id", "copied x 1.0.142"]
+)
 def test_a_copy_mark_names_a_release_and_nothing_else(tmp_path, command):
     done = _serve(tmp_path, command)
     assert done.returncode == 2 and "refused" in done.stderr
@@ -206,6 +259,7 @@ def test_the_copy_reports_the_release_it_would_take_the_house_over_with():
 
 
 # --- holding the house: the stack is kept whole and its verdict written -----
+
 
 def _holding(tmp_path, compose_states: list[str], up_fails: int = 0, rounds: int = 1):
     """keep_whole() of watch.sh against a stand-in `docker`. `compose_states` is what
@@ -235,7 +289,9 @@ esac
     (bin_ / "flock").write_text("#!/bin/sh\n")
     (bin_ / "flock").chmod(0o755)
     source = WATCH.read_text()
-    body = "\n".join(_function(source, n) for n in ("say", "stack_down", "write_verdict", "keep_whole"))
+    body = "\n".join(
+        _function(source, n) for n in ("say", "stack_down", "write_verdict", "keep_whole")
+    )
     script = f"""set -uo pipefail
 PATH="{bin_}:$PATH"
 RUN="{tmp_path}"
@@ -248,10 +304,17 @@ for _ in $(seq {rounds}); do keep_whole; done
     run = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr
     import json
-    return json.loads((tmp_path / "emergency-takeover.json").read_text()), int((tmp_path / "ups").read_text()), run.stdout
+
+    return (
+        json.loads((tmp_path / "emergency-takeover.json").read_text()),
+        int((tmp_path / "ups").read_text()),
+        run.stdout,
+    )
 
 
-WHOLE = "keys|exited|0|\napi|running|0|healthy\nengine|running|0|healthy\nadapter-notify|running|0|\n"
+WHOLE = (
+    "keys|exited|0|\napi|running|0|healthy\nengine|running|0|healthy\nadapter-notify|running|0|\n"
+)
 
 
 def test_a_whole_stack_is_left_alone(tmp_path):
@@ -266,16 +329,34 @@ def test_a_failed_takeover_is_tried_again_until_the_stack_is_whole(tmp_path):
     verdict, ups, out = _holding(tmp_path, [half, half, half, WHOLE], up_fails=2, rounds=4)
     assert ups == 3, "tried again after each failure, and no more once whole"
     assert verdict == {"whole": True, "down": [], "at": verdict["at"]}
-    assert "down while holding the house: engine adapter-notify" in out and "the whole stack runs" in out
+    assert (
+        "down while holding the house: engine adapter-notify" in out
+        and "the whole stack runs" in out
+    )
 
 
-@pytest.mark.parametrize("rows,down", [
-    ("keys|exited|0|\napi|running|0|healthy\nengine|exited|1|\nadapter-notify|running|0|\n", ["engine"]),
-    ("keys|exited|0|\napi|running|0|healthy\nengine|running|0|unhealthy\nadapter-notify|running|0|\n", ["engine"]),
-    ("keys|exited|0|\napi|running|0|healthy\nengine|created|0|\nadapter-notify|running|0|\n", ["engine"]),
-    ("keys|exited|0|\napi|running|0|healthy\nengine|running|0|starting\n", ["adapter-notify"]),
-    ("keys|exited|1|\napi|running|0|healthy\nengine|running|0|\nadapter-notify|running|0|\n", ["keys"]),
-])
+@pytest.mark.parametrize(
+    "rows,down",
+    [
+        (
+            "keys|exited|0|\napi|running|0|healthy\nengine|exited|1|\nadapter-notify|running|0|\n",
+            ["engine"],
+        ),
+        (
+            "keys|exited|0|\napi|running|0|healthy\nengine|running|0|unhealthy\nadapter-notify|running|0|\n",
+            ["engine"],
+        ),
+        (
+            "keys|exited|0|\napi|running|0|healthy\nengine|created|0|\nadapter-notify|running|0|\n",
+            ["engine"],
+        ),
+        ("keys|exited|0|\napi|running|0|healthy\nengine|running|0|starting\n", ["adapter-notify"]),
+        (
+            "keys|exited|1|\napi|running|0|healthy\nengine|running|0|\nadapter-notify|running|0|\n",
+            ["keys"],
+        ),
+    ],
+)
 def test_what_does_not_run_is_named_down(tmp_path, rows, down):
     verdict, _, _ = _holding(tmp_path, [rows], up_fails=99)
     assert verdict["whole"] is False and verdict["down"] == down
@@ -310,15 +391,18 @@ def _healthz(monkeypatch, tmp_path, verdict: str | None, *, emergency: bool = Tr
 
 def test_the_house_healthz_keeps_its_shape(monkeypatch, tmp_path):
     """Caddy, deploy/upgrade.sh and the peer watch read it as it is."""
-    assert _healthz(monkeypatch, tmp_path, '{"whole": false, "down": ["engine"], "at": AT}',
-                    emergency=False) == {"ok": True}
+    assert _healthz(
+        monkeypatch, tmp_path, '{"whole": false, "down": ["engine"], "at": AT}', emergency=False
+    ) == {"ok": True}
 
 
 def test_the_emergency_healthz_says_how_whole_the_takeover_is(monkeypatch, tmp_path):
     whole = _healthz(monkeypatch, tmp_path, '{"whole": true, "down": [], "at": AT}')
     assert whole == {"ok": True, "emergency": {"whole": True, "down": []}}
     half = _healthz(monkeypatch, tmp_path, '{"whole": false, "down": ["engine"], "at": AT}')
-    assert half == {"ok": True, "emergency": {"whole": False, "down": ["engine"]}}, "ok: Caddy keeps it"
+    assert half == {"ok": True, "emergency": {"whole": False, "down": ["engine"]}}, (
+        "ok: Caddy keeps it"
+    )
 
 
 def test_a_watcher_that_stopped_is_a_takeover_not_whole(monkeypatch, tmp_path):
@@ -334,6 +418,7 @@ def test_the_api_reads_the_verdict_where_the_watcher_writes_it():
     api = COMPOSE.read_text().split("\n  api:\n", 1)[1].split("\n  ui:\n", 1)[0]
     assert "${DIDA_BACKUP_HOST}:/backups" in api
     from dida_api import emergency as em
+
     assert em.VERDICT == "/backups/emergency-takeover.json"
 
 
@@ -367,16 +452,26 @@ esac
     for f in bin_.iterdir():
         f.chmod(0o755)
     script = tmp_path / "wait.sh"
-    script.write_text((ROOT / "docker" / "z2m-wait-coordinator.sh").read_text()
-                      .replace("/app/data/configuration.yaml", str(tmp_path / "configuration.yaml")))
-    return subprocess.run(["sh", str(script), "/sbin/tini", "--", "node", "index.js"],
-                          env={"PATH": f"{bin_}:/usr/bin:/bin"}, capture_output=True, text=True, timeout=20)
+    script.write_text(
+        (ROOT / "docker" / "z2m-wait-coordinator.sh")
+        .read_text()
+        .replace("/app/data/configuration.yaml", str(tmp_path / "configuration.yaml"))
+    )
+    return subprocess.run(
+        ["sh", str(script), "/sbin/tini", "--", "node", "index.js"],
+        env={"PATH": f"{bin_}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
 
 
 def test_z2m_waits_while_another_z2m_holds_the_coordinator(tmp_path):
     held, free = '{"socket_uptime":4120}', '{"socket_uptime":0}'
     run = _z2m_start(tmp_path, [held, held, held, free])
-    assert run.returncode == 0 and run.stdout.strip().endswith("STARTED /sbin/tini -- node index.js"), run
+    assert run.returncode == 0 and run.stdout.strip().endswith(
+        "STARTED /sbin/tini -- node index.js"
+    ), run
     assert (tmp_path / "n").read_text().strip() == "4", "it asked until the socket was free"
     assert run.stdout.count("waiting for it to let go") == 1, "one line while it waits"
 
@@ -399,9 +494,14 @@ def test_a_host_without_curl_is_refused_loudly(tmp_path):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     for tool in ("dirname", "flock", "timeout"):
-        (bin_ / tool).symlink_to(subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True,
-                                                text=True).stdout.strip())
-    run = subprocess.run(["/bin/bash", str(WATCH)], env={"PATH": str(bin_)}, capture_output=True, text=True)
+        (bin_ / tool).symlink_to(
+            subprocess.run(
+                ["sh", "-c", f"command -v {tool}"], capture_output=True, text=True
+            ).stdout.strip()
+        )
+    run = subprocess.run(
+        ["/bin/bash", str(WATCH)], env={"PATH": str(bin_)}, capture_output=True, text=True
+    )
     assert run.returncode == 1 and "FATAL: curl is missing" in run.stderr, run
 
 
@@ -409,17 +509,22 @@ def test_the_copy_makes_the_house_roles_before_it_restores():
     """The house's dump names dida_app and the other roles as owners; on an install
     that has never started its stack they exist only once keys has run (13 Dec: the
     first copy stopped at `role "dida_app" does not exist`)."""
-    code = "\n".join(ln for ln in (ROOT / "deploy" / "emergency" / "sync.sh").read_text().splitlines()
-                     if not ln.lstrip().startswith("#"))
+    code = "\n".join(
+        ln
+        for ln in (ROOT / "deploy" / "emergency" / "sync.sh").read_text().splitlines()
+        if not ln.lstrip().startswith("#")
+    )
     keys = code.index("docker compose run --rm --no-deps keys")
-    assert '|| fail "the database roles could not be made"' in code[keys:keys + 120]
+    assert '|| fail "the database roles could not be made"' in code[keys : keys + 120]
     assert keys < code.index("-d dida_sync'"), "roles before the restore"
 
 
 def _zigbee_usb(tmp_path, env: str) -> tuple[subprocess.CompletedProcess, str]:
     f = tmp_path / ".env"
     f.write_text(env)
-    run = subprocess.run(["bash", str(ROOT / "deploy" / "zigbee-usb.sh"), str(f)], capture_output=True, text=True)
+    run = subprocess.run(
+        ["bash", str(ROOT / "deploy" / "zigbee-usb.sh"), str(f)], capture_output=True, text=True
+    )
     return run, f.read_text()
 
 
@@ -470,15 +575,24 @@ def test_the_house_hands_out_its_adapters_and_their_state(tmp_path):
     (home / ".env").write_text(f'DIDA_STATE_HOST="{state}"\nCOMPOSE_PROFILES=mqtt,homekit,matter\n')
 
     def serve(command):
-        return subprocess.run(["sh", str(script)], env={"SSH_ORIGINAL_COMMAND": command, "PATH": "/usr/bin:/bin"},
-                              capture_output=True)
+        return subprocess.run(
+            ["sh", str(script)],
+            env={"SSH_ORIGINAL_COMMAND": command, "PATH": "/usr/bin:/bin"},
+            capture_output=True,
+        )
 
     assert serve("profiles").stdout.decode().strip() == "mqtt,homekit,matter"
     out = serve("state")
     assert out.returncode == 0, out.stderr
-    names = subprocess.run(["tar", "-tf", "-"], input=out.stdout, capture_output=True).stdout.decode().split()
+    names = (
+        subprocess.run(["tar", "-tf", "-"], input=out.stdout, capture_output=True)
+        .stdout.decode()
+        .split()
+    )
     assert "zigbee2mqtt/database.db" in names and "adapter-govee/token" in names
-    assert not any(n.startswith(("ingress", "zigbee2mqtt/log")) for n in names), "only z2m's four files and adapters"
+    assert not any(n.startswith(("ingress", "zigbee2mqtt/log")) for n in names), (
+        "only z2m's four files and adapters"
+    )
 
 
 def test_the_emergency_install_runs_the_house_adapters_but_those_that_must_exist_once():
@@ -487,7 +601,14 @@ def test_the_emergency_install_runs_the_house_adapters_but_those_that_must_exist
     assert "grep -vxE 'matter|frigate|cloudflare|cloudflare-tunnel'" in code
     line = next(ln for ln in code.splitlines() if "grep -vxE" in ln)
     house = "androidtv,cloudflare,frigate,homekit,matter,mqtt,zigbee"
-    got = subprocess.run(["bash", "-c", line.strip() + '\necho "$profiles"'],
-                         env={"house_profiles": house, "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    got = subprocess.run(
+        ["bash", "-c", line.strip() + '\necho "$profiles"'],
+        env={"house_profiles": house, "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
     assert got.stdout.strip() == "androidtv,homekit,mqtt,zigbee", got
-    assert "./deploy/emergency/pull.sh" in code.split("COMPOSE_PROFILES=$profiles", 1)[1].split("\nfi\n", 1)[0]
+    assert (
+        "./deploy/emergency/pull.sh"
+        in code.split("COMPOSE_PROFILES=$profiles", 1)[1].split("\nfi\n", 1)[0]
+    )

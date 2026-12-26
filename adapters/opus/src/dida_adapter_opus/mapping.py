@@ -16,8 +16,14 @@ TV_NAME = "OPUS TV"
 DAC = "opus:dac"
 
 CAPABILITIES = [
-    "media_transport", "media_title", "media_artist", "media_album", "media_art",
-    "media_position", "media_duration", "media_source",
+    "media_transport",
+    "media_title",
+    "media_artist",
+    "media_album",
+    "media_art",
+    "media_position",
+    "media_duration",
+    "media_source",
 ]
 # what makes the signal path worth opening: the file's own format
 DAC_CAPABILITIES = [*CAPABILITIES, "media_quality"]
@@ -71,9 +77,13 @@ def read_dac(now: dict) -> dict[str, object]:
     says so by not answering."""
     transport = str(now.get("transport") or "")
     health = now.get("health") or {}
-    if now.get("kind") == "station" and transport != "paused" and (
-        health.get("state") in ("recovering", "failed", "unavailable")
-        or (transport == "playing" and now.get("error"))
+    if (
+        now.get("kind") == "station"
+        and transport != "paused"
+        and (
+            health.get("state") in ("recovering", "failed", "unavailable")
+            or (transport == "playing" and now.get("error"))
+        )
     ):
         transport = "buffering"
     if transport not in ("playing", "paused", "buffering"):
@@ -89,7 +99,10 @@ def read_dac(now: dict) -> dict[str, object]:
         "media_position": _seconds(now.get("position")),
         "media_duration": _seconds(now.get("duration")),
         "media_quality": quality(now.get("codec"), now.get("sample_rate_hz"), now.get("bit_depth"))
-        if kind == "track" else stream_quality(now) if kind == "station" else "",
+        if kind == "track"
+        else stream_quality(now)
+        if kind == "station"
+        else "",
     }
 
 
@@ -118,7 +131,7 @@ def quality(codec: object, rate_hz: object, bits: object) -> str:
     if str(codec or "").lower() in _DSD_CODECS:
         try:
             family = round(int(rate_hz) / 44100) if rate_hz else None  # type: ignore[arg-type]
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             family = None
         return f"DSD{family}" if family else "DSD"
     parts = []
@@ -126,7 +139,7 @@ def quality(codec: object, rate_hz: object, bits: object) -> str:
         parts.append(str(codec).upper())
     try:
         khz = f"{int(rate_hz) / 1000:g}kHz" if rate_hz else ""  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         khz = ""
     depth = f"{bits}bit" if bits else ""
     if khz or depth:
@@ -136,16 +149,21 @@ def quality(codec: object, rate_hz: object, bits: object) -> str:
 
 def _empty(transport: str) -> dict[str, object]:
     return {
-        "media_transport": transport, "media_title": "", "media_artist": "",
-        "media_album": "", "media_art": "", "media_source": "",
-        "media_position": 0, "media_duration": 0,
+        "media_transport": transport,
+        "media_title": "",
+        "media_artist": "",
+        "media_album": "",
+        "media_art": "",
+        "media_source": "",
+        "media_position": 0,
+        "media_duration": 0,
     }
 
 
 def _seconds(value: object) -> int:
     try:
         return max(0, int(float(value)))  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0
 
 
@@ -156,7 +174,7 @@ def order_from_queue(args: dict) -> dict | None:
     out its own tickets. A row that carries no id but an address is a station."""
     try:
         rows = json.loads(str(args.get("queue") or "[]"))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     tracks = []
     for n, row in enumerate(rows if isinstance(rows, list) else []):
@@ -169,7 +187,7 @@ def order_from_queue(args: dict) -> dict | None:
         return None
     try:
         start = int(args.get("start") or 0)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         start = 0
     return {"tracks": tracks, "start": max(0, min(start, len(tracks) - 1))}
 
@@ -190,9 +208,20 @@ def order_from_media(args: dict) -> dict | None:
     uri = str(args.get("uri") or args.get("url") or "")
     if not uri.startswith("http"):
         return None
-    return {"tracks": [{"id": -1, "title": str(args.get("title") or ""), "artist": "",
-                       "album": "", "cover_url": _picture(args.get("art")),
-                       "codec": None, "url": uri}], "start": 0}
+    return {
+        "tracks": [
+            {
+                "id": -1,
+                "title": str(args.get("title") or ""),
+                "artist": "",
+                "album": "",
+                "cover_url": _picture(args.get("art")),
+                "codec": None,
+                "url": uri,
+            }
+        ],
+        "start": 0,
+    }
 
 
 def order_from_address(args: dict) -> tuple[str, dict] | None:
@@ -223,8 +252,12 @@ def order_from_address(args: dict) -> tuple[str, dict] | None:
 
 def _track(row: dict, fallback_id: int) -> dict | None:
     art = _picture(row.get("art") or row.get("cover_url"))
-    base = {"title": str(row.get("title") or ""), "artist": str(row.get("artist") or ""),
-            "album": str(row.get("album") or ""), "cover_url": art}
+    base = {
+        "title": str(row.get("title") or ""),
+        "artist": str(row.get("artist") or ""),
+        "album": str(row.get("album") or ""),
+        "cover_url": art,
+    }
     raw = row.get("id")
     if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
         return {"id": raw, **base, "codec": row.get("codec") or None, "url": None}

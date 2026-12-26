@@ -78,7 +78,9 @@ class ShellyAdapter:
                 hosts = {h.strip() for h in (self._cfg.get("hosts") or "").split(",") if h.strip()}
                 for ip in hosts - set(self._tasks):
                     log.info("shelly: adding host %s", ip)
-                    self._tasks[ip] = spawn(self._run_device(ip), log=log, name=f"shelly device {ip}")
+                    self._tasks[ip] = spawn(
+                        self._run_device(ip), log=log, name=f"shelly device {ip}"
+                    )
                 for ip in set(self._tasks) - hosts:
                     log.info("shelly: removing host %s", ip)
                     self._tasks.pop(ip).cancel()
@@ -106,7 +108,9 @@ class ShellyAdapter:
                 raise
             except Exception as exc:
                 log.exception("shelly: supervise loop error")
-                self.status.error(str(exc) or "supervise error")  # fail loud, don't leave a stale badge
+                self.status.error(
+                    str(exc) or "supervise error"
+                )  # fail loud, don't leave a stale badge
             await asyncio.sleep(10)
 
     async def _on_discover(self, msg) -> None:
@@ -117,7 +121,11 @@ class ShellyAdapter:
         routing, so DIDA needn't share the devices' L2. mDNS is added when it can."""
         from dida_core import mdns_browse
 
-        already = {h.strip() for h in (self._cfg.get("hosts") or "").split(",") if h.strip()} if self._cfg else set()
+        already = (
+            {h.strip() for h in (self._cfg.get("hosts") or "").split(",") if h.strip()}
+            if self._cfg
+            else set()
+        )
         found: dict[str, str] = {}  # ip -> label
         try:
             for name, ip in await mdns_browse("_shelly._tcp.local.", 4.0):
@@ -126,10 +134,13 @@ class ShellyAdapter:
             log.debug("shelly mdns failed: %s", exc, exc_info=True)
         for ip, label in await self._scan(subnet_hosts(subnets)):
             found.setdefault(ip, label)
-        return {"devices": [
-            {"label": f"{lbl} ({ip})", "appendCsv": {"hosts": ip}}
-            for ip, lbl in sorted(found.items(), key=lambda kv: kv[0]) if ip not in already
-        ]}
+        return {
+            "devices": [
+                {"label": f"{lbl} ({ip})", "appendCsv": {"hosts": ip}}
+                for ip, lbl in sorted(found.items(), key=lambda kv: kv[0])
+                if ip not in already
+            ]
+        }
 
     async def _scan(self, hosts: list[str]) -> list[tuple[str, str]]:
         import aiohttp
@@ -142,7 +153,7 @@ class ShellyAdapter:
                     if r.status == 200:
                         d = await r.json()
                         return ip, str(d.get("id") or d.get("model") or "shelly")
-            except (aiohttp.ClientError, TimeoutError, ValueError):
+            except aiohttp.ClientError, TimeoutError, ValueError:
                 return None
             return None
 
@@ -218,7 +229,7 @@ class ShellyAdapter:
                 if msg.type == aiohttp.WSMsgType.TEXT:
                     try:
                         frame = json.loads(msg.data)
-                    except (json.JSONDecodeError, TypeError):
+                    except json.JSONDecodeError, TypeError:
                         continue
                     if frame.get("method") in ("NotifyStatus", "NotifyFullStatus"):
                         self._emit(dev_id, frame.get("params") or {})
@@ -296,7 +307,9 @@ class ShellyAdapter:
             raise CommandRejected(f"unknown device {dev_id}")
         try:
             validate_command(command.capability, command.command)
-            method, params = command_to_rpc(ctype, cid, command.capability, command.command, command.args)
+            method, params = command_to_rpc(
+                ctype, cid, command.capability, command.command, command.args
+            )
         except (CapabilityError, KeyError, ValueError) as exc:
             raise CommandRejected(f"bad command: {exc}") from exc
         try:

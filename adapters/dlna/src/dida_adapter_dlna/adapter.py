@@ -101,16 +101,20 @@ class Renderer:
         self.name = name
         self.dmr = dmr
         self.location = location
-        self.last: dict[str, object] = {}          # cap -> last published value (dedupe)
-        self.pos_base: tuple[int, float] | None = None  # (position_s, monotonic) the UI extrapolates from
-        self.queue: list[dict] = []                 # DIDA-managed playlist (gapless via SetNextAVTransportURI)
-        self.qpos: int = -1                         # index of the currently-playing queue track
-        self.prev_transport: str | None = None      # for end-of-track detection
-        self.switching: bool = False                # True while we change the URI (suppress auto-advance race)
-        self.cast_title: str | None = None          # title of what WE cast — detects renderer-initiated switches
-        self.radio: dict | None = None              # {url, station} while playing internet radio
-        self.icy_task: object | None = None         # bg task polling the stream's ICY now-playing
-        self.radio_idle: int = 0                    # consecutive stopped/idle polls while in radio mode
+        self.last: dict[str, object] = {}  # cap -> last published value (dedupe)
+        self.pos_base: tuple[int, float] | None = (
+            None  # (position_s, monotonic) the UI extrapolates from
+        )
+        self.queue: list[dict] = []  # DIDA-managed playlist (gapless via SetNextAVTransportURI)
+        self.qpos: int = -1  # index of the currently-playing queue track
+        self.prev_transport: str | None = None  # for end-of-track detection
+        self.switching: bool = False  # True while we change the URI (suppress auto-advance race)
+        self.cast_title: str | None = (
+            None  # title of what WE cast — detects renderer-initiated switches
+        )
+        self.radio: dict | None = None  # {url, station} while playing internet radio
+        self.icy_task: object | None = None  # bg task polling the stream's ICY now-playing
+        self.radio_idle: int = 0  # consecutive stopped/idle polls while in radio mode
 
 
 class DlnaAdapter:
@@ -123,12 +127,12 @@ class DlnaAdapter:
         self._cfg: AdapterConfig | None = None
         self._requester = None
         self._factory = None
-        self._renderers: dict[str, Renderer] = {}   # udn -> Renderer
+        self._renderers: dict[str, Renderer] = {}  # udn -> Renderer
         self._by_eid: dict[str, Renderer] = {}
-        self._poll_fails: dict[str, int] = {}       # eid -> consecutive poll failures
+        self._poll_fails: dict[str, int] = {}  # eid -> consecutive poll failures
         self._poll_tick = 0
-        self._heard = False    # has ANY device ever answered our M-SEARCH (see _discovery_badge)
-        self._iface_ip = ""    # set in start() from the merged config
+        self._heard = False  # has ANY device ever answered our M-SEARCH (see _discovery_badge)
+        self._iface_ip = ""  # set in start() from the merged config
         # Renderers owned by a dedicated adapter are skipped here (single source
         # of truth — one entity per player). Denon/Marantz are driven by the HEOS
         # adapter, where volume/transport actually work (their UPnP
@@ -155,7 +159,9 @@ class DlnaAdapter:
         spawn(self._discovery_loop(), log=log, name="dlna discovery loop")
         spawn(self._poll_loop(), log=log, name="dlna poll loop")
         self.status.idle("discovering")
-        log.info("dlna adapter up — iface=%s, poll=%ss", self._iface_ip, self._cfg.int("poll_seconds", 3))
+        log.info(
+            "dlna adapter up — iface=%s, poll=%ss", self._iface_ip, self._cfg.int("poll_seconds", 3)
+        )
 
     # --- discovery ---------------------------------------------------------
 
@@ -284,7 +290,9 @@ class DlnaAdapter:
                     if fails == 3:
                         # Fail loud ONCE at threshold; mark the player idle so the
                         # UI doesn't show it frozen mid-song forever.
-                        log.warning("dlna %s unreachable (3 consecutive polls): %s", r.entity_id, exc)
+                        log.warning(
+                            "dlna %s unreachable (3 consecutive polls): %s", r.entity_id, exc
+                        )
                         self._stop_icy(r)
                         await self._set(r, "media_transport", "idle")
                     else:
@@ -336,7 +344,12 @@ class DlnaAdapter:
         if r.queue:
             owned: tuple[str, ...] = ("media_artist", "media_album", "media_art")
         elif r.radio:
-            owned = ("media_title", "media_artist", "media_album", "media_art")  # ICY task owns these
+            owned = (
+                "media_title",
+                "media_artist",
+                "media_album",
+                "media_art",
+            )  # ICY task owns these
         else:
             owned = ()
         for cap, value in snap.items():
@@ -424,9 +437,8 @@ class DlnaAdapter:
             base_pos, base_mono = r.pos_base
             expected = base_pos + (mono - base_mono)
         publish = (
-            (expected is None and (r.last.get("media_position") != pos or transport == "playing"))
-            or (expected is not None and abs(pos - expected) > 3)
-        )
+            expected is None and (r.last.get("media_position") != pos or transport == "playing")
+        ) or (expected is not None and abs(pos - expected) > 3)
         if publish:
             r.last["media_position"] = pos
             r.pos_base = (pos, mono)
@@ -464,9 +476,11 @@ class DlnaAdapter:
             await self._transport(r, cmd, args)
         elif cap == "volume":
             cur = dmr.volume_level or 0.0
-            level = {"set_volume": lambda: _vol01(args.get("value")),
-                     "volume_up": lambda: min(1.0, cur + _VOL_STEP),
-                     "volume_down": lambda: max(0.0, cur - _VOL_STEP)}.get(cmd)
+            level = {
+                "set_volume": lambda: _vol01(args.get("value")),
+                "volume_up": lambda: min(1.0, cur + _VOL_STEP),
+                "volume_down": lambda: max(0.0, cur - _VOL_STEP),
+            }.get(cmd)
             if level is not None:
                 await dmr.async_set_volume_level(level())
         elif cap == "mute":
@@ -584,8 +598,10 @@ class DlnaAdapter:
         these caps for radio so we own them (see _poll_renderer)."""
         url, station = str(radio.get("url") or ""), str(radio.get("station") or "")
         await self._set(r, "media_album", station)
-        await self._set(r, "media_art", str(radio.get("logo") or ""))  # station logo → cover ("" if none)
-        await self._set(r, "media_title", station)   # until the first StreamTitle
+        await self._set(
+            r, "media_art", str(radio.get("logo") or "")
+        )  # station logo → cover ("" if none)
+        await self._set(r, "media_title", station)  # until the first StreamTitle
         last = None
         warned = False
         while True:
@@ -619,7 +635,7 @@ class DlnaAdapter:
 
         try:
             tracks = json.loads(str(args.get("queue") or "[]"))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             log.warning("dlna %s: play_queue got undecodable queue JSON", r.entity_id)
             tracks = []
         if not isinstance(tracks, list) or not tracks:
@@ -648,8 +664,14 @@ class DlnaAdapter:
         import json
 
         if r.queue:
-            items = [{"title": str(t.get("title") or ""), "artist": str(t.get("artist") or ""),
-                      "art": str(t.get("art") or "")} for t in r.queue]
+            items = [
+                {
+                    "title": str(t.get("title") or ""),
+                    "artist": str(t.get("artist") or ""),
+                    "art": str(t.get("art") or ""),
+                }
+                for t in r.queue
+            ]
             value = json.dumps({"items": items, "current": r.qpos}, separators=(",", ":"))
         else:
             value = ""
@@ -661,7 +683,9 @@ class DlnaAdapter:
             if 0 <= nxt < len(r.queue):
                 t = r.queue[nxt]
                 url = str(t.get("uri") or t.get("url"))
-                await r.dmr.async_set_next_transport_uri(url, str(t.get("title") or ""), _meta_for(t))
+                await r.dmr.async_set_next_transport_uri(
+                    url, str(t.get("title") or ""), _meta_for(t)
+                )
             else:
                 await r.dmr.async_set_next_transport_uri("", "", "")
         except Exception:
@@ -716,7 +740,11 @@ class DlnaAdapter:
         url = str(t.get("uri") or t.get("url") or "")
         await self._set(r, "media_source", _source_of(url))  # origin → signal-path view
         if not t.get("quality") and url.startswith("http"):
-            spawn(self._probe_quality(r, url, str(t.get("title") or "")), log=log, name="probe quality")
+            spawn(
+                self._probe_quality(r, url, str(t.get("title") or "")),
+                log=log,
+                name="probe quality",
+            )
 
     async def _set(self, r: Renderer, capability: str, value: object) -> None:
         """Publish a capability, de-duplicated against the last value we sent."""
@@ -727,8 +755,12 @@ class DlnaAdapter:
     async def _apply_meta(self, r: Renderer, t: dict) -> None:
         """Publish (or clear) the optimistic now-playing metadata for a track."""
         r.cast_title = str(t.get("title") or "") or r.cast_title
-        for cap, key in (("media_artist", "artist"), ("media_album", "album"),
-                         ("media_art", "art"), ("media_quality", "quality")):
+        for cap, key in (
+            ("media_artist", "artist"),
+            ("media_album", "album"),
+            ("media_art", "art"),
+            ("media_quality", "quality"),
+        ):
             v = str(t.get(key) or "")
             if r.last.get(cap) != v:
                 r.last[cap] = v
@@ -760,8 +792,14 @@ def _meta_for(t: dict) -> str:
         return ""
     url = str(t.get("uri") or t.get("url") or "")
     return _build_didl(
-        url, str(t.get("title") or ""), artist, album, art, str(t.get("mime") or ""),
-        sample_rate=_as_int(t.get("sample_rate")), bits=_as_int(t.get("bits")),
+        url,
+        str(t.get("title") or ""),
+        artist,
+        album,
+        art,
+        str(t.get("mime") or ""),
+        sample_rate=_as_int(t.get("sample_rate")),
+        bits=_as_int(t.get("bits")),
         channels=_as_int(t.get("channels")),
     )
 
@@ -769,7 +807,7 @@ def _meta_for(t: dict) -> str:
 def _as_int(v: object) -> int | None:
     try:
         return int(v) if v not in (None, "") else None  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -809,14 +847,22 @@ def _vol01(value: object) -> float:
     """A 0..100 volume arg → a clamped 0..1 float for UPnP RenderingControl."""
     try:
         v = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0.0
     return max(0.0, min(1.0, v / 100.0))
 
 
 def _build_didl(
-    url: str, title: str, artist: str, album: str, art: str, mime: str,
-    *, sample_rate: int | None = None, bits: int | None = None, channels: int | None = None,
+    url: str,
+    title: str,
+    artist: str,
+    album: str,
+    art: str,
+    mime: str,
+    *,
+    sample_rate: int | None = None,
+    bits: int | None = None,
+    channels: int | None = None,
 ) -> str:
     """Minimal DIDL-Lite for a music track so the renderer shows full metadata.
     The renderer echoes this back in its TrackMetaData, so our poll-back picks up

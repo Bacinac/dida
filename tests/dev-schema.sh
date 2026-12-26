@@ -20,7 +20,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'cleanup; exit 143' INT TERM HUP
 
-ls "$ROOT/db/migrations" | grep '\.sql$' | sort > "$DRIFT/repo"
+find "$ROOT/db/migrations" -maxdepth 1 -name '*.sql' -printf '%f\n' | sort > "$DRIFT/repo"
 docker exec dida-postgres psql -U dida -d dida -tAc 'SELECT version FROM schema_migrations' | sort > "$DRIFT/live"
 unapplied=$(comm -23 "$DRIFT/repo" "$DRIFT/live" | tr '\n' ' ')
 if [ -n "$unapplied" ]; then

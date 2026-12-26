@@ -112,9 +112,15 @@ def run(
     module.add_callable("set_color", lambda e, v: emit(e, "color_rgb", "set_color", v))
     # `camera` is optional and names a camera entity (or any of its children — a
     # zone, the bell): the push then carries that camera's frame.
-    module.add_callable("notify", lambda target, title, message="", camera="": emit(
-        target, "notify", "notify",
-        {"title": title, "message": message, **({"camera": camera} if camera else {})}))
+    module.add_callable(
+        "notify",
+        lambda target, title, message="", camera="": emit(
+            target,
+            "notify",
+            "notify",
+            {"title": title, "message": message, **({"camera": camera} if camera else {})},
+        ),
+    )
 
     starlark.eval(module, ast, starlark.Globals.standard())
     return emitted, emitted_states
@@ -130,6 +136,7 @@ def run_value(ast: starlark.AstModule, snapshot: dict[tuple[str, str], Value]) -
     whole reason helpers are a layer BELOW automations. The engine takes the returned
     value and publishes it as the helper's state; the script itself emits nothing.
     """
+
     def state(entity_id: str, capability: str):
         return snapshot.get((str(entity_id), str(capability)))
 

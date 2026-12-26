@@ -31,7 +31,10 @@ ADMIN = AuthUser(id=1, username="marko", role="admin")
 @pytest.mark.parametrize("interval", [0, -1, True, 1.5, "2"])
 def test_invalid_intervals_are_rejected_at_the_api(interval):
     with pytest.raises(HTTPException) as caught:
-        mod._validate("calendar", {"recurrence_type": "daily", "start_date": "2026-10-05", "interval": interval})
+        mod._validate(
+            "calendar",
+            {"recurrence_type": "daily", "start_date": "2026-10-05", "interval": interval},
+        )
     assert caught.value.status_code == 400
 
 
@@ -44,16 +47,33 @@ async def test_preview_uses_the_executed_interval_and_excludes_disabled_schedule
     from datetime import date
     from unittest.mock import AsyncMock
 
-    params = {"recurrence_type": "weekly", "start_date": "2026-10-05", "weekdays": [0], "interval": 2}
+    params = {
+        "recurrence_type": "weekly",
+        "start_date": "2026-10-05",
+        "weekdays": [0],
+        "interval": 2,
+    }
     pool = _Pool()
-    pool.fetch = AsyncMock(return_value=[{"id": 7, "kind": "calendar", "params": params, "enabled": True},
-                                        {"id": 8, "kind": "calendar", "params": params, "enabled": False}])
+    pool.fetch = AsyncMock(
+        return_value=[
+            {"id": 7, "kind": "calendar", "params": params, "enabled": True},
+            {"id": 8, "kind": "calendar", "params": params, "enabled": False},
+        ]
+    )
     body = mod.SchedulePreviewIn(days=[date(2026, 10, 5), date(2026, 10, 12), date(2026, 10, 19)])
-    assert await mod.preview_schedules(body, _Request(pool), ADMIN) == [{"id": 7, "days": ["2026-10-05", "2026-10-19"]}]
+    assert await mod.preview_schedules(body, _Request(pool), ADMIN) == [
+        {"id": 7, "days": ["2026-10-05", "2026-10-19"]}
+    ]
 
 
-_DEFAULT_ROW = {"id": 7, "name": "Grijanje", "kind": "calendar", "params": {},
-                "enabled": True, "created_at": None}
+_DEFAULT_ROW = {
+    "id": 7,
+    "name": "Grijanje",
+    "kind": "calendar",
+    "params": {},
+    "enabled": True,
+    "created_at": None,
+}
 _ABSENT = object()  # `None` IS the case under test, so it cannot double as "unset"
 
 
@@ -89,8 +109,9 @@ def _params(**over):
 # --- a date that is not a date --------------------------------------------------
 
 
-@pytest.mark.parametrize("bad", ["2026-13-45", "2026-02-30", "2026-00-10",
-                                 "2026-12-32", "0000-01-01"])
+@pytest.mark.parametrize(
+    "bad", ["2026-13-45", "2026-02-30", "2026-00-10", "2026-12-32", "0000-01-01"]
+)
 @pytest.mark.parametrize("key", ["start_date", "end_date"])
 def test_an_impossible_date_is_refused(key, bad):
     """The failure this exists for: the adapter's `date(y, m, d)` raises, it
@@ -116,8 +137,9 @@ def test_a_non_leap_february_29_is_refused():
         mod._validate("calendar", _params(start_date="2026-02-29"))
 
 
-@pytest.mark.parametrize("bad", ["08/08/2026", "8 Aug 2026", "2026-08", "tomorrow",
-                                 "2026-08-08T00:00", " "])
+@pytest.mark.parametrize(
+    "bad", ["08/08/2026", "8 Aug 2026", "2026-08", "tomorrow", "2026-08-08T00:00", " "]
+)
 def test_a_date_that_is_not_even_the_right_shape_is_refused(bad):
     if bad.strip():
         with pytest.raises(HTTPException):
@@ -173,7 +195,7 @@ def test_a_day_offset_that_is_not_whole_days_is_refused(off):
 
 
 def test_a_negative_offset_is_allowed():
-    """"Two days BEFORE" is a legitimate reminder — the offset is signed."""
+    """ "Two days BEFORE" is a legitimate reminder — the offset is signed."""
     mod._validate("calendar", _params(day_offset=-2))
 
 
@@ -184,9 +206,10 @@ async def test_creating_a_schedule_validates_before_it_writes():
     req = _Request()
     with pytest.raises(HTTPException):
         await mod.create_schedule(
-            mod.ScheduleIn(name="x", kind="calendar",
-                           params=_params(start_date="2026-13-01")),
-            req, _admin=ADMIN)
+            mod.ScheduleIn(name="x", kind="calendar", params=_params(start_date="2026-13-01")),
+            req,
+            _admin=ADMIN,
+        )
     assert req.pool.calls == []
 
 
@@ -196,8 +219,8 @@ async def test_the_params_go_in_as_an_object_not_as_a_string():
     silently, because jsonb accepts both."""
     req = _Request()
     await mod.create_schedule(
-        mod.ScheduleIn(name="  Grijanje  ", kind="calendar", params=_params()),
-        req, _admin=ADMIN)
+        mod.ScheduleIn(name="  Grijanje  ", kind="calendar", params=_params()), req, _admin=ADMIN
+    )
     _, args = req.pool.calls[0]
     assert isinstance(args[2], dict)
     assert args[0] == "Grijanje", "the name was not trimmed"
@@ -208,8 +231,9 @@ async def test_patching_validates_against_the_STORED_kind():
     validator runs on its own params."""
     req = _Request(_Pool({"name": "x", "kind": "calendar", "params": {}}))
     with pytest.raises(HTTPException) as e:
-        await mod.patch_schedule(7, mod.SchedulePatch(params=_params(start_date="2026-02-30")),
-                                 req, _admin=ADMIN)
+        await mod.patch_schedule(
+            7, mod.SchedulePatch(params=_params(start_date="2026-02-30")), req, _admin=ADMIN
+        )
     assert e.value.status_code == 400
 
 
@@ -260,8 +284,12 @@ async def test_deleting_something_that_is_not_there_is_a_404_and_cleans_nothing(
 def test_reading_is_open_and_writing_is_admin_only():
     """Anyone signed in may see when the house heats; only an admin changes it."""
     import inspect
-    assert inspect.signature(mod.list_schedules).parameters["_user"].default.dependency \
+
+    assert (
+        inspect.signature(mod.list_schedules).parameters["_user"].default.dependency
         is mod.current_user
+    )
     for fn in (mod.create_schedule, mod.patch_schedule, mod.delete_schedule):
-        assert inspect.signature(fn).parameters["_admin"].default.dependency \
-            is mod.require_admin, f"{fn.__name__} is not admin-gated"
+        assert inspect.signature(fn).parameters["_admin"].default.dependency is mod.require_admin, (
+            f"{fn.__name__} is not admin-gated"
+        )

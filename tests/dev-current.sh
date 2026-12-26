@@ -36,7 +36,7 @@ if [ -z "$ids" ]; then
   echo "  no running dida stack on this host"
   exit 0
 fi
-stack_dir=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' $(echo "$ids" | head -1))
+stack_dir=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$(echo "$ids" | head -1)")
 if [ "$(cd "$stack_dir" && pwd -P)" != "$ROOT" ]; then
   echo "  the running stack belongs to $stack_dir, not this checkout — left as it is"
   exit 0
@@ -46,8 +46,8 @@ fi
 # container's own .Image is, under the containerd image store, sometimes the index
 # and sometimes the config digest, so it cannot be compared with the tag.
 local_services() {
-  docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{index .Config.Labels "com.docker.compose.image"}}' \
-    $(wanted) | awk '$2 ~ /^dida\//'
+  wanted | xargs docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{index .Config.Labels "com.docker.compose.image"}}' \
+    | awk '$2 ~ /^dida\//'
 }
 PLATFORM=$(docker version -f '{{.Server.Os}}/{{.Server.Arch}}')
 
@@ -56,7 +56,7 @@ services=$(local_services | awk '{print $1}' | sort -u | tr '\n' ' ')
 # same container at the same moment. Compose then leaves never-started containers
 # renamed `<id>_dida-<svc>` behind, and every later `up` trips over their names
 # (measured: seven core services left down), so those go before the one retry.
-up() { docker compose up -d --no-build --no-deps --wait --wait-timeout 240 $services; }
+up() { echo "$services" | xargs docker compose up -d --no-build --no-deps --wait --wait-timeout 240; }
 leftovers() {
   docker ps -a --filter "label=com.docker.compose.project=dida" --filter status=created --format '{{.ID}} {{.Names}}' \
     | awk '$2 ~ /^[0-9a-f]{12}_/ {print $1}'
@@ -64,7 +64,7 @@ leftovers() {
 retry() {
   echo "  up failed once — clearing interrupted recreates and retrying"
   stray=$(leftovers)
-  [ -z "$stray" ] || docker rm $stray >/dev/null
+  [ -z "$stray" ] || echo "$stray" | xargs docker rm >/dev/null
   up
 }
 up || retry \
@@ -89,4 +89,4 @@ if [ -n "$ui" ]; then
   docker exec -i "$ui" node - /app < tests/npm-tree.mjs \
     || { echo "FAILED: dida-ui runs a node_modules tree other than its package-lock.json pins" >&2; exit 1; }
 fi
-echo "  $(echo $services | wc -w) services on the baked images"
+echo "  $(echo "$services" | wc -w) services on the baked images"

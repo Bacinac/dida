@@ -109,29 +109,40 @@ async def test_an_inconclusive_probe_leaves_the_librarys_answer_alone():
 async def test_a_missing_current_app_falls_back_to_a_dumpsys_probe():
     """current_app=None with the TV on is the Android 11+ format change, not an idle
     device — without the fallback the source tile goes blank mid-film."""
-    a = _rig(_upd(app=None),
-             shell={"dumpsys power": "mWakefulness=Awake",
-                    "ResumedActivity": "ResumedActivity: ... com.netflix.ninja/.MainActivity"})
+    a = _rig(
+        _upd(app=None),
+        shell={
+            "dumpsys power": "mWakefulness=Awake",
+            "ResumedActivity": "ResumedActivity: ... com.netflix.ninja/.MainActivity",
+        },
+    )
     await a._poll_once()
     assert _pub(a, "text") == ["com.netflix.ninja"]
 
 
 async def test_the_second_probe_is_tried_when_the_first_says_nothing():
-    a = _rig(_upd(app=None),
-             shell={"dumpsys power": "mWakefulness=Awake",
-                    "mCurrentFocus": "mCurrentFocus=Window{... com.plexapp.android/.Main}"})
+    a = _rig(
+        _upd(app=None),
+        shell={
+            "dumpsys power": "mWakefulness=Awake",
+            "mCurrentFocus": "mCurrentFocus=Window{... com.plexapp.android/.Main}",
+        },
+    )
     await a._poll_once()
     assert _pub(a, "text") == ["com.plexapp.android"]
 
 
 async def test_a_friendly_name_is_used_when_the_package_is_known():
-    a = _rig(_upd(app="com.plexapp.android"),
-             shell={"dumpsys power": "mWakefulness=Awake"},
-             apps=[{"link": "com.plexapp.android", "name": "Plex"}])
+    a = _rig(
+        _upd(app="com.plexapp.android"),
+        shell={"dumpsys power": "mWakefulness=Awake"},
+        apps=[{"link": "com.plexapp.android", "name": "Plex"}],
+    )
     await a._poll_once()
     assert _pub(a, "source") == ["Plex"]
-    assert _pub(a, "text") == ["com.plexapp.android"], \
+    assert _pub(a, "text") == ["com.plexapp.android"], (
         "the raw package must still be published — it is what commands address"
+    )
 
 
 async def test_screensaver_CLEARS_now_playing():
@@ -144,8 +155,7 @@ async def test_screensaver_CLEARS_now_playing():
 
 
 async def test_a_device_that_is_OFF_clears_now_playing_too():
-    a = _rig(_upd(state="off", app="com.plex"),
-             shell={"dumpsys power": "mWakefulness=Asleep"})
+    a = _rig(_upd(state="off", app="com.plex"), shell={"dumpsys power": "mWakefulness=Asleep"})
     await a._poll_once()
     assert _pub(a, "source") == [""]
 
@@ -167,8 +177,9 @@ async def test_volume_capability_is_ANNOUNCED_the_first_time_it_appears():
     assert a._has_volume is False
     await a._poll_once()
     assert a._has_volume is True
-    assert any("volume" in (getattr(e, "capabilities", None) or [])
-               for e in a._bus.entities), "volume never entered the announced catalog"
+    assert any("volume" in (getattr(e, "capabilities", None) or []) for e in a._bus.entities), (
+        "volume never entered the announced catalog"
+    )
 
 
 async def test_a_device_without_volume_does_not_announce_it():
@@ -240,7 +251,13 @@ def _linked(atv):
 
 async def test_a_command_that_times_out_ends_the_link_instead_of_reusing_the_dead_socket():
     a = _linked(_DeadAtv(_upd()))
-    tune = Command(entity_id="androidtv:shield", capability="channel", command="set_channel", ts_ns=0, args={"value": "1"})
+    tune = Command(
+        entity_id="androidtv:shield",
+        capability="channel",
+        command="set_channel",
+        ts_ns=0,
+        args={"value": "1"},
+    )
     with pytest.raises(CommandRejected, match="no answer from the device — reconnecting"):
         await a.handle_command(tune)
     assert a._connected is False

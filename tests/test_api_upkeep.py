@@ -6,6 +6,7 @@ as the same person, where an unlabelled contact is filed, and how a written-out
 name goes back into given and family. Every one of those, got wrong, changes a
 real person's card in a real address book.
 """
+
 from dida_api.upkeep import (
     ApplyItem,
     _duplicate_findings,
@@ -36,8 +37,13 @@ def person(name, *, rid=None, mail=None, phone=None, born=False, org=None, label
         p["organizations"] = [{"name": org}]
     if labels:
         p["memberships"] = [
-            {"contactGroupMembership": {"contactGroupId": g.rsplit("/", 1)[-1],
-                                        "contactGroupResourceName": g}} for g in labels
+            {
+                "contactGroupMembership": {
+                    "contactGroupId": g.rsplit("/", 1)[-1],
+                    "contactGroupResourceName": g,
+                }
+            }
+            for g in labels
         ]
     return p
 
@@ -83,11 +89,13 @@ def test_the_same_person_is_reported_once_per_pair_and_never_applied():
     assert len(found) == 2
     assert all(not p.applicable for p in found), "a merge is Google's, not ours"
     assert {tuple(sorted(p.id.removeprefix("duplicate:").split("+"))) for p in found} == {
-        ("people/a", "people/b"), ("people/b", "people/c"),
+        ("people/a", "people/b"),
+        ("people/b", "people/c"),
     }
     # The page words the reason, so the API names only what is shared.
     assert {(p.payload["shared"], p.payload["value"]) for p in found} == {
-        ("name", "ivan ivic"), ("phone", "15556677"),
+        ("name", "ivan ivic"),
+        ("phone", "15556677"),
     }
 
 
@@ -151,9 +159,16 @@ def test_a_failure_says_what_google_said():
     import httpx
     from dida_api.upkeep import _why
 
-    resp = httpx.Response(400, json={"error": {
-        "code": 400, "status": "FAILED_PRECONDITION",
-        "message": "Request person.etag is different than the current person.etag."}})
+    resp = httpx.Response(
+        400,
+        json={
+            "error": {
+                "code": 400,
+                "status": "FAILED_PRECONDITION",
+                "message": "Request person.etag is different than the current person.etag.",
+            }
+        },
+    )
     assert "person.etag" in _why(resp)
     # A body that is not the shape we expect still has to yield something usable.
     assert "418" in _why(httpx.Response(418, text="teapot"))
@@ -190,8 +205,14 @@ def test_a_correction_does_not_take_the_middle_name_with_it():
     from dida_api.upkeep import _extra_name, _rename
 
     p = person("Ana Petrovic Novak")
-    p["names"][0].update({"givenName": "Ana", "middleName": "Petrovic",
-                          "familyName": "Novak", "displayNameLastFirst": "Novak, Ana"})
+    p["names"][0].update(
+        {
+            "givenName": "Ana",
+            "middleName": "Petrovic",
+            "familyName": "Novak",
+            "displayNameLastFirst": "Novak, Ana",
+        }
+    )
     written = _rename(p, "Ana", "Novak")
     assert written["middleName"] == "Petrovic", "the middle name survives the write"
     assert written["givenName"] == "Ana" and written["familyName"] == "Novak"
@@ -216,7 +237,9 @@ def test_a_write_never_leaves_a_masked_field_out():
 
     p = person("Katarina Radosevic", born=True)
     # Only the birthday moves; the name must still be in the body, unchanged.
-    body = _write_body(p, "Katarina", "Radosevic", [{"date": {"year": 1981, "month": 6, "day": 11}}])
+    body = _write_body(
+        p, "Katarina", "Radosevic", [{"date": {"year": 1981, "month": 6, "day": 11}}]
+    )
     assert body["names"] == [{"givenName": "Katarina", "familyName": "Radosevic"}]
     assert body["birthdays"] == [{"date": {"year": 1981, "month": 6, "day": 11}}]
 
@@ -227,7 +250,8 @@ def test_a_write_never_leaves_a_masked_field_out():
 
     # Both fields are in the mask, so both must be in every body.
     assert set(_WRITE_MASK.split(",")) <= set(body), (
-        "a masked field missing from the body is a deletion, not a no-op")
+        "a masked field missing from the body is a deletion, not a no-op"
+    )
 
 
 def test_clearing_a_birthday_is_told_apart_from_not_touching_one():
@@ -238,7 +262,8 @@ def test_clearing_a_birthday_is_told_apart_from_not_touching_one():
     p = person("Ima Rodjendan", born=True)
     assert _write_body(p, "Ima", "Rodjendan", [])["birthdays"] == []
     assert _write_body(p, "Ima", "Rodjendan", None)["birthdays"] == [
-        {"date": {"year": 1980, "month": 1, "day": 1}}]
+        {"date": {"year": 1980, "month": 1, "day": 1}}
+    ]
 
 
 def test_a_refused_row_says_why_as_a_code_the_page_words():

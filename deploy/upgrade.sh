@@ -48,7 +48,7 @@ KEEP=${DIDA_UPGRADE_KEEP:-5}       # how many pre-upgrade dumps to retain
 # pg_dump comes from the postgres container itself, so the client always matches
 # the server; the api image carries pg_dump too, but during an upgrade the api is
 # exactly the thing being replaced.
-if ! docker compose ps --status running --format '{{.Service}}' | grep -qx postgres; then
+if ! grep -qx postgres < <(docker compose ps --status running --format '{{.Service}}'); then
   echo "FAILED: postgres is not running — nothing to upgrade (use install.sh for a new install)" >&2
   exit 1
 fi
@@ -87,11 +87,12 @@ fi
 # backups live on a freshly written 3 MB dump reports as "512" — a healthy run
 # whose log reads like a 512-byte backup. A line that looks like a failure when
 # nothing is wrong is worse than no line.
-echo "backup OK — $(ls -lh "$DUMP" | awk '{print $5}'), verified readable"
+echo "backup OK — $(numfmt --to=iec "$(stat -c %s "$DUMP")"), verified readable"
 
 # Retention: keep the newest $KEEP. Old dumps are the only thing here that grows
 # without bound, and a full disk is its own outage.
-ls -1t "$BACKUP_DIR"/dida-*.dump 2>/dev/null | tail -n "+$((KEEP + 1))" | while read -r old; do
+find "$BACKUP_DIR" -maxdepth 1 -name 'dida-*.dump' -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2- \
+  | tail -n "+$((KEEP + 1))" | while read -r old; do
   rm -f "$old" && echo "pruned old backup $(basename "$old")"
 done
 
@@ -130,8 +131,8 @@ PREV_SHA=$(git rev-parse HEAD)
 NEW_MIGRATIONS=$(git diff --name-only "$PREV_SHA" origin/main -- db/migrations/ ch/migrations/ || true)
 DESTRUCTIVE=""
 for m in $NEW_MIGRATIONS; do
-  git show "origin/main:$m" 2>/dev/null \
-    | grep -qiE '\bDROP[[:space:]]+(COLUMN|TABLE|TYPE)\b|\bDELETE[[:space:]]+FROM\b|\bTRUNCATE\b' \
+  grep -qiE '\bDROP[[:space:]]+(COLUMN|TABLE|TYPE)\b|\bDELETE[[:space:]]+FROM\b|\bTRUNCATE\b' \
+    < <(git show "origin/main:$m" 2>/dev/null) \
     && DESTRUCTIVE="$DESTRUCTIVE $m"
 done
 if [ -n "$DESTRUCTIVE" ]; then
@@ -404,10 +405,10 @@ if [ -n "$STANDING_BY" ]; then
   ./deploy/emergency/pull.sh || exit 1
   docker compose up -d postgres
   for _ in $(seq 1 18); do
-    docker compose ps --status running --format '{{.Service}} {{.Status}}' | grep -q '^postgres .*(healthy)' && break
+    grep -q '^postgres .*(healthy)' < <(docker compose ps --status running --format '{{.Service}} {{.Status}}') && break
     sleep 5
   done
-  docker compose ps --status running --format '{{.Service}} {{.Status}}' | grep -q '^postgres .*(healthy)' \
+  grep -q '^postgres .*(healthy)' < <(docker compose ps --status running --format '{{.Service}} {{.Status}}') \
     || { echo "NOT HEALTHY: postgres of the standing-by emergency install"; exit 1; }
   docker image prune -f >/dev/null
   docker builder prune -f --keep-storage 10GB >/dev/null

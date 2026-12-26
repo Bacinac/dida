@@ -30,6 +30,7 @@ from home_core.tasks import spawn
 
 log = logging.getLogger("dida.netmgr")
 
+
 async def parent_nic(pool) -> str:
     """The host NIC the VLAN sub-links hang off. Settings → Network owns it (it is a
     property of THIS box, like the VLAN list next to it); the env is the seed."""
@@ -143,7 +144,7 @@ class NetManager:
             nets = json.loads(body).get("NetworkSettings", {}).get("Networks", {}) or {}
             for name in nets:
                 if name.startswith(NET_PREFIX):
-                    tail = name[len(NET_PREFIX):]
+                    tail = name[len(NET_PREFIX) :]
                     if tail.isdigit():
                         out.add(int(tail))
         return out
@@ -162,7 +163,7 @@ class NetManager:
         # Docker macvlan requires a subnet, but the real address comes from the
         # router via DHCP — so give it a unique unused placeholder per VLAN (it's
         # immediately flushed off the interface; only DHCP's address remains).
-        return f"10.{240 + (vid >> 8)}.{vid & 0xff}.0/24"
+        return f"10.{240 + (vid >> 8)}.{vid & 0xFF}.0/24"
 
     def _is_placeholder(self, vid: int, cidr: str) -> bool:
         """True if `cidr` (e.g. '10.240.20.1/24') is from this VLAN's dummy subnet
@@ -186,14 +187,22 @@ class NetManager:
         network = await self._network(vid)
         log.info("creating macvlan network %s (parent %s)", self._net(vid), parent)
         if network is None:
-            st, body = await self._docker("POST", "/networks/create", {
-                "Name": self._net(vid), "Driver": "macvlan", "CheckDuplicate": True,
-                "Options": {"parent": parent},
-                "IPAM": {"Config": [{"Subnet": self._dummy_subnet(vid)}]},
-            })
+            st, body = await self._docker(
+                "POST",
+                "/networks/create",
+                {
+                    "Name": self._net(vid),
+                    "Driver": "macvlan",
+                    "CheckDuplicate": True,
+                    "Options": {"parent": parent},
+                    "IPAM": {"Config": [{"Subnet": self._dummy_subnet(vid)}]},
+                },
+            )
             if st not in (200, 201):
                 raise RuntimeError(f"Create {self._net(vid)} failed ({st}): {body}")
-        elif network.get("Driver") != "macvlan" or network.get("Options", {}).get("parent") != parent:
+        elif (
+            network.get("Driver") != "macvlan" or network.get("Options", {}).get("parent") != parent
+        ):
             raise RuntimeError(f"Network {self._net(vid)} does not match parent {parent}")
         before = await self._iface_names()
         connect: dict = {"Container": CONTAINER}
@@ -206,16 +215,18 @@ class NetManager:
         await asyncio.sleep(1)
         hostname = (cfg.get("hostname") or "").strip()
         for iface in await self._iface_names() - before:
-            await _run("ip", "addr", "flush", "dev", iface)   # drop Docker's placeholder
+            await _run("ip", "addr", "flush", "dev", iface)  # drop Docker's placeholder
             await _run("ip", "link", "set", iface, "up")
-            await self._dhcp(iface, hostname)                  # real lease from the router
+            await self._dhcp(iface, hostname)  # real lease from the router
 
     async def _remove(self, vid: int) -> None:
         network = await self._network(vid)
         if network is None:
             return
-        if any(endpoint.get("Name", "").lstrip("/") != CONTAINER
-               for endpoint in network.get("Containers", {}).values()):
+        if any(
+            endpoint.get("Name", "").lstrip("/") != CONTAINER
+            for endpoint in network.get("Containers", {}).values()
+        ):
             raise RuntimeError(f"Network {self._net(vid)} has foreign endpoints; refusing removal")
         log.info("removing macvlan network %s", self._net(vid))
         # Kill THIS vlan's dhclient (its own pidfile) before the iface disappears — a
@@ -225,7 +236,11 @@ class NetManager:
         if iface:
             await self._dhcp_release(iface)
         if network.get("Containers"):
-            st, body = await self._docker("POST", f"/networks/{self._net(vid)}/disconnect", {"Container": CONTAINER, "Force": True})
+            st, body = await self._docker(
+                "POST",
+                f"/networks/{self._net(vid)}/disconnect",
+                {"Container": CONTAINER, "Force": True},
+            )
             if st not in (200, 204):
                 raise RuntimeError(f"Disconnect {self._net(vid)} failed ({st}): {body}")
         st, body = await self._docker("DELETE", f"/networks/{self._net(vid)}")
@@ -320,34 +335,58 @@ class NetManager:
         for vid in sorted(set(status) | set(prev)):
             was, now = prev.get(vid), status.get(vid)
             if now is None:
-                await emit_journal(self._bus, "vlan_down", source="netmgr", severity="notice",
-                                   message=f"VLAN {vid} released", data={"vlan": vid})
+                await emit_journal(
+                    self._bus,
+                    "vlan_down",
+                    source="netmgr",
+                    severity="notice",
+                    message=f"VLAN {vid} released",
+                    data={"vlan": vid},
+                )
             elif was is None:
-                await emit_journal(self._bus, "vlan_up", source="netmgr", severity="notice",
-                                   message=f"VLAN {vid} joined", data={"vlan": vid, **now})
+                await emit_journal(
+                    self._bus,
+                    "vlan_up",
+                    source="netmgr",
+                    severity="notice",
+                    message=f"VLAN {vid} joined",
+                    data={"vlan": vid, **now},
+                )
             elif was.get("address") != now.get("address"):
                 # The one that matters operationally: DIDA's address on the IoT
                 # VLAN changed under it, which is what a device suddenly failing
                 # to reach it looks like from the other side.
                 addr = now.get("address") or ""
                 await emit_journal(
-                    self._bus, "dhcp_lease", source="netmgr",
+                    self._bus,
+                    "dhcp_lease",
+                    source="netmgr",
                     severity="warning" if not addr else "info",
                     message=(f"VLAN {vid} lease {was.get('address') or 'none'} → {addr or 'none'}"),
                     data={"vlan": vid, "was": was.get("address") or "", "now": addr},
                 )
 
     async def _desired(self) -> set[int]:
-        raw = await self._pool.fetchval("SELECT value FROM app_settings WHERE key = 'managed_vlans'") or ""
-        return {int(t.strip()) for t in raw.split(",") if t.strip().isdigit() and _valid_vlan(int(t.strip()))}
+        raw = (
+            await self._pool.fetchval("SELECT value FROM app_settings WHERE key = 'managed_vlans'")
+            or ""
+        )
+        return {
+            int(t.strip())
+            for t in raw.split(",")
+            if t.strip().isdigit() and _valid_vlan(int(t.strip()))
+        }
 
     async def _vlan_config(self) -> dict:
         """Per-VLAN {mac, hostname} overrides (from the UI), keyed by vlan id (str)."""
-        raw = await self._pool.fetchval("SELECT value FROM app_settings WHERE key = 'vlan_config'") or "{}"
+        raw = (
+            await self._pool.fetchval("SELECT value FROM app_settings WHERE key = 'vlan_config'")
+            or "{}"
+        )
         try:
             cfg = json.loads(raw)
             return cfg if isinstance(cfg, dict) else {}
-        except (json.JSONDecodeError, TypeError):
+        except json.JSONDecodeError, TypeError:
             return {}
 
     async def _current_macs(self) -> dict[int, str]:
@@ -356,8 +395,8 @@ class NetManager:
         nets = json.loads(body).get("NetworkSettings", {}).get("Networks", {}) if st == 200 else {}
         out: dict[int, str] = {}
         for name, n in nets.items():
-            if name.startswith(NET_PREFIX) and name[len(NET_PREFIX):].isdigit():
-                out[int(name[len(NET_PREFIX):])] = (n.get("MacAddress") or "").lower()
+            if name.startswith(NET_PREFIX) and name[len(NET_PREFIX) :].isdigit():
+                out[int(name[len(NET_PREFIX) :])] = (n.get("MacAddress") or "").lower()
         return out
 
     async def _ensure_dhcp(self, desired: set[int], config: dict) -> None:
@@ -378,7 +417,7 @@ class NetManager:
             addr = addrs.get(iface, "")
             if addr and not self._is_placeholder(vid, addr):
                 continue  # a real DHCP lease is already present — nothing to do
-            await _run("ip", "addr", "flush", "dev", iface)   # drop the placeholder, if any
+            await _run("ip", "addr", "flush", "dev", iface)  # drop the placeholder, if any
             await _run("ip", "link", "set", iface, "up")
             await self._dhcp(iface, (config.get(str(vid), {}).get("hostname") or "").strip())
 
@@ -390,7 +429,8 @@ class NetManager:
         for vid in sorted(desired):
             network = await self._network(vid)
             if network is not None and (
-                network.get("Driver") != "macvlan" or network.get("Options", {}).get("parent") != f"{parent}.{vid}"
+                network.get("Driver") != "macvlan"
+                or network.get("Options", {}).get("parent") != f"{parent}.{vid}"
             ):
                 log.info("vlan %d parent changed; recreating network on %s", vid, parent)
                 await self._remove(vid)
@@ -401,7 +441,9 @@ class NetManager:
         for vid in list(desired & existing):
             want = (config.get(str(vid), {}).get("mac") or "").strip().lower()
             if want and macs.get(vid, "") != want:
-                log.info("vlan %d MAC change (%s → %s) — reconnecting", vid, macs.get(vid, "?"), want)
+                log.info(
+                    "vlan %d MAC change (%s → %s) — reconnecting", vid, macs.get(vid, "?"), want
+                )
                 await self._remove(vid)
                 existing.discard(vid)
         for vid in desired - existing:
@@ -425,6 +467,7 @@ class NetManager:
     async def _forward(self, listen_port: int, target: str, target_port: int) -> None:
         """Relay 0.0.0.0:listen_port (reachable on netmgr's VLAN address) to a
         bridge-only container, so VLAN devices reach an adapter with no VLAN foot."""
+
         async def _handle(cr: asyncio.StreamReader, cw: asyncio.StreamWriter) -> None:
             ip = await self._container_ip(target)
             if not ip:
@@ -432,7 +475,7 @@ class NetManager:
                 return
             try:
                 tr, tw = await asyncio.open_connection(ip, target_port)
-            except (OSError, TimeoutError):
+            except OSError, TimeoutError:
                 cw.close()
                 return
             await asyncio.gather(_pipe(cr, tw), _pipe(tr, cw))
@@ -450,11 +493,16 @@ class NetManager:
                 await asyncio.sleep(5)
 
     async def run(self, stop: asyncio.Event) -> None:
-        log.info("netmgr up — parent=%s, container=%s (macvlan; host untouched)",
-                 await parent_nic(self._pool), CONTAINER)
+        log.info(
+            "netmgr up — parent=%s, container=%s (macvlan; host untouched)",
+            await parent_nic(self._pool),
+            CONTAINER,
+        )
         health = HealthMarker("dida", "netmgr")
-        forwards = [spawn(self._forward(lp, th, tp), log=log, name=f"vlan forward :{lp}")
-                    for lp, th, tp in FORWARDS]
+        forwards = [
+            spawn(self._forward(lp, th, tp), log=log, name=f"vlan forward :{lp}")
+            for lp, th, tp in FORWARDS
+        ]
         try:
             while not stop.is_set():
                 try:

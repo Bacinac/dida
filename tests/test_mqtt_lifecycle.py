@@ -90,6 +90,7 @@ class _FakeClient:
             # Stay open unless the test drained it, so a consume task does not
             # "die" merely because the fixture ran out of frames.
             await asyncio.sleep(3600)
+
         return _gen()
 
 
@@ -145,13 +146,16 @@ def test_the_same_settings_produce_the_same_key():
     assert a._conn_key() == a._conn_key()
 
 
-@pytest.mark.parametrize("field,value", [
-    ("mqtt_url", "mqtt://other-broker:1883"),
-    ("mqtt_url", "mqtt://mosquitto:8883"),
-    ("username", "marko"),
-    ("password", "s3cret"),
-    ("topic_prefix", "z2m"),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("mqtt_url", "mqtt://other-broker:1883"),
+        ("mqtt_url", "mqtt://mosquitto:8883"),
+        ("username", "marko"),
+        ("password", "s3cret"),
+        ("topic_prefix", "z2m"),
+    ],
+)
 def test_changing_any_connection_setting_changes_the_key(field, value):
     """Each of these needs a new socket or a new subscription. A key that ignored
     one would leave the adapter connected to the old broker while Settings shows
@@ -204,8 +208,10 @@ async def test_the_credentials_reach_the_client():
 async def test_a_FAILED_connect_at_boot_is_retried(monkeypatch):
     """The first scar: a broker that was down at boot stayed disconnected until
     somebody restarted the container."""
+
     async def _boom(self):
         raise ConnectionRefusedError("down")
+
     monkeypatch.setattr(_FakeClient, "__aenter__", _boom)
     a = _adapter()
     key = a._conn_key()
@@ -228,6 +234,7 @@ async def test_a_FAILED_reconnect_after_a_live_connection_is_retried(monkeypatch
 
     async def _boom(self):
         raise OSError(-2, "Name or service not known")
+
     monkeypatch.setattr(_FakeClient, "__aenter__", _boom)
     await a._apply(key)
     assert a._needs_apply(key), "a failed reconnect wedged the supervisor"
@@ -259,8 +266,10 @@ async def test_a_changed_broker_is_applied():
 async def test_a_failed_connect_closes_the_half_open_client(monkeypatch):
     """Otherwise every retry leaks a socket, once per ten seconds, for as long as
     the broker is down."""
+
     async def _boom(self):
         raise ConnectionRefusedError("down")
+
     monkeypatch.setattr(_FakeClient, "__aenter__", _boom)
     a = _adapter()
     await a._apply(a._conn_key())
@@ -273,6 +282,7 @@ async def test_a_failed_connect_is_visible_as_an_error(monkeypatch):
 
     async def _boom(self):
         raise ConnectionRefusedError("broker down")
+
     monkeypatch.setattr(_FakeClient, "__aenter__", _boom)
     await a._apply(a._conn_key())
     state, detail = a.status.last()
@@ -329,12 +339,13 @@ async def test_a_dead_consumer_is_what_makes_the_supervisor_reconnect():
 
 
 async def test_a_lost_connection_is_reported_not_swallowed():
-    """"Connection lost" on the badge is what distinguishes a quiet house from a
+    """ "Connection lost" on the badge is what distinguishes a quiet house from a
     disconnected adapter — both look like no state arriving."""
     a = _adapter()
 
     async def _boom():
         raise OSError("broker went away")
+
     a._consume_loop = _boom
     a._client = object()
     await a._consume()
@@ -349,6 +360,7 @@ async def test_a_cancelled_consumer_does_not_report_a_fault():
 
     async def _cancelled():
         raise asyncio.CancelledError
+
     a._consume_loop = _cancelled
     a._client = object()
     with pytest.raises(asyncio.CancelledError):
@@ -365,6 +377,7 @@ async def _drain(a, msgs):
 
     async def _ingest(raw):
         seen["devices"].append(raw)
+
     a._ingest_devices = _ingest
 
     class _C:
@@ -373,9 +386,12 @@ async def _drain(a, msgs):
             async def _gen():
                 for m in msgs:
                     yield m
+
             return _gen()
+
     a._client = _C()
     a._prefix = PREFIX
+
     # The loop inlines state handling, so the bus is where the result shows up.
     class _Bus:
         async def publish_state(self, u):
@@ -383,6 +399,7 @@ async def _drain(a, msgs):
 
         async def publish_entity(self, i):
             seen.setdefault("info", []).append(i)
+
     a._bus = _Bus()
     await a._consume_loop()
     return seen
@@ -396,15 +413,18 @@ async def test_the_device_list_topic_is_routed_to_the_device_ingest():
     assert len(seen["devices"]) == 1
 
 
-@pytest.mark.parametrize("topic", [
-    f"{PREFIX}/bridge",
-    f"{PREFIX}/bridge/state",
-    f"{PREFIX}/lamp/availability",
-    f"{PREFIX}/lamp/set",
-    f"{PREFIX}/",
-    "othertopic/lamp",
-    "homeassistant/sensor/x/config",
-])
+@pytest.mark.parametrize(
+    "topic",
+    [
+        f"{PREFIX}/bridge",
+        f"{PREFIX}/bridge/state",
+        f"{PREFIX}/lamp/availability",
+        f"{PREFIX}/lamp/set",
+        f"{PREFIX}/",
+        "othertopic/lamp",
+        "homeassistant/sensor/x/config",
+    ],
+)
 async def test_topics_that_are_not_device_state_are_skipped(topic):
     """`/set` is DIDA's own command echoing back. Reading it as state would make
     the adapter believe its own instruction before the device confirmed it — and
@@ -453,9 +473,11 @@ def _log(message, level="error"):
     return _Msg(f"{PREFIX}/bridge/logging", {"level": level, "message": message})
 
 
-_REAL = ("z2m: Publish 'set' 'state' to 'Ceiling Upstairs' failed: 'Error: ZCL command "
-         "0x60b647fffea277e9/1 genOnOff.off({}, {\"timeout\":10000}) failed "
-         "(Data request failed with error: 'MAC_NO_ACK' (0xe9))'")
+_REAL = (
+    "z2m: Publish 'set' 'state' to 'Ceiling Upstairs' failed: 'Error: ZCL command "
+    '0x60b647fffea277e9/1 genOnOff.off({}, {"timeout":10000}) failed '
+    "(Data request failed with error: 'MAC_NO_ACK' (0xe9))'"
+)
 
 
 async def _journalled(a, msgs):
@@ -467,6 +489,7 @@ async def _journalled(a, msgs):
 
         async def publish_entity(self, i):
             pass
+
     a._bus = _Bus()
 
     class _C:
@@ -475,13 +498,16 @@ async def _journalled(a, msgs):
             async def _gen():
                 for m in msgs:
                     yield m
+
             return _gen()
+
     a._client = _C()
     a._prefix = PREFIX
     import dida_adapter_mqtt.adapter as mod
 
     async def _emit(bus, kind, **kw):
         events.append({"kind": kind, **kw})
+
     real, mod.emit_journal = mod.emit_journal, _emit
     try:
         await a._consume_loop()
@@ -506,34 +532,47 @@ async def test_the_reason_is_a_sentence_not_four_hundred_characters_of_zcl():
     assert ev[0]["message"] == "Ceiling Upstairs: device did not respond"
 
 
-@pytest.mark.parametrize("code,expect", [
-    ("MAC_NO_ACK", "device did not respond"),
-    ("NWK_NO_ROUTE", "no route to the device"),
-    ("MAC_CHANNEL_ACCESS_FAILURE", "the radio channel was busy"),
-    ("MAC_TRANSACTION_EXPIRED", "the device did not wake in time"),
-    ("SRSP - AF - dataRequest after 6000ms", "the coordinator did not answer"),
-    ("Timeout waiting for response", "timed out"),
-])
+@pytest.mark.parametrize(
+    "code,expect",
+    [
+        ("MAC_NO_ACK", "device did not respond"),
+        ("NWK_NO_ROUTE", "no route to the device"),
+        ("MAC_CHANNEL_ACCESS_FAILURE", "the radio channel was busy"),
+        ("MAC_TRANSACTION_EXPIRED", "the device did not wake in time"),
+        ("SRSP - AF - dataRequest after 6000ms", "the coordinator did not answer"),
+        ("Timeout waiting for response", "timed out"),
+    ],
+)
 async def test_each_radio_failure_is_named_in_words(code, expect):
     """These send a person to different places: a flat battery, a hole in the mesh,
     a neighbour's microwave. "Failed" sends them nowhere."""
-    ev = await _journalled(_adapter(), [_log(
-        f"z2m: Publish 'set' 'state' to 'Lamp' failed: 'Error: ... ({code}) ...'")])
+    ev = await _journalled(
+        _adapter(),
+        [_log(f"z2m: Publish 'set' 'state' to 'Lamp' failed: 'Error: ... ({code}) ...'")],
+    )
     assert ev[0]["message"] == f"Lamp: {expect}"
 
 
 def _zcl(inner):
-    return ("z2m: Publish 'set' 'state' to 'Lamp' failed: 'Error: ZCL command "
-            "0xb43522fffe87b275/1 genOnOff.on({}, {\"timeout\":10000,\"disableResponse\":false,"
-            f"\"disableRecovery\":false}}) failed ({inner})'")
+    return (
+        "z2m: Publish 'set' 'state' to 'Lamp' failed: 'Error: ZCL command "
+        '0xb43522fffe87b275/1 genOnOff.on({}, {"timeout":10000,"disableResponse":false,'
+        f'"disableRecovery":false}}) failed ({inner})\''
+    )
 
 
-@pytest.mark.parametrize("inner,expect", [
-    ("Data request failed with error: 'NWK_NO_ROUTE' (0xcd)", "no route to the device"),
-    ("SRSP - AF - dataRequest after 6000ms", "the coordinator did not answer"),
-    ("Timeout after 10000ms [address=12487 endpoint=1 clusterId=6 cmdId=11 tsn=78]", "timed out"),
-    ("Status 'INVALID_VALUE'", "Status 'INVALID_VALUE'"),
-])
+@pytest.mark.parametrize(
+    "inner,expect",
+    [
+        ("Data request failed with error: 'NWK_NO_ROUTE' (0xcd)", "no route to the device"),
+        ("SRSP - AF - dataRequest after 6000ms", "the coordinator did not answer"),
+        (
+            "Timeout after 10000ms [address=12487 endpoint=1 clusterId=6 cmdId=11 tsn=78]",
+            "timed out",
+        ),
+        ("Status 'INVALID_VALUE'", "Status 'INVALID_VALUE'"),
+    ],
+)
 async def test_the_reason_comes_from_the_error_not_from_the_options_it_quotes(inner, expect):
     """Every ZCL error quotes `"timeout":10000`. Read case-blind, that named 299
     failures in a week "timed out", whatever had actually gone wrong."""
@@ -550,16 +589,20 @@ async def test_a_command_replaced_while_it_waited_is_not_a_failed_one():
 
 async def test_an_unrecognised_reason_is_passed_through_truncated():
     """A code nobody has seen yet must still reach the person, just bounded."""
-    ev = await _journalled(_adapter(), [_log(
-        "z2m: Publish 'set' 'state' to 'Lamp' failed: '" + "X" * 400 + "'")])
+    ev = await _journalled(
+        _adapter(), [_log("z2m: Publish 'set' 'state' to 'Lamp' failed: '" + "X" * 400 + "'")]
+    )
     assert ev[0]["message"].startswith("Lamp: XXX")
     assert len(ev[0]["message"]) < 200
 
 
-@pytest.mark.parametrize("entry", [
-    ("z2m: Publish 'set' 'state' to 'Lamp' failed: boom", "info"),
-    ("z2m: Publish 'set' 'state' to 'Lamp' failed: boom", "warning"),
-])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        ("z2m: Publish 'set' 'state' to 'Lamp' failed: boom", "info"),
+        ("z2m: Publish 'set' 'state' to 'Lamp' failed: boom", "warning"),
+    ],
+)
 async def test_only_errors_are_journalled(entry):
     """zigbee2mqtt narrates itself on this topic at every level. A timeline that
     filled with routine chatter is one nobody reads."""
@@ -567,12 +610,15 @@ async def test_only_errors_are_journalled(entry):
     assert await _journalled(_adapter(), [_log(msg, level=level)]) == []
 
 
-@pytest.mark.parametrize("message", [
-    "z2m: Connected to MQTT server",
-    "z2m: Device 'Lamp' left the network",
-    "z2m: Failed to ping 'Lamp'",
-    "",
-])
+@pytest.mark.parametrize(
+    "message",
+    [
+        "z2m: Connected to MQTT server",
+        "z2m: Device 'Lamp' left the network",
+        "z2m: Failed to ping 'Lamp'",
+        "",
+    ],
+)
 async def test_log_lines_that_are_not_a_refused_command_are_left_alone(message):
     """This is zigbee2mqtt talking about itself. It belongs in its container log,
     not on a device's timeline."""
@@ -582,9 +628,12 @@ async def test_log_lines_that_are_not_a_refused_command_are_left_alone(message):
 async def test_a_malformed_log_frame_does_not_stop_the_consume_loop():
     """The loop carries every device's state. A bad frame on the log topic must
     not be able to end it."""
-    ev = await _journalled(_adapter(), [
-        _Msg(f"{PREFIX}/bridge/logging", b"not json"),
-        _Msg(f"{PREFIX}/bridge/logging", b'"a string"'),
-        _log(_REAL),
-    ])
+    ev = await _journalled(
+        _adapter(),
+        [
+            _Msg(f"{PREFIX}/bridge/logging", b"not json"),
+            _Msg(f"{PREFIX}/bridge/logging", b'"a string"'),
+            _log(_REAL),
+        ],
+    )
     assert len(ev) == 1

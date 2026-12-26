@@ -9,6 +9,7 @@ where the book is ambiguous rather than a plausible guess.
 Runs in the api image; the runner supplies the ephemeral Postgres (tests/run.sh).
 Bypasses the app lifespan by wiring app.state directly.
 """
+
 import datetime
 from zoneinfo import ZoneInfo
 
@@ -83,10 +84,15 @@ async def test_a_rename_in_the_book_is_a_rename_here():
 
 async def test_a_birthday_with_no_year_is_reported_and_never_stored():
     pool = await _fresh_pool()
-    report = await store_book(pool, [
-        _entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1"),
-        _entry("Marko Marić", None, "people/c2", raw="--06-16"),
-    ], source="google", prune=True)
+    report = await store_book(
+        pool,
+        [
+            _entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1"),
+            _entry("Marko Marić", None, "people/c2", raw="--06-16"),
+        ],
+        source="google",
+        prune=True,
+    )
     assert report["added"] == 1
     assert report["no_year"] == [{"name": "Marko Marić", "says": "--06-16"}]
     assert await pool.fetchval("SELECT count(*) FROM people") == 1
@@ -94,10 +100,15 @@ async def test_a_birthday_with_no_year_is_reported_and_never_stored():
 
 async def test_only_a_complete_read_prunes():
     pool = await _fresh_pool()
-    await store_book(pool, [
-        _entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1"),
-        _entry("Marko Marić", datetime.date(2014, 6, 16), "people/c2"),
-    ], source="google", prune=True)
+    await store_book(
+        pool,
+        [
+            _entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1"),
+            _entry("Marko Marić", datetime.date(2014, 6, 16), "people/c2"),
+        ],
+        source="google",
+        prune=True,
+    )
 
     # A file export is usually a subset; pruning against one would empty the table.
     report = await store_book(
@@ -108,8 +119,10 @@ async def test_only_a_complete_read_prunes():
 
     # A complete Google read that no longer holds Marko means Marko is gone.
     report = await store_book(
-        pool, [_entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1")],
-        source="google", prune=True,
+        pool,
+        [_entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1")],
+        source="google",
+        prune=True,
     )
     assert report["removed"] == 1
     assert await pool.fetchval("SELECT count(*) FROM people") == 1
@@ -117,18 +130,31 @@ async def test_only_a_complete_read_prunes():
 
 async def test_ponistra_takes_over_the_google_book_and_keeps_only_the_announced_leftovers():
     pool = await _fresh_pool()
-    await store_book(pool, [
-        _entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1"),
-        _entry("Marko Marić", datetime.date(2014, 6, 16), "people/c2"),
-        _entry("Iva Kovač", datetime.date(1980, 1, 2), "people/c3"),
-    ], source="google", prune=True)
-    await pool.execute("UPDATE people SET announce = true WHERE name IN ('Ana Horvat', 'Iva Kovač')")
+    await store_book(
+        pool,
+        [
+            _entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1"),
+            _entry("Marko Marić", datetime.date(2014, 6, 16), "people/c2"),
+            _entry("Iva Kovač", datetime.date(1980, 1, 2), "people/c3"),
+        ],
+        source="google",
+        prune=True,
+    )
+    await pool.execute(
+        "UPDATE people SET announce = true WHERE name IN ('Ana Horvat', 'Iva Kovač')"
+    )
 
     report = await store_book(
-        pool, [_entry("Ana Horvat", datetime.date(1992, 6, 15), "uid-ana")],
-        source="ponistra", prune=True, retire="google",
+        pool,
+        [_entry("Ana Horvat", datetime.date(1992, 6, 15), "uid-ana")],
+        source="ponistra",
+        prune=True,
+        retire="google",
     )
-    rows = {r["name"]: r for r in await pool.fetch("SELECT name, source, contact_id, announce FROM people")}
+    rows = {
+        r["name"]: r
+        for r in await pool.fetch("SELECT name, source, contact_id, announce FROM people")
+    }
     # Taken over by name: the same row, now Ponistra's, the tick kept.
     assert rows["Ana Horvat"]["source"] == "ponistra" and rows["Ana Horvat"]["announce"]
     assert rows["Ana Horvat"]["contact_id"] == "uid-ana"
@@ -146,13 +172,20 @@ async def test_ponistra_takes_over_the_google_book_and_keeps_only_the_announced_
 
 async def test_an_ambiguous_name_is_refused_not_guessed():
     pool = await _fresh_pool()
-    await store_book(pool, [
-        _entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1"),
-        _entry("Ana Horvat", datetime.date(2014, 3, 3), "people/c2"),
-    ], source="google", prune=True)
+    await store_book(
+        pool,
+        [
+            _entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1"),
+            _entry("Ana Horvat", datetime.date(2014, 3, 3), "people/c2"),
+        ],
+        source="google",
+        prune=True,
+    )
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "ctlib", "password": "libpw1234"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "ctlib", "password": "libpw1234"})
+        ).status_code == 200
         r = await c.get("/contacts/person", params={"name": "Ana Horvat"})
         assert r.status_code == 404, "two people of that name — a guess would date the wrong face"
         assert r.json()["detail"] == "ambiguous"
@@ -167,30 +200,46 @@ async def test_an_ambiguous_name_is_refused_not_guessed():
 async def test_the_library_looks_a_person_up_however_the_name_is_spelled():
     pool = await _fresh_pool()
     await store_book(
-        pool, [_entry("Ana Marija Kovačić", datetime.date(1992, 6, 15), "people/c9")],
-        source="google", prune=True,
+        pool,
+        [_entry("Ana Marija Kovačić", datetime.date(1992, 6, 15), "people/c9")],
+        source="google",
+        prune=True,
     )
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "ctlib", "password": "libpw1234"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "ctlib", "password": "libpw1234"})
+        ).status_code == 200
         for spelling in ("Ana Marija Kovačić", "Kovacic Ana Marija", "ana marija kovacic"):
             r = await c.get("/contacts/person", params={"name": spelling})
             assert r.status_code == 200, spelling
-            assert r.json() == {"name": "Ana Marija Kovačić", "born_on": "1992-06-15",
-                                "contact_id": "people/c9"}
+            assert r.json() == {
+                "name": "Ana Marija Kovačić",
+                "born_on": "1992-06-15",
+                "contact_id": "people/c9",
+            }
         assert (await c.get("/contacts/person", params={"name": "Nitko Nikić"})).status_code == 404
 
 
 async def test_birthdays_answers_the_whole_book_and_says_who_is_announced():
     pool = await _fresh_pool()
     today = datetime.date.today()
-    await store_book(pool, [
-        _entry("Danas Rodjendan", _born_on(1990, today), "people/c1"),
-        _entry("Za Sto Dana", _born_on(1985, today + datetime.timedelta(days=100)), "people/c2"),
-    ], source="google", prune=True)
+    await store_book(
+        pool,
+        [
+            _entry("Danas Rodjendan", _born_on(1990, today), "people/c1"),
+            _entry(
+                "Za Sto Dana", _born_on(1985, today + datetime.timedelta(days=100)), "people/c2"
+            ),
+        ],
+        source="google",
+        prune=True,
+    )
     await pool.execute("UPDATE people SET announce = true WHERE contact_id = 'people/c1'")
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "ctlib", "password": "libpw1234"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "ctlib", "password": "libpw1234"})
+        ).status_code == 200
         body = (await c.get("/contacts/birthdays", params={"within": 2})).json()
         assert [p["name"] for p in body] == ["Danas Rodjendan"]
         assert body[0]["in_days"] == 0 and body[0]["turns"] == today.year - 1990
@@ -200,23 +249,33 @@ async def test_birthdays_answers_the_whole_book_and_says_who_is_announced():
 async def test_the_roster_and_the_google_handshake_are_admin_only():
     pool = await _fresh_pool()
     await store_book(
-        pool, [_entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1")],
-        source="google", prune=True,
+        pool,
+        [_entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1")],
+        source="google",
+        prune=True,
     )
     person_id = await pool.fetchval("SELECT id FROM people")
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "ctlib", "password": "libpw1234"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "ctlib", "password": "libpw1234"})
+        ).status_code == 200
         for path in ("/contacts/status", "/contacts/login", "/contacts/people"):
             assert (await c.get(path)).status_code == 403, path
-        assert (await c.patch(f"/contacts/people/{person_id}", json={"announce": True})).status_code == 403
+        assert (
+            await c.patch(f"/contacts/people/{person_id}", json={"announce": True})
+        ).status_code == 403
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "ctadmin", "password": "adminpw12"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "ctadmin", "password": "adminpw12"})
+        ).status_code == 200
         assert (await c.get("/contacts/status")).json()["connected"] is False
         # Not configured: the flow refuses rather than sending the browser at Google
         # with an empty client id.
         assert (await c.get("/contacts/login")).status_code == 503
-        assert (await c.patch(f"/contacts/people/{person_id}", json={"announce": True})).status_code == 200
+        assert (
+            await c.patch(f"/contacts/people/{person_id}", json={"announce": True})
+        ).status_code == 200
         assert (await c.get("/contacts/people")).json()[0]["announce"] is True
 
 
@@ -224,7 +283,9 @@ async def test_an_export_file_is_the_way_in_when_oauth_is_refused():
     pool = await _fresh_pool()
     vcard = "BEGIN:VCARD\nVERSION:3.0\nFN:Ana Horvat\nBDAY:1992-06-15\nEND:VCARD\n"
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "ctadmin", "password": "adminpw12"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "ctadmin", "password": "adminpw12"})
+        ).status_code == 200
         r = await c.post("/contacts/import", json={"text": vcard})
         assert r.status_code == 200 and r.json()["added"] == 1
         assert (await c.post("/contacts/import", json={"text": "nothing here"})).status_code == 400
@@ -242,18 +303,26 @@ async def test_whose_birthday_it_is_follows_the_house_clock_not_the_container():
     """
     pool = await _fresh_pool()
     utc_today = datetime.datetime.now(datetime.UTC).date()
-    zone = next(z for z in ("Pacific/Kiritimati", "Etc/GMT+12")
-                if datetime.datetime.now(ZoneInfo(z)).date() != utc_today)
+    zone = next(
+        z
+        for z in ("Pacific/Kiritimati", "Etc/GMT+12")
+        if datetime.datetime.now(ZoneInfo(z)).date() != utc_today
+    )
     house_today = datetime.datetime.now(ZoneInfo(zone)).date()
-    await pool.execute("UPDATE adapter_config SET value = $1 "
-                       "WHERE adapter = 'astro' AND key = 'tz'", zone)
+    await pool.execute(
+        "UPDATE adapter_config SET value = $1 WHERE adapter = 'astro' AND key = 'tz'", zone
+    )
     await store_book(
-        pool, [_entry("Rodjendan Danas", _born_on(1990, house_today), "people/c1")],
-        source="google", prune=True,
+        pool,
+        [_entry("Rodjendan Danas", _born_on(1990, house_today), "people/c1")],
+        source="google",
+        prune=True,
     )
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "ctlib", "password": "libpw1234"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "ctlib", "password": "libpw1234"})
+        ).status_code == 200
         body = (await c.get("/contacts/birthdays", params={"within": 0})).json()
     assert [p["name"] for p in body] == ["Rodjendan Danas"], (
         f"UTC says {utc_today}, the house ({zone}) says {house_today}"
@@ -266,8 +335,10 @@ async def test_an_empty_book_never_empties_the_table():
     only one of the two readings is unrecoverable."""
     pool = await _fresh_pool()
     await store_book(
-        pool, [_entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1")],
-        source="google", prune=True,
+        pool,
+        [_entry("Ana Horvat", datetime.date(1992, 6, 15), "people/c1")],
+        source="google",
+        prune=True,
     )
     report = await store_book(pool, [], source="google", prune=True)
     assert report["removed"] == 0

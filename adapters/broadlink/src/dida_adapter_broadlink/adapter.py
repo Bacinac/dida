@@ -85,8 +85,10 @@ class BroadlinkAdapter:
                 try:
                     # Broadlink base64 codes are commonly stored unpadded (HA, community
                     # dumps) — pad to a multiple of 4 so strict b64decode accepts them.
-                    codes.setdefault(device, {})[cmd] = base64.b64decode(code + "=" * (-len(code) % 4))
-                except (ValueError, TypeError):
+                    codes.setdefault(device, {})[cmd] = base64.b64decode(
+                        code + "=" * (-len(code) % 4)
+                    )
+                except ValueError, TypeError:
                     log.warning("broadlink: bad code for %s/%s", device, cmd)
         return codes
 
@@ -112,7 +114,9 @@ class BroadlinkAdapter:
     def _connect(self):
         import broadlink
 
-        dev = broadlink.gendevice(self._type, (self._host, 80), binascii.unhexlify(_mac_hex(self._mac)))
+        dev = broadlink.gendevice(
+            self._type, (self._host, 80), binascii.unhexlify(_mac_hex(self._mac))
+        )
         dev.auth()
         return dev
 
@@ -133,8 +137,11 @@ class BroadlinkAdapter:
                 if codes != self._codes:
                     self._codes = codes
                     self._reindex()
-                    log.info("broadlink: codes reloaded — %d device(s), %d command(s)",
-                             len(self._codes), len(self._all_commands()))
+                    log.info(
+                        "broadlink: codes reloaded — %d device(s), %d command(s)",
+                        len(self._codes),
+                        len(self._all_commands()),
+                    )
                 key = self._conn_key()
                 if key != self._active_key:
                     await self._apply(key)
@@ -161,7 +168,9 @@ class BroadlinkAdapter:
         targets = ["255.255.255.255"]
         for cidr in subnets:
             try:
-                targets.append(str(ipaddress.ip_network(cidr.strip(), strict=False).broadcast_address))
+                targets.append(
+                    str(ipaddress.ip_network(cidr.strip(), strict=False).broadcast_address)
+                )
             except ValueError:
                 log.warning("broadlink: bad subnet %r", cidr)
         loop = asyncio.get_running_loop()
@@ -176,10 +185,19 @@ class BroadlinkAdapter:
                 continue
             for d in devs:
                 ip = d.host[0] if isinstance(d.host, (tuple, list)) else str(d.host)
-                raw = binascii.hexlify(d.mac).decode() if isinstance(d.mac, (bytes, bytearray)) else _mac_hex(str(d.mac))
-                mac = ":".join(raw[i:i + 2] for i in range(0, len(raw), 2))  # standard aa:bb:… form
+                raw = (
+                    binascii.hexlify(d.mac).decode()
+                    if isinstance(d.mac, (bytes, bytearray))
+                    else _mac_hex(str(d.mac))
+                )
+                mac = ":".join(
+                    raw[i : i + 2] for i in range(0, len(raw), 2)
+                )  # standard aa:bb:… form
                 model = getattr(d, "model", None) or d.__class__.__name__
-                seen[ip] = {"label": f"{model} ({ip})", "set": {"host": ip, "mac": mac, "type": hex(d.devtype)}}
+                seen[ip] = {
+                    "label": f"{model} ({ip})",
+                    "set": {"host": ip, "mac": mac, "type": hex(d.devtype)},
+                }
         return {"devices": list(seen.values())}
 
     def _conn_key(self) -> tuple | None:
@@ -211,11 +229,18 @@ class BroadlinkAdapter:
             self._dev = await loop.run_in_executor(None, self._connect)
             cmds = self._all_commands()
             self.status.ok(f"{self._host} · {len(self._codes)} device(s), {len(cmds)} command(s)")
-            log.info("broadlink adapter up — %s, %d device(s), %d command(s): %s",
-                     self._host, len(self._codes), len(cmds), ", ".join(cmds))
+            log.info(
+                "broadlink adapter up — %s, %d device(s), %d command(s): %s",
+                self._host,
+                len(self._codes),
+                len(cmds),
+                ", ".join(cmds),
+            )
         except Exception as exc:
             self.status.error(f"{self._host}: {exc}" if str(exc) else f"{self._host} unreachable")
-            log.warning("broadlink: connect to %s failed: %s (will retry)", self._host, exc, exc_info=True)
+            log.warning(
+                "broadlink: connect to %s failed: %s (will retry)", self._host, exc, exc_info=True
+            )
             self._active_key = None  # force a retry on the next tick
 
     async def _announce(self) -> None:
@@ -233,19 +258,32 @@ class BroadlinkAdapter:
             for cmd in sorted(cmds):
                 is_power = cmd == pcmd
                 eid = f"{NAMESPACE}:{dslug}_{_slug(cmd)}"
-                await self._bus.publish_entity(EntityInfo(
-                    entity_id=eid, adapter=NAMESPACE,
-                    capabilities=["on_off"] if is_power else ["press"], name=cmd,
-                    device=dslug, device_name=device,
-                    device_type="light" if is_power else "button",
-                ))
+                await self._bus.publish_entity(
+                    EntityInfo(
+                        entity_id=eid,
+                        adapter=NAMESPACE,
+                        capabilities=["on_off"] if is_power else ["press"],
+                        name=cmd,
+                        device=dslug,
+                        device_name=device,
+                        device_type="light" if is_power else "button",
+                    )
+                )
                 if is_power:
                     # Seed the optimistic state so the marker reads a definite on/off
                     # (write-only IR gives no feedback; a press below flips it).
-                    await self._bus.publish_state(StateUpdate(
-                        entity_id=eid, capability="on_off", value=self._power.get(eid, False),
-                        adapter=NAMESPACE, ts_ns=time.time_ns(),
-                        name=cmd, device=dslug, device_name=device))
+                    await self._bus.publish_state(
+                        StateUpdate(
+                            entity_id=eid,
+                            capability="on_off",
+                            value=self._power.get(eid, False),
+                            adapter=NAMESPACE,
+                            ts_ns=time.time_ns(),
+                            name=cmd,
+                            device=dslug,
+                            device_name=device,
+                        )
+                    )
 
     async def handle_command(self, command: Command) -> None:
         lookup = self._entity_cmd.get(command.entity_id)
@@ -303,22 +341,38 @@ class BroadlinkAdapter:
             if want:
                 # Power-on lands the laser in its default running mode (Auto), not whatever
                 # mode it happened to hold — send the "Auto" IR after it warms up.
-                auto = next((c for name, c in self._codes.get(device, {}).items()
-                             if name.strip().lower() == "auto"), None)
+                auto = next(
+                    (
+                        c
+                        for name, c in self._codes.get(device, {}).items()
+                        if name.strip().lower() == "auto"
+                    ),
+                    None,
+                )
                 if auto is not None:
                     await asyncio.sleep(0.6)
                     try:
-                        await asyncio.get_running_loop().run_in_executor(None, self._dev.send_data, auto)
+                        await asyncio.get_running_loop().run_in_executor(
+                            None, self._dev.send_data, auto
+                        )
                         log.info("broadlink sent %s/Auto (power-on default mode)", device)
                     except Exception:
                         log.debug("broadlink: auto mode after power-on not sent", exc_info=True)
                         pass  # best-effort mode set; the power state already stands
         self._power[eid] = want
         if self._bus is not None:
-            await self._bus.publish_state(StateUpdate(
-                entity_id=eid, capability="on_off", value=want,
-                adapter=NAMESPACE, ts_ns=time.time_ns(),
-                name=cmd, device=_slug(device), device_name=device))
+            await self._bus.publish_state(
+                StateUpdate(
+                    entity_id=eid,
+                    capability="on_off",
+                    value=want,
+                    adapter=NAMESPACE,
+                    ts_ns=time.time_ns(),
+                    name=cmd,
+                    device=_slug(device),
+                    device_name=device,
+                )
+            )
 
     async def stop(self) -> None:
         self._dev = None

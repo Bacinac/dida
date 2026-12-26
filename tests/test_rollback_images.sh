@@ -45,6 +45,7 @@ chmod +x "$WORK/docker"
 export PATH="$WORK:$PATH"
 awk '/^snapshot_images\(\)/ {copy=1} /^ROLLBACK_MAP=\$\(mktemp\)/ {copy=0} copy' \
   "$ROOT/deploy/upgrade.sh" > "$WORK/functions.sh"
+# shellcheck source=/dev/null  # cut from deploy/upgrade.sh by the awk above
 source "$WORK/functions.sh"
 test "$("$REAL_DOCKER" exec "$CID" printenv SNAPSHOT_MARKER)" = old
 test "$("$REAL_DOCKER" image inspect "$REF" --format '{{.Id}}')" = "$NEW_ID"

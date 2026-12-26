@@ -24,10 +24,12 @@ _VALID_DAYS = 3650
 def mint(uuid: str = SERVICE_UUID) -> tuple[str, str]:
     """A fresh (certificate PEM, private key PEM) pair for `uuid`."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([
-        x509.NameAttribute(NameOID.ORGANIZATIONAL_UNIT_NAME, f"uuid:{uuid}"),
-        x509.NameAttribute(NameOID.COMMON_NAME, f"urn:uuid:{uuid}"),
-    ])
+    name = x509.Name(
+        [
+            x509.NameAttribute(NameOID.ORGANIZATIONAL_UNIT_NAME, f"uuid:{uuid}"),
+            x509.NameAttribute(NameOID.COMMON_NAME, f"urn:uuid:{uuid}"),
+        ]
+    )
     now = datetime.datetime.now(datetime.UTC)
     cert = (
         x509.CertificateBuilder()
@@ -39,11 +41,17 @@ def mint(uuid: str = SERVICE_UUID) -> tuple[str, str]:
         .not_valid_after(now + datetime.timedelta(days=_VALID_DAYS))
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=False)
         .add_extension(
-            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH, ExtendedKeyUsageOID.SERVER_AUTH]),
-            critical=False)
+            x509.ExtendedKeyUsage(
+                [ExtendedKeyUsageOID.CLIENT_AUTH, ExtendedKeyUsageOID.SERVER_AUTH]
+            ),
+            critical=False,
+        )
         .add_extension(
-            x509.SubjectAlternativeName([x509.UniformResourceIdentifier(f"urn:uuid:{uuid}"), x509.DNSName(uuid)]),
-            critical=False)
+            x509.SubjectAlternativeName(
+                [x509.UniformResourceIdentifier(f"urn:uuid:{uuid}"), x509.DNSName(uuid)]
+            ),
+            critical=False,
+        )
         .sign(key, hashes.SHA256())
     )
     return (

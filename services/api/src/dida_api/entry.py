@@ -56,7 +56,7 @@ async def _load(pool) -> dict:
         return {}
     try:
         data = json.loads(raw)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -79,10 +79,10 @@ async def _entity(pool, entity_id: str) -> dict | None:
 
 
 class EntrySlot(BaseModel):
-    slot: str            # "car" | "pedestrian" | "door"
+    slot: str  # "car" | "pedestrian" | "door"
     entity_id: str
     name: str
-    kind: str            # "lock" | "cover" | "press" | "switch" — drives the tile
+    kind: str  # "lock" | "cover" | "press" | "switch" — drives the tile
     # Optional live-status source for the tile badge — a DIFFERENT entity than the
     # actuator: the door's Zigbee contact, a gate's BABA occupancy zone, etc. The
     # frontend reads its state cap (contact/occupancy/open_close/scene_state) from
@@ -115,11 +115,16 @@ async def entry_config(request: Request, _user: AuthUser = Depends(current_user)
         if act is None:
             continue
         kind = next((_KIND_BY_CAP[c] for c, *_ in _OPEN_BY_CAP if c in ent["caps"]), "switch")
-        slots.append(EntrySlot(
-            slot=slot, entity_id=eid, name=ent["name"], kind=kind,
-            state_entity=(cfg.get(f"state_{slot}") or "").strip() or None,
-            state_fallback=(cfg.get(f"state_{slot}_fallback") or "").strip() or None,
-        ))
+        slots.append(
+            EntrySlot(
+                slot=slot,
+                entity_id=eid,
+                name=ent["name"],
+                kind=kind,
+                state_entity=(cfg.get(f"state_{slot}") or "").strip() or None,
+                state_fallback=(cfg.get(f"state_{slot}_fallback") or "").strip() or None,
+            )
+        )
     return EntryConfigOut(slots=slots, notify_on_open=bool(cfg.get("notify_on_open", True)))
 
 
@@ -159,17 +164,24 @@ async def entry_action(
         raise Refusal(404, "device.not_found")
     await require_control(pool, user, eid, capability)
     try:
-        cmd = await prepare_command(pool, eid, capability, command,
-                                    source=f"user:{user.username}:entry")
+        cmd = await prepare_command(
+            pool, eid, capability, command, source=f"user:{user.username}:entry"
+        )
     except CapabilityError as exc:
         raise Refusal(400, "command.invalid", detail=str(exc)) from exc
     bus = request.app.state.bus
     await bus.publish_command(cmd)
     if body.slot == "door" and bool(cfg.get("notify_on_open", True)):
-        await bus.publish_command(await prepare_command(
-            pool, "notify:all", "notify", "notify",
-            {"title": "Ulaz", "message": f"Ulazna vrata otvorena — {user.username}"},
-            source=f"user:{user.username}:entry"))
+        await bus.publish_command(
+            await prepare_command(
+                pool,
+                "notify:all",
+                "notify",
+                "notify",
+                {"title": "Ulaz", "message": f"Ulazna vrata otvorena — {user.username}"},
+                source=f"user:{user.username}:entry",
+            )
+        )
     return {"ok": True}
 
 

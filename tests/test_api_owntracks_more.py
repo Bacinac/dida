@@ -13,6 +13,7 @@ suite. owntracks module globals (_LIMITER / _auth_cache / _wp_pushed / _CACHE_MA
 are process-wide singletons the conftest limiter reset does NOT touch, so each
 block resets/​restores them itself to stay deterministic.
 """
+
 import base64
 import json
 import os
@@ -78,11 +79,15 @@ async def test_owntracks_auth_edges_and_frames():
     lat, lon = 45.500, 14.500
     await pool.execute(
         "INSERT INTO users (username, password_hash, role, owntracks_token) "
-        "VALUES ($1, 'not-a-hash', 'user', $2)", USER, TOKEN,
+        "VALUES ($1, 'not-a-hash', 'user', $2)",
+        USER,
+        TOKEN,
     )
     await pool.execute(
         "INSERT INTO zones (name, latitude, longitude, radius_m) VALUES ($1, $2, $3, 60)",
-        ZONE, lat, lon,
+        ZONE,
+        lat,
+        lon,
     )
     bus = StubBus()
     appmod.app.state.pool = pool
@@ -90,10 +95,13 @@ async def test_owntracks_auth_edges_and_frames():
     appmod.app.state.bus = bus
     _reset_globals()
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             # --- undecodable Basic credentials (bad base64) -> 401, no limiter/DB hit
             r = await c.post(
-                "/owntracks", json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon},
+                "/owntracks",
+                json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon},
                 headers={"Authorization": "Basic zzzzz"},  # 5 chars -> b64decode raises
             )
             assert r.status_code == 401, "undecodable Basic creds are rejected"
@@ -101,7 +109,8 @@ async def test_owntracks_auth_edges_and_frames():
             # --- well-formed base64 but no ':' (empty token) -> 401
             nocolon = base64.b64encode(b"onlyusername").decode()
             r = await c.post(
-                "/owntracks", json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon},
+                "/owntracks",
+                json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon},
                 headers={"Authorization": f"Basic {nocolon}"},
             )
             assert r.status_code == 401, "creds without a token are rejected"
@@ -113,7 +122,8 @@ async def test_owntracks_auth_edges_and_frames():
             ot._LIMITER = TokenBucketLimiter(capacity=0, refill_per_s=0.0)
             try:
                 r = await c.post(
-                    "/owntracks", json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon},
+                    "/owntracks",
+                    json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon},
                     headers=_basic(USER, TOKEN),
                 )
                 assert r.status_code == 429, "a drained limiter returns 429"
@@ -130,14 +140,23 @@ async def test_owntracks_auth_edges_and_frames():
                 bus.calls.clear()
                 r = await c.post(
                     "/owntracks",
-                    json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon, "acc": 12, "batt": 55},
+                    json={
+                        "_type": "location",
+                        "tst": time.time(),
+                        "lat": lat,
+                        "lon": lon,
+                        "acc": 12,
+                        "batt": 55,
+                    },
                     headers=_basic(USER, TOKEN),
                 )
                 assert r.status_code == 200
                 published = {u.capability: u for u in bus.calls}
                 assert published["location"].value == ZONE, "the fix resolved to our geofence"
                 assert published["battery"].value == 55.0
-                assert "stale-precached-key" not in ot._auth_cache, "the expired cache entry was evicted"
+                assert "stale-precached-key" not in ot._auth_cache, (
+                    "the expired cache entry was evicted"
+                )
                 assert len(ot._auth_cache) == 1, "the fresh credential replaced it"
             finally:
                 ot._CACHE_MAX = orig_max
@@ -145,7 +164,8 @@ async def test_owntracks_auth_edges_and_frames():
             # --- a body that isn't JSON -> 400
             _reset_globals()
             r = await c.post(
-                "/owntracks", content=b"this is not json at all",
+                "/owntracks",
+                content=b"this is not json at all",
                 headers={**_basic(USER, TOKEN), "Content-Type": "application/json"},
             )
             assert r.status_code == 400, "a non-JSON body is rejected"
@@ -156,14 +176,16 @@ async def test_owntracks_auth_edges_and_frames():
 
             # --- lat/lon out of range -> 400
             r = await c.post(
-                "/owntracks", json={"_type": "location", "tst": time.time(), "lat": 200.0, "lon": 0.0},
+                "/owntracks",
+                json={"_type": "location", "tst": time.time(), "lat": 200.0, "lon": 0.0},
                 headers=_basic(USER, TOKEN),
             )
             assert r.status_code == 400, "an out-of-range latitude is 400"
 
             # --- lat present but non-numeric -> 400
             r = await c.post(
-                "/owntracks", json={"_type": "location", "tst": time.time(), "lat": "abc", "lon": 5.0},
+                "/owntracks",
+                json={"_type": "location", "tst": time.time(), "lat": "abc", "lon": 5.0},
                 headers=_basic(USER, TOKEN),
             )
             assert r.status_code == 400, "a non-numeric lat is 400"
@@ -171,7 +193,14 @@ async def test_owntracks_auth_edges_and_frames():
             # --- a too-coarse fix is acknowledged (200) but not published (fail-loud skip)
             bus.calls.clear()
             r = await c.post(
-                "/owntracks", json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon, "acc": 99999},
+                "/owntracks",
+                json={
+                    "_type": "location",
+                    "tst": time.time(),
+                    "lat": lat,
+                    "lon": lon,
+                    "acc": 99999,
+                },
                 headers=_basic(USER, TOKEN),
             )
             assert r.status_code == 200, "a too-coarse fix is acknowledged"
@@ -180,7 +209,8 @@ async def test_owntracks_auth_edges_and_frames():
             # --- region transitions: an enter latches present, a stale leave is ignored
             bus.calls.clear()
             r = await c.post(
-                "/owntracks", json={"_type": "transition", "tst": time.time(), "event": "enter", "desc": ZONE},
+                "/owntracks",
+                json={"_type": "transition", "tst": time.time(), "event": "enter", "desc": ZONE},
                 headers=_basic(USER, TOKEN),
             )
             assert r.status_code == 200
@@ -191,7 +221,13 @@ async def test_owntracks_auth_edges_and_frames():
             #     before publishing, so the latched zone is the clean DB name
             bus.calls.clear()
             r = await c.post(
-                "/owntracks", json={"_type": "transition", "tst": time.time(), "event": "enter", "desc": f"{ZONE}|1|2"},
+                "/owntracks",
+                json={
+                    "_type": "transition",
+                    "tst": time.time(),
+                    "event": "enter",
+                    "desc": f"{ZONE}|1|2",
+                },
                 headers=_basic(USER, TOKEN),
             )
             assert r.status_code == 200
@@ -199,7 +235,13 @@ async def test_owntracks_auth_edges_and_frames():
 
             bus.calls.clear()
             r = await c.post(
-                "/owntracks", json={"_type": "transition", "tst": time.time(), "event": "leave", "desc": "Nowhere We Are"},
+                "/owntracks",
+                json={
+                    "_type": "transition",
+                    "tst": time.time(),
+                    "event": "leave",
+                    "desc": "Nowhere We Are",
+                },
                 headers=_basic(USER, TOKEN),
             )
             assert r.status_code == 200
@@ -208,7 +250,8 @@ async def test_owntracks_auth_edges_and_frames():
             # --- encrypted frame, no OwnTracks key configured -> dropped (acknowledged)
             bus.calls.clear()
             r = await c.post(
-                "/owntracks", json={"_type": "encrypted", "data": "irrelevant"},
+                "/owntracks",
+                json={"_type": "encrypted", "data": "irrelevant"},
                 headers=_basic(USER, TOKEN),
             )
             assert r.status_code == 200 and r.json() == []
@@ -221,7 +264,8 @@ async def test_owntracks_auth_edges_and_frames():
             )
             bus.calls.clear()
             r = await c.post(
-                "/owntracks", json={"_type": "encrypted", "data": "irrelevant"},
+                "/owntracks",
+                json={"_type": "encrypted", "data": "irrelevant"},
                 headers=_basic(USER, TOKEN),
             )
             assert r.status_code == 200 and r.json() == []
@@ -240,14 +284,24 @@ async def test_owntracks_auth_edges_and_frames():
             # mismatch) -> the SecretBox open fails -> dropped, not published
             bus.calls.clear()
             r = await c.post(
-                "/owntracks", json={"_type": "encrypted", "data": base64.b64encode(b"\x00" * 40).decode()},
+                "/owntracks",
+                json={"_type": "encrypted", "data": base64.b64encode(b"\x00" * 40).decode()},
                 headers=_basic(USER, TOKEN),
             )
             assert r.status_code == 200 and r.json() == []
             assert bus.calls == [], "a frame that fails to open is dropped"
 
             box = SecretBox(passphrase.encode()[:32].ljust(32, b"\0"))
-            inner = json.dumps({"_type": "location", "tst": time.time(), "lat": lat, "lon": lon, "acc": 8, "batt": 42}).encode()
+            inner = json.dumps(
+                {
+                    "_type": "location",
+                    "tst": time.time(),
+                    "lat": lat,
+                    "lon": lon,
+                    "acc": 8,
+                    "batt": 42,
+                }
+            ).encode()
             data = base64.b64encode(bytes(box.encrypt(inner))).decode()
             bus.calls.clear()
             r = await c.post(
@@ -277,14 +331,19 @@ async def test_owntracks_provisioning_helpers():
     _setting_cache.clear()
     await seed_from_env(pool)
     try:
-        assert await ot.public_base_url(pool) == "https://dida.example.test", "trailing slash stripped"
+        assert await ot.public_base_url(pool) == "https://dida.example.test", (
+            "trailing slash stripped"
+        )
         assert ot.is_reachable("https://dida.example.test") is True
         assert ot.is_reachable("http://localhost:5273") is False
         assert ot.is_reachable("not-a-url") is False
 
         cfg = ot.build_config(
-            public_url="https://dida.example.test", username="Marko", token="tok123",
-            secret="sekret", waypoints=[{"_type": "waypoint", "desc": "Home"}],
+            public_url="https://dida.example.test",
+            username="Marko",
+            token="tok123",
+            secret="sekret",
+            waypoints=[{"_type": "waypoint", "desc": "Home"}],
         )
         assert cfg["_type"] == "configuration" and cfg["mode"] == 3
         assert cfg["url"] == "https://dida.example.test/api/owntracks"

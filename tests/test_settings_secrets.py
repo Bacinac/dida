@@ -51,21 +51,40 @@ class _Request:
 @pytest.fixture
 def stored(monkeypatch):
     """A fully configured installation — every secret set to a recognisable value."""
-    pool = _Pool({
-        **SECRETS,
-        "announce_lang": "hr",
-        "discovery_subnets": "192.0.2.0/24",
-        "lan_status": json.dumps({"address": "192.0.2.10", "hostname": "dida", "interfaces": [{"iface": "eth1", "address": "192.0.2.10/24", "mac": "", "lan": True, "default_route": True}]}),
-        "vlan_status": "{}",
-        "vlan_config": "{}",
-        "managed_vlans": "",
-    })
+    pool = _Pool(
+        {
+            **SECRETS,
+            "announce_lang": "hr",
+            "discovery_subnets": "192.0.2.0/24",
+            "lan_status": json.dumps(
+                {
+                    "address": "192.0.2.10",
+                    "hostname": "dida",
+                    "interfaces": [
+                        {
+                            "iface": "eth1",
+                            "address": "192.0.2.10/24",
+                            "mac": "",
+                            "lan": True,
+                            "default_route": True,
+                        }
+                    ],
+                }
+            ),
+            "vlan_status": "{}",
+            "vlan_config": "{}",
+            "managed_vlans": "",
+        }
+    )
 
     async def _host(pool_, key):
-        return {"lan_ip": "192.0.2.10",
-                "opus_url": "http://opus.local:8098",
-                "app_url": "https://dida.example",
-                "net_parent": "eth0"}.get(key, "")
+        return {
+            "lan_ip": "192.0.2.10",
+            "opus_url": "http://opus.local:8098",
+            "app_url": "https://dida.example",
+            "net_parent": "eth0",
+        }.get(key, "")
+
     monkeypatch.setattr(mod, "host_setting", _host)
     return pool
 
@@ -110,6 +129,7 @@ async def test_a_player_with_a_url_but_no_token_is_not_configured(stored, monkey
 async def test_an_unconfigured_installation_reports_nothing(monkeypatch):
     async def _host(pool_, key):
         return ""
+
     monkeypatch.setattr(mod, "host_setting", _host)
     out = await mod.get_settings(_Request(_Pool()))
     assert out.owntracks_configured is False
@@ -140,6 +160,7 @@ def written(monkeypatch):
 
     async def _clear(pool, key):
         cleared.append(key)
+
     monkeypatch.setattr(mod, "set_app_setting", _set)
     monkeypatch.setattr(mod, "clear_app_setting", _clear)
     monkeypatch.setattr(mod, "encrypt_secret", lambda secret, val: f"ENC({val})")
@@ -147,10 +168,13 @@ def written(monkeypatch):
     return rows, cleared
 
 
-@pytest.mark.parametrize("field,key", [
-    ("owntracks_secret", "owntracks_secret"),
-    ("opus_token", "opus_token"),
-])
+@pytest.mark.parametrize(
+    "field,key",
+    [
+        ("owntracks_secret", "owntracks_secret"),
+        ("opus_token", "opus_token"),
+    ],
+)
 async def test_a_secret_is_encrypted_before_it_is_stored(field, key, written, monkeypatch):
     """Plaintext here rides out inside every pg_dump config backup — and those are
     deliberately copied off-box to NFS on this installation."""
@@ -208,8 +232,9 @@ def test_the_write_model_bounds_every_field():
     an unbounded row."""
     for field, info in mod.SettingsIn.model_fields.items():
         if info.annotation in (str | None,):
-            assert any(getattr(m, "max_length", None) for m in info.metadata), \
+            assert any(getattr(m, "max_length", None) for m in info.metadata), (
                 f"{field} has no length bound"
+            )
 
 
 async def test_a_stored_secret_that_will_not_decrypt_is_never_handed_back_raw(monkeypatch, caplog):
@@ -217,11 +242,14 @@ async def test_a_stored_secret_that_will_not_decrypt_is_never_handed_back_raw(mo
     as a token and come back as an opaque 401 from the far end. None, loudly."""
     secret = "test-secret-for-key-encryption-0123456789"
     monkeypatch.setenv("DIDA_SECRET_KEY", secret)
-    store = {"opus_token": encrypt_secret(secret, "opus-live"),
-             "owntracks_secret": encrypt_secret("a-different-secret-key-0123456789ab", "x")}
+    store = {
+        "opus_token": encrypt_secret(secret, "opus-live"),
+        "owntracks_secret": encrypt_secret("a-different-secret-key-0123456789ab", "x"),
+    }
 
     async def fake_get(pool, key):
         return store.get(key)
+
     monkeypatch.setattr(common, "get_setting", fake_get)
     assert await common.stored_api_key(None, "opus_token") == "opus-live"
     assert await common.stored_api_key(None, "panel_token") is None

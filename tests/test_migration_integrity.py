@@ -97,7 +97,7 @@ async def test_a_row_from_before_checksums_is_backfilled_not_rejected(pool, tmp_
     await apply_migrations(pool, tmp_path)
     await pool.execute("UPDATE schema_migrations SET checksum = NULL")
 
-    await apply_migrations(pool, tmp_path)          # must not raise
+    await apply_migrations(pool, tmp_path)  # must not raise
     assert (await _recorded(pool))["0005_e.sql"] == _digest(f)
 
 

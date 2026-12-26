@@ -28,8 +28,11 @@ class _Upstream:
 
     async def __call__(self, desc, url, pool, *, timeout_s: float = 8.0):
         self.asked.append((url, timeout_s))
-        return SimpleNamespace(status_code=self.status, content=self.body,
-                               headers={"content-type": "image/jpeg", **self.headers})
+        return SimpleNamespace(
+            status_code=self.status,
+            content=self.body,
+            headers={"content-type": "image/jpeg", **self.headers},
+        )
 
 
 @pytest.fixture
@@ -44,6 +47,7 @@ def camera(monkeypatch):
         monkeypatch.setattr(mod, "_guard", _guard)
         monkeypatch.setattr(mod, "_camera_descriptor", _descriptor)
         monkeypatch.setattr(mod, "_fetch_upstream", upstream)
+
     return use
 
 

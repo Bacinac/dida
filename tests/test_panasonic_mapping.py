@@ -11,6 +11,7 @@ it will resume in), and the fan ladder, whose canonical names differ from the
 vendor's but whose ORDER must not — plus the mode list, which has to describe
 the unit in front of us rather than the protocol's full vocabulary.
 """
+
 import json
 
 import pytest
@@ -20,8 +21,7 @@ from dida_core.capabilities import CAPABILITIES, CapabilityKind
 
 
 class _Params:
-    def __init__(self, power, mode=constants.OperationMode.Cool,
-                 fan_speed=constants.FanSpeed.Auto):
+    def __init__(self, power, mode=constants.OperationMode.Cool, fan_speed=constants.FanSpeed.Auto):
         self.power = power
         self.mode = mode
         self.fan_speed = fan_speed
@@ -46,18 +46,22 @@ def adapter():
 
 # --- hvac_mode ------------------------------------------------------------------
 
+
 def test_off_beats_the_mode_it_will_resume_in(adapter):
     p = _Params(constants.Power.Off, mode=constants.OperationMode.Heat)
     assert adapter._hvac_mode(p) == "off"
 
 
-@pytest.mark.parametrize("mode,expected", [
-    (constants.OperationMode.Auto, "auto"),
-    (constants.OperationMode.Dry, "dry"),
-    (constants.OperationMode.Cool, "cool"),
-    (constants.OperationMode.Heat, "heat"),
-    (constants.OperationMode.Fan, "fan_only"),
-])
+@pytest.mark.parametrize(
+    "mode,expected",
+    [
+        (constants.OperationMode.Auto, "auto"),
+        (constants.OperationMode.Dry, "dry"),
+        (constants.OperationMode.Cool, "cool"),
+        (constants.OperationMode.Heat, "heat"),
+        (constants.OperationMode.Fan, "fan_only"),
+    ],
+)
 def test_every_running_mode_maps(adapter, mode, expected):
     assert adapter._hvac_mode(_Params(constants.Power.On, mode=mode)) == expected
 
@@ -70,6 +74,7 @@ def test_published_modes_are_all_canonical(adapter):
 
 # --- mode options ---------------------------------------------------------------
 
+
 def test_options_describe_this_unit_not_the_protocol(adapter):
     opts = adapter._mode_options(_Info(auto_mode=False), _Features(heat=False, dry=False))
     assert opts == ["off", "cool", "fan_only"]
@@ -81,6 +86,7 @@ def test_options_are_a_subset_of_the_canonical_choices(adapter):
 
 
 # --- fan ladder ------------------------------------------------------------------
+
 
 def test_fan_names_are_canonical(adapter):
     allowed = set(CAPABILITIES[CapabilityKind.FAN_MODE].choices)
@@ -106,23 +112,45 @@ def test_no_two_speeds_collapse_onto_one_name(adapter):
 
 # --- command mapping --------------------------------------------------------------
 
+
 class _Builder:
     """Stands in for ChangeRequestBuilder — records what the adapter asked for."""
 
     def __init__(self):
         self.calls = {}
 
-    def set_power_mode(self, v): self.calls["power"] = v
-    def set_hvac_mode(self, v): self.calls["mode"] = v
-    def set_target_temperature(self, v): self.calls["temp"] = v
-    def set_fan_speed(self, v): self.calls["fan"] = v
-    def set_eco_mode(self, v): self.calls["eco"] = v
-    def set_nanoe_mode(self, v): self.calls["nanoe"] = v
-    def set_vertical_swing(self, v): self.calls["swing_ud"] = v
-    def set_horizontal_swing(self, v): self.calls["swing_lr"] = v
-    def set_eco_navi_mode(self, v): self.calls["eco_navi"] = v
-    def set_zone_mode(self, zid, v): self.calls["zone"] = (zid, v)
-    def set_zone_damper(self, zid, v): self.calls["damper"] = (zid, v)
+    def set_power_mode(self, v):
+        self.calls["power"] = v
+
+    def set_hvac_mode(self, v):
+        self.calls["mode"] = v
+
+    def set_target_temperature(self, v):
+        self.calls["temp"] = v
+
+    def set_fan_speed(self, v):
+        self.calls["fan"] = v
+
+    def set_eco_mode(self, v):
+        self.calls["eco"] = v
+
+    def set_nanoe_mode(self, v):
+        self.calls["nanoe"] = v
+
+    def set_vertical_swing(self, v):
+        self.calls["swing_ud"] = v
+
+    def set_horizontal_swing(self, v):
+        self.calls["swing_lr"] = v
+
+    def set_eco_navi_mode(self, v):
+        self.calls["eco_navi"] = v
+
+    def set_zone_mode(self, zid, v):
+        self.calls["zone"] = (zid, v)
+
+    def set_zone_damper(self, zid, v):
+        self.calls["damper"] = (zid, v)
 
 
 class _Cmd:
@@ -158,6 +186,7 @@ def test_an_unknown_fan_name_is_rejected_not_guessed(adapter):
 
 
 # --- facets (eco, nanoe, swing, ECONAVI…) ------------------------------------------
+
 
 class _FacetParams:
     """Parameters carrying every facet attribute, all available by default."""
@@ -228,6 +257,7 @@ def test_toggle_facet_maps_on_off_and_toggle(adapter):
 
 # --- zones (ducted units) -----------------------------------------------------------
 
+
 class _Zone:
     def __init__(self, zid, mode):
         self.id, self.mode = zid, mode
@@ -264,14 +294,17 @@ def test_zone_damper_takes_a_percentage(adapter):
 
 # --- blocked-account reasons --------------------------------------------------------
 
+
 def test_updated_terms_are_named_as_an_action(adapter):
     from aio_panasonic_comfort_cloud import exceptions as pexc
+
     reason = adapter._blocked_reason(pexc.AgreementNotAcceptedError([1, 2]))
     assert "Comfort Cloud app" in reason and "accept" in reason
 
 
 def test_two_factor_and_bad_password_are_distinguished(adapter):
     from aio_panasonic_comfort_cloud import exceptions as pexc
+
     assert "2FA" in adapter._blocked_reason(pexc.MFARequiredError())
     assert "rejected" in adapter._blocked_reason(pexc.LoginError("nope"))
 
@@ -281,6 +314,7 @@ def test_a_flaky_cloud_is_not_reported_as_the_user_s_fault(adapter):
 
 
 # --- published metadata -----------------------------------------------------------
+
 
 def test_fan_options_are_json_and_unique(adapter):
     opts = json.loads(json.dumps(list(dict.fromkeys(adapter._fan_to_str.values()))))

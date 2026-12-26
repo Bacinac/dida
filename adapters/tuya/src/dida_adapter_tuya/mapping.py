@@ -16,7 +16,16 @@ import colorsys
 from dida_core import CAPABILITIES, CapabilityKind
 
 Value = bool | int | float | str
-NUMERIC_CAPS = {"temperature", "humidity", "illuminance", "power", "energy", "voltage", "current", "battery"}
+NUMERIC_CAPS = {
+    "temperature",
+    "humidity",
+    "illuminance",
+    "power",
+    "energy",
+    "voltage",
+    "current",
+    "battery",
+}
 
 # Tuya light scales: bright/temp DPS run 0..1000.
 _TUYA_MAX = 1000
@@ -42,7 +51,7 @@ def _colour_to_hex(raw: object) -> str | None:
 def _hex_to_colour(hexstr: str) -> str:
     """'#RRGGBB' -> Tuya `colour_data` HSV hex (HHHHSSSSVVVV)."""
     hx = hexstr.lstrip("#")
-    r, g, b = (int(hx[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    r, g, b = (int(hx[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
     h, sat, val = colorsys.rgb_to_hsv(r, g, b)
     return f"{round(h * 360):04x}{round(sat * _TUYA_MAX):04x}{round(val * _TUYA_MAX):04x}"
 
@@ -50,7 +59,7 @@ def _hex_to_colour(hexstr: str) -> str:
 def unit_for(capability: str) -> str | None:
     try:
         return CAPABILITIES[CapabilityKind(capability)].unit
-    except (ValueError, KeyError):
+    except ValueError, KeyError:
         return None
 
 
@@ -60,7 +69,9 @@ def _num(v: object) -> float | None:
     return None
 
 
-def decode(capability: str, raw: object, *, scale: int = 0, unit: str | None = None) -> Value | None:
+def decode(
+    capability: str, raw: object, *, scale: int = 0, unit: str | None = None
+) -> Value | None:
     """Tuya DPS value -> canonical capability value (None if unmappable)."""
     if capability == CapabilityKind.ON_OFF.value:
         if isinstance(raw, bool):
@@ -85,16 +96,20 @@ def decode(capability: str, raw: object, *, scale: int = 0, unit: str | None = N
             return None
         if type(scale) is not int or not 0 <= scale <= 12:
             raise ValueError("numeric DP scale must be an integer between 0 and 12")
-        value /= 10 ** scale
+        value /= 10**scale
         normalized = (unit or "").strip().lower().replace("℃", "°c").replace("℉", "°f")
         if capability == "temperature" and normalized in ("f", "°f"):
             return (value - 32) * 5 / 9
         aliases = {"c": "°c", "percent": "%"}
         normalized = aliases.get(normalized, normalized)
         if normalized and normalized != (unit_for(capability) or "").lower():
-            factors = {("power", "kw"): 1000, ("energy", "wh"): 0.001,
-                       ("voltage", "mv"): 0.001, ("current", "ma"): 0.001,
-                       ("illuminance", "klx"): 1000}
+            factors = {
+                ("power", "kw"): 1000,
+                ("energy", "wh"): 0.001,
+                ("voltage", "mv"): 0.001,
+                ("current", "ma"): 0.001,
+                ("illuminance", "klx"): 1000,
+            }
             factor = factors.get((capability, normalized))
             if factor is None:
                 raise ValueError(f"unsupported unit {unit!r} for {capability}")

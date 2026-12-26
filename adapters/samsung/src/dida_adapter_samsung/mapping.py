@@ -43,7 +43,14 @@ _F_DELAY = "x.com.samsung.da.delayEndTime"
 
 # The same three words the SmartThings cloud reports, so a rule written against
 # one reads the other.
-_MACHINE = {"ready": "stop", "end": "stop", "run": "run", "running": "run", "pause": "pause", "paused": "pause"}
+_MACHINE = {
+    "ready": "stop",
+    "end": "stop",
+    "run": "run",
+    "running": "run",
+    "pause": "pause",
+    "paused": "pause",
+}
 _MACHINE_OPTIONS = ("run", "pause", "stop")
 _NATIVE_STATE = {"run": "Run", "pause": "Pause", "stop": "Ready"}
 # What the appliance reports once each write has taken.
@@ -57,10 +64,17 @@ _DEAD_POWER = "-500"
 # A washer's cycle settings: key → (name, field, the field listing what it takes).
 # Each is an entity of its own beside the appliance, since one entity holds one enum.
 _SETTINGS = {
-    "temperature": ("Water temperature", "x.com.samsung.da.waterTemperature",
-                    "x.com.samsung.da.supportedWaterTemperature"),
+    "temperature": (
+        "Water temperature",
+        "x.com.samsung.da.waterTemperature",
+        "x.com.samsung.da.supportedWaterTemperature",
+    ),
     "spin": ("Spin", "x.com.samsung.da.spinLevel", "x.com.samsung.da.supportedSpinLevel"),
-    "rinse": ("Rinse cycles", "x.com.samsung.da.rinseCycles", "x.com.samsung.da.supportedRinseCycles"),
+    "rinse": (
+        "Rinse cycles",
+        "x.com.samsung.da.rinseCycles",
+        "x.com.samsung.da.supportedRinseCycles",
+    ),
 }
 
 
@@ -169,7 +183,7 @@ def _on(res: dict[str, dict]) -> bool | None:
 def _num(value) -> float | None:
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -206,7 +220,11 @@ def readings(res: dict[str, dict]) -> list[Reading]:
         # the board parks the last programme's length there.
         phase = rep.get("x.com.samsung.da.progress")
         out.append(Reading("text", str(phase) if running and phase not in (None, "None") else ""))
-        out.append(Reading("remaining", seconds(rep.get("x.com.samsung.da.remainingTime")) if running else 0))
+        out.append(
+            Reading(
+                "remaining", seconds(rep.get("x.com.samsung.da.remainingTime")) if running else 0
+            )
+        )
 
     energy = res.get(_ENERGY_VS) or {}
     raw_power = energy.get("x.com.samsung.da.instantaneousPower")
@@ -244,9 +262,19 @@ def washer_selection(res: dict[str, dict]) -> dict | None:
         "table": course.get("x.com.samsung.da.st.courseTable"),
         "state": machine_state(res),
         **{key: washer.get(field) for key, (_, field, _) in _SETTINGS.items()},
-        **{key: washer[f"x.com.samsung.da.{key}"] for key in (
-            "detergentLevel", "softenerLevel", "eco", "bubbleSoak", "intensive", "preWash", "superSpeed",
-        ) if f"x.com.samsung.da.{key}" in washer},
+        **{
+            key: washer[f"x.com.samsung.da.{key}"]
+            for key in (
+                "detergentLevel",
+                "softenerLevel",
+                "eco",
+                "bubbleSoak",
+                "intensive",
+                "preWash",
+                "superSpeed",
+            )
+            if f"x.com.samsung.da.{key}" in washer
+        },
     }
 
 
@@ -339,7 +367,13 @@ def write_for(cap: str, command: str, args: dict | None, res: dict[str, dict]) -
             raise Refused(f"the cycle takes {', '.join(_MACHINE_OPTIONS)}")
         if not remote_control(res):
             raise Refused("Smart Control is off on the appliance")
-        return Write(("operational", "state", "vs", "0"), {_F_STATE: native}, _STATE_VS, _F_STATE, _SETTLED[native])
+        return Write(
+            ("operational", "state", "vs", "0"),
+            {_F_STATE: native},
+            _STATE_VS,
+            _F_STATE,
+            _SETTLED[native],
+        )
     raise Refused(f"{cap} has no {command} here")
 
 

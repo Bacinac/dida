@@ -1,3 +1,4 @@
+# hadolint ignore=DL3007
 FROM dida/base:latest AS base
 WORKDIR /app
 COPY adapters/frigate/ ./adapters/frigate/

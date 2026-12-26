@@ -15,7 +15,7 @@ from dida_adapter_cloudflare.tunnel import parse_config, render_config
 
 log = logging.getLogger("dida.adapter.cloudflare")
 
-NAMESPACE = "cloudflare"       # owns cloudflare:<fqdn-slug> route entities
+NAMESPACE = "cloudflare"  # owns cloudflare:<fqdn-slug> route entities
 CTL_SUBJECT = "dida.cloudflare.ctl"
 RUNNER_SUBJECT = "dida.runner.tunnel"
 SERVE_VALUES = ("both", "lan", "wan")
@@ -43,10 +43,14 @@ def parse_source(text: str) -> list[dict]:
         host, origin, serve = parts[:3]
         if serve not in SERVE_VALUES:
             raise ValueError(f"line {n}: serve must be one of {SERVE_VALUES}, not {serve!r}")
-        rows.append({
-            "host": host, "origin": origin, "serve": serve,
-            "opts": parts[3].split(",") if len(parts) == 4 else [],
-        })
+        rows.append(
+            {
+                "host": host,
+                "origin": origin,
+                "serve": serve,
+                "opts": parts[3].split(",") if len(parts) == 4 else [],
+            }
+        )
     return rows
 
 
@@ -147,8 +151,12 @@ class CloudflareAdapter:
         await bus.nc.subscribe(CTL_SUBJECT, cb=self._on_ctl)
         spawn(self._cfg.poll_loop(), log=log, name="cloudflare config poll")
         mode = self._mode()
-        log.info("cloudflare adapter up — %s mode (%s), control on %s", mode,
-                 self._config if mode == "tunnel" else self._source, CTL_SUBJECT)
+        log.info(
+            "cloudflare adapter up — %s mode (%s), control on %s",
+            mode,
+            self._config if mode == "tunnel" else self._source,
+            CTL_SUBJECT,
+        )
         while True:
             try:
                 await self._refresh()
@@ -282,7 +290,7 @@ class CloudflareAdapter:
         try:
             with open(self._status_file) as fh:
                 return json.load(fh)
-        except (OSError, json.JSONDecodeError):
+        except OSError, json.JSONDecodeError:
             return {}
 
     async def _roll_connectors(self) -> dict:
@@ -293,17 +301,23 @@ class CloudflareAdapter:
         req = {"action": "roll"}
         try:
             msg = await self._bus.nc.request(  # type: ignore[union-attr]
-                RUNNER_SUBJECT, json.dumps(req).encode(), timeout=self._apply_wait)
+                RUNNER_SUBJECT, json.dumps(req).encode(), timeout=self._apply_wait
+            )
             res = json.loads(msg.data)
         except Exception as exc:
             log.warning("cloudflare: runner did not roll the connectors", exc_info=True)
             res = {"ok": False, "error": str(exc) or "runner did not answer"}
         self._tunnel_apply = {
-            "ok": bool(res.get("ok")), "error": res.get("error"),
-            "steps": res.get("restarted") or [], "ts": time.time(),
+            "ok": bool(res.get("ok")),
+            "error": res.get("error"),
+            "steps": res.get("restarted") or [],
+            "ts": time.time(),
         }
-        return {"applied": bool(res.get("ok")), "error": res.get("error"),
-                "steps": res.get("restarted") or []}
+        return {
+            "applied": bool(res.get("ok")),
+            "error": res.get("error"),
+            "steps": res.get("restarted") or [],
+        }
 
     async def _refresh(self) -> None:
         self._load_config()
@@ -336,10 +350,17 @@ class CloudflareAdapter:
         if prev is not None and prev[0] == origin and (now - prev[1]) < 300:
             return
         self._last_pub[eid] = (origin, now)
-        await self._bus.publish_state(StateUpdate(
-            entity_id=eid, capability="text", value=origin,
-            adapter=NAMESPACE, ts_ns=time.time_ns(), name=f"{host}.{self._zone}", diagnostic=True,
-        ))
+        await self._bus.publish_state(
+            StateUpdate(
+                entity_id=eid,
+                capability="text",
+                value=origin,
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name=f"{host}.{self._zone}",
+                diagnostic=True,
+            )
+        )
 
     # ── control plane ─────────────────────────────────────────────────────────
 
@@ -376,8 +397,10 @@ class CloudflareAdapter:
                 self._read()
                 tunnel_id = str(self._tunnel_meta.get("tunnel") or "") or None
         return {
-            "mode": mode, "zone": self._zone,
-            "has_token": bool(self._token), "tunnel_id": tunnel_id,
+            "mode": mode,
+            "zone": self._zone,
+            "has_token": bool(self._token),
+            "tunnel_id": tunnel_id,
         }
 
     async def _act_tunnel_create(self, name: str) -> dict:
@@ -411,13 +434,16 @@ class CloudflareAdapter:
         finally:
             await api.aclose()
         cred_path = os.path.join(os.path.dirname(self._config), f"{tunnel_id}.json")
-        await asyncio.to_thread(_write_file, cred_path, credentials_json(account, tunnel_id, secret), 0o600)
+        await asyncio.to_thread(
+            _write_file, cred_path, credentials_json(account, tunnel_id, secret), 0o600
+        )
         self._tunnel_meta = {"tunnel": tunnel_id, "credentials-file": cred_path}
         self._write_tunnel([])
         # Bring the connectors up — their config now exists, so no crash loop.
         try:
             msg = await self._bus.nc.request(  # type: ignore[union-attr]
-                RUNNER_SUBJECT, json.dumps({"action": "enable"}).encode(), timeout=10)
+                RUNNER_SUBJECT, json.dumps({"action": "enable"}).encode(), timeout=10
+            )
             res = json.loads(msg.data)
         except Exception as exc:
             log.warning("cloudflare: runner did not enable the tunnel", exc_info=True)
@@ -431,14 +457,24 @@ class CloudflareAdapter:
         rows = self._read()
         st = self._apply_status()
         return {
-            "routes": [{
-                "id": r["host"], "hostname": r["host"], "service": r["origin"],
-                "serve": r["serve"], "opts": r["opts"],
-            } for r in rows],
+            "routes": [
+                {
+                    "id": r["host"],
+                    "hostname": r["host"],
+                    "service": r["origin"],
+                    "serve": r["serve"],
+                    "opts": r["opts"],
+                }
+                for r in rows
+            ],
             "mode": self._mode(),
             "source_path": self._config if self._mode() == "tunnel" else self._source,
-            "apply": {"ok": st.get("ok"), "error": st.get("error"),
-                      "steps": st.get("steps") or [], "ts": st.get("ts")},
+            "apply": {
+                "ok": st.get("ok"),
+                "error": st.get("error"),
+                "steps": st.get("steps") or [],
+                "ts": st.get("ts"),
+            },
         }
 
     def _row_from(self, req: dict) -> dict:
@@ -480,8 +516,10 @@ class CloudflareAdapter:
         # Hand back the entity id rather than letting the API derive it: only this
         # adapter knows the route entities are keyed by FQDN, not by the bare
         # subdomain the API is given.
-        return {**await self._commit(kept, host),
-                "entity_id": f"{NAMESPACE}:{slug(f'{host}.{self._zone}')}"}
+        return {
+            **await self._commit(kept, host),
+            "entity_id": f"{NAMESPACE}:{slug(f'{host}.{self._zone}')}",
+        }
 
     async def _act_reload(self) -> dict:
         """Re-apply without changing anything — touching the source is what the host
@@ -512,8 +550,12 @@ class CloudflareAdapter:
             res["rollback"] = rollback
             res["partial_apply"] = not bool(rollback.get("applied"))
             if res["partial_apply"]:
-                res["error"] = f"{res.get('error') or 'apply failed'}; rollback failed: {rollback.get('error')}"
-                self._tunnel_apply.update(ok=False, error=res["error"], partial_apply=True, rollback=rollback)
+                res["error"] = (
+                    f"{res.get('error') or 'apply failed'}; rollback failed: {rollback.get('error')}"
+                )
+                self._tunnel_apply.update(
+                    ok=False, error=res["error"], partial_apply=True, rollback=rollback
+                )
                 log.error("cloudflare: partial apply for %s: %s", host, res["error"])
             else:
                 log.warning("cloudflare: apply failed for %s — previous ingress restored", host)
@@ -535,9 +577,15 @@ class CloudflareAdapter:
             await asyncio.sleep(1.5)
             st = self._apply_status()
             if (st.get("ts") or 0) > before:
-                return {"applied": bool(st.get("ok")), "error": st.get("error"),
-                        "steps": st.get("steps") or []}
-        return {"applied": False, "error": f"host applier did not report within {self._apply_wait:.0f}s"}
+                return {
+                    "applied": bool(st.get("ok")),
+                    "error": st.get("error"),
+                    "steps": st.get("steps") or [],
+                }
+        return {
+            "applied": False,
+            "error": f"host applier did not report within {self._apply_wait:.0f}s",
+        }
 
     # ── lifecycle ─────────────────────────────────────────────────────────────
 

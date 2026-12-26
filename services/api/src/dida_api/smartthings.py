@@ -42,7 +42,7 @@ async def locations(request: Request, _admin: AuthUser = Depends(require_admin))
     )
     try:
         items = json.loads(raw) if raw else []
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         items = []
     return {"locations": items}
 
@@ -50,8 +50,11 @@ async def locations(request: Request, _admin: AuthUser = Depends(require_admin))
 @router.get("/login")
 async def login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     return await consent_url(
-        request, _admin, "smartthings",
-        authorize=_AUTHORIZE, scope=_SCOPES,
+        request,
+        _admin,
+        "smartthings",
+        authorize=_AUTHORIZE,
+        scope=_SCOPES,
         not_ready=Refusal(503, "oauth.client_redirect_required"),
     )
 
@@ -63,9 +66,15 @@ async def callback(
     # Without the refresh token the connection dies in 24 h with no way back —
     # the same end state as never connecting, reached a day later and silently.
     return await finish_consent(
-        request, "smartthings", code=code, state=state, error=error,
-        token_url=_TOKEN, client_auth="basic",
-        required=("access_token", "refresh_token"), missing="token",
+        request,
+        "smartthings",
+        code=code,
+        state=state,
+        error=error,
+        token_url=_TOKEN,
+        client_auth="basic",
+        required=("access_token", "refresh_token"),
+        missing="token",
         keep=lambda tok: {
             "access_token": tok["access_token"],
             "refresh_token": tok["refresh_token"],

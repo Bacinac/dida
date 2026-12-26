@@ -7,6 +7,7 @@ gate for a reason that has nothing to do with the code under test.
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "PYTHONPATH=/w/core/src:/w/services/api/src python -m pytest tests/test_ws_events.py"
 """
+
 from __future__ import annotations
 
 import json
@@ -23,11 +24,15 @@ def _client(hub, hidden: set[str]) -> list[str]:
     class FakeWS:
         pass
 
-    hub._clients[FakeWS()] = type("C", (), {
-        "hidden": hidden,
-        "allowed": None,
-        "queue": type("Q", (), {"put_nowait": staticmethod(sent.append)})(),
-    })()
+    hub._clients[FakeWS()] = type(
+        "C",
+        (),
+        {
+            "hidden": hidden,
+            "allowed": None,
+            "queue": type("Q", (), {"put_nowait": staticmethod(sent.append)})(),
+        },
+    )()
     return sent
 
 
@@ -37,9 +42,16 @@ async def test_journal_events_are_tagged_so_the_store_can_tell_them_apart():
     # tag a journal event would be applied as a state update and corrupt a device.
     hub = Hub()
     sent = _client(hub, set())
-    await hub.on_journal(JournalEvent(
-        ts_ns=1_700_000_000_000_000_000, kind="offline", entity_id="mqtt:x",
-        source="adapter:mqtt", severity="error", message="broker gone"))
+    await hub.on_journal(
+        JournalEvent(
+            ts_ns=1_700_000_000_000_000_000,
+            kind="offline",
+            entity_id="mqtt:x",
+            source="adapter:mqtt",
+            severity="error",
+            message="broker gone",
+        )
+    )
     payload = json.loads(sent[0])
     assert payload["type"] == "event"
     assert payload["ms"] == 1_700_000_000_000, "nanoseconds are converted for the browser"

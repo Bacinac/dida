@@ -69,8 +69,8 @@ from dida_adapter_samsung.mapping import (
 
 log = logging.getLogger("dida.adapter.samsung")
 
-_CONTENT = 69          # CoAP 2.05
-_UNAUTHORIZED = 129    # CoAP 4.01
+_CONTENT = 69  # CoAP 2.05
+_UNAUTHORIZED = 129  # CoAP 4.01
 _FALLBACK_PORTS = (5684, *range(49152, 49161))
 _HANDSHAKE_TIMEOUT = 12.0
 _RETRY_FIRST = 5.0
@@ -121,7 +121,8 @@ class Link:
         from smartthings_local.protocol.dtls_session import DtlsCoapSession
 
         session = DtlsCoapSession(
-            self._host, self._port(),
+            self._host,
+            self._port(),
             auth=CertificateAuth.from_memory(self._cert, self._key),
             on_notification=self._on_push,
         )
@@ -200,7 +201,7 @@ class SamsungAdapter:
         self._tz = ZoneInfo("UTC")  # the house's, read at start
         self._cert = ""
         self._key = ""
-        self._known: dict[str, dict] = {}       # host → {"di", "kind"}, kept across restarts
+        self._known: dict[str, dict] = {}  # host → {"di", "kind"}, kept across restarts
         self._appliances: dict[str, Appliance] = {}
 
     # --- persisted, adapter-managed ----------------------------------------
@@ -212,7 +213,9 @@ class SamsungAdapter:
             self._cert, self._key = blob["cert"], blob["key"]
             return
         self._cert, self._key = await asyncio.to_thread(credential.mint)
-        await self.broker.call("store", key="_credential", value=json.dumps({"cert": self._cert, "key": self._key}))
+        await self.broker.call(
+            "store", key="_credential", value=json.dumps({"cert": self._cert, "key": self._key})
+        )
         log.info("samsung: minted the client certificate")
 
     async def _load_known(self) -> None:
@@ -275,9 +278,12 @@ class SamsungAdapter:
         if waiting:
             self.status.connecting(f"connecting to {', '.join(waiting)}")
             return
-        self.status.ok(" · ".join(
-            f"{a.name} {a.state.get('enum') or ('on' if a.state.get('on_off') else 'off')}"
-            for a in self._appliances.values()))
+        self.status.ok(
+            " · ".join(
+                f"{a.name} {a.state.get('enum') or ('on' if a.state.get('on_off') else 'off')}"
+                for a in self._appliances.values()
+            )
+        )
 
     @staticmethod
     def _identify(a: Appliance, known: dict) -> None:
@@ -293,7 +299,12 @@ class SamsungAdapter:
         assert self._cfg is not None
         retry = _RETRY_FIRST
         while True:
-            a.link = Link(a.host, self._cert, self._key, lambda href, payload, a=a: self._pushed(a, href, payload))
+            a.link = Link(
+                a.host,
+                self._cert,
+                self._key,
+                lambda href, payload, a=a: self._pushed(a, href, payload),
+            )
             try:
                 await asyncio.to_thread(a.link.open)
                 described = await asyncio.to_thread(a.link.read, ("oic", "d"))
@@ -315,17 +326,27 @@ class SamsungAdapter:
                     await self._reach(a, True)
                     a.misses, a.error = 0, ""
                     with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(a.wake.wait(), timeout=max(2, self._cfg.int("poll_seconds", 15)))
+                        await asyncio.wait_for(
+                            a.wake.wait(), timeout=max(2, self._cfg.int("poll_seconds", 15))
+                        )
                     a.wake.clear()
             except asyncio.CancelledError:
                 await asyncio.to_thread(a.link.close)
                 raise
             except CertificateRefused:
                 a.error = "the appliance refused DIDA's certificate"
-                log.error("samsung: %s refused the certificate — this firmware needs another credential", a.host)
+                log.error(
+                    "samsung: %s refused the certificate — this firmware needs another credential",
+                    a.host,
+                )
             except Exception as exc:
                 a.error = str(exc) or type(exc).__name__
-                log.warning("samsung: %s session lost: %s", a.host, exc, exc_info=log.isEnabledFor(logging.DEBUG))
+                log.warning(
+                    "samsung: %s session lost: %s",
+                    a.host,
+                    exc,
+                    exc_info=log.isEnabledFor(logging.DEBUG),
+                )
             await asyncio.to_thread(a.link.close)
             a.misses += 1
             if a.misses >= _MISSES_BEFORE_UNREACHABLE:
@@ -357,7 +378,10 @@ class SamsungAdapter:
         if a.kind == "washer" and path in WASHER_PATHS:
             a.wake.set()
             return
-        if a.kind == "washer" and path in (("operational", "state", "vs", "0"), ("power", "vs", "0")):
+        if a.kind == "washer" and path in (
+            ("operational", "state", "vs", "0"),
+            ("power", "vs", "0"),
+        ):
             a.wake.set()
         a.res["/" + href.strip("/")] = rep
         spawn(self._project(a), log=log, name=f"samsung push {a.host}")
@@ -370,10 +394,18 @@ class SamsungAdapter:
         a.selection = selected
         if selected is not None:
             await emit_journal(
-                self._bus, "washer_programme", entity_id=a.entity, device_key=a.entity,
-                source=f"adapter:{NAMESPACE}", message=selected["course"] or "",
-                data={**selected, "remaining_seconds": programme(a.res), "delay_seconds": delay_left(a.res),
-                      "smart_control": remote_control(a.res)},
+                self._bus,
+                "washer_programme",
+                entity_id=a.entity,
+                device_key=a.entity,
+                source=f"adapter:{NAMESPACE}",
+                message=selected["course"] or "",
+                data={
+                    **selected,
+                    "remaining_seconds": programme(a.res),
+                    "delay_seconds": delay_left(a.res),
+                    "smart_control": remote_control(a.res),
+                },
             )
 
     async def _project(self, a: Appliance) -> None:
@@ -382,11 +414,18 @@ class SamsungAdapter:
         caps = [r.cap for r in found]
         sig = (tuple(caps), a.name)
         if a.announced != sig:
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=a.entity, adapter=NAMESPACE, capabilities=caps, name=a.name,
-                device=a.entity, device_name=a.name, device_type=device_type(set(caps)),
-                native_key=a.device_id,
-            ))
+            await self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=a.entity,
+                    adapter=NAMESPACE,
+                    capabilities=caps,
+                    name=a.name,
+                    device=a.entity,
+                    device_name=a.name,
+                    device_type=device_type(set(caps)),
+                    native_key=a.device_id,
+                )
+            )
             a.announced = sig
         # No per-reading category or diagnostic flag: the engine stamps the ENTITY with
         # each update's flags, and all of an appliance's readings share one entity, so a
@@ -395,19 +434,33 @@ class SamsungAdapter:
             if a.state.get(r.cap) == r.value:
                 continue
             a.state[r.cap] = r.value
-            await self._bus.publish_state(StateUpdate(
-                entity_id=a.entity, capability=r.cap, value=r.value, adapter=NAMESPACE,
-                ts_ns=time.time_ns(), unit=r.unit, name=a.name, device=a.entity,
-                device_name=a.name,
-            ))
+            await self._bus.publish_state(
+                StateUpdate(
+                    entity_id=a.entity,
+                    capability=r.cap,
+                    value=r.value,
+                    adapter=NAMESPACE,
+                    ts_ns=time.time_ns(),
+                    unit=r.unit,
+                    name=a.name,
+                    device=a.entity,
+                    device_name=a.name,
+                )
+            )
         for s in settings(a.res):
             entity = f"{a.entity}:{s.key}"
             name = f"{a.name} {s.name}"
             if entity not in a.settings:
-                await self._bus.publish_entity(EntityInfo(
-                    entity_id=entity, adapter=NAMESPACE, capabilities=["enum", "enum_options"], name=name,
-                    device=a.entity, device_name=a.name,
-                ))
+                await self._bus.publish_entity(
+                    EntityInfo(
+                        entity_id=entity,
+                        adapter=NAMESPACE,
+                        capabilities=["enum", "enum_options"],
+                        name=name,
+                        device=a.entity,
+                        device_name=a.name,
+                    )
+                )
                 a.settings.add(entity)
             # With Smart Control off the appliance takes no setting, so it offers none
             # but the one it holds: the selector shows the value and has nothing to pick.
@@ -416,10 +469,18 @@ class SamsungAdapter:
                 if a.state.get(f"{s.key}/{cap}") == value:
                     continue
                 a.state[f"{s.key}/{cap}"] = value
-                await self._bus.publish_state(StateUpdate(
-                    entity_id=entity, capability=cap, value=value, adapter=NAMESPACE,
-                    ts_ns=time.time_ns(), name=name, device=a.entity, device_name=a.name,
-                ))
+                await self._bus.publish_state(
+                    StateUpdate(
+                        entity_id=entity,
+                        capability=cap,
+                        value=value,
+                        adapter=NAMESPACE,
+                        ts_ns=time.time_ns(),
+                        name=name,
+                        device=a.entity,
+                        device_name=a.name,
+                    )
+                )
 
         if has_delay(a.res):
             await self._project_delay(a)
@@ -450,30 +511,50 @@ class SamsungAdapter:
         idle = remote_control(a.res) and machine_state(a.res) == "stop"
         options = DELAY_MODES if idle else (a.delay_mode,)
         for key, label, caps, values in (
-            ("delay", "Start", ["enum", "enum_options"],
-             (("enum_options", json.dumps(list(options))), ("enum", a.delay_mode))),
+            (
+                "delay",
+                "Start",
+                ["enum", "enum_options"],
+                (("enum_options", json.dumps(list(options))), ("enum", a.delay_mode)),
+            ),
             ("delay_at", "Time", ["time"], (("time", a.delay_at),)),
         ):
             entity = f"{a.entity}:{key}"
             name = f"{a.name} {label}"
             if entity not in a.settings:
-                await self._bus.publish_entity(EntityInfo(
-                    entity_id=entity, adapter=NAMESPACE, capabilities=caps, name=name,
-                    device=a.entity, device_name=a.name,
-                ))
+                await self._bus.publish_entity(
+                    EntityInfo(
+                        entity_id=entity,
+                        adapter=NAMESPACE,
+                        capabilities=caps,
+                        name=name,
+                        device=a.entity,
+                        device_name=a.name,
+                    )
+                )
                 a.settings.add(entity)
             for cap, value in values:
                 if a.state.get(f"{key}/{cap}") == value:
                     continue
                 a.state[f"{key}/{cap}"] = value
-                await self._bus.publish_state(StateUpdate(
-                    entity_id=entity, capability=cap, value=value, adapter=NAMESPACE,
-                    ts_ns=time.time_ns(), name=name, device=a.entity, device_name=a.name,
-                ))
+                await self._bus.publish_state(
+                    StateUpdate(
+                        entity_id=entity,
+                        capability=cap,
+                        value=value,
+                        adapter=NAMESPACE,
+                        ts_ns=time.time_ns(),
+                        name=name,
+                        device=a.entity,
+                        device_name=a.name,
+                    )
+                )
 
     # --- commands ----------------------------------------------------------
 
-    def _delay_command(self, a: Appliance, setting: str, command: Command, args: dict) -> tuple[Write | None, str, int, bool]:
+    def _delay_command(
+        self, a: Appliance, setting: str, command: Command, args: dict
+    ) -> tuple[Write | None, str, int, bool]:
         """What a command on when the programme starts, or on its time, means: the
         write, if the appliance is to hear of it, and the choice and time to keep
         once it took. A clock choice made before its time waits for the time: only
@@ -492,13 +573,13 @@ class SamsungAdapter:
             raise Refused("this appliance has no delay")
         if mode == DELAY_NOW:
             if setting != "delay":
-                return None, a.delay_mode, at, chosen   # a time alone starts nothing
+                return None, a.delay_mode, at, chosen  # a time alone starts nothing
             if delay_left(a.res):
                 raise Refused("a delay is set: turn it off first")
             return write_for("enum", "set_option", {"value": "run"}, a.res), DELAY_NOW, at, chosen
         if mode == DELAY_OFF:
             if setting == "delay":
-                chosen = False   # the time follows the clock again
+                chosen = False  # the time follows the clock again
             # Nothing to clear is nothing to send: the time is only kept for later.
             write = delay_write(0, a.res) if delay_left(a.res) or setting == "delay" else None
         elif not chosen:
@@ -506,7 +587,6 @@ class SamsungAdapter:
         else:
             write = delay_write(delay_for(mode, at, self._now(), programme(a.res)), a.res)
         return write, mode, at, chosen
-
 
     async def handle_command(self, command: Command) -> None:
         owner, _, setting = command.entity_id.partition(":")[2].partition(":")
@@ -536,7 +616,13 @@ class SamsungAdapter:
             a.res[write.href] = rep
         if kept is not None:
             a.delay_mode, a.delay_at, a.delay_set = kept
-        log.info("samsung: %s %s sent to %s (%s)", command.capability, command.command, a.name, command.source or "?")
+        log.info(
+            "samsung: %s %s sent to %s (%s)",
+            command.capability,
+            command.command,
+            a.name,
+            command.source or "?",
+        )
         await self._project(a)
         a.wake.set()
 

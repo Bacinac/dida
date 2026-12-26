@@ -92,7 +92,7 @@ class AutomationDef(msgspec.Struct, frozen=True):
     a Starlark rule reads `event["trigger_id"]` to branch per trigger (an ON/OFF
     pair in ONE rule)."""
 
-    triggers: list[Trigger] = []     # one or more; any fires the rule
+    triggers: list[Trigger] = []  # one or more; any fires the rule
     actions: list[Action] = []
     conditions: list[Condition] = []
     script: str = ""
@@ -148,7 +148,9 @@ def validate_definition(raw: object) -> AutomationDef:
             # a silently dead rule.
             raise CapabilityError("action entity_id must not be empty")
         if not (math.isfinite(act.delay_ms) and act.delay_ms >= 0):
-            raise CapabilityError(f"action delay_ms must be a finite number >= 0, got {act.delay_ms}")
+            raise CapabilityError(
+                f"action delay_ms must be a finite number >= 0, got {act.delay_ms}"
+            )
         validate_command_args(act.capability, act.command, dict(act.args))
 
     return defn
@@ -186,7 +188,9 @@ def _validate_condition(cond: Condition) -> None:
         if not cond.entity_id.strip():
             raise CapabilityError("leaf condition entity_id must not be empty")
         if cond.op not in OPERATORS:
-            raise CapabilityError(f"condition: bad operator {cond.op!r}; allowed: {sorted(OPERATORS)}")
+            raise CapabilityError(
+                f"condition: bad operator {cond.op!r}; allowed: {sorted(OPERATORS)}"
+            )
         if cond.value is None:
             raise CapabilityError("leaf condition requires a value")
         if cond.conditions:
@@ -197,6 +201,7 @@ def _validate_condition(cond: Condition) -> None:
             # for any string/bool ordering, so such a condition would validate clean
             # yet be permanently unsatisfiable. Reject it at the boundary (F13).
             from dida_core.capabilities import ValueType, _spec
+
             if _spec(cond.capability).value_type not in (ValueType.INT, ValueType.FLOAT):
                 raise CapabilityError(
                     f"ordering operator {cond.op!r} needs a numeric capability; "
@@ -204,7 +209,9 @@ def _validate_condition(cond: Condition) -> None:
                 )
         return
     if cond.kind not in GROUP_KINDS:
-        raise CapabilityError(f"condition: bad kind {cond.kind!r}; leaf or one of {sorted(GROUP_KINDS)}")
+        raise CapabilityError(
+            f"condition: bad kind {cond.kind!r}; leaf or one of {sorted(GROUP_KINDS)}"
+        )
     if not cond.conditions:
         raise CapabilityError(f"{cond.kind!r} condition group is empty")
     for sub in cond.conditions:
@@ -272,6 +279,7 @@ def _probe_value(capability: str) -> Value:
             # satisfy the pattern or a `to=None` trigger on it fails validation
             # spuriously (F14). Synthesize a matching candidate.
             import re
+
             for cand in ("#000000", "0", "a", "x"):
                 if re.fullmatch(spec.pattern, cand):
                     return cand
@@ -289,7 +297,12 @@ def compare(op: str, a: Value, b: Value) -> bool:
         if isinstance(a, bool) is not isinstance(b, bool):
             return op == "!="
         return (a == b) if op == "==" else (a != b)
-    if isinstance(a, bool) or isinstance(b, bool) or not isinstance(a, int | float) or not isinstance(b, int | float):
+    if (
+        isinstance(a, bool)
+        or isinstance(b, bool)
+        or not isinstance(a, int | float)
+        or not isinstance(b, int | float)
+    ):
         return False
     if op == "<":
         return a < b
@@ -303,11 +316,17 @@ def compare(op: str, a: Value, b: Value) -> bool:
 
 
 def trigger_matches(
-    trigger: Trigger, entity_id: str, capability: str, value: Value, previous: Value | None = None,
+    trigger: Trigger,
+    entity_id: str,
+    capability: str,
+    value: Value,
+    previous: Value | None = None,
 ) -> bool:
     """`previous` is the value seen before this one (None = nothing seen yet)."""
     if trigger.entity_id != entity_id or trigger.capability != capability:
         return False
-    if trigger.from_ is not None and (previous is None or previous != trigger.from_ or value == trigger.from_):
+    if trigger.from_ is not None and (
+        previous is None or previous != trigger.from_ or value == trigger.from_
+    ):
         return False
     return trigger.to is None or trigger.to == value

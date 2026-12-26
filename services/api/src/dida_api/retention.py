@@ -90,13 +90,13 @@ async def put_retention(
             raise Refusal(400, "retention.unknown_class", capability=cap, name=cls)
     for o in body.overrides:
         if o.class_name not in names:
-            raise Refusal(400, "retention.override_unknown_class", entity=o.entity_id, capability=o.capability)
+            raise Refusal(
+                400, "retention.override_unknown_class", entity=o.entity_id, capability=o.capability
+            )
 
     pool = request.app.state.pool
     async with pool.acquire() as conn, conn.transaction():
-        await conn.execute(
-            "DELETE FROM retention_class WHERE name <> ALL($1::text[])", list(names)
-        )
+        await conn.execute("DELETE FROM retention_class WHERE name <> ALL($1::text[])", list(names))
         for c in body.classes:
             await conn.execute(
                 "INSERT INTO retention_class "
@@ -105,20 +105,28 @@ async def put_retention(
                 "ON CONFLICT (name) DO UPDATE SET label = EXCLUDED.label, "
                 "days_raw = EXCLUDED.days_raw, days_1h = EXCLUDED.days_1h, "
                 "days_1d = EXCLUDED.days_1d, sort_order = EXCLUDED.sort_order, updated_at = now()",
-                c.name, c.label, c.days_raw, c.days_1h, c.days_1d, c.sort_order,
+                c.name,
+                c.label,
+                c.days_raw,
+                c.days_1h,
+                c.days_1d,
+                c.sort_order,
             )
         await conn.execute("DELETE FROM retention_capability")
         for cap, cls in body.capabilities.items():
             await conn.execute(
                 "INSERT INTO retention_capability (capability, class_name) VALUES ($1, $2)",
-                cap, cls,
+                cap,
+                cls,
             )
         await conn.execute("DELETE FROM retention_override")
         for o in body.overrides:
             await conn.execute(
                 "INSERT INTO retention_override (entity_id, capability, class_name) "
                 "VALUES ($1, $2, $3)",
-                o.entity_id, o.capability, o.class_name,
+                o.entity_id,
+                o.capability,
+                o.class_name,
             )
 
     # Push the new policy to ClickHouse immediately (best-effort — a CH blip must

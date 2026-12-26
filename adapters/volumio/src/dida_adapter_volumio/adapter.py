@@ -65,9 +65,17 @@ _UNITS = {"volume": "%", "media_duration": "s", "media_position": "s"}
 # The entity's capability catalog (announced via EntityInfo). Volume is omitted:
 # the Zen is a bit-perfect fixed-output renderer (mixer=None), so it has none.
 _CAPS = [
-    "media_transport", "mute", "media_title", "media_artist", "media_album",
-    "media_art", "media_quality", "media_source", "media_queue",
-    "media_duration", "media_position",
+    "media_transport",
+    "mute",
+    "media_title",
+    "media_artist",
+    "media_album",
+    "media_art",
+    "media_quality",
+    "media_source",
+    "media_queue",
+    "media_duration",
+    "media_position",
 ]
 # now-playing metadata Volumio's webradio service does NOT echo for DIDA-cast
 # library content — we own these optimistically while a DIDA cast is active.
@@ -81,22 +89,26 @@ class Player:
         self.entity_id = eid
         self.name = name
         self.host = host
-        self.last: dict[str, object] = {}       # cap -> last published (dedupe)
-        self.pos_base: tuple[int, float] | None = None  # (position_s, monotonic) the UI extrapolates from
-        self.cast_active = False                # True while DIDA owns the metadata
-        self.cast_title = ""                    # title WE cast — detects external switches
-        self.queue: list[dict] = []             # DIDA-cast queue (for media_queue view)
-        self.radio: dict | None = None          # {url, station, logo} while playing radio
-        self.icy_task: object | None = None     # bg task polling the upstream ICY now-playing
-        self.radio_idle = 0                     # consecutive stopped polls while in radio mode
-        self.radio_switch = 0                   # consecutive off-station polls (debounce announcement blips)
-        self.radio_resuming = False             # a self-heal re-entry is in flight (guards double-start)
+        self.last: dict[str, object] = {}  # cap -> last published (dedupe)
+        self.pos_base: tuple[int, float] | None = (
+            None  # (position_s, monotonic) the UI extrapolates from
+        )
+        self.cast_active = False  # True while DIDA owns the metadata
+        self.cast_title = ""  # title WE cast — detects external switches
+        self.queue: list[dict] = []  # DIDA-cast queue (for media_queue view)
+        self.radio: dict | None = None  # {url, station, logo} while playing radio
+        self.icy_task: object | None = None  # bg task polling the upstream ICY now-playing
+        self.radio_idle = 0  # consecutive stopped polls while in radio mode
+        self.radio_switch = 0  # consecutive off-station polls (debounce announcement blips)
+        self.radio_resuming = False  # a self-heal re-entry is in flight (guards double-start)
         self.live_elapsed: float | None = None  # last MPD `status` elapsed sample (decode liveness)
-        self.live_at = 0.0                      # monotonic when elapsed last CHANGED (= last proven decode)
-        self.stalled = False                    # wedge declared: MPD claims play with elapsed frozen
-        self.stopped_at: float | None = None    # monotonic since MPD reports stop while Volumio claims play
-        self.recast_at = 0.0                    # monotonic of the last watchdog re-cast (paces the retry)
-        self.probe_warned = False               # MPD liveness probe failing (warn once, not per poll)
+        self.live_at = 0.0  # monotonic when elapsed last CHANGED (= last proven decode)
+        self.stalled = False  # wedge declared: MPD claims play with elapsed frozen
+        self.stopped_at: float | None = (
+            None  # monotonic since MPD reports stop while Volumio claims play
+        )
+        self.recast_at = 0.0  # monotonic of the last watchdog re-cast (paces the retry)
+        self.probe_warned = False  # MPD liveness probe failing (warn once, not per poll)
 
 
 class VolumioAdapter:
@@ -112,8 +124,8 @@ class VolumioAdapter:
         self._player: Player | None = None
         self._fails = 0
         self._reach: bool | None = None  # last reachability we published (edge-trigger)
-        self._stations: dict[str, dict] = {}    # station url -> row (see _station_for)
-        self._stations_at = 0.0                 # monotonic of the last snapshot
+        self._stations: dict[str, dict] = {}  # station url -> row (see _station_for)
+        self._stations_at = 0.0  # monotonic of the last snapshot
 
     async def start(self, bus: Bus) -> None:
         import aiohttp
@@ -132,7 +144,11 @@ class VolumioAdapter:
             log.warning("volumio adapter: no host configured — idle until set")
         spawn(self._poll_loop(), log=log, name="volumio poll loop")
         self.status.idle("connecting")
-        log.info("volumio adapter up — host=%s poll=%ss", host or "(unset)", self._cfg.int("poll_seconds", 2))
+        log.info(
+            "volumio adapter up — host=%s poll=%ss",
+            host or "(unset)",
+            self._cfg.int("poll_seconds", 2),
+        )
 
     # --- HTTP helpers ------------------------------------------------------
 
@@ -236,7 +252,9 @@ class VolumioAdapter:
         host = self._cfg.get("host")
         if self._player is not None:
             if host and host != self._player.host:
-                log.info("volumio host changed (%s → %s) — rebuilding player", self._player.host, host)
+                log.info(
+                    "volumio host changed (%s → %s) — rebuilding player", self._player.host, host
+                )
                 self._stop_icy(self._player)
                 self._player = None
             else:
@@ -252,24 +270,44 @@ class VolumioAdapter:
         # this the entity is born from state alone and stays type-less. device=host
         # groups the player and its action buttons into one device card.
         assert self._bus is not None
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=eid, adapter=NAMESPACE, name=name, device_type="media",
-            device=host, device_name=name, capabilities=_CAPS,
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=eid,
+                adapter=NAMESPACE,
+                name=name,
+                device_type="media",
+                device=host,
+                device_name=name,
+                capabilities=_CAPS,
+            )
+        )
         # Action buttons (press) for what Volumio's REST can't do over HTTP, done
         # over SSH. "Restart audio" also applies the configured MPD buffer.
-        for suffix, label in (("restart", f"{name} — Restart audio"), ("reboot", f"{name} — Reboot")):
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=f"{eid}_{suffix}", adapter=NAMESPACE, name=label,
-                device_type="button", device=host, device_name=name, capabilities=["press"],
-            ))
+        for suffix, label in (
+            ("restart", f"{name} — Restart audio"),
+            ("reboot", f"{name} — Reboot"),
+        ):
+            await self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=f"{eid}_{suffix}",
+                    adapter=NAMESPACE,
+                    name=label,
+                    device_type="button",
+                    device=host,
+                    device_name=name,
+                    capabilities=["press"],
+                )
+            )
         # Self-register this renderer's signal-path config (media_renderer_output):
         # probe_url is ALWAYS our own getState endpoint; the DAC + digital link are
         # optional user config. Owning it here means it self-heals across an entity
         # rename or a DB reset — the DLNA→Volumio switch orphaned a hand-inserted row.
         await self.broker.call(
-            "media_output", entity_id=eid, probe_url=f"http://{host}/api/v1/getState",
-            dac=self._cfg.get("dac") or None, link=self._cfg.get("dac_link") or None,
+            "media_output",
+            entity_id=eid,
+            probe_url=f"http://{host}/api/v1/getState",
+            dac=self._cfg.get("dac") or None,
+            link=self._cfg.get("dac_link") or None,
         )
         log.info("volumio player %r → %s at %s", name, eid, host)
         return self._player
@@ -345,8 +383,11 @@ class VolumioAdapter:
         # A configured station IS radio whoever started it — source_of cannot tell (a
         # station url has no recognisable shape), so decide that here.
         if not p.cast_active:
-            await self._set(p, "media_source",
-                            "radio" if on_station else source_of(uri, str(state.get("service") or "")))
+            await self._set(
+                p,
+                "media_source",
+                "radio" if on_station else source_of(uri, str(state.get("service") or "")),
+            )
         await self._publish_position(p, state.get("seek"), transport)
 
     async def _drop_external_cast(self, p: Player, ours: bool, on_station: bool, title) -> None:
@@ -355,7 +396,14 @@ class VolumioAdapter:
         here — a station's getState.title is the live ICY song, which changes with
         every track and never matches our cast title (the station name), so this
         would false-trigger on every song."""
-        if p.cast_active and not p.radio and not ours and not on_station and title and title != p.cast_title:
+        if (
+            p.cast_active
+            and not p.radio
+            and not ours
+            and not on_station
+            and title
+            and title != p.cast_title
+        ):
             self._stop_icy(p)
             p.cast_active = False
             p.queue = []
@@ -380,8 +428,9 @@ class VolumioAdapter:
             # off our station before declaring a real user switch.
             p.radio_switch += 1
             if p.radio_switch >= 2:
-                log.info("volumio %s: switched off the station (%s) — leaving radio",
-                         p.entity_id, uri)
+                log.info(
+                    "volumio %s: switched off the station (%s) — leaving radio", p.entity_id, uri
+                )
                 self._stop_icy(p)
                 p.cast_active = False
             return
@@ -406,8 +455,12 @@ class VolumioAdapter:
         if not (isinstance(pos, int) and 0 <= pos < len(p.queue)):
             return ()
         cur = p.queue[pos]
-        for cap, key in (("media_title", "title"), ("media_artist", "artist"),
-                         ("media_album", "album"), ("media_art", "art")):
+        for cap, key in (
+            ("media_title", "title"),
+            ("media_artist", "artist"),
+            ("media_album", "album"),
+            ("media_art", "art"),
+        ):
             await self._set(p, cap, str(cur.get(key) or ""))
         return ("media_title", "media_artist", "media_album", "media_art")
 
@@ -434,7 +487,7 @@ class VolumioAdapter:
             return
         try:
             pos = max(0, int(seek) // 1000)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return
         mono = time.monotonic()
         expected: float | None = None
@@ -442,9 +495,8 @@ class VolumioAdapter:
             base_pos, base_mono = p.pos_base
             expected = base_pos + (mono - base_mono)
         publish = (
-            (expected is None and (p.last.get("media_position") != pos or transport == "playing"))
-            or (expected is not None and abs(pos - expected) > 3)
-        )
+            expected is None and (p.last.get("media_position") != pos or transport == "playing")
+        ) or (expected is not None and abs(pos - expected) > 3)
         if publish:
             p.pos_base = (pos, mono)
             await self._set(p, "media_position", pos)
@@ -480,8 +532,12 @@ class VolumioAdapter:
         except Exception as exc:
             if not p.probe_warned:
                 p.probe_warned = True
-                log.warning("volumio %s: MPD liveness probe failed: %s — wedge watchdog blind until it recovers",
-                            p.entity_id, exc, exc_info=True)
+                log.warning(
+                    "volumio %s: MPD liveness probe failed: %s — wedge watchdog blind until it recovers",
+                    p.entity_id,
+                    exc,
+                    exc_info=True,
+                )
             return
         p.probe_warned = False
         mpd_state = st.get("state")
@@ -494,9 +550,13 @@ class VolumioAdapter:
                 return
             p.stalled = True
             p.recast_at = now
-            log.error("volumio %s: radio stream WEDGED — MPD stopped for %.0fs while Volumio "
-                      "claims play (reopen never connected) — re-casting %s",
-                      p.entity_id, now - p.stopped_at, (p.radio or {}).get("url"))
+            log.error(
+                "volumio %s: radio stream WEDGED — MPD stopped for %.0fs while Volumio "
+                "claims play (reopen never connected) — re-casting %s",
+                p.entity_id,
+                now - p.stopped_at,
+                (p.radio or {}).get("url"),
+            )
             await self._recast_radio(p)
             return
         p.stopped_at = None
@@ -504,7 +564,7 @@ class VolumioAdapter:
             return  # a pause may be deliberate — never auto-resume it
         try:
             elapsed = float(st["elapsed"])
-        except (KeyError, ValueError):
+        except KeyError, ValueError:
             return
         now = time.monotonic()
         if p.live_elapsed is None or elapsed != p.live_elapsed:
@@ -516,9 +576,14 @@ class VolumioAdapter:
             return
         p.stalled = True
         p.recast_at = now
-        log.error("volumio %s: radio stream WEDGED — MPD claims play with elapsed frozen at %.0fs "
-                  "for %.0fs (dead upstream connection) — re-casting %s",
-                  p.entity_id, elapsed, now - p.live_at, (p.radio or {}).get("url"))
+        log.error(
+            "volumio %s: radio stream WEDGED — MPD claims play with elapsed frozen at %.0fs "
+            "for %.0fs (dead upstream connection) — re-casting %s",
+            p.entity_id,
+            elapsed,
+            now - p.live_at,
+            (p.radio or {}).get("url"),
+        )
         await self._recast_radio(p)
 
     async def _set(self, p: Player, capability: str, value: object) -> None:
@@ -552,7 +617,10 @@ class VolumioAdapter:
         if p is None:
             raise CommandRejected("player not configured")
         # Action buttons (press) — SSH-backed, grouped under the player.
-        if command.capability == "press" and command.entity_id in (f"{p.entity_id}_restart", f"{p.entity_id}_reboot"):
+        if command.capability == "press" and command.entity_id in (
+            f"{p.entity_id}_restart",
+            f"{p.entity_id}_reboot",
+        ):
             await self._run_action(p, command.entity_id.rsplit("_", 1)[1])
             return
         if command.entity_id != p.entity_id:
@@ -588,7 +656,7 @@ class VolumioAdapter:
             # "paused" here lets those paths take the re-cast branch.
             await self._set(p, "media_transport", "paused")
         elif cmd == "stop":
-            self._stop_icy(p)   # a user stop ends radio (else ICY keeps polling the upstream)
+            self._stop_icy(p)  # a user stop ends radio (else ICY keeps polling the upstream)
             p.cast_active = False
             p.queue = []
             await self._cmd("stop")
@@ -652,10 +720,15 @@ class VolumioAdapter:
             # (2026-07-19). Live = the watchdog saw MPD's elapsed advance within
             # the last few polls; anything less re-casts.
             state = await self._get("getState")
-            fresh = (p.live_elapsed is not None
-                     and time.monotonic() - p.live_at < 3 * max(1, self._cfg.int("poll_seconds", 2)))
-            if (fresh and state is not None and str(state.get("status")) == "play"
-                    and station_url(str(state.get("uri") or "")) == upstream):
+            fresh = p.live_elapsed is not None and time.monotonic() - p.live_at < 3 * max(
+                1, self._cfg.int("poll_seconds", 2)
+            )
+            if (
+                fresh
+                and state is not None
+                and str(state.get("status")) == "play"
+                and station_url(str(state.get("uri") or "")) == upstream
+            ):
                 log.info("volumio %s: already playing %s — skipping re-cast", p.entity_id, upstream)
                 p.cast_active = True
                 p.cast_title = str(args.get("title") or "")
@@ -695,13 +768,22 @@ class VolumioAdapter:
         # Stop first: if MPD is paused (webradio can't resume from pause) a bare
         # replaceAndPlay+play stays stuck paused. A stop clears that reliably.
         await self._cmd("stop")
-        await self._post("replaceAndPlay", {
-            "item": {"service": "webradio", "type": "webradio", "uri": url, "title": title, "albumart": art},
-        })
+        await self._post(
+            "replaceAndPlay",
+            {
+                "item": {
+                    "service": "webradio",
+                    "type": "webradio",
+                    "uri": url,
+                    "title": title,
+                    "albumart": art,
+                },
+            },
+        )
         await self._cmd("play")
         if radio:
-            p.cast_active = True   # keep poll from clobbering the ICY-owned metadata
-            p.cast_title = title   # station name; getState echoes the live song, not this
+            p.cast_active = True  # keep poll from clobbering the ICY-owned metadata
+            p.cast_title = title  # station name; getState echoes the live song, not this
             await self._set(p, "media_source", "radio")
         else:
             await self._apply_meta(p, t)  # sets media_source from the cast URL
@@ -741,13 +823,20 @@ class VolumioAdapter:
             quality, _ext = await radio_probe(str(station["url"]))
             if p.radio is not None:  # a real play_media re-entered radio meanwhile
                 return
-            radio = {"url": str(station["url"]), "station": str(station["name"] or ""),
-                     "logo": station["logo"] or None, "quality": quality}
+            radio = {
+                "url": str(station["url"]),
+                "station": str(station["name"] or ""),
+                "logo": station["logo"] or None,
+                "quality": quality,
+            }
             p.radio = radio
             p.cast_active = True
             p.cast_title = radio["station"]
-            log.info("volumio %s: radio resumed (%s) — restoring now-playing",
-                     p.entity_id, radio["station"])
+            log.info(
+                "volumio %s: radio resumed (%s) — restoring now-playing",
+                p.entity_id,
+                radio["station"],
+            )
             self._start_icy(p, radio)
         finally:
             p.radio_resuming = False
@@ -774,8 +863,10 @@ class VolumioAdapter:
         url, station = str(radio.get("url") or ""), str(radio.get("station") or "")
         await self._set(p, "media_album", station)
         await self._set(p, "media_art", str(radio.get("logo") or ""))
-        await self._set(p, "media_quality", str(radio.get("quality") or ""))  # upstream codec/bitrate
-        await self._set(p, "media_title", station)   # until the first StreamTitle
+        await self._set(
+            p, "media_quality", str(radio.get("quality") or "")
+        )  # upstream codec/bitrate
+        await self._set(p, "media_title", station)  # until the first StreamTitle
         last = None
         warned = False
         while True:
@@ -806,7 +897,7 @@ class VolumioAdapter:
         Volumio's queue (which cannot hold ours; see _mpd)."""
         try:
             tracks = json.loads(str(args.get("queue") or "[]"))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             log.warning("volumio play_queue: undecodable queue JSON")
             return
         tracks = [t for t in tracks if isinstance(t, dict) and (t.get("uri") or t.get("url"))]
@@ -822,14 +913,22 @@ class VolumioAdapter:
         # Bounded like the watchdog probe: a hung MPD (2026-07-18) must fail this
         # command loudly, not park the command task on a dead socket forever.
         await asyncio.wait_for(
-            self._mpd(p, ["clear", *(f"add {self._mpd_arg(u)}" for u in uris), f"play {start}"]), 15.0)
+            self._mpd(p, ["clear", *(f"add {self._mpd_arg(u)}" for u in uris), f"play {start}"]),
+            15.0,
+        )
         await self._apply_meta(p, tracks[start])
         await self._publish_queue(p, start)
 
     async def _publish_queue(self, p: Player, current: int) -> None:
         if p.queue:
-            items = [{"title": str(t.get("title") or ""), "artist": str(t.get("artist") or ""),
-                      "art": str(t.get("art") or "")} for t in p.queue]
+            items = [
+                {
+                    "title": str(t.get("title") or ""),
+                    "artist": str(t.get("artist") or ""),
+                    "art": str(t.get("art") or ""),
+                }
+                for t in p.queue
+            ]
             value = json.dumps({"items": items, "current": current}, separators=(",", ":"))
         else:
             value = ""
@@ -843,13 +942,19 @@ class VolumioAdapter:
         onto a library track)."""
         p.cast_active = True
         p.cast_title = str(t.get("title") or "")
-        for cap, key in (("media_title", "title"), ("media_artist", "artist"),
-                         ("media_album", "album"), ("media_art", "art"),
-                         ("media_quality", "quality")):
+        for cap, key in (
+            ("media_title", "title"),
+            ("media_artist", "artist"),
+            ("media_album", "album"),
+            ("media_art", "art"),
+            ("media_quality", "quality"),
+        ):
             await self._set(p, cap, str(t.get(key) or ""))
         # Classify the source from the cast URL so the signal path and source
         # badge are right — a queue play must not inherit 'radio'.
-        await self._set(p, "media_source", source_of(str(t.get("uri") or t.get("url") or ""), "webradio"))
+        await self._set(
+            p, "media_source", source_of(str(t.get("uri") or t.get("url") or ""), "webradio")
+        )
 
     # --- SSH actions (reboot / restart audio + MPD buffer) ----------------
 
@@ -886,10 +991,14 @@ class VolumioAdapter:
         cmds: list[str] = []
         kb = self._cfg.int("audio_buffer_kb", 0)
         if kb > 0:
-            cmds.append(f'sed -i \'s#^audio_buffer_size.*#audio_buffer_size "{kb}"#\' /etc/mpd.conf')
+            cmds.append(
+                f"sed -i 's#^audio_buffer_size.*#audio_buffer_size \"{kb}\"#' /etc/mpd.conf"
+            )
         pct = str(self._cfg.get("buffer_before_play") or "").rstrip("%").strip()
         if pct.isdigit():
-            cmds.append(f'sed -i \'s#^buffer_before_play.*#buffer_before_play "{pct}%"#\' /etc/mpd.conf')
+            cmds.append(
+                f"sed -i 's#^buffer_before_play.*#buffer_before_play \"{pct}%\"#' /etc/mpd.conf"
+            )
         return cmds
 
     async def _run_action(self, p: Player, action: str) -> None:

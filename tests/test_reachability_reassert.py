@@ -12,6 +12,7 @@ Run in any DIDA image:
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_reachability_reassert.py"
 """
+
 import asyncio
 
 import pytest
@@ -85,6 +86,7 @@ async def test_a_device_that_is_gone_stops_being_insisted_on():
 async def test_the_loop_survives_a_bus_that_is_down():
     """Never raises: a status ping that cannot go out must not take the adapter with
     it — the next tick tries again."""
+
     class Broken(_Bus):
         async def publish_reachability(self, ev):
             raise RuntimeError("bus down")

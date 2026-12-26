@@ -31,13 +31,21 @@ from dida_core.health import StatusReporter
 
 @pytest.mark.parametrize("scale, raw, expected", [(0, 23, 23), (1, 230, 23), (2, -1250, -12.5)])
 @pytest.mark.parametrize("as_json", [False, True])
-def test_auto_mapping_preserves_numeric_scale_and_unit_through_canonical_validation(scale, raw, expected, as_json):
+def test_auto_mapping_preserves_numeric_scale_and_unit_through_canonical_validation(
+    scale, raw, expected, as_json
+):
     from dida_adapter_tuya.adapter import _readings
     from dida_adapter_tuya.cloud import auto_dps
     from dida_core import validate_state
 
     values = {"scale": scale, "unit": "°C"}
-    mapping = {"1": {"code": "temp_current", "type": "Integer", "values": json.dumps(values) if as_json else values}}
+    mapping = {
+        "1": {
+            "code": "temp_current",
+            "type": "Integer",
+            "values": json.dumps(values) if as_json else values,
+        }
+    }
     dps, unmapped = auto_dps(mapping)
     assert not unmapped
     assert dps["1"] == {"cap": "temperature", "scale": scale, "unit": "°C"}
@@ -48,11 +56,13 @@ def test_auto_mapping_preserves_numeric_scale_and_unit_through_canonical_validat
 
 def test_manual_numeric_mapping_stays_in_canonical_units():
     from dida_adapter_tuya.adapter import _readings
+
     assert _readings({"dps": {"1": "temperature"}}, {"1": 23}) == [("temperature", 23)]
 
 
 def test_explicit_scaled_units_convert_to_canonical_units():
     from dida_adapter_tuya.mapping import decode
+
     assert decode("temperature", 770, scale=1, unit="°F") == 25
     assert decode("current", 1000, unit="mA") == 1
     assert decode("energy", 500, unit="Wh") == 0.5
@@ -61,6 +71,7 @@ def test_explicit_scaled_units_convert_to_canonical_units():
 @pytest.mark.parametrize("scale", [-1, 13, True, "1"])
 def test_invalid_scale_fails_loudly(scale):
     from dida_adapter_tuya.mapping import decode
+
     with pytest.raises(ValueError, match="scale"):
         decode("temperature", 230, scale=scale)
 
@@ -87,7 +98,7 @@ def rig():
 async def _emit(a, dev, dps):
     a._emit(dev, dev["slug"], dps)
     for _ in range(6):
-        await asyncio.sleep(0)      # `_emit` spawns the publishes
+        await asyncio.sleep(0)  # `_emit` spawns the publishes
     return a._bus.published
 
 
@@ -110,31 +121,63 @@ async def test_a_dp_absent_from_the_payload_is_skipped(rig):
 async def test_a_composite_enum_reads_OFF_when_the_power_dp_is_off(rig):
     """The heater is off. Reading the level dp alone would report Level 2 and show a
     cold device as running."""
-    dev = _dev({"3": {"cap": "enum", "options": ["Off", "Level 1", "Level 2"],
-                      "raw": [None, "level_1", "level_2"], "power_dp": "1"}})
+    dev = _dev(
+        {
+            "3": {
+                "cap": "enum",
+                "options": ["Off", "Level 1", "Level 2"],
+                "raw": [None, "level_1", "level_2"],
+                "power_dp": "1",
+            }
+        }
+    )
     out = await _emit(rig, dev, {"1": False, "3": "level_2"})
     assert ("tuya:patio_heater", "enum", "Off") in out
 
 
 async def test_a_composite_enum_reads_the_LEVEL_when_the_power_dp_is_on(rig):
-    dev = _dev({"3": {"cap": "enum", "options": ["Off", "Level 1", "Level 2"],
-                      "raw": [None, "level_1", "level_2"], "power_dp": "1"}})
+    dev = _dev(
+        {
+            "3": {
+                "cap": "enum",
+                "options": ["Off", "Level 1", "Level 2"],
+                "raw": [None, "level_1", "level_2"],
+                "power_dp": "1",
+            }
+        }
+    )
     out = await _emit(rig, dev, {"1": True, "3": "level_2"})
     assert ("tuya:patio_heater", "enum", "Level 2") in out
 
 
 async def test_the_enum_options_travel_with_the_value(rig):
     """Without them the UI has a value and no list to choose from."""
-    dev = _dev({"3": {"cap": "enum", "options": ["Off", "Level 1"],
-                      "raw": [None, "level_1"], "power_dp": "1"}})
+    dev = _dev(
+        {
+            "3": {
+                "cap": "enum",
+                "options": ["Off", "Level 1"],
+                "raw": [None, "level_1"],
+                "power_dp": "1",
+            }
+        }
+    )
     out = await _emit(rig, dev, {"1": True, "3": "level_1"})
     assert any(c == "enum_options" for _, c, _ in out)
 
 
 async def test_an_unmapped_raw_code_passes_through_rather_than_vanishing(rig):
     """A firmware update adding a level must not make the selector go blank."""
-    dev = _dev({"3": {"cap": "enum", "options": ["Off", "Level 1"],
-                      "raw": [None, "level_1"], "power_dp": "1"}})
+    dev = _dev(
+        {
+            "3": {
+                "cap": "enum",
+                "options": ["Off", "Level 1"],
+                "raw": [None, "level_1"],
+                "power_dp": "1",
+            }
+        }
+    )
     out = await _emit(rig, dev, {"1": True, "3": "level_9"})
     assert ("tuya:patio_heater", "enum", "level_9") in out
 
@@ -158,12 +201,13 @@ async def test_a_LAGGING_poll_does_not_undo_a_command_just_sent(rig):
     the instant you press a button — so the user presses again, and the device is
     toggled twice."""
     dev = _dev({"1": "on_off"})
-    await _emit(rig, dev, {"1": False})          # known state: off
+    await _emit(rig, dev, {"1": False})  # known state: off
     rig._bus.published.clear()
     _commanded(rig, ("tuya:patio_heater", "on_off"), True, time.monotonic() + 1e6)
 
-    assert await _emit(rig, dev, {"1": False}) == [], \
+    assert await _emit(rig, dev, {"1": False}) == [], (
         "a stale poll overwrote the value we had just commanded"
+    )
 
 
 async def test_the_heater_keeps_its_commanded_level_until_it_reports_it_back(rig):
@@ -171,8 +215,16 @@ async def test_the_heater_keeps_its_commanded_level_until_it_reports_it_back(rig
     branch saw "Off" and skipped the command, and the heater ran half an hour on an
     empty patio. The commanded value stands until the device confirms it."""
     key = ("tuya:patio_heater", "enum")
-    dev = _dev({"3": {"cap": "enum", "options": ["Off", "Level 1"],
-                      "raw": [None, "level_1"], "power_dp": 1}})
+    dev = _dev(
+        {
+            "3": {
+                "cap": "enum",
+                "options": ["Off", "Level 1"],
+                "raw": [None, "level_1"],
+                "power_dp": 1,
+            }
+        }
+    )
     await _emit(rig, dev, {"1": False, "3": "level_1"})
     rig._bus.published.clear()
     _commanded(rig, key, "Level 1", time.monotonic() + 1e6)
@@ -181,8 +233,9 @@ async def test_the_heater_keeps_its_commanded_level_until_it_reports_it_back(rig
     assert await _emit(rig, dev, {"1": True, "3": "level_1"}) == [], "the confirmation is no change"
     assert key not in rig._cmd_pending
 
-    assert await _emit(rig, dev, {"1": False, "3": "level_1"}) == [("tuya:patio_heater", "enum", "Off")], \
-        "once confirmed, a real change at the device must land at once"
+    assert await _emit(rig, dev, {"1": False, "3": "level_1"}) == [
+        ("tuya:patio_heater", "enum", "Off")
+    ], "once confirmed, a real change at the device must land at once"
 
 
 async def test_an_unconfirmed_command_gives_way_to_the_device_after_the_deadline(rig):
@@ -304,8 +357,16 @@ async def _poll_until(rig, handles, done):
 
     rig._make_handle = make
     rig._cfg = _FastCfg()
-    task = asyncio.create_task(rig._poll_device(
-        {"id": "bf1234", "name": "Strip Patio Left R", "ip": "192.0.2.75", "dps": {"20": "on_off"}}))
+    task = asyncio.create_task(
+        rig._poll_device(
+            {
+                "id": "bf1234",
+                "name": "Strip Patio Left R",
+                "ip": "192.0.2.75",
+                "dps": {"20": "on_off"},
+            }
+        )
+    )
     try:
         for _ in range(400):
             await asyncio.sleep(0.005)
@@ -398,10 +459,21 @@ async def _outage(rig, restore, write_reply=None):
     ON each time; the controller has no power-on DP to say otherwise."""
     rig._bus = _JournalBus()
     rig._cfg = _FastCfg()
-    handle = _SeqHandle([{"dps": {"20": False}}, {"Error": "Network Error: Unable to Connect"},
-                         {"dps": {"20": True}}], write_reply)
+    handle = _SeqHandle(
+        [
+            {"dps": {"20": False}},
+            {"Error": "Network Error: Unable to Connect"},
+            {"dps": {"20": True}},
+        ],
+        write_reply,
+    )
     rig._make_handle = lambda dev: handle
-    dev = {"id": "bf7821", "name": "Strip Patio Left L", "ip": "192.0.2.74", "dps": {"20": "on_off"}}
+    dev = {
+        "id": "bf7821",
+        "name": "Strip Patio Left L",
+        "ip": "192.0.2.74",
+        "dps": {"20": "on_off"},
+    }
     if restore:
         dev["restore"] = True
     task = asyncio.create_task(rig._poll_device(dev))
@@ -420,8 +492,9 @@ async def _outage(rig, restore, write_reply=None):
 async def test_a_device_set_to_restore_gets_its_pre_outage_off_back(rig):
     handle = await _outage(rig, restore=True)
     assert handle.writes == [(20, False)]
-    assert ("tuya:strip_patio_left_l", "on_off", True) not in rig._bus.published, \
+    assert ("tuya:strip_patio_left_l", "on_off", True) not in rig._bus.published, (
         "the comeback ON must not reach the engine"
+    )
     assert "state_restored" in rig._bus.journal
 
 
@@ -432,7 +505,9 @@ async def test_without_restore_the_comeback_value_is_reported_as_it_is(rig):
 
 
 async def test_a_failed_restore_is_loud_and_the_device_is_shown_as_it_is(rig):
-    handle = await _outage(rig, restore=True, write_reply={"Error": "Network Error: Unable to Connect"})
+    handle = await _outage(
+        rig, restore=True, write_reply={"Error": "Network Error: Unable to Connect"}
+    )
     assert handle.writes == [(20, False)]
     assert ("tuya:strip_patio_left_l", "on_off", True) in rig._bus.published
     assert "command_failed" in rig._bus.journal
@@ -443,13 +518,26 @@ async def test_a_write_the_device_never_took_is_rejected_not_shown_as_done(rig):
     UI showed the strip off while it kept burning (19.11.2026, 16:15)."""
     from dida_core import Command, CommandRejected
 
-    dev = {"id": "bf7821", "name": "Strip Patio Left L", "ip": "192.0.2.74", "dps": {"20": "on_off"}}
+    dev = {
+        "id": "bf7821",
+        "name": "Strip Patio Left L",
+        "ip": "192.0.2.74",
+        "dps": {"20": "on_off"},
+    }
     rig._by_slug["strip_patio_left_l"] = dev
-    rig._handles["bf7821"] = _SeqHandle([], write_reply={"Error": "Network Error: Unable to Connect"})
+    rig._handles["bf7821"] = _SeqHandle(
+        [], write_reply={"Error": "Network Error: Unable to Connect"}
+    )
     rig._last[("tuya:strip_patio_left_l", "on_off")] = True
     with pytest.raises(CommandRejected, match="Unable to Connect"):
-        await rig.handle_command(Command(entity_id="tuya:strip_patio_left_l", capability="on_off",
-                                         command="turn_off", ts_ns=0))
+        await rig.handle_command(
+            Command(
+                entity_id="tuya:strip_patio_left_l",
+                capability="on_off",
+                command="turn_off",
+                ts_ns=0,
+            )
+        )
     assert rig._last[("tuya:strip_patio_left_l", "on_off")] is True
     assert rig._bus.published == []
 

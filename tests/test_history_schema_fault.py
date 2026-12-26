@@ -41,16 +41,20 @@ async def _ok_client():
 def _fail_schema(monkeypatch, message="DB::Exception: syntax error"):
     async def _boom(_client):
         raise RuntimeError(message)
+
     monkeypatch.setattr("dida_engine.history.apply_ch_migrations", _boom)
 
 
 def _ok_schema(monkeypatch):
     async def _fine(_client):
         return None
+
     async def _ret(_client, _pool):
         return None
+
     async def _day(_client, _tz):
         return None
+
     monkeypatch.setattr("dida_engine.history.apply_ch_migrations", _fine)
     monkeypatch.setattr("dida_engine.history.apply_house_day", _day)
     monkeypatch.setattr("dida_engine.history.apply_retention", _ret)
@@ -141,8 +145,10 @@ async def test_a_schema_that_recovers_clears_the_fault(writer, monkeypatch):
 async def test_clickhouse_merely_being_DOWN_is_not_a_fault(monkeypatch):
     """The transient case: connect fails, so the schema is never attempted. Buffering
     through an outage is correct and must not report the engine unhealthy."""
+
     async def _no_connect():
         raise OSError("connection refused")
+
     monkeypatch.setattr("dida_engine.history.ch_client", _no_connect)
 
     w = HistoryWriter(pool=None, access=lambda _: nullcontext())

@@ -36,13 +36,20 @@ def test_a_typed_automation_names_its_entities():
         "actions": [{"entity_id": "denon:marantz_main", "command": "turn_on"}],
     }
     assert entity_references(definition) == {
-        "mqtt:kitchen_motion", "helper:quiet_hours", "denon:marantz_main"}
+        "mqtt:kitchen_motion",
+        "helper:quiet_hours",
+        "denon:marantz_main",
+    }
 
 
 def test_references_are_found_at_any_depth():
     """Area configs nest them two and three levels down."""
-    body = {"rooms": [{"heating": {"entity_id": "mqtt:trv_bedroom"}},
-                      {"media": {"players": [{"entity": "heos:marantz"}]}}]}
+    body = {
+        "rooms": [
+            {"heating": {"entity_id": "mqtt:trv_bedroom"}},
+            {"media": {"players": [{"entity": "heos:marantz"}]}},
+        ]
+    }
     assert entity_references(body) == {"mqtt:trv_bedroom", "heos:marantz"}
 
 
@@ -53,8 +60,12 @@ def test_a_picker_that_stores_a_LIST_is_read():
 def test_capabilities_and_commands_are_not_mistaken_for_entities():
     """Everything in these structures sits next to an entity_id; only the value of
     the entity key is one, and only when it looks like `adapter:rest`."""
-    body = {"entity_id": "mqtt:lamp", "capability": "on_off", "command": "turn_on",
-            "args": {"value": "MUSIC"}}
+    body = {
+        "entity_id": "mqtt:lamp",
+        "capability": "on_off",
+        "command": "turn_on",
+        "args": {"value": "MUSIC"},
+    }
     assert entity_references(body) == {"mqtt:lamp"}
 
 
@@ -69,12 +80,16 @@ def test_starlark_literals_are_found():
     script = (
         'if state("helper:quiet_hours", "boolean"):\n'
         '    turn_off("denon:marantz_main")\n'
-        'else:\n'
+        "else:\n"
         "    turn_on('mqtt:kitchen_light')\n"
         '    command("harmony:hub", "source", "set_source", "SHIELD TV")\n'
     )
     assert starlark_references(script) == {
-        "helper:quiet_hours", "denon:marantz_main", "mqtt:kitchen_light", "harmony:hub"}
+        "helper:quiet_hours",
+        "denon:marantz_main",
+        "mqtt:kitchen_light",
+        "harmony:hub",
+    }
 
 
 def test_starlark_calls_carry_the_literals_after_the_entity():
@@ -124,10 +139,12 @@ def test_the_scanned_function_list_matches_what_the_sandbox_REGISTERS():
     # `notify` is the one registered function whose first argument is not an entity.
     expected = registered - {"notify"}
     scanned = set(STARLARK_ENTITY_FUNCS)
-    assert not (expected - scanned), \
+    assert not (expected - scanned), (
         f"sandbox functions the scan would miss: {sorted(expected - scanned)}"
-    assert not (scanned - registered), \
+    )
+    assert not (scanned - registered), (
         f"scanned functions the sandbox does not have: {sorted(scanned - registered)}"
+    )
 
 
 def test_the_api_relay_is_not_reported_as_missing():
@@ -160,23 +177,36 @@ class _StubPool:
 async def test_find_orphans_reports_the_rule_and_what_it_lost():
     from dida_api.orphans import find_orphans
 
-    pool = _StubPool({
-        "entities": [{"entity_id": "mqtt:kitchen_light"}],
-        "computed_helpers": [{"entity_id": "helper:quiet_hours", "id": 1,
-                              "name": "Quiet", "body": {}}],
-        "virtual_entities": [],
-        "automations": [
-            {"id": 7, "name": "Evening", "body": {
-                "actions": [{"entity_id": "mqtt:kitchen_light"},
-                            {"entity_id": "mqtt:GONE"}]}},
-            {"id": 8, "name": "Fine", "body": {
-                "actions": [{"entity_id": "mqtt:kitchen_light"}]}},
-        ],
-        "scenes": [], "schedules": [], "areas": [],
-    })
+    pool = _StubPool(
+        {
+            "entities": [{"entity_id": "mqtt:kitchen_light"}],
+            "computed_helpers": [
+                {"entity_id": "helper:quiet_hours", "id": 1, "name": "Quiet", "body": {}}
+            ],
+            "virtual_entities": [],
+            "automations": [
+                {
+                    "id": 7,
+                    "name": "Evening",
+                    "body": {
+                        "actions": [{"entity_id": "mqtt:kitchen_light"}, {"entity_id": "mqtt:GONE"}]
+                    },
+                },
+                {
+                    "id": 8,
+                    "name": "Fine",
+                    "body": {"actions": [{"entity_id": "mqtt:kitchen_light"}]},
+                },
+            ],
+            "scenes": [],
+            "schedules": [],
+            "areas": [],
+        }
+    )
     found = await find_orphans(pool)
-    assert [(o["name"], o["missing"]) for o in found] == [("Evening", ["mqtt:GONE"])], \
+    assert [(o["name"], o["missing"]) for o in found] == [("Evening", ["mqtt:GONE"])], (
         "the working rule must not be reported, and the broken one must name what it lost"
+    )
 
 
 # --- rewriting: the counterpart, and the ways it can quietly corrupt a rule ------
@@ -218,9 +248,9 @@ def test_free_text_that_merely_MENTIONS_an_entity_is_not_rewritten():
     substitution would edit the message, and the script would still look right."""
     from dida_core import rewrite_starlark
 
-    script = ('turn_on("mqtt:old")\n'
-              'notify("marko", "Alarm", "mqtt:old is on")\n'
-              '# mqtt:old was renamed\n')
+    script = (
+        'turn_on("mqtt:old")\nnotify("marko", "Alarm", "mqtt:old is on")\n# mqtt:old was renamed\n'
+    )
     out = rewrite_starlark(script, {"mqtt:old": "mqtt:new"})
     assert 'turn_on("mqtt:new")' in out
     assert '"mqtt:old is on"' in out, "the message text was rewritten"
@@ -247,6 +277,5 @@ def test_the_input_structure_is_not_mutated():
 def test_single_and_double_quoted_literals_are_both_moved():
     from dida_core import rewrite_starlark
 
-    out = rewrite_starlark("turn_on('mqtt:old')\nturn_off(\"mqtt:old\")",
-                           {"mqtt:old": "mqtt:new"})
+    out = rewrite_starlark("turn_on('mqtt:old')\nturn_off(\"mqtt:old\")", {"mqtt:old": "mqtt:new"})
     assert "'mqtt:new'" in out and '"mqtt:new"' in out

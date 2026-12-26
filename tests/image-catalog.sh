@@ -31,5 +31,5 @@ for name in $required; do
   [ -f "$dockerfile" ] || { echo "FAILED: no Dockerfile for dida/$name ($dockerfile)" >&2; exit 1; }
 done
 if [ "$mode" = --list ]; then
-  printf '%s\n' $required
+  for name in $required; do echo "$name"; done
 fi

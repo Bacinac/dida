@@ -49,19 +49,32 @@ async def set_reachable(
         # A verdict with no subject is a caller bug, not a runtime condition — log
         # it where that caller's own logs are, and drop it rather than write a row
         # keyed on "".
-        log.warning("reachability: ignoring verdict with empty device_key/adapter "
-                    "(device=%r adapter=%r)", device_key, adapter)
+        log.warning(
+            "reachability: ignoring verdict with empty device_key/adapter (device=%r adapter=%r)",
+            device_key,
+            adapter,
+        )
         return
     detail = ("" if reachable else (detail or ""))[:_MAX_DETAIL]
     _LAST[(device_key, adapter)] = (bool(reachable), detail)
     try:
-        await bus.publish_reachability(ReachabilityEvent(
-            ts_ns=time.time_ns(), device_key=device_key, adapter=adapter,
-            reachable=bool(reachable), detail=detail,
-        ))
+        await bus.publish_reachability(
+            ReachabilityEvent(
+                ts_ns=time.time_ns(),
+                device_key=device_key,
+                adapter=adapter,
+                reachable=bool(reachable),
+                detail=detail,
+            )
+        )
     except Exception as exc:
-        log.warning("reachability publish failed (device=%s reachable=%s): %s",
-                    device_key, reachable, exc, exc_info=True)
+        log.warning(
+            "reachability publish failed (device=%s reachable=%s): %s",
+            device_key,
+            reachable,
+            exc,
+            exc_info=True,
+        )
 
 
 def forget_reachable(device_key: str, adapter: str) -> None:
@@ -78,11 +91,18 @@ async def reassert_loop(bus, period: float = REASSERT_S) -> None:
         await asyncio.sleep(period)
         for (device_key, adapter), (reachable, detail) in list(_LAST.items()):
             try:
-                await bus.publish_reachability(ReachabilityEvent(
-                    ts_ns=time.time_ns(), device_key=device_key, adapter=adapter,
-                    reachable=reachable, detail=detail,
-                ))
+                await bus.publish_reachability(
+                    ReachabilityEvent(
+                        ts_ns=time.time_ns(),
+                        device_key=device_key,
+                        adapter=adapter,
+                        reachable=reachable,
+                        detail=detail,
+                    )
+                )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                log.warning("reachability re-assert failed (device=%s): %s", device_key, exc, exc_info=True)
+                log.warning(
+                    "reachability re-assert failed (device=%s): %s", device_key, exc, exc_info=True
+                )

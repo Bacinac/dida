@@ -50,23 +50,31 @@ class GoveeAdapter:
         # Bridge lifecycle.
         self._cfg: AdapterConfig | None = None
         self._applied: tuple[str, str, str] | None = None  # last creds written
-        self._bridge_error: str | None = None  # last bridge cred-apply failure (surfaced on the badge)
+        self._bridge_error: str | None = (
+            None  # last bridge cred-apply failure (surfaced on the badge)
+        )
         # MQTT ingest.
         self._bus: Bus | None = None
         self._client = None
         self._registry = Registry()
         self._subscribed: set[str] = set()
         self._state: dict[tuple[str, str], object] = {}  # (entity_id, capability) -> value
-        self._registry_file = Path(os.environ.get("DIDA_STATE_PATH", "/state")) / "govee_registry.json"
+        self._registry_file = (
+            Path(os.environ.get("DIDA_STATE_PATH", "/state")) / "govee_registry.json"
+        )
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
         self._cfg = AdapterConfig(NAMESPACE, self.broker)
         await self._cfg.load()
-        spawn(self._cfg.poll_loop(), log=log, name="govee config poll")   # live config edits
+        spawn(self._cfg.poll_loop(), log=log, name="govee config poll")  # live config edits
         spawn(self._bridge_loop(), log=log, name="govee bridge manager")  # creds → bridge
-        log.info("govee adapter starting — bridge %s + HA-discovery ingest on %s:%d",
-                 BRIDGE_CONTAINER, BROKER_HOST, BROKER_PORT)
+        log.info(
+            "govee adapter starting — bridge %s + HA-discovery ingest on %s:%d",
+            BRIDGE_CONTAINER,
+            BROKER_HOST,
+            BROKER_PORT,
+        )
         await self._ingest_loop()
 
     # --- bridge lifecycle: reconcile the bridge to the configured credentials ---
@@ -96,7 +104,9 @@ class GoveeAdapter:
                         # Surface on the badge (not just logs): a failed cred apply means
                         # the bridge keeps running with STALE creds, so devices silently
                         # stop updating. _ingest_loop folds this into its status.
-                        self._bridge_error = f"bridge: {exc}" if str(exc) else "bridge update failed"
+                        self._bridge_error = (
+                            f"bridge: {exc}" if str(exc) else "bridge update failed"
+                        )
                         log.error("govee: bridge update failed: %s", exc, exc_info=exc)
                         # Back off exponentially (cap 5 min). `_applied` stays unset on
                         # failure, so without this we'd rewrite the env + POST another
@@ -137,7 +147,9 @@ class GoveeAdapter:
             s.request("POST", f"http://docker/containers/{BRIDGE_CONTAINER}/restart") as r,
         ):
             if r.status not in (204, 304):
-                raise RuntimeError(f"restart {BRIDGE_CONTAINER}: HTTP {r.status} {(await r.text())[:120]}")
+                raise RuntimeError(
+                    f"restart {BRIDGE_CONTAINER}: HTTP {r.status} {(await r.text())[:120]}"
+                )
 
     # --- HA-discovery ingest: govee2mqtt → govee: entities ---
 
@@ -150,8 +162,10 @@ class GoveeAdapter:
             try:
                 self.status.connecting(f"{BROKER_HOST}:{BROKER_PORT}")
                 async with aiomqtt.Client(
-                    hostname=BROKER_HOST, port=BROKER_PORT,
-                    username=BROKER_USER, password=BROKER_PASS,
+                    hostname=BROKER_HOST,
+                    port=BROKER_PORT,
+                    username=BROKER_USER,
+                    password=BROKER_PASS,
                 ) as client:
                     self._client = client
                     self._subscribed.clear()
@@ -163,11 +177,17 @@ class GoveeAdapter:
                         self._subscribed.add(topic)
                     n = len(self._registry.entities)
                     if self._bridge_error:
-                        self.status.error(self._bridge_error)  # bridge cred apply failed → devices go stale
+                        self.status.error(
+                            self._bridge_error
+                        )  # bridge cred apply failed → devices go stale
                     else:
                         self.status.ok(f"{n} device(s)" if n else "connected — waiting for devices")
-                    log.info("govee ingest connected %s:%d, %d entity(ies) restored",
-                             BROKER_HOST, BROKER_PORT, n)
+                    log.info(
+                        "govee ingest connected %s:%d, %d entity(ies) restored",
+                        BROKER_HOST,
+                        BROKER_PORT,
+                        n,
+                    )
                     await self._consume(client)
             except asyncio.CancelledError:
                 raise
@@ -211,7 +231,9 @@ class GoveeAdapter:
                 self._subscribed.add(topic_)
         self._save_registry()
         self.status.ok(f"{len(self._registry.entities)} device(s)")
-        log.info("discovered %s (%s) — %d capability(ies)", ent.entity_id, component, len(ent.states))
+        log.info(
+            "discovered %s (%s) — %d capability(ies)", ent.entity_id, component, len(ent.states)
+        )
 
     async def _on_state(self, topic: str, payload: bytes) -> None:
         bindings = self._registry.by_topic.get(topic)
@@ -224,11 +246,17 @@ class GoveeAdapter:
                 continue
             self._state[(entity_id, binding.capability)] = value
             ent = self._registry.entities.get(entity_id)
-            await self._bus.publish_state(StateUpdate(  # type: ignore[union-attr]
-                entity_id=entity_id, capability=binding.capability, value=value,
-                adapter=NAMESPACE, ts_ns=ts, unit=binding.unit,
-                name=ent.name if ent else None,
-            ))
+            await self._bus.publish_state(
+                StateUpdate(  # type: ignore[union-attr]
+                    entity_id=entity_id,
+                    capability=binding.capability,
+                    value=value,
+                    adapter=NAMESPACE,
+                    ts_ns=ts,
+                    unit=binding.unit,
+                    name=ent.name if ent else None,
+                )
+            )
 
     async def handle_command(self, command: Command) -> None:
         if self._client is None:

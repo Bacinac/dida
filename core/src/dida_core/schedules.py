@@ -40,7 +40,9 @@ def validate_pattern(params: dict) -> None:
     if type(params.get("day_offset", 0)) is not int:
         raise ValueError("day_offset must be an integer (days)")
     weekdays = params.get("weekdays") or []
-    if not isinstance(weekdays, list) or any(type(day) is not int or not 0 <= day <= 6 for day in weekdays):
+    if not isinstance(weekdays, list) or any(
+        type(day) is not int or not 0 <= day <= 6 for day in weekdays
+    ):
         raise ValueError("weekdays must be a list of 0..6 (Mon..Sun)")
 
 
@@ -57,7 +59,9 @@ def recurrence_matches(day: date, params: dict, start: date) -> bool:
     if recurrence == "daily":
         return (day - start).days % interval == 0
     if recurrence == "weekly":
-        weeks = ((day - timedelta(days=day.weekday())) - (start - timedelta(days=start.weekday()))).days // 7
+        weeks = (
+            (day - timedelta(days=day.weekday())) - (start - timedelta(days=start.weekday()))
+        ).days // 7
         return weeks % interval == 0 and day.weekday() in (params.get("weekdays") or [])
     if recurrence == "monthly":
         months = (day.year - start.year) * 12 + day.month - start.month
@@ -65,9 +69,14 @@ def recurrence_matches(day: date, params: dict, start: date) -> bool:
             return False
         if params.get("monthly_mode", "day") == "day":
             return day.day == int(params.get("monthly_day", start.day))
-        return day.weekday() == int(params.get("monthly_weekday", 0)) and math.ceil(day.day / 7) == int(params.get("week_occurrence", 1))
+        return day.weekday() == int(params.get("monthly_weekday", 0)) and math.ceil(
+            day.day / 7
+        ) == int(params.get("week_occurrence", 1))
     if recurrence == "yearly":
-        return (day.year - start.year) % interval == 0 and (day.month, day.day) == (start.month, start.day)
+        return (day.year - start.year) % interval == 0 and (day.month, day.day) == (
+            start.month,
+            start.day,
+        )
     return False
 
 
@@ -77,7 +86,9 @@ def schedule_active(today: date, params: dict) -> bool:
     if anchor < start:
         return False
     end = _date(params.get("end_date"))
-    if end is not None and not in_yearly_window(today, (start.month, start.day), (end.month, end.day)):
+    if end is not None and not in_yearly_window(
+        today, (start.month, start.day), (end.month, end.day)
+    ):
         return False
     return recurrence_matches(anchor, params, start)
 
@@ -121,7 +132,9 @@ def _candidates(probe: date, start: date, params: dict) -> Iterator[date]:
         if recurrence == "monthly":
             day = int(params.get("monthly_day", start.day))
             if params.get("monthly_mode", "day") == "weekday":
-                day = 1 + (int(params.get("monthly_weekday", 0)) - date(year, month, 1).weekday()) % 7
+                day = (
+                    1 + (int(params.get("monthly_weekday", 0)) - date(year, month, 1).weekday()) % 7
+                )
                 day += 7 * (int(params.get("week_occurrence", 1)) - 1)
         if 1 <= day <= calendar.monthrange(year, month)[1]:
             candidate = date(year, month, day)

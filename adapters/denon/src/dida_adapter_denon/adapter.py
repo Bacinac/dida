@@ -227,8 +227,11 @@ class DenonAdapter:
                     # No frame for PROBE_DEADLINE despite the periodic PW? probes → the
                     # socket is half-open (green badge, dead control plane). Fail loud;
                     # _connect_loop flips status.error and reconnects.
-                    log.warning("denon: no data from %s for %ss — half-open, reconnecting",
-                                host, PROBE_DEADLINE)
+                    log.warning(
+                        "denon: no data from %s for %ss — half-open, reconnecting",
+                        host,
+                        PROBE_DEADLINE,
+                    )
                     raise ConnectionError("read timeout (half-open)") from exc
                 if not data:
                     log.info("denon connection closed by %s", host)
@@ -270,8 +273,10 @@ class DenonAdapter:
         await self._ask_sources()
         await self._query(("PW?", "ZM?", "MV?", "MU?", "SI?", "Z2?", "Z2MU?", "SSINFSIGRES ?"))
         while not self._source_options and writer is not None and self._writer is writer:
-            log.warning("denon: no source table from the receiver yet, asking again in %ss",
-                        SOURCE_RETRY_SECONDS)
+            log.warning(
+                "denon: no source table from the receiver yet, asking again in %ss",
+                SOURCE_RETRY_SECONDS,
+            )
             await asyncio.sleep(SOURCE_RETRY_SECONDS)
             await self._ask_sources()
             if self._source_options:
@@ -296,7 +301,11 @@ class DenonAdapter:
         self._source_options, self._label_to_code, self._code_to_label = options, l2c, c2l
         payload = json.dumps(options)
         for zone in (self._main, self._zone2):
-            spawn(self._publish(zone, "source_options", payload), log=log, name="publish source_options")
+            spawn(
+                self._publish(zone, "source_options", payload),
+                log=log,
+                name="publish source_options",
+            )
 
     # --- inbound frame parsing --------------------------------------------
 
@@ -307,10 +316,10 @@ class DenonAdapter:
         elif s.startswith("SSSOD"):
             self._table_entry(self._sssod, s[5:])
         elif s.startswith("SSINFSIGRES"):
-            await self._on_signal(s[len("SSINFSIGRES"):].strip())
+            await self._on_signal(s[len("SSINFSIGRES") :].strip())
         elif s.startswith("VSMONI"):
             # HDMI monitor-out select echo/status: "VSMONI2" -> "2", "VSMONIAUTO" -> "AUTO".
-            self._mon_out = s[len("VSMONI"):].strip()
+            self._mon_out = s[len("VSMONI") :].strip()
         elif s.startswith("Z2"):
             # Zone 2 (check before the Main MV/MU/SI prefixes can't collide; Z2*).
             await self._on_zone2(s[2:])
@@ -331,8 +340,9 @@ class DenonAdapter:
         # plan can flag "video playing" in the living room: a synced display =
         # something is on screen; "---" = audio-only (or off).
         if self._main is not None:
-            await self._publish(self._main, "media_transport",
-                                "playing" if self._out_sig else "stopped")
+            await self._publish(
+                self._main, "media_transport", "playing" if self._out_sig else "stopped"
+            )
 
     async def _on_power(self, s: str) -> None:
         """System power → gates Main power."""
@@ -375,7 +385,9 @@ class DenonAdapter:
                 self._zone2.vol_raw = raw
                 await self._publish(self._zone2, "volume", vol_to_pct(raw))
                 await self._hold_volume(self._zone2, True, raw)
-        elif rest.startswith(("SLP", "PS", "HPF", "QUICK", "CS", "CV", "FAVORITE", "SOUND", "STBY")):
+        elif rest.startswith(
+            ("SLP", "PS", "HPF", "QUICK", "CS", "CV", "FAVORITE", "SOUND", "STBY")
+        ):
             return  # zone-2 extras/settings we don't model. "PS" (not just "PSV") so the
             #         tone frames Z2PSBAS/Z2PSTRE aren't mis-parsed as a source; STBY =
             #         auto-standby, also NOT a source. No real Zone2 source code starts "PS".
@@ -421,8 +433,12 @@ class DenonAdapter:
         if raw == zone.want_raw or zone.resends >= WAKE_MAX_RESENDS:
             return
         zone.resends += 1
-        log.warning("denon: %s woke at volume %s instead of %s, setting it again",
-                    zone.entity_id, raw, zone.want_raw)
+        log.warning(
+            "denon: %s woke at volume %s instead of %s, setting it again",
+            zone.entity_id,
+            raw,
+            zone.want_raw,
+        )
         await self._send(f"Z2{zone.want_raw:02d}" if z2 else f"MV{zone.want_raw:02d}")
 
     async def _check_volume(self, zone: Zone, z2: bool, want: int) -> None:
@@ -463,7 +479,9 @@ class DenonAdapter:
         is_zone2 = command.entity_id == self._zone2.entity_id
         zone = self._zone2 if is_zone2 else self._main
         try:
-            await self._dispatch(zone, is_zone2, command.capability, command.command, dict(command.args))
+            await self._dispatch(
+                zone, is_zone2, command.capability, command.command, dict(command.args)
+            )
         except Exception as exc:
             raise CommandRejected(f"device refused: {exc}") from exc
 
@@ -482,9 +500,7 @@ class DenonAdapter:
 
     async def _dispatch(self, zone: Zone, z2: bool, cap: str, cmd: str, args: dict) -> None:
         if cap == "on_off":
-            on = {"turn_on": True, "turn_off": False}.get(
-                cmd, not bool(zone.last.get("on_off"))
-            )
+            on = {"turn_on": True, "turn_off": False}.get(cmd, not bool(zone.last.get("on_off")))
             if on and not zone.last.get("on_off"):
                 zone.woke_at = time.monotonic()
             await self._send(("Z2ON" if on else "Z2OFF") if z2 else ("ZMON" if on else "ZMOFF"))
@@ -514,8 +530,9 @@ class DenonAdapter:
                 return
             code = self._label_to_code.get(label)
             if not code:
-                log.warning("denon: unknown video source %r (known: %s)",
-                            label, self._source_options)
+                log.warning(
+                    "denon: unknown video source %r (known: %s)", label, self._source_options
+                )
                 return
             await self._send(f"SV{code}")
         elif cap == "video_output" and cmd == "set_video_output":
@@ -561,9 +578,16 @@ class DenonAdapter:
     async def _press_projector(self) -> None:
         if self._bus is None:
             return
-        await self._bus.publish_command(Command(
-            entity_id=self._proj_entity, capability="press", command="press",
-            ts_ns=time.time_ns(), args={}, source="automation:projector-verify"))
+        await self._bus.publish_command(
+            Command(
+                entity_id=self._proj_entity,
+                capability="press",
+                command="press",
+                ts_ns=time.time_ns(),
+                args={},
+                source="automation:projector-verify",
+            )
+        )
 
     async def _projector_on(self) -> None:
         for attempt in range(1, PROJ_ATTEMPTS + 1):
@@ -571,18 +595,29 @@ class DenonAdapter:
             # else the ~42s is spent watching the TV monitor and a false "on" follows.
             on_mon2 = await self._assert_monitor("2")
             await self._press_projector()
-            log.info("denon: projector ON attempt %d/%d (monitor2=%s) — waiting %.0fs for sync",
-                     attempt, PROJ_ATTEMPTS, on_mon2, PROJ_ON_WAIT)
+            log.info(
+                "denon: projector ON attempt %d/%d (monitor2=%s) — waiting %.0fs for sync",
+                attempt,
+                PROJ_ATTEMPTS,
+                on_mon2,
+                PROJ_ON_WAIT,
+            )
             await asyncio.sleep(PROJ_ON_WAIT)
             on_mon2 = (await self._read_monitor_out() or "").endswith("2")
             sig = await self._read_output_sync()
             if on_mon2 and sig:
                 log.info("denon: projector ON confirmed (Monitor 2, output %s)", sig)
                 return
-            log.warning("denon: projector ON attempt %d — monitor2=%s sync=%s, retrying",
-                        attempt, on_mon2, sig)
-        log.error("denon: projector ON failed after %d attempts (Monitor 2 + output sync not confirmed)",
-                  PROJ_ATTEMPTS)
+            log.warning(
+                "denon: projector ON attempt %d — monitor2=%s sync=%s, retrying",
+                attempt,
+                on_mon2,
+                sig,
+            )
+        log.error(
+            "denon: projector ON failed after %d attempts (Monitor 2 + output sync not confirmed)",
+            PROJ_ATTEMPTS,
+        )
 
     async def _projector_off(self) -> None:
         await self._assert_monitor("2")  # read the projector's HPD, not the TV's
@@ -591,8 +626,12 @@ class DenonAdapter:
             await self._press_projector()
             await asyncio.sleep(PROJ_PRESS_GAP)
             await self._press_projector()  # second press confirms the power-off prompt
-            log.info("denon: projector OFF attempt %d/%d — waiting %.0fs for HPD drop",
-                     attempt, PROJ_ATTEMPTS, PROJ_OFF_WAIT)
+            log.info(
+                "denon: projector OFF attempt %d/%d — waiting %.0fs for HPD drop",
+                attempt,
+                PROJ_ATTEMPTS,
+                PROJ_OFF_WAIT,
+            )
             await asyncio.sleep(PROJ_OFF_WAIT)
             if await self._read_output_sync() is None:
                 log.info("denon: projector OFF confirmed (output ---)")
@@ -611,10 +650,16 @@ class DenonAdapter:
         # zone up, so the direct amp-off stays (all house audio runs through this amp, and
         # the presence-audio automation only starts music when it is off).
         if self._bus is not None:
-            await self._bus.publish_command(Command(
-                entity_id="harmony:hub", capability="source", command="set_source",
-                args={"value": "-1"}, ts_ns=time.time_ns(),
-                source="automation:projector-verify"))
+            await self._bus.publish_command(
+                Command(
+                    entity_id="harmony:hub",
+                    capability="source",
+                    command="set_source",
+                    args={"value": "-1"},
+                    ts_ns=time.time_ns(),
+                    source="automation:projector-verify",
+                )
+            )
         await asyncio.sleep(0.3)
         await self._send("ZMOFF")
 

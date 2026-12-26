@@ -12,6 +12,7 @@ reports the hub's `GET /api/update-status` as the hub says it. The hub is an
 httpx MockTransport; the package a folder built here.
 Runs in the api image; the runner supplies the ephemeral Postgres (tests/run.sh).
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -44,18 +45,32 @@ def _tar(members: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def build_package(root: Path, *, bundle: dict[str, bytes] | None = None, version: str = VERSION) -> Path:
+def build_package(
+    root: Path, *, bundle: dict[str, bytes] | None = None, version: str = VERSION
+) -> Path:
     folder = root / "ota"
     (folder / "bin" / "arm").mkdir(parents=True)
     files = {
-        "hub_ota.tar.gz": _tar(bundle or {"VERSION": f"{version}\n".encode(), "bin/hub_util": b"\x7fELF",
-                                          "config/cacert.pem": b"-----BEGIN CERTIFICATE-----"}),
+        "hub_ota.tar.gz": _tar(
+            bundle
+            or {
+                "VERSION": f"{version}\n".encode(),
+                "bin/hub_util": b"\x7fELF",
+                "config/cacert.pem": b"-----BEGIN CERTIFICATE-----",
+            }
+        ),
         "bin/arm/remote_ui.ota.gz": b"remote image",
     }
     for name, data in files.items():
         (folder / name).write_bytes(data)
-    manifest = {"version": version, "platform": "v4", "files": {
-        name: {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()} for name, data in files.items()}}
+    manifest = {
+        "version": version,
+        "platform": "v4",
+        "files": {
+            name: {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            for name, data in files.items()
+        },
+    }
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (folder / "manifest.json.sig").write_text(SIG + "\n")
     (folder / "extra.txt").write_text("in the folder, not in the manifest")
@@ -68,11 +83,25 @@ class Hub:
     with `apply` and recorded."""
 
     def __init__(self):
-        self.status = {"ok": True, "current_version": "4.0.0", "version": "4.0.0", "platform": "v4",
-                       "kernel_incomplete": False, "kernel_retry": False, "updating": False,
-                       "update_state": "idle"}
-        self.apply = (200, {"ok": True, "status": "applying", "update_run": "6f1c2b7e-0d4a",
-                            "message": "Software update started"})
+        self.status = {
+            "ok": True,
+            "current_version": "4.0.0",
+            "version": "4.0.0",
+            "platform": "v4",
+            "kernel_incomplete": False,
+            "kernel_retry": False,
+            "updating": False,
+            "update_state": "idle",
+        }
+        self.apply = (
+            200,
+            {
+                "ok": True,
+                "status": "applying",
+                "update_run": "6f1c2b7e-0d4a",
+                "message": "Software update started",
+            },
+        )
         self.applied: list[dict] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -90,11 +119,15 @@ class Hub:
 async def pool():
     p = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(p, "db/migrations")
-    saved = await p.fetch("SELECT key, value FROM app_settings WHERE key IN ('vlan_status', 'lan_status', 'lan_ip')")
+    saved = await p.fetch(
+        "SELECT key, value FROM app_settings WHERE key IN ('vlan_status', 'lan_status', 'lan_ip')"
+    )
     await p.execute("DELETE FROM adapter_config WHERE adapter = 'harmony' AND key = 'host'")
     await p.execute("DELETE FROM users WHERE username = 'pkgadmin'")
-    await p.execute("INSERT INTO users (username, password_hash, role) VALUES ('pkgadmin', $1, 'admin')",
-                    await hash_password("adminpw12"))
+    await p.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('pkgadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
+    )
     appmod.app.state.pool = p
     appmod.app.state.secret_key = "hub-package-test-secret-0123456789abcdef"
     yield p
@@ -102,7 +135,9 @@ async def pool():
     await p.execute("DELETE FROM users WHERE username = 'pkgadmin'")
     await p.execute("DELETE FROM app_settings WHERE key IN ('vlan_status', 'lan_status', 'lan_ip')")
     for row in saved:
-        await p.execute("INSERT INTO app_settings (key, value) VALUES ($1, $2)", row["key"], row["value"])
+        await p.execute(
+            "INSERT INTO app_settings (key, value) VALUES ($1, $2)", row["key"], row["value"]
+        )
     await p.close()
 
 
@@ -127,14 +162,24 @@ async def test_package_serves_only_the_manifest_files_of_its_version(pool, tmp_p
         assert (await c.get(f"{base}/manifest.json.sig")).text.strip() == SIG
         r = await c.get(f"{base}/bin/arm/remote_ui.ota.gz")
         assert r.status_code == 200 and r.content == b"remote image"
-        assert (await c.get(f"{base}/hub_ota.tar.gz")).content == (folder / "hub_ota.tar.gz").read_bytes()
+        assert (await c.get(f"{base}/hub_ota.tar.gz")).content == (
+            folder / "hub_ota.tar.gz"
+        ).read_bytes()
 
         # The boundary: only the version the manifest names, only its files.
         assert (await c.get("/harmony/hub/package/4.0.0/manifest.json")).status_code == 404
         assert (await c.get(f"{base}/extra.txt")).status_code == 404, "in the folder but not listed"
-        assert (await c.get(f"{base}/kernel6/escape")).status_code == 404, "a symlink out is not listed"
-        for path in (f"{base}/../secret.txt", f"{base}/%2e%2e/secret.txt", f"{base}/..%2fsecret.txt",
-                     f"{base}/bin/../../secret.txt", f"{base}/%2Fetc%2Fpasswd", f"{base}//etc/passwd"):
+        assert (await c.get(f"{base}/kernel6/escape")).status_code == 404, (
+            "a symlink out is not listed"
+        )
+        for path in (
+            f"{base}/../secret.txt",
+            f"{base}/%2e%2e/secret.txt",
+            f"{base}/..%2fsecret.txt",
+            f"{base}/bin/../../secret.txt",
+            f"{base}/%2Fetc%2Fpasswd",
+            f"{base}//etc/passwd",
+        ):
             r = await c.get(path, follow_redirects=True)
             assert r.status_code == 404 and b"outside the package" not in r.content, path
 
@@ -151,10 +196,14 @@ async def test_a_listed_symlink_out_of_the_folder_is_refused(pool, tmp_path, mon
         assert r.status_code == 404, "the resolved path must stay inside the package folder"
 
 
-async def test_a_package_carrying_a_secret_or_not_whole_is_never_served(pool, tmp_path, monkeypatch):
-    for bundle in ({"VERSION": b"4.0.1\n", "config/users.json": b"{}"},
-                   {"VERSION": b"4.0.1\n", "keys/ota_signing.key": b"00" * 32},
-                   {"VERSION": b"4.0.1\n", "config/harmony_hook_token": b"t"}):
+async def test_a_package_carrying_a_secret_or_not_whole_is_never_served(
+    pool, tmp_path, monkeypatch
+):
+    for bundle in (
+        {"VERSION": b"4.0.1\n", "config/users.json": b"{}"},
+        {"VERSION": b"4.0.1\n", "keys/ota_signing.key": b"00" * 32},
+        {"VERSION": b"4.0.1\n", "config/harmony_hook_token": b"t"},
+    ):
         root = tmp_path / str(len(list(tmp_path.iterdir())))
         root.mkdir()
         monkeypatch.setattr(hub_package, "PACKAGE_DIR", build_package(root, bundle=bundle))
@@ -178,22 +227,35 @@ async def test_a_package_carrying_a_secret_or_not_whole_is_never_served(pool, tm
         hub_package.read_manifest(tmp_path / "nothing")
 
 
-async def test_update_gives_the_hub_the_url_on_its_vlan_and_follows_its_state(pool, tmp_path, monkeypatch):
+async def test_update_gives_the_hub_the_url_on_its_vlan_and_follows_its_state(
+    pool, tmp_path, monkeypatch
+):
     monkeypatch.setattr(hub_package, "PACKAGE_DIR", build_package(tmp_path))
     monkeypatch.setenv("DIDA_UI_PORT", "5273")
     hub = Hub()
-    monkeypatch.setattr(harmony_hub, "client", lambda base: httpx.AsyncClient(
-        base_url=base, transport=httpx.MockTransport(hub)))
+    monkeypatch.setattr(
+        harmony_hub,
+        "client",
+        lambda base: httpx.AsyncClient(base_url=base, transport=httpx.MockTransport(hub)),
+    )
     async with _client() as c:
         assert (await c.get("/harmony/hub/update")).status_code == 401, "admin only"
         assert (await c.post("/harmony/hub/update")).status_code == 401, "admin only"
-        assert (await c.post("/auth/login", json={"username": "pkgadmin", "password": "adminpw12"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "pkgadmin", "password": "adminpw12"})
+        ).status_code == 200
         r = await c.get("/harmony/hub/update")
         assert r.status_code == 503 and "no hub configured" in r.json()["params"]["detail"]
 
-        await pool.execute("INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'host', '192.168.20.90')")
+        await pool.execute(
+            "INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'host', '192.168.20.90')"
+        )
         await _setting(pool, "lan_ip", "192.168.1.100")
-        await _setting(pool, "vlan_status", json.dumps({"20": {"iface": "eth0", "address": "192.168.20.11/24"}}))
+        await _setting(
+            pool,
+            "vlan_status",
+            json.dumps({"20": {"iface": "eth0", "address": "192.168.20.11/24"}}),
+        )
         st = (await c.get("/harmony/hub/update")).json()
         assert st["package"]["version"] == VERSION and st["package"]["platform"] == "v4"
         assert st["hub"] == hub.status and st["blocked"] is None and st["package_error"] is None
@@ -201,25 +263,46 @@ async def test_update_gives_the_hub_the_url_on_its_vlan_and_follows_its_state(po
         r = await c.post("/harmony/hub/update")
         assert r.status_code == 200, r.text
         source = f"http://192.168.20.11:5273/api/harmony/hub/package/{VERSION}"
-        assert hub.applied == [{"source": source}], "exactly the field the hub takes, on the hub's VLAN"
+        assert hub.applied == [{"source": source}], (
+            "exactly the field the hub takes, on the hub's VLAN"
+        )
         assert r.json() == {"update_run": "6f1c2b7e-0d4a", "version": VERSION, "source": source}
 
         # A VLAN leg the hypervisor gives the host is found among lanprobe's interfaces.
         await _setting(pool, "vlan_status", "{}")
-        await _setting(pool, "lan_status", json.dumps({"address": "192.168.1.100", "interfaces": [
-            {"iface": "eth1", "address": "192.168.1.100/24", "lan": True},
-            {"iface": "eth0", "address": "192.168.20.11/24", "lan": False}]}))
+        await _setting(
+            pool,
+            "lan_status",
+            json.dumps(
+                {
+                    "address": "192.168.1.100",
+                    "interfaces": [
+                        {"iface": "eth1", "address": "192.168.1.100/24", "lan": True},
+                        {"iface": "eth0", "address": "192.168.20.11/24", "lan": False},
+                    ],
+                }
+            ),
+        )
         assert (await c.post("/harmony/hub/update")).json()["source"] == source
 
         # A hub on no VLAN of ours is given the declared LAN leg.
-        await pool.execute("UPDATE adapter_config SET value = 'hub.test' WHERE adapter = 'harmony' AND key = 'host'")
-        assert (await c.post("/harmony/hub/update")).json()["source"] == \
-            f"http://192.168.1.100:5273/api/harmony/hub/package/{VERSION}"
+        await pool.execute(
+            "UPDATE adapter_config SET value = 'hub.test' WHERE adapter = 'harmony' AND key = 'host'"
+        )
+        assert (await c.post("/harmony/hub/update")).json()[
+            "source"
+        ] == f"http://192.168.1.100:5273/api/harmony/hub/package/{VERSION}"
 
         # The hub's refusals are said, not swallowed.
-        hub.apply = (409, {"ok": False, "status": "activity_switch", "error": "An activity switch is running"})
+        hub.apply = (
+            409,
+            {"ok": False, "status": "activity_switch", "error": "An activity switch is running"},
+        )
         r = await c.post("/harmony/hub/update")
-        assert r.status_code == 409 and r.json() == {"detail": "hub.update_busy", "params": {"status": "activity_switch"}}
+        assert r.status_code == 409 and r.json() == {
+            "detail": "hub.update_busy",
+            "params": {"status": "activity_switch"},
+        }
         hub.apply = (400, {"ok": False, "status": "bad_source", "error": "bad source"})
         r = await c.post("/harmony/hub/update")
         assert r.status_code == 502 and "bad_source" in r.json()["params"]["detail"]
@@ -233,20 +316,32 @@ async def test_update_gives_the_hub_the_url_on_its_vlan_and_follows_its_state(po
             ({"current_version": "4.0.1"}, "installed"),
             ({"current_version": "4.1.0"}, "older"),
             ({"current_version": "3.1.2"}, "other_major"),
-            ({"platform": None}, "other_platform"),  # stock HarmonyNG: no platform, deploy_hub.py installs
+            (
+                {"platform": None},
+                "other_platform",
+            ),  # stock HarmonyNG: no platform, deploy_hub.py installs
             ({"current_version": None}, "unknown_version"),
         ):
             hub.status = {**Hub().status, **status}
             assert (await c.get("/harmony/hub/update")).json()["blocked"] == verdict
             r = await c.post("/harmony/hub/update")
-            assert r.status_code == 409 and r.json() == {"detail": "hub.update_blocked", "params": {"reason": verdict}}
+            assert r.status_code == 409 and r.json() == {
+                "detail": "hub.update_blocked",
+                "params": {"reason": verdict},
+            }
         assert len(hub.applied) == sent, "a blocked update never reaches the hub"
         hub.status = {**Hub().status, "current_version": VERSION, "kernel_retry": True}
-        assert (await c.get("/harmony/hub/update")).json()["blocked"] is None, "the same version again on kernel_retry"
+        assert (await c.get("/harmony/hub/update")).json()["blocked"] is None, (
+            "the same version again on kernel_retry"
+        )
 
         # No package on this host: said, and nothing sent.
         monkeypatch.setattr(hub_package, "PACKAGE_DIR", tmp_path / "none")
         st = (await c.get("/harmony/hub/update")).json()
-        assert st["package"] is None and st["blocked"] == "no_package" and "no hub package" in st["package_error"]
+        assert (
+            st["package"] is None
+            and st["blocked"] == "no_package"
+            and "no hub package" in st["package_error"]
+        )
         r = await c.post("/harmony/hub/update")
         assert r.status_code == 503 and len(hub.applied) == sent

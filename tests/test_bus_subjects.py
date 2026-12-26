@@ -11,6 +11,7 @@ Run inside the api image (dida_core installed):
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_bus_subjects.py"
 """
+
 import pytest
 from dida_core.bus import _redact_url
 from dida_core.events import (
@@ -30,18 +31,20 @@ from dida_core.health import status_subject
 
 
 def test_subject_builders():
-    assert state_subject("mqtt", "mqtt:kitchen_light") == "dida.state.mqtt.mqtt:kitchen_light", \
+    assert state_subject("mqtt", "mqtt:kitchen_light") == "dida.state.mqtt.mqtt:kitchen_light", (
         "a state's subject names its publisher before the entity"
+    )
     assert entity_subject("mqtt", "mqtt:kitchen_light") == "dida.entity.mqtt.mqtt:kitchen_light"
-    assert state_subject("unifi", "presence:marko") == "dida.state.unifi.presence:marko", \
+    assert state_subject("unifi", "presence:marko") == "dida.state.unifi.presence:marko", (
         "the publisher, not the entity's namespace: unifi writes presence entities"
+    )
     assert reachability_subject("esphome") == "dida.reachability.esphome"
     assert heartbeat_subject("esphome") == "dida.heartbeat.esphome"
-    assert command_subject("mqtt:kitchen_light") == "dida.command.mqtt.mqtt:kitchen_light", \
+    assert command_subject("mqtt:kitchen_light") == "dida.command.mqtt.mqtt:kitchen_light", (
         "a command's subject carries its namespace, so an adapter can listen to its own"
+    )
     assert namespace_commands("mqtt") == "dida.command.mqtt.>"
-    assert status_subject("mqtt") == "dida.status.mqtt", \
-        "status_subject prefixes with dida.status."
+    assert status_subject("mqtt") == "dida.status.mqtt", "status_subject prefixes with dida.status."
 
 
 def test_journal_and_logs_name_the_adapter_not_its_label():
@@ -68,8 +71,9 @@ def test_vouched_holds_the_claim_against_the_subject():
 
 
 def test_redact_url_masks_single_credential():
-    assert _redact_url("nats://user:pass@host:4222") == "nats://user:***@host:4222", \
+    assert _redact_url("nats://user:pass@host:4222") == "nats://user:***@host:4222", (
         "password is replaced with ***, user/host/port untouched"
+    )
 
 
 def test_redact_url_masks_comma_separated_server_list():
@@ -80,7 +84,9 @@ def test_redact_url_masks_comma_separated_server_list():
 
 
 def test_redact_url_no_credentials_is_unchanged():
-    assert _redact_url("nats://host:4222") == "nats://host:4222", \
+    assert _redact_url("nats://host:4222") == "nats://host:4222", (
         "a URL with no user:pass@ is passed through unchanged"
-    assert _redact_url("localhost:4222") == "localhost:4222", \
+    )
+    assert _redact_url("localhost:4222") == "localhost:4222", (
         "a bare host:port with no scheme is passed through unchanged"
+    )

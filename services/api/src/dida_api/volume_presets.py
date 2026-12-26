@@ -44,7 +44,7 @@ async def _load(pool) -> list[dict]:
     try:
         data = json.loads(raw)
         return data if isinstance(data, list) else _DEFAULT
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return _DEFAULT
 
 

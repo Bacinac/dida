@@ -58,6 +58,7 @@ while IFS= read -r line; do
   case "$line" in
     [A-Z]*=*) k=${line%%=*}; grep -qE "^$k=" "$ENV_FILE" || {
       printf '%s\n' "$line" >> "$ENV_FILE"; echo "added new setting: $k"; } ;;
+    *) ;;
   esac
 done < "$EXAMPLE"
 

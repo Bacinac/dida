@@ -15,9 +15,25 @@ from dida_core.crypto import adapter_key, bus_password
 from dida_core.events import CORE
 
 ROOT = "test-root-key-for-the-bus-logins"
-CORE_TOKENS = {"automation", "camera", "cfg", "command", "discover", "engine", "entity",
-               "events", "heartbeat", "journal", "logs", "radio", "reachability", "runner",
-               "state", "status", "vacuum"}
+CORE_TOKENS = {
+    "automation",
+    "camera",
+    "cfg",
+    "command",
+    "discover",
+    "engine",
+    "entity",
+    "events",
+    "heartbeat",
+    "journal",
+    "logs",
+    "radio",
+    "reachability",
+    "runner",
+    "state",
+    "status",
+    "vacuum",
+}
 
 
 def _users() -> dict[str, dict]:
@@ -29,8 +45,9 @@ def _users() -> dict[str, dict]:
 def test_every_identity_has_its_own_password():
     names = identity.BUS_CLIENTS | {CORE}
     assert len({bus_password(ROOT, n) for n in names}) == len(names)
-    assert bus_password(ROOT, "mqtt") == bus_password(ROOT, "mqtt"), \
+    assert bus_password(ROOT, "mqtt") == bus_password(ROOT, "mqtt"), (
         "deterministic: rerunning the keys service on every `up` changes no login"
+    )
     assert bus_password(ROOT, "mqtt") != adapter_key(ROOT, "mqtt").rstrip("=")
     with pytest.raises(ValueError):
         bus_password("", "mqtt")
@@ -40,7 +57,10 @@ def test_the_server_list_is_core_plus_every_bus_client():
     users = _users()
     assert set(users) == identity.BUS_CLIENTS | {CORE}
     assert all(u["password"] == bus_password(ROOT, n) for n, u in users.items())
-    assert users[CORE]["permissions"] == {"publish": {"allow": [">"]}, "subscribe": {"allow": [">"]}}
+    assert users[CORE]["permissions"] == {
+        "publish": {"allow": [">"]},
+        "subscribe": {"allow": [">"]},
+    }
 
 
 def test_no_client_is_named_like_a_core_subject():
@@ -52,14 +72,22 @@ def test_no_client_is_named_like_a_core_subject():
 def test_a_client_publishes_under_its_own_name_only():
     for name in identity.BUS_CLIENTS:
         allowed = identity.permissions(name)["publish"]["allow"]
-        own = [s for s in allowed if s.split(".")[1] in
-               {"state", "entity", "reachability", "heartbeat", "journal", "logs", "cfg"}]
+        own = [
+            s
+            for s in allowed
+            if s.split(".")[1]
+            in {"state", "entity", "reachability", "heartbeat", "journal", "logs", "cfg"}
+        ]
         assert all(s.split(".")[2] == name for s in own), f"{name} speaks in another's name: {own}"
-        commands = {s.split(".")[2] for s in allowed
-                    if s.startswith("dida.command.") and s.endswith(".>")}
+        commands = {
+            s.split(".")[2] for s in allowed if s.startswith("dida.command.") and s.endswith(".>")
+        }
         assert commands == set(identity.COMMANDS.get(name, ())), f"{name} commands {commands}"
-        devices = {s.split(".", 3)[3] for s in allowed
-                   if s.startswith("dida.command.") and not s.endswith(".>")}
+        devices = {
+            s.split(".", 3)[3]
+            for s in allowed
+            if s.startswith("dida.command.") and not s.endswith(".>")
+        }
         assert devices == set(identity.COMMAND_ENTITIES.get(name, ())), f"{name} commands {devices}"
         assert not any(s in (">", "dida.>") for s in allowed)
 
@@ -68,8 +96,14 @@ def test_a_client_hears_only_what_is_addressed_to_it():
     for name in identity.BUS_CLIENTS:
         perms = identity.permissions(name)
         heard = set(perms["subscribe"]["allow"]) - set(identity.HEARS.get(name, ()))
-        assert heard == {f"dida.command.{name}.>", f"dida.status.{name}", f"dida.discover.{name}",
-                         f"dida.{name}.ctl", f"_INBOX.{name}.>", f"dida.reannounce.{name}"}
+        assert heard == {
+            f"dida.command.{name}.>",
+            f"dida.status.{name}",
+            f"dida.discover.{name}",
+            f"dida.{name}.ctl",
+            f"_INBOX.{name}.>",
+            f"dida.reannounce.{name}",
+        }
         assert perms["allow_responses"] is True
 
 
@@ -97,7 +131,11 @@ def test_only_core_answers_or_asks_a_services_liveness():
     def reaches(allowed, subject):
         for pattern in allowed:
             p, s = pattern.split("."), subject.split(".")
-            if p[-1] == ">" and len(s) >= len(p) - 1 and all(a in ("*", b) for a, b in zip(p[:-1], s, strict=False)):
+            if (
+                p[-1] == ">"
+                and len(s) >= len(p) - 1
+                and all(a in ("*", b) for a, b in zip(p[:-1], s, strict=False))
+            ):
                 return True
             if len(p) == len(s) and all(a in ("*", b) for a, b in zip(p, s, strict=True)):
                 return True
@@ -123,8 +161,10 @@ def test_no_stream_swallows_a_liveness_request():
         for stream, subjects in _STREAMS:
             for pattern in subjects:
                 head = pattern.removesuffix(".>")
-                assert not (subject == pattern or (pattern.endswith(".>") and subject.startswith(head + "."))), \
-                    f"{subject} lands in stream {stream} ({pattern})"
+                assert not (
+                    subject == pattern
+                    or (pattern.endswith(".>") and subject.startswith(head + "."))
+                ), f"{subject} lands in stream {stream} ({pattern})"
 
 
 def test_notify_commands_the_screens_and_nothing_else_of_their_devices():
@@ -135,6 +175,7 @@ def test_notify_commands_the_screens_and_nothing_else_of_their_devices():
     allowed = set(identity.permissions("notify")["publish"]["allow"])
     commands = {s for s in allowed if s.startswith("dida.command.")}
     assert commands == {f"dida.command.harmony.harmony:hub_remote{n}" for n in range(1, 7)} | {
-        "dida.command.androidtv.androidtv:screen"}
+        "dida.command.androidtv.androidtv:screen"
+    }
     assert "dida.command.harmony.>" not in allowed
     assert "dida.command.androidtv.>" not in allowed

@@ -30,8 +30,16 @@ def _entity_for(username: str) -> tuple[str, str]:
     return f"presence:{slug}", username[:1].upper() + username[1:]
 
 
-async def publish_transition(state, username: str, event: str, desc: str, *, observed_ns: int,
-                             sequence: int | None = None, reporter: str | None = None) -> dict:
+async def publish_transition(
+    state,
+    username: str,
+    event: str,
+    desc: str,
+    *,
+    observed_ns: int,
+    sequence: int | None = None,
+    reporter: str | None = None,
+) -> dict:
     """Honour an OwnTracks region transition — the phone-side geofence enter/leave
     that significant-change monitoring fires when it crosses a DIDA zone we pushed
     as a waypoint. This is the event-driven presence edge the network ARP signal
@@ -49,8 +57,18 @@ async def publish_transition(state, username: str, event: str, desc: str, *, obs
         value = AWAY
     else:
         return {"accepted": False, "reason": "unhandled_event"}
-    return await publish_ordered(state, username, entity_id, name, observed_ns, [("location", value)],
-                                 event=ev, desc=desc, sequence=sequence, reporter=reporter)
+    return await publish_ordered(
+        state,
+        username,
+        entity_id,
+        name,
+        observed_ns,
+        [("location", value)],
+        event=ev,
+        desc=desc,
+        sequence=sequence,
+        reporter=reporter,
+    )
 
 
 async def publish_report(
@@ -60,7 +78,10 @@ async def publish_report(
     longitude: float,
     accuracy: float | None = None,
     battery: float | None = None,
-    *, observed_ns: int, sequence: int | None = None, reporter: str | None = None,
+    *,
+    observed_ns: int,
+    sequence: int | None = None,
+    reporter: str | None = None,
 ) -> dict:
     """Resolve the zone and publish location/lat/lon/battery for `username`.
     Returns `{accepted, zone}` (or `{accepted: False, reason}` for a fix too
@@ -74,8 +95,13 @@ async def publish_report(
     location = resolve_zone(latitude, longitude, zones, acc_m=accuracy or 0.0)
 
     entity_id, name = _entity_for(username)
-    values = [("location", location), ("latitude", round(latitude, 6)), ("longitude", round(longitude, 6))]
+    values = [
+        ("location", location),
+        ("latitude", round(latitude, 6)),
+        ("longitude", round(longitude, 6)),
+    ]
     if battery is not None:
         values.append(("battery", float(battery)))
-    return await publish_ordered(state, username, entity_id, name, observed_ns, values,
-                                 sequence=sequence, reporter=reporter)
+    return await publish_ordered(
+        state, username, entity_id, name, observed_ns, values, sequence=sequence, reporter=reporter
+    )

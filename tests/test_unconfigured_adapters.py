@@ -13,6 +13,7 @@ Run inside the api image (both adapter packages are pure-python; PYTHONPATH pick
 them up from the working tree):
     python -m pytest tests/test_unconfigured_adapters.py
 """
+
 import asyncio
 
 import pytest
@@ -73,7 +74,8 @@ class Status:
 
 def _adapter(mod, url, monkeypatch):
     cls = next(
-        v for k, v in vars(mod).items()
+        v
+        for k, v in vars(mod).items()
         if k.endswith("Adapter") and isinstance(v, type) and k != "Adapter"
     )
     monkeypatch.setattr(mod, "AdapterConfig", Cfg(url))

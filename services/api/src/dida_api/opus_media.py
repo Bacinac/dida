@@ -42,7 +42,6 @@ def _unavailable(exc: opus.OpusUnavailable) -> Refusal:
     return Refusal(503, "opus.unavailable", detail=str(exc))
 
 
-
 @router.get("/status")
 async def status(request: Request, user: AuthUser = Depends(current_user)) -> dict:
     """Whether the media page has anything to show: configured, and answering."""
@@ -75,8 +74,12 @@ async def artist(artist_id: int, request: Request, user: AuthUser = Depends(curr
 
 
 @router.get("/release/{release_id}")
-async def release(release_id: int, request: Request, prefer: str = "stereo",
-                  user: AuthUser = Depends(current_user)) -> dict:
+async def release(
+    release_id: int,
+    request: Request,
+    prefer: str = "stereo",
+    user: AuthUser = Depends(current_user),
+) -> dict:
     try:
         return await opus.release(request.app.state.pool, release_id, prefer)
     except opus.OpusUnavailable as exc:
@@ -92,9 +95,12 @@ async def stations(request: Request, user: AuthUser = Depends(current_user)) -> 
 
 
 @router.get("/art")
-async def art(request: Request, u: str = Query(..., max_length=2000),
-              w: int = Query(320, ge=16, le=2000),
-              user: AuthUser = Depends(current_user)) -> Response:
+async def art(
+    request: Request,
+    u: str = Query(..., max_length=2000),
+    w: int = Query(320, ge=16, le=2000),
+    user: AuthUser = Depends(current_user),
+) -> Response:
     picture_id = opus.picture(u)
     if picture_id is None:
         raise Refusal(404, "opus.not_picture")
@@ -104,8 +110,11 @@ async def art(request: Request, u: str = Query(..., max_length=2000),
         raise _unavailable(exc) from exc
     if upstream.status_code >= 400:
         raise Refusal(upstream.status_code, "opus.no_picture")
-    return Response(upstream.content, media_type=upstream.headers.get("content-type", "image/jpeg"),
-                    headers={"Cache-Control": upstream.headers.get("cache-control", "public, max-age=86400")})
+    return Response(
+        upstream.content,
+        media_type=upstream.headers.get("content-type", "image/jpeg"),
+        headers={"Cache-Control": upstream.headers.get("cache-control", "public, max-age=86400")},
+    )
 
 
 class PlayIn(BaseModel):
@@ -128,7 +137,8 @@ async def play(body: PlayIn, request: Request, user: AuthUser = Depends(current_
         raise Refusal(400, "opus.bad_kind")
     pool = request.app.state.pool
     if await is_hidden(pool, user, body.player_id) or not await pool.fetchval(
-            "SELECT 1 FROM entities WHERE entity_id = $1", body.player_id):
+        "SELECT 1 FROM entities WHERE entity_id = $1", body.player_id
+    ):
         raise Refusal(404, "player.unknown")
     await require_control(pool, user, body.player_id, "media_transport")
     # The television only takes an order while the player is open on it; said
@@ -141,9 +151,11 @@ async def play(body: PlayIn, request: Request, user: AuthUser = Depends(current_
             raise _unavailable(exc) from exc
     try:
         # On the emergency install a station still plays: its address is its own.
-        found = ({"tracks": [await opus.station(pool, body.id)]}
-                 if body.kind == "station" and emergency.holding()
-                 else await opus.queue(pool, body.kind, body.id, body.prefer))
+        found = (
+            {"tracks": [await opus.station(pool, body.id)]}
+            if body.kind == "station" and emergency.holding()
+            else await opus.queue(pool, body.kind, body.id, body.prefer)
+        )
     except opus.OpusUnavailable as exc:
         raise _unavailable(exc) from exc
     tracks = found.get("tracks") or []
@@ -152,21 +164,43 @@ async def play(body: PlayIn, request: Request, user: AuthUser = Depends(current_
     source = f"user:{user.username}"
     if body.kind == "station":
         st = tracks[0]
-        await request.app.state.bus.publish_command(await prepare_command(
-            request.app.state.pool, body.player_id, "media_transport", "play_media",
-            {"uri": st["uri"], "title": st.get("title") or "", "art": st.get("art") or ""},
-            source=source))
+        await request.app.state.bus.publish_command(
+            await prepare_command(
+                request.app.state.pool,
+                body.player_id,
+                "media_transport",
+                "play_media",
+                {"uri": st["uri"], "title": st.get("title") or "", "art": st.get("art") or ""},
+                source=source,
+            )
+        )
         return {"ok": True, "title": st.get("title") or ""}
     # the library's id travels with each row: a streamer plays the address, and the
     # player's own television plays the record by its id
-    items = [{"id": t["id"], "uri": t["uri"], "title": t.get("title") or "",
-              "artist": t.get("artist") or "", "album": t.get("album") or "",
-              "art": t.get("art") or "", "codec": t.get("codec"), "mime": "audio/flac"}
-             for t in tracks]
+    items = [
+        {
+            "id": t["id"],
+            "uri": t["uri"],
+            "title": t.get("title") or "",
+            "artist": t.get("artist") or "",
+            "album": t.get("album") or "",
+            "art": t.get("art") or "",
+            "codec": t.get("codec"),
+            "mime": "audio/flac",
+        }
+        for t in tracks
+    ]
     start = max(0, min(body.start, len(items) - 1))
-    await request.app.state.bus.publish_command(await prepare_command(
-        request.app.state.pool, body.player_id, "media_transport", "play_queue",
-        {"queue": json.dumps(items), "start": start}, source=source))
+    await request.app.state.bus.publish_command(
+        await prepare_command(
+            request.app.state.pool,
+            body.player_id,
+            "media_transport",
+            "play_queue",
+            {"queue": json.dumps(items), "start": start},
+            source=source,
+        )
+    )
     return {"ok": True, "title": found.get("title") or "", "count": len(items)}
 
 
@@ -180,8 +214,9 @@ async def tv_links(request: Request, user: AuthUser = Depends(current_user)) -> 
 
 
 @router.get("/tv/items/{key}")
-async def tv_items(key: str, request: Request, lang: str = "hr",
-                   user: AuthUser = Depends(current_user)) -> list[dict]:
+async def tv_items(
+    key: str, request: Request, lang: str = "hr", user: AuthUser = Depends(current_user)
+) -> list[dict]:
     """What can be opened in one of those places."""
     if not _PLACE.match(key) or lang not in ("hr", "en"):
         raise Refusal(404, "opus.no_place")
@@ -211,7 +246,11 @@ async def tv_open(body: TvOpenIn, request: Request, user: AuthUser = Depends(cur
             raise Refusal(404, "opus.no_place")
         order = {"link": body.link}
     elif body.kind in OPENS and body.id is not None and body.id > 0:
-        order = {"kind": body.kind, "id": body.id, "lang": body.lang if body.lang in ("hr", "en") else "hr"}
+        order = {
+            "kind": body.kind,
+            "id": body.id,
+            "lang": body.lang if body.lang in ("hr", "en") else "hr",
+        }
     else:
         raise Refusal(400, "opus.tv_cannot_open")
     try:
@@ -221,6 +260,8 @@ async def tv_open(body: TvOpenIn, request: Request, user: AuthUser = Depends(cur
     except opus.OpusRefused as exc:
         if exc.status == 503:
             raise Refusal(409, "opus.tv_closed") from exc
-        raise Refusal(exc.status if exc.status < 500 else 502, "opus.refused", detail=str(exc)) from exc
+        raise Refusal(
+            exc.status if exc.status < 500 else 502, "opus.refused", detail=str(exc)
+        ) from exc
     log.info("opus tv: %s opened %s", user.username, order)
     return {"ok": True}

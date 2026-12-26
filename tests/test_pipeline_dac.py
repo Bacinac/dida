@@ -16,8 +16,13 @@ def test_mpd_formats_read_the_way_the_card_prints_them():
 @pytest.mark.asyncio
 async def test_the_dac_without_a_mixer_is_exclusive(monkeypatch):
     async def dac_now(pool):
-        return {"name": "iFi", "format": "44100:16:2", "bitrate": 697,
-                "replay_gain": "off", "crossfade": 0}
+        return {
+            "name": "iFi",
+            "format": "44100:16:2",
+            "bitrate": 697,
+            "replay_gain": "off",
+            "crossfade": 0,
+        }
 
     monkeypatch.setattr(opus, "dac_now", dac_now)
     live = await pipeline._measure_dac(None)
@@ -30,7 +35,13 @@ async def test_the_dac_without_a_mixer_is_exclusive(monkeypatch):
 @pytest.mark.parametrize("changed", [{"replay_gain": "track"}, {"crossfade": 3}])
 async def test_replay_gain_or_crossfade_is_not_exclusive(monkeypatch, changed):
     async def dac_now(pool):
-        return {"name": "iFi", "format": "44100:16:2", "replay_gain": "off", "crossfade": 0, **changed}
+        return {
+            "name": "iFi",
+            "format": "44100:16:2",
+            "replay_gain": "off",
+            "crossfade": 0,
+            **changed,
+        }
 
     monkeypatch.setattr(opus, "dac_now", dac_now)
     live = await pipeline._measure_dac(None)
@@ -40,7 +51,13 @@ async def test_replay_gain_or_crossfade_is_not_exclusive(monkeypatch, changed):
 @pytest.mark.asyncio
 async def test_a_software_volume_is_not_exclusive(monkeypatch):
     async def dac_now(pool):
-        return {"name": "iFi", "format": "44100:16:2", "volume": 80, "replay_gain": "off", "crossfade": 0}
+        return {
+            "name": "iFi",
+            "format": "44100:16:2",
+            "volume": 80,
+            "replay_gain": "off",
+            "crossfade": 0,
+        }
 
     monkeypatch.setattr(opus, "dac_now", dac_now)
     assert not (await pipeline._measure_dac(None))["exclusive"]
@@ -48,12 +65,20 @@ async def test_a_software_volume_is_not_exclusive(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_players_playback_check_reaches_the_signal_path(monkeypatch):
-    health = {"state": "recovering", "attempts": 2,
-              "output": {"state": "RUNNING", "card": "Audio", "hw_ptr": 1}}
+    health = {
+        "state": "recovering",
+        "attempts": 2,
+        "output": {"state": "RUNNING", "card": "Audio", "hw_ptr": 1},
+    }
 
     async def dac_now(pool):
-        return {"name": "iFi", "format": "44100:16:2", "replay_gain": "off", "crossfade": 0,
-                "health": health}
+        return {
+            "name": "iFi",
+            "format": "44100:16:2",
+            "replay_gain": "off",
+            "crossfade": 0,
+            "health": health,
+        }
 
     monkeypatch.setattr(opus, "dac_now", dac_now)
     assert (await pipeline._measure_dac(None))["health"] == health

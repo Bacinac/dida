@@ -75,7 +75,6 @@ def _owns(adapter: str, entity_id: str) -> bool:
     return adapter == ns or adapter in _SHARED_NAMESPACES.get(ns, ())
 
 
-
 # State path: create the entity on first sight and accumulate the capability seen
 # into its `capabilities` set (union). `exposed` defaults lean — a diagnostic (or
 # energy-counter, which the adapter flags diagnostic) field starts hidden; the
@@ -169,7 +168,9 @@ _MAX_META = 512  # bound on identifier/label strings (entity_id, name, unit, dev
 _MAX_FUTURE_NS = 5 * 60 * 1_000_000_000  # reject a ts_ns more than 5 min ahead of now (clock skew)
 # Four missed heartbeats: one lost message or a slow reconnect is not a death.
 ADAPTER_SILENCE_S = 4 * HEARTBEAT_S
-_JOURNAL_THROTTLE_S = 60.0  # per (kind, entity/capability): one journal row a minute, not per message
+_JOURNAL_THROTTLE_S = (
+    60.0  # per (kind, entity/capability): one journal row a minute, not per message
+)
 
 
 def _oversized_meta(obj) -> str | None:
@@ -267,7 +268,9 @@ class OutboxRelay:
                 # Never let a bad round kill the relay: the rows are still committed,
                 # so the next tick retries them. Loud, because a persistent failure
                 # here means events ARE piling up unannounced.
-                log.error("outbox drain failed (rows stay queued, retrying): %s", exc, exc_info=True)
+                log.error(
+                    "outbox drain failed (rows stay queued, retrying): %s", exc, exc_info=True
+                )
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout=_OUTBOX_POLL)
 
@@ -282,7 +285,9 @@ class Engine:
         self._history = history
         self._accepted = 0
         self._rejected = 0
-        self._stale = 0  # updates dropped as out-of-order or duplicate (ts_ns not newer than stored)
+        self._stale = (
+            0  # updates dropped as out-of-order or duplicate (ts_ns not newer than stored)
+        )
         self._removed: set[str] = set()  # user-removed device/entity keys (drop their updates)
         # Journal throttle: (kind, key) -> [next_allowed_monotonic, suppressed_count].
         self._journal_gate: dict[tuple[str, str], list] = {}
@@ -312,7 +317,8 @@ class Engine:
                 caps = json.loads(caps)
             await self._pool.execute(
                 "UPDATE entities SET device_type = $2 WHERE entity_id = $1",
-                r["entity_id"], classify_device_type(caps),
+                r["entity_id"],
+                classify_device_type(caps),
             )
         if rows:
             log.info("seeded device_type for %d type-less entities", len(rows))
@@ -346,8 +352,9 @@ class Engine:
         _forgotten check can re-insert the entity after the API's DELETE, and
         with the key now blocked nothing would ever clean that orphan up."""
         self._removed.add(key)
-        await self._journal("removed", key, device_key=key, severity="notice",
-                            message="device removed by the user")
+        await self._journal(
+            "removed", key, device_key=key, severity="notice", message="device removed by the user"
+        )
         try:
             await self._pool.execute(DELETE_DEVICE_ENTITIES, key)
         except Exception as exc:
@@ -360,8 +367,13 @@ class Engine:
         silently did nothing. The device itself comes back when its adapter
         repeats the announcement; nothing is re-created here."""
         self._removed.discard(key)
-        await self._journal("restored", key, device_key=key, severity="notice",
-                            message="device restored by the user")
+        await self._journal(
+            "restored",
+            key,
+            device_key=key,
+            severity="notice",
+            message="device restored by the user",
+        )
         # Asked from here, after the discard: sent any earlier, the announcement
         # could reach the engine while the key is still blocked and be dropped.
         if adapter:
@@ -384,17 +396,23 @@ class Engine:
             "UPDATE devices d SET reachable = $2, "
             "  reachable_since = CASE WHEN d.reachable IS DISTINCT FROM $2 THEN now() ELSE d.reachable_since END "
             "FROM prev WHERE d.device_key = $1 RETURNING prev.was",
-            event.device_key, event.reachable, event.adapter,
+            event.device_key,
+            event.reachable,
+            event.adapter,
         )
         if was is None:
             return  # no such device row, or not this adapter's — nothing to attach the verdict to
         if was != event.reachable:
             await self._journal(
-                "online" if event.reachable else "offline", event.device_key,
+                "online" if event.reachable else "offline",
+                event.device_key,
                 device_key=event.device_key,
                 severity="info" if event.reachable else "warning",
-                message=(f"reachable again (via {event.adapter})" if event.reachable
-                         else f"unreachable{f' — {event.detail}' if event.detail else ''} (via {event.adapter})"),
+                message=(
+                    f"reachable again (via {event.adapter})"
+                    if event.reachable
+                    else f"unreachable{f' — {event.detail}' if event.detail else ''} (via {event.adapter})"
+                ),
             )
 
     async def on_heartbeat(self, adapter: str) -> None:
@@ -410,7 +428,9 @@ class Engine:
         now = time.monotonic()
         if now - self._started < ADAPTER_SILENCE_S:
             return
-        owners = {r["adapter"] for r in await self._pool.fetch("SELECT DISTINCT adapter FROM devices")}
+        owners = {
+            r["adapter"] for r in await self._pool.fetch("SELECT DISTINCT adapter FROM devices")
+        }
         for adapter in owners | self._beats.keys():
             alive = now - self._beats.get(adapter, float("-inf")) < ADAPTER_SILENCE_S
             if self._alive.get(adapter) is not alive:
@@ -418,40 +438,58 @@ class Engine:
 
     async def _set_alive(self, adapter: str, alive: bool) -> None:
         async with self._pool.acquire() as conn, conn.transaction():
-            was = await conn.fetchval("SELECT alive FROM adapter_liveness WHERE adapter = $1", adapter)
+            was = await conn.fetchval(
+                "SELECT alive FROM adapter_liveness WHERE adapter = $1", adapter
+            )
             await conn.execute(
                 "INSERT INTO adapter_liveness (adapter, alive) VALUES ($1, $2) "
                 "ON CONFLICT (adapter) DO UPDATE SET alive = $2, since = now() "
                 "WHERE adapter_liveness.alive IS DISTINCT FROM $2",
-                adapter, alive,
+                adapter,
+                alive,
             )
-            keys = [] if was == alive or (was is None and alive) else [
-                r["device_key"] for r in await conn.fetch(
-                    "SELECT device_key FROM devices WHERE adapter = $1", adapter)
-            ]
+            keys = (
+                []
+                if was == alive or (was is None and alive)
+                else [
+                    r["device_key"]
+                    for r in await conn.fetch(
+                        "SELECT device_key FROM devices WHERE adapter = $1", adapter
+                    )
+                ]
+            )
         self._alive[adapter] = alive
         if keys:
             log.warning("adapter %s %s", adapter, "is heard again" if alive else "went silent")
         for key in keys:
             await self._journal(
-                "online" if alive else "offline", key, device_key=key,
+                "online" if alive else "offline",
+                key,
+                device_key=key,
                 severity="info" if alive else "warning",
-                message=f"adapter {adapter} is heard again" if alive
+                message=f"adapter {adapter} is heard again"
+                if alive
                 else f"adapter {adapter} went silent",
             )
 
     def _forgotten(self, update: StateUpdate) -> bool:
         # A device is keyed by its grouping key (device) or, ungrouped, its entity_id.
-        return (update.device or update.entity_id) in self._removed or update.entity_id in self._removed
+        return (
+            update.device or update.entity_id
+        ) in self._removed or update.entity_id in self._removed
 
     async def _refuse_foreign(self, adapter: str, entity_id: str, device_key: str | None) -> None:
         self._rejected += 1
         ns = entity_id.split(":", 1)[0][:40]
-        log.warning("rejected %s from adapter=%s: namespace %s is not its own",
-                    entity_id[:80], adapter, ns)
+        log.warning(
+            "rejected %s from adapter=%s: namespace %s is not its own", entity_id[:80], adapter, ns
+        )
         await self._journal(
-            "validation_rejected", f"{entity_id[:80]}/owner",
-            entity_id=entity_id[:80], device_key=device_key, severity="warning",
+            "validation_rejected",
+            f"{entity_id[:80]}/owner",
+            entity_id=entity_id[:80],
+            device_key=device_key,
+            severity="warning",
             message=f"adapter {adapter} wrote into namespace {ns}, which is not its own",
             data={"adapter": adapter},
         )
@@ -470,24 +508,41 @@ class Engine:
             self._rejected += 1
             log.warning(
                 "rejected %s/%s from adapter=%s: %s",
-                update.entity_id, update.capability, update.adapter, exc,
+                update.entity_id,
+                update.capability,
+                update.adapter,
+                exc,
             )
             await self._journal(
-                "validation_rejected", f"{update.entity_id}/{update.capability}",
-                entity_id=update.entity_id, device_key=update.device, severity="warning",
+                "validation_rejected",
+                f"{update.entity_id}/{update.capability}",
+                entity_id=update.entity_id,
+                device_key=update.device,
+                severity="warning",
                 message=str(exc),
-                data={"capability": update.capability, "adapter": update.adapter,
-                      "value": repr(update.value)[:200]},
+                data={
+                    "capability": update.capability,
+                    "adapter": update.adapter,
+                    "value": repr(update.value)[:200],
+                },
             )
             return
         bad = _oversized_meta(update)
         if bad is not None:
             self._rejected += 1
-            log.warning("rejected %s from adapter=%s: metadata %r exceeds %d chars",
-                        update.entity_id[:80], update.adapter, bad, _MAX_META)
+            log.warning(
+                "rejected %s from adapter=%s: metadata %r exceeds %d chars",
+                update.entity_id[:80],
+                update.adapter,
+                bad,
+                _MAX_META,
+            )
             await self._journal(
-                "validation_rejected", f"{update.entity_id[:80]}/meta",
-                entity_id=update.entity_id[:80], device_key=update.device, severity="warning",
+                "validation_rejected",
+                f"{update.entity_id[:80]}/meta",
+                entity_id=update.entity_id[:80],
+                device_key=update.device,
+                severity="warning",
                 message=f"metadata {bad!r} exceeds {_MAX_META} chars",
                 data={"field": bad, "adapter": update.adapter},
             )
@@ -501,14 +556,25 @@ class Engine:
         if update.ts_ns - time.time_ns() > _MAX_FUTURE_NS:
             self._rejected += 1
             skew_s = (update.ts_ns - time.time_ns()) / 1e9
-            log.warning("rejected %s/%s from adapter=%s: ts_ns %.0fs in the future (clock skew?)",
-                        update.entity_id, update.capability, update.adapter, skew_s)
+            log.warning(
+                "rejected %s/%s from adapter=%s: ts_ns %.0fs in the future (clock skew?)",
+                update.entity_id,
+                update.capability,
+                update.adapter,
+                skew_s,
+            )
             await self._journal(
-                "validation_rejected", f"{update.entity_id}/clock",
-                entity_id=update.entity_id, device_key=update.device, severity="warning",
+                "validation_rejected",
+                f"{update.entity_id}/clock",
+                entity_id=update.entity_id,
+                device_key=update.device,
+                severity="warning",
                 message=f"timestamp {skew_s:.0f}s in the future (clock skew?)",
-                data={"capability": update.capability, "adapter": update.adapter,
-                      "skew_s": round(skew_s, 1)},
+                data={
+                    "capability": update.capability,
+                    "adapter": update.adapter,
+                    "skew_s": round(skew_s, 1),
+                },
             )
             return
 
@@ -532,8 +598,13 @@ class Engine:
 
         async with self._pool.acquire() as conn, conn.transaction():
             await conn.execute(
-                _UPSERT_ENTITY, update.entity_id, update.name, update.adapter,
-                update.diagnostic, update.device, json.dumps([update.capability]),
+                _UPSERT_ENTITY,
+                update.entity_id,
+                update.name,
+                update.adapter,
+                update.diagnostic,
+                update.device,
+                json.dumps([update.capability]),
                 _effective_category(update.diagnostic, update.category),
             )
             if update.device:
@@ -546,8 +617,9 @@ class Engine:
                 # NULL here never unlearns it: the upsert COALESCEs onto what is
                 # stored, so a device seen on a state topic between announces keeps
                 # the identity that makes a rename recognisable.
-                await conn.execute(_UPSERT_DEVICE, update.device, update.adapter,
-                                   update.device_name, None, None)
+                await conn.execute(
+                    _UPSERT_DEVICE, update.device, update.adapter, update.device_name, None, None
+                )
             applied = await conn.fetchval(
                 _UPSERT_STATE,
                 update.entity_id,
@@ -580,7 +652,9 @@ class Engine:
 
         # The event is now committed to the outbox — OutboxRelay owns publishing it.
         # Append to the history firehose (buffered; never blocks projection).
-        self._history.enqueue(update.entity_id, update.capability, update.adapter, value, update.ts_ns)
+        self._history.enqueue(
+            update.entity_id, update.capability, update.adapter, value, update.ts_ns
+        )
         self._accepted += 1
 
     async def on_command(self, command: Command) -> None:
@@ -601,8 +675,12 @@ class Engine:
         if house_state and self._house_state_recorded.get(command.entity_id) == args:
             return
         await self._history.insert_command(
-            command.entity_id, command.capability, command.command,
-            command.source, args, command.ts_ns,
+            command.entity_id,
+            command.capability,
+            command.command,
+            command.source,
+            args,
+            command.ts_ns,
         )
         if house_state:
             self._house_state_recorded[command.entity_id] = args
@@ -628,9 +706,10 @@ class Engine:
         async with self._pool.acquire() as conn, conn.transaction():
             rows = await conn.fetch(
                 "SELECT entity_id FROM entities WHERE entity_id = $1 OR starts_with(entity_id, $2)",
-                old_prefix, old_prefix + ":")
-            mapping = {r["entity_id"]: new_prefix + r["entity_id"][len(old_prefix):]
-                       for r in rows}
+                old_prefix,
+                old_prefix + ":",
+            )
+            mapping = {r["entity_id"]: new_prefix + r["entity_id"][len(old_prefix) :] for r in rows}
             if not mapping:
                 return False
 
@@ -639,29 +718,43 @@ class Engine:
             # say so, leaving the duplicate to be reported by the orphan scan.
             clash = await conn.fetchval(
                 "SELECT count(*) FROM entities WHERE entity_id = ANY($1::text[])",
-                list(mapping.values()))
+                list(mapping.values()),
+            )
             if clash:
-                log.error("refusing to rename %s -> %s: the new id already exists",
-                          old_prefix, new_prefix)
+                log.error(
+                    "refusing to rename %s -> %s: the new id already exists", old_prefix, new_prefix
+                )
                 return False
 
             # `current_state` follows via ON UPDATE CASCADE (migration 0070).
             for old_id, new_id in mapping.items():
                 await conn.execute(
                     "UPDATE entities SET entity_id = $2, device_key = $3 WHERE entity_id = $1",
-                    old_id, new_id, new_key)
+                    old_id,
+                    new_id,
+                    new_key,
+                )
             await conn.execute(
-                "UPDATE devices SET device_key = $2 WHERE device_key = $1", old_key, new_key)
+                "UPDATE devices SET device_key = $2 WHERE device_key = $1", old_key, new_key
+            )
 
             # A rename has to move every reference or it has moved nothing: a rule
             # left pointing at the old id keeps loading, keeps evaluating, and
             # never fires again.
             moved = await rewrite_entity_references(conn, mapping)
 
-        log.warning("device renamed: %s -> %s (%d entities, %d references rewritten)",
-                    old_prefix, new_prefix, len(mapping), moved)
+        log.warning(
+            "device renamed: %s -> %s (%d entities, %d references rewritten)",
+            old_prefix,
+            new_prefix,
+            len(mapping),
+            moved,
+        )
         await self._journal(
-            "device_renamed", new_prefix, device_key=new_key, severity="warning",
+            "device_renamed",
+            new_prefix,
+            device_key=new_key,
+            severity="warning",
             message=f"{old_prefix} -> {new_prefix}",
             data={"entities": len(mapping), "references": moved, "adapter": adapter},
         )
@@ -679,11 +772,19 @@ class Engine:
             return
         bad = _oversized_meta(info)
         if bad is not None:
-            log.warning("rejected EntityInfo %s from adapter=%s: metadata %r exceeds %d chars",
-                        info.entity_id[:80], info.adapter, bad, _MAX_META)
+            log.warning(
+                "rejected EntityInfo %s from adapter=%s: metadata %r exceeds %d chars",
+                info.entity_id[:80],
+                info.adapter,
+                bad,
+                _MAX_META,
+            )
             await self._journal(
-                "validation_rejected", f"{info.entity_id[:80]}/announce",
-                entity_id=info.entity_id[:80], device_key=info.device, severity="warning",
+                "validation_rejected",
+                f"{info.entity_id[:80]}/announce",
+                entity_id=info.entity_id[:80],
+                device_key=info.device,
+                severity="warning",
                 message=f"announce metadata {bad!r} exceeds {_MAX_META} chars",
                 data={"field": bad, "adapter": info.adapter},
             )
@@ -700,30 +801,45 @@ class Engine:
         if info.device and native_key:
             known = await self._pool.fetchval(
                 "SELECT device_key FROM devices WHERE adapter = $1 AND native_key = $2",
-                info.adapter, native_key)
+                info.adapter,
+                native_key,
+            )
             # A refused rename (the target id already exists — two devices whose
             # names slug to the same thing) must not carry the key forward:
             # recording it would violate the one-device-per-native-key index and
             # reject the whole announce, taking a working device offline over a
             # naming collision. Register it un-keyed instead — it behaves as it did
             # before this feature, and the collision is in the log, not a crash loop.
-            if (known and known != info.device
-                    and not await self._rename_device(known, info.device, info.adapter)):
+            if (
+                known
+                and known != info.device
+                and not await self._rename_device(known, info.device, info.adapter)
+            ):
                 native_key = None
 
         # Seed a concrete canonical type from the adapter's hint or the caps. The
         # upsert only applies it when the entity has none yet (never clobbers).
         seed_type = resolve_device_type(info.device_type, info.capabilities)
         await self._pool.execute(
-            _UPSERT_ENTITY_INFO, info.entity_id, info.name, info.adapter,
-            info.diagnostic, info.device, seed_type, json.dumps(info.capabilities),
+            _UPSERT_ENTITY_INFO,
+            info.entity_id,
+            info.name,
+            info.adapter,
+            info.diagnostic,
+            info.device,
+            seed_type,
+            json.dumps(info.capabilities),
             _effective_category(info.diagnostic, info.category),
         )
         # The device's friendly name lives once, in `devices` — not on the entity.
         if info.device:
             await self._pool.execute(
-                _UPSERT_DEVICE, info.device, info.adapter, info.device_name,
-                native_key, info.site,
+                _UPSERT_DEVICE,
+                info.device,
+                info.adapter,
+                info.device_name,
+                native_key,
+                info.site,
             )
 
 
@@ -765,8 +881,9 @@ async def _state_backlog(bus: Bus) -> int:
         return -1
 
 
-async def _on_stats(bus: Bus, engine: Engine, relay: OutboxRelay, history: HistoryWriter,
-                    started: float, msg) -> None:
+async def _on_stats(
+    bus: Bus, engine: Engine, relay: OutboxRelay, history: HistoryWriter, started: float, msg
+) -> None:
     """Live throughput counters + JetStream backlog + history buffer health, so the
     API/System page (and any metrics scraper) can surface what until now only
     reached the logs."""
@@ -808,13 +925,18 @@ class _HealthGate:
     def judge(self, history: HistoryWriter, relay: OutboxRelay) -> None:
         if history.schema_broken:
             if not self.schema_reported:
-                log.error("engine reporting UNHEALTHY — clickhouse history schema "
-                          "could not be applied; state projection continues")
+                log.error(
+                    "engine reporting UNHEALTHY — clickhouse history schema "
+                    "could not be applied; state projection continues"
+                )
                 self.schema_reported = True
         elif relay.stuck():
             if not self.outbox_reported:
-                log.error("engine reporting UNHEALTHY — the outbox has not drained for %.0f s; "
-                          "committed state events are not being announced", _OUTBOX_STUCK_S)
+                log.error(
+                    "engine reporting UNHEALTHY — the outbox has not drained for %.0f s; "
+                    "committed state events are not being announced",
+                    _OUTBOX_STUCK_S,
+                )
                 self.outbox_reported = True
         else:
             if self.outbox_reported:
@@ -839,8 +961,9 @@ async def _open_relay(bus: Bus, pool: asyncpg.Pool) -> tuple[OutboxRelay, asyncp
     return relay, listener
 
 
-async def _supervise(bus: Bus, engine: Engine, relay: OutboxRelay, history: HistoryWriter,
-                     stop: asyncio.Event) -> None:
+async def _supervise(
+    bus: Bus, engine: Engine, relay: OutboxRelay, history: HistoryWriter, stop: asyncio.Event
+) -> None:
     loop = asyncio.get_running_loop()
     gate = _HealthGate()
     await serve_liveness(bus, "engine", gate.health)
@@ -865,8 +988,13 @@ async def _supervise(bus: Bus, engine: Engine, relay: OutboxRelay, history: Hist
         # Light heartbeat with throughput counters — the seed of the
         # `dida.stats.*` observability surface (BABA pattern).
         if now - last_log > 60:
-            log.info("alive — accepted=%d rejected=%d stale=%d backlog=%d",
-                     engine._accepted, engine._rejected, engine._stale, await _state_backlog(bus))
+            log.info(
+                "alive — accepted=%d rejected=%d stale=%d backlog=%d",
+                engine._accepted,
+                engine._rejected,
+                engine._stale,
+                await _state_backlog(bus),
+            )
             last_log = now
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), timeout=5)
@@ -909,8 +1037,10 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    await bus.nc.subscribe("dida.engine.stats", cb=functools.partial(
-        _on_stats, bus, engine, relay, history, loop.time()))
+    await bus.nc.subscribe(
+        "dida.engine.stats",
+        cb=functools.partial(_on_stats, bus, engine, relay, history, loop.time()),
+    )
 
     flusher = spawn(_flush_loop(history, stop), log=log, name="history flush loop")
     draining = spawn(relay.run(stop), log=log, name="outbox relay")

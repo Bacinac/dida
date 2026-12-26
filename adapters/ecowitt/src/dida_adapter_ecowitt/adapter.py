@@ -16,14 +16,14 @@ _NUM = re.compile(r"[-+]?\d*\.?\d+")
 
 # Ecowitt `common_list` id -> canonical capability (outdoor entity).
 COMMON_CAPS: dict[str, str] = {
-    "0x02": "temperature",      # outdoor temp
-    "0x07": "humidity",          # outdoor humidity
-    "0x15": "solar_radiation",   # W/m²
+    "0x02": "temperature",  # outdoor temp
+    "0x07": "humidity",  # outdoor humidity
+    "0x15": "solar_radiation",  # W/m²
     "0x17": "uv_index",
-    "0x0b": "wind_speed",        # m/s
-    "0x0c": "wind_gust",         # m/s, peak of the current window
-    "0x0a": "wind_direction",    # degrees from north
-    "0x03": "dew_point",         # °C
+    "0x0b": "wind_speed",  # m/s
+    "0x0c": "wind_gust",  # m/s, peak of the current window
+    "0x0a": "wind_direction",  # degrees from north
+    "0x03": "dew_point",  # °C
 }
 # What the gateway also serves and this deliberately does NOT take: `3` (feels-like)
 # and `5` (vapour pressure deficit) are arithmetic on temperature and humidity we
@@ -62,15 +62,15 @@ def _in_to_mm(v: object) -> float:
 
 # Ecowitt push field (imperial) -> (entity suffix, capability, converter to metric).
 _PUSH_MAP: dict[str, tuple[str, str, object]] = {
-    "tempf":          ("outdoor", "temperature", _f_to_c),
-    "humidity":       ("outdoor", "humidity", float),
-    "baromrelin":     ("outdoor", "pressure", _inhg_to_hpa),
-    "windspeedmph":   ("outdoor", "wind_speed", _mph_to_ms),
+    "tempf": ("outdoor", "temperature", _f_to_c),
+    "humidity": ("outdoor", "humidity", float),
+    "baromrelin": ("outdoor", "pressure", _inhg_to_hpa),
+    "windspeedmph": ("outdoor", "wind_speed", _mph_to_ms),
     "solarradiation": ("outdoor", "solar_radiation", float),
-    "uv":             ("outdoor", "uv_index", float),
-    "rainratein":     ("outdoor", "rain_rate", _in_to_mm),
-    "tempinf":        ("indoor", "temperature", _f_to_c),
-    "humidityin":     ("indoor", "humidity", float),
+    "uv": ("outdoor", "uv_index", float),
+    "rainratein": ("outdoor", "rain_rate", _in_to_mm),
+    "tempinf": ("indoor", "temperature", _f_to_c),
+    "humidityin": ("indoor", "humidity", float),
 }
 
 
@@ -133,10 +133,16 @@ class EcowittAdapter:
         await self._start_push_server()
         if not self._hosts:
             self._set_source("push", True, f"push :{PUSH_PORT}")
-            log.info("ecowitt: no poll gateways — push receiver only on :%d%s", PUSH_PORT, PUSH_PATH)
+            log.info(
+                "ecowitt: no poll gateways — push receiver only on :%d%s", PUSH_PORT, PUSH_PATH
+            )
             await asyncio.Event().wait()
             return
-        log.info("ecowitt adapter starting for %d gateway(s): %s", len(self._hosts), ", ".join(self._hosts))
+        log.info(
+            "ecowitt adapter starting for %d gateway(s): %s",
+            len(self._hosts),
+            ", ".join(self._hosts),
+        )
         await asyncio.gather(*(self._poll_gateway(h) for h in self._hosts))
 
     async def _start_push_server(self) -> None:
@@ -159,7 +165,9 @@ class EcowittAdapter:
         try:
             data = dict(await request.post())
         except Exception as exc:
-            log.debug("ecowitt push: undecodable upload from %s: %s", request.remote, exc, exc_info=True)
+            log.debug(
+                "ecowitt push: undecodable upload from %s: %s", request.remote, exc, exc_info=True
+            )
             data = {}
         if data:
             self._emit_push(data)
@@ -176,7 +184,10 @@ class EcowittAdapter:
             return station in allow
         if not self._pinned_station:
             self._pinned_station = station
-            log.info("ecowitt push: pinned station %r (set `stations` in Settings to allow others)", station)
+            log.info(
+                "ecowitt push: pinned station %r (set `stations` in Settings to allow others)",
+                station,
+            )
         return station == self._pinned_station
 
     def _emit_push(self, data: dict) -> None:
@@ -189,8 +200,11 @@ class EcowittAdapter:
         if not self._push_allowed(station):
             if station not in self._rejected_warned:
                 self._rejected_warned.add(station)
-                log.warning("ecowitt push: ignoring station %r — not in the allowed/pinned set "
-                            "(add it to `stations` in Settings → Adapters)", station)
+                log.warning(
+                    "ecowitt push: ignoring station %r — not in the allowed/pinned set "
+                    "(add it to `stations` in Settings → Adapters)",
+                    station,
+                )
             return
         ts = time.time_ns()
         for field, (suffix, cap, conv) in _PUSH_MAP.items():
@@ -199,15 +213,26 @@ class EcowittAdapter:
                 continue
             try:
                 value = conv(raw)
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 continue
             entity_id = f"{NAMESPACE}:{station}:{suffix}"
-            spawn(self._bus.publish_state(StateUpdate(
-                entity_id=entity_id, capability=cap, value=value, adapter=NAMESPACE,
-                ts_ns=ts, name=f"{station.upper()} {suffix.title()}",
-                # outdoor + indoor are facets of ONE station → one named card.
-                device=f"{NAMESPACE}:{station}", device_name=station.upper(),
-            )), log=log, name=f"publish {entity_id}")
+            spawn(
+                self._bus.publish_state(
+                    StateUpdate(
+                        entity_id=entity_id,
+                        capability=cap,
+                        value=value,
+                        adapter=NAMESPACE,
+                        ts_ns=ts,
+                        name=f"{station.upper()} {suffix.title()}",
+                        # outdoor + indoor are facets of ONE station → one named card.
+                        device=f"{NAMESPACE}:{station}",
+                        device_name=station.upper(),
+                    )
+                ),
+                log=log,
+                name=f"publish {entity_id}",
+            )
         self._set_source("push", True, f"push {station}")
         self._last_push[station] = time.monotonic()
         spawn(self._reach_verdict(station, True), log=log, name=f"reach {station}")
@@ -234,7 +259,8 @@ class EcowittAdapter:
                 quiet = now - seen
                 if quiet > PUSH_STALE_S:
                     await self._reach_verdict(
-                        station, False, f"no upload for {int(quiet // 60)} min")
+                        station, False, f"no upload for {int(quiet // 60)} min"
+                    )
 
     async def _get(self, ip: str, path: str) -> object:
         import aiohttp
@@ -260,7 +286,13 @@ class EcowittAdapter:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                log.warning("ecowitt %s: identify failed: %s (retry in %ds)", ip, exc, backoff, exc_info=True)
+                log.warning(
+                    "ecowitt %s: identify failed: %s (retry in %ds)",
+                    ip,
+                    exc,
+                    backoff,
+                    exc_info=True,
+                )
                 self._set_source(ip, False, f"{ip} unreachable")
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 60)
@@ -318,12 +350,23 @@ class EcowittAdapter:
         # and it self-heals the boot race (a lost first publish lands next tick).
         for suffix, cap, value in readings:
             entity_id = f"{NAMESPACE}:{gw}:{suffix}"
-            spawn(self._bus.publish_state(StateUpdate(
-                entity_id=entity_id, capability=cap, value=value, adapter=NAMESPACE,
-                ts_ns=time.time_ns(), name=f"{gw.upper()} {suffix.title()}",
-                # outdoor + indoor are facets of ONE gateway → one named card.
-                device=f"{NAMESPACE}:{gw}", device_name=gw.upper(),
-            )), log=log, name=f"publish {entity_id}")
+            spawn(
+                self._bus.publish_state(
+                    StateUpdate(
+                        entity_id=entity_id,
+                        capability=cap,
+                        value=value,
+                        adapter=NAMESPACE,
+                        ts_ns=time.time_ns(),
+                        name=f"{gw.upper()} {suffix.title()}",
+                        # outdoor + indoor are facets of ONE gateway → one named card.
+                        device=f"{NAMESPACE}:{gw}",
+                        device_name=gw.upper(),
+                    )
+                ),
+                log=log,
+                name=f"publish {entity_id}",
+            )
 
     async def handle_command(self, command: Command) -> None:
         return  # read-only sensors

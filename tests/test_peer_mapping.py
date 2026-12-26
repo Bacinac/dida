@@ -9,6 +9,7 @@ until it is set, and mirrored counters that never enter this house's energy tota
 
 Pure — no bus, no HTTP. Runs in the api image via the working-tree path.
 """
+
 import pytest
 from dida_adapter_peer.adapter import (
     PeerAdapter,
@@ -23,8 +24,10 @@ from dida_adapter_peer.adapter import (
 from dida_api.energy import _suggest_roles
 from dida_core import Command, CommandRejected
 
-CABIN = ('[{"name": "Cabin", "api_url": "https://example.org/api/", "username": "peer", '
-        '"password": "s3cret", "entities": ["iammeter:*"]}]')
+CABIN = (
+    '[{"name": "Cabin", "api_url": "https://example.org/api/", "username": "peer", '
+    '"password": "s3cret", "entities": ["iammeter:*"]}]'
+)
 
 
 def test_parse_sites_keeps_usable_locations():
@@ -36,19 +39,30 @@ def test_parse_sites_keeps_usable_locations():
 def test_parse_sites_drops_what_cannot_connect():
     """A location without an address or a user can only fail; it is dropped here and
     named on the badge, never carried as a half-live connection."""
-    for raw in ('[{"name": "X"}]', '[{"api_url": "https://e/api", "username": "u"}]',
-                '[{"name": "X", "api_url": "https://e/api"}]', "not json", '{"name": "X"}', ""):
+    for raw in (
+        '[{"name": "X"}]',
+        '[{"api_url": "https://e/api", "username": "u"}]',
+        '[{"name": "X", "api_url": "https://e/api"}]',
+        "not json",
+        '{"name": "X"}',
+        "",
+    ):
         assert parse_sites(raw) == [], raw
 
 
 def test_ids_are_namespaced_per_location():
     """The whole point: the same remote id at two houses must never be one entity."""
-    assert local_id("cabin", "iammeter:meter:power", "iammeter:meter") == \
-        "peer:cabin_iammeter_meter:power"
-    assert local_id("seaside", "iammeter:meter:power", "iammeter:meter") == \
-        "peer:seaside_iammeter_meter:power"
-    assert local_id("cabin", "iammeter:meter:power") == "peer:cabin_iammeter_meter:power", \
+    assert (
+        local_id("cabin", "iammeter:meter:power", "iammeter:meter")
+        == "peer:cabin_iammeter_meter:power"
+    )
+    assert (
+        local_id("seaside", "iammeter:meter:power", "iammeter:meter")
+        == "peer:seaside_iammeter_meter:power"
+    )
+    assert local_id("cabin", "iammeter:meter:power") == "peer:cabin_iammeter_meter:power", (
         "device_key is optional — it falls back to the id minus its facet"
+    )
 
 
 def test_facet_stays_the_last_segment():
@@ -57,10 +71,13 @@ def test_facet_stays_the_last_segment():
     entity of a house collapses into one 'device'."""
     eid = local_id("cabin", "iammeter:meter:import_energy", "iammeter:meter")
     assert eid.rsplit(":", 1)[-1] == "import_energy"
-    assert device_id("cabin", "iammeter:meter:import_energy", "iammeter:meter") == \
-        "peer:cabin_iammeter_meter"
-    assert device_id("cabin", "iammeter:meter:power", "iammeter:meter") == \
-        device_id("cabin", "iammeter:meter:voltage", "iammeter:meter"), "one card per device"
+    assert (
+        device_id("cabin", "iammeter:meter:import_energy", "iammeter:meter")
+        == "peer:cabin_iammeter_meter"
+    )
+    assert device_id("cabin", "iammeter:meter:power", "iammeter:meter") == device_id(
+        "cabin", "iammeter:meter:voltage", "iammeter:meter"
+    ), "one card per device"
 
 
 def test_device_level_entity_keeps_a_facet():
@@ -107,8 +124,15 @@ class _Status:
 def _adapter_with_cabin(patterns=("iammeter:*",)):
     a = PeerAdapter()
     a.status = _Status()
-    site = _Site({"name": "Cabin", "api_url": "https://example.org/api",
-                  "username": "peer", "password": "x", "entities": list(patterns)})
+    site = _Site(
+        {
+            "name": "Cabin",
+            "api_url": "https://example.org/api",
+            "username": "peer",
+            "password": "x",
+            "entities": list(patterns),
+        }
+    )
     site.remote_of = {"peer:cabin_iammeter_meter:power": "iammeter:meter:power"}
     site.mirrored, site.available = 1, 55
     a._sites = {site.key: site}
@@ -168,8 +192,12 @@ def test_a_mirrored_meter_is_not_this_house_energy():
     """The guard that matters: the role heuristic reads any `*_energy` leaf on a grid
     meter as import/export, so without this a second building's grid draw would be
     summed into this one's consumption."""
-    ids = ["iammeter:meter:import_energy", "iammeter:meter:export_energy",
-           "peer:cabin_iammeter_meter:import_energy", "peer:cabin_iammeter_meter:export_energy"]
+    ids = [
+        "iammeter:meter:import_energy",
+        "iammeter:meter:export_energy",
+        "peer:cabin_iammeter_meter:import_energy",
+        "peer:cabin_iammeter_meter:export_energy",
+    ]
     roles = _suggest_roles(ids)
     assert roles["iammeter:meter:import_energy"] == "grid_import", "our own meter is unaffected"
     assert roles["iammeter:meter:export_energy"] == "grid_export"
@@ -186,9 +214,15 @@ async def test_a_mirrored_device_is_announced_as_standing_at_its_location():
             announced.append(info)
 
     a._bus = Bus()
-    await a._announce(site, "iammeter:meter:power", {"entity_id": "iammeter:meter:power",
-                                                     "device_key": "iammeter:meter",
-                                                     "capabilities": ["power"]})
+    await a._announce(
+        site,
+        "iammeter:meter:power",
+        {
+            "entity_id": "iammeter:meter:power",
+            "device_key": "iammeter:meter",
+            "capabilities": ["power"],
+        },
+    )
     assert [i.site for i in announced] == ["Cabin"]
 
 
@@ -274,7 +308,9 @@ async def test_a_house_held_half_by_its_emergency_install_goes_red():
     assert a.status.state == "ok", "one reading is a blip, as a miss is"
     await a._watch_once(site)
     assert a.status.state == "error"
-    assert a.status.detail == "Home: emergency install holding it, not running: engine, adapter-notify"
+    assert (
+        a.status.detail == "Home: emergency install holding it, not running: engine, adapter-notify"
+    )
 
 
 async def test_a_house_held_whole_by_its_emergency_install_stays_green_and_says_so():

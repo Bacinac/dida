@@ -12,6 +12,7 @@ Run directly in the automation image:
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/automation:latest \
       -c "python -m pytest tests/test_starlark_worker.py"
 """
+
 import io
 import json
 import struct
@@ -53,15 +54,22 @@ def test_handle_set_state_returns_states():
 
 
 def test_handle_branches_on_injected_event_and_snapshot():
-    script = 'if event["value"] and state("sensor:lux", "illuminance") < 10:\n    turn_on("mqtt:lamp")'
+    script = (
+        'if event["value"] and state("sensor:lux", "illuminance") < 10:\n    turn_on("mqtt:lamp")'
+    )
     resp = worker._handle(
         {"script": script, "event": {"value": True}, "snapshot": [["sensor:lux", "illuminance", 5]]}
     )
-    assert resp["emitted"] == [["mqtt:lamp", "on_off", "turn_on", {}]], \
+    assert resp["emitted"] == [["mqtt:lamp", "on_off", "turn_on", {}]], (
         "snapshot rows rebuild into state() lookups and the branch fires"
+    )
 
     resp = worker._handle(
-        {"script": script, "event": {"value": True}, "snapshot": [["sensor:lux", "illuminance", 500]]}
+        {
+            "script": script,
+            "event": {"value": True},
+            "snapshot": [["sensor:lux", "illuminance", 500]],
+        }
     )
     assert resp["emitted"] == [], "condition not met → nothing emitted"
 
@@ -77,7 +85,9 @@ def test_handle_syntax_error_is_reported_not_raised():
 def test_handle_runtime_error_is_reported_not_raised():
     # Compiles fine, blows up at eval (division by zero via the injected event so it
     # can't be constant-folded away). The worker catches it and reports kind=error.
-    resp = worker._handle({"script": "x = 100 // event['value']", "event": {"value": 0}, "snapshot": []})
+    resp = worker._handle(
+        {"script": "x = 100 // event['value']", "event": {"value": 0}, "snapshot": []}
+    )
     assert resp["ok"] is False, "a runtime error is reported, not raised"
     assert resp["kind"] == "error", "an eval-time failure is classified as a runtime error"
 
@@ -139,46 +149,63 @@ def test_main_survives_malformed_request_and_keeps_serving(monkeypatch):
     assert err["error"].startswith("worker:"), "the outer guard tags its own failures"
 
     ok = _read_response(out_buf)
-    assert ok["emitted"] == [["mqtt:y", "on_off", "turn_on", {}]], \
+    assert ok["emitted"] == [["mqtt:y", "on_off", "turn_on", {}]], (
         "the worker kept serving — one bad request did not take it down"
+    )
 
 
 # --- mode "value": computed-helper pure eval (no actions, returns a value) ------
 def test_handle_value_mode_returns_computed_value():
     # A computed helper reads state() and assigns `value`. mode 'value' returns it.
-    resp = worker._handle({
-        "script": 'value = "night" if state("astro:sun", "sun_elevation") < -6 else "day"',
-        "snapshot": [["astro:sun", "sun_elevation", -8.0]], "mode": "value",
-    })
+    resp = worker._handle(
+        {
+            "script": 'value = "night" if state("astro:sun", "sun_elevation") < -6 else "day"',
+            "snapshot": [["astro:sun", "sun_elevation", -8.0]],
+            "mode": "value",
+        }
+    )
     assert resp == {"ok": True, "value": "night"}, "reads state, computes, returns the value"
-    resp = worker._handle({
-        "script": 'value = "night" if state("astro:sun", "sun_elevation") < -6 else "day"',
-        "snapshot": [["astro:sun", "sun_elevation", 12.0]], "mode": "value",
-    })
+    resp = worker._handle(
+        {
+            "script": 'value = "night" if state("astro:sun", "sun_elevation") < -6 else "day"',
+            "snapshot": [["astro:sun", "sun_elevation", 12.0]],
+            "mode": "value",
+        }
+    )
     assert resp == {"ok": True, "value": "day"}, "the other branch"
 
 
 def test_value_mode_free_form_value():
     # 'text' helper: an arbitrary value composed from statuses (fully flexible).
-    resp = worker._handle({
-        "script": 'value = "Marko je " + state("virtual:daynight", "enum")',
-        "snapshot": [["virtual:daynight", "enum", "night"]], "mode": "value",
-    })
+    resp = worker._handle(
+        {
+            "script": 'value = "Marko je " + state("virtual:daynight", "enum")',
+            "snapshot": [["virtual:daynight", "enum", "night"]],
+            "mode": "value",
+        }
+    )
     assert resp == {"ok": True, "value": "Marko je night"}
 
 
 def test_value_mode_cannot_command_a_device():
     # THE loop-safety guarantee: a helper has NO action builtins. `turn_on` is not
     # even defined in value mode, so a helper structurally cannot drive a device.
-    resp = worker._handle({"script": 'turn_on("mqtt:light")\nvalue = 1', "snapshot": [], "mode": "value"})
+    resp = worker._handle(
+        {"script": 'turn_on("mqtt:light")\nvalue = 1', "snapshot": [], "mode": "value"}
+    )
     assert resp["ok"] is False, "calling an action builtin fails — it does not exist for a helper"
     assert resp["kind"] == "error"
-    resp = worker._handle({"script": 'set_state("derived:x", "boolean", True)\nvalue = 1',
-                           "snapshot": [], "mode": "value"})
+    resp = worker._handle(
+        {
+            "script": 'set_state("derived:x", "boolean", True)\nvalue = 1',
+            "snapshot": [],
+            "mode": "value",
+        }
+    )
     assert resp["ok"] is False, "set_state is unavailable too — a helper writes only its own value"
 
 
 def test_value_mode_missing_value_is_an_error():
     # A helper script that never assigns `value` is malformed — reported, not crashing.
-    resp = worker._handle({"script": 'x = 5', "snapshot": [], "mode": "value"})
+    resp = worker._handle({"script": "x = 5", "snapshot": [], "mode": "value"})
     assert resp["ok"] is False and resp["kind"] == "error", "no `value =` → a clear error"

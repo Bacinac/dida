@@ -77,6 +77,7 @@ for orphan in "$ROOT"/.cov-*; do
   kill -0 "${orphan##*-}" 2>/dev/null || rm -rf "$orphan"
 done
 rm -rf "$COV"; mkdir -p "$COV"
+# shellcheck disable=SC2329  # called from the trap strings below
 cleanup() { :; }
 trap 'cleanup; rm -rf "$COV"' EXIT
 trap 'cleanup; rm -rf "$COV"; exit 143' INT TERM HUP
@@ -108,6 +109,17 @@ $SHIPPED | tar -C "$ROOT" --null --ignore-failed-read -T - -cf - 2>/dev/null \
   | docker run --rm -i --entrypoint sh ghcr.io/google/osv-scanner:latest \
       -c "$UNPACK && /osv-scanner scan --recursive /tmp/s >/tmp/osv.txt 2>&1 || { grep -v '^Scan\|^Starting\|^End status' /tmp/osv.txt; exit 1; }" \
   || { echo "  FAILED: osv-scanner found a vulnerable dependency"; exit 1; }
+
+# What is neither Python nor TypeScript: every tracked shell script and git hook
+# (.shellcheckrc) and every Dockerfile (.hadolint.yaml). Both linters are pinned, so
+# a finding comes from a change in this tree and never from a new linter release.
+echo "== shellcheck, hadolint =="
+git -C "$ROOT" ls-files -z '*.sh' 'scripts/git-hooks/*' \
+  | xargs -0 docker run --rm -v "$ROOT:/w:ro" -w /w koalaman/shellcheck:v0.12.0 \
+  || { echo "FAILED: shellcheck found a fault in a shell script" >&2; exit 1; }
+git -C "$ROOT" ls-files -z '*Dockerfile' \
+  | xargs -0 docker run --rm -v "$ROOT:/w:ro" -w /w hadolint/hadolint:v2.16.1 hadolint \
+  || { echo "FAILED: hadolint found a fault in a Dockerfile" >&2; exit 1; }
 
 # Working-tree source roots (prepended to PYTHONPATH so they shadow the baked pkgs).
 CORE="/w/core/src"
@@ -178,13 +190,14 @@ docker run --rm -u 0:0 -v dida-uv-cache:/uvcache --entrypoint sh dida/base:lates
 # every leading underscore, which exempts private methods from F811: a second
 # `_announce` silently replaced the first and stopped the OPUS poll (23.10.2026).
 # F811 alone runs again with only bare underscores as dummies.
-echo "== uv lock --check, ruff =="
+echo "== uv lock --check, ruff check, ruff format --check =="
 $RUN dida/base:latest -c "uv lock --check --offline --directory /w \
   && uv export -q --frozen --directory /w --no-emit-workspace --only-group lint -o /tmp/lint.txt \
   && env -u UV_CONSTRAINT -u UV_OVERRIDE uv pip install -q --python /opt/venv/bin/python --target /tmp/tools --require-hashes -r /tmp/lint.txt \
   && /tmp/tools/bin/ruff check --no-cache --quiet . \
+  && /tmp/tools/bin/ruff format --check --no-cache --quiet . \
   && /tmp/tools/bin/ruff check --no-cache --quiet --select F811 --config 'lint.dummy-variable-rgx = \"^_+\$\"' ." \
-  || { echo "FAILED: uv.lock is stale (run uv lock) or ruff found an error" >&2; exit 1; }
+  || { echo "FAILED: uv.lock is stale (run uv lock), ruff found an error or a file is not formatted (ruff format)" >&2; exit 1; }
 
 echo "== core + capability + auth + permissions + energy + history + retention (api image) =="
 $RUN dida/api:latest -c "$INSTALL; export PYTHONPATH=$PP_API:/w/services/runner/src:/w/adapters/astro/src:/w/adapters/solar/src:/w/adapters/iammeter/src:/w/adapters/peer/src:/w/adapters/landroid/src:/w/adapters/virtual/src:/w/services/planvision/src COVERAGE_FILE=/w/$COVN/.coverage.api; \
@@ -270,10 +283,14 @@ done
 
 NET="dida-test-net-$$"; PGC="dida-test-pg-$$"; NATSC="dida-test-nats-$$"; CHC="dida-test-ch-$$"; ACLC="dida-test-natsacl-$$"
 KEYS="dida-test-keys-$$"; SECRET="test-fernet-secret-key-for-integration"
-PGENV="-e POSTGRES_HOST=$PGC -e POSTGRES_PORT=5432 -e POSTGRES_USER=dida -e POSTGRES_PASSWORD=test -e POSTGRES_DB=dida"
-APPENV="-e POSTGRES_HOST=$PGC -e POSTGRES_PORT=5432 -e POSTGRES_USER=dida_app -e POSTGRES_DB=dida \
-  -e POSTGRES_PASSWORD_FILE=/keys/db-dida_app/password -v $KEYS:/keys:ro"
-CHENV="-e CLICKHOUSE_HOST=$CHC -e CLICKHOUSE_PASSWORD=test"
+as_pg() {
+  docker run --rm --network "$NET" -e POSTGRES_HOST="$PGC" -e POSTGRES_PORT=5432 -e POSTGRES_USER=dida \
+    -e POSTGRES_PASSWORD=test -e POSTGRES_DB=dida "$@"
+}
+as_app() {
+  docker run --rm --network "$NET" -e POSTGRES_HOST="$PGC" -e POSTGRES_PORT=5432 -e POSTGRES_USER=dida_app \
+    -e POSTGRES_DB=dida -e POSTGRES_PASSWORD_FILE=/keys/db-dida_app/password -v "$KEYS:/keys:ro" "$@"
+}
 cleanup() {
   docker rm -f "$PGC" "$NATSC" "$CHC" "$ACLC" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true; docker volume rm "$KEYS" >/dev/null 2>&1 || true
@@ -317,18 +334,18 @@ done
 # The services log in as the house's do: the keys service writes the passwords and
 # provisions the roles on the empty database, then every suite below that stands in
 # for the engine or the api connects as dida_app, not as the superuser.
-docker run --rm --network "$NET" $PGENV -u 0:0 -e DIDA_SECRET_KEY="$SECRET" -v "$KEYS:/keys" \
+as_pg -u 0:0 -e DIDA_SECRET_KEY="$SECRET" -v "$KEYS:/keys" \
   -v "$ROOT:/w" -w /w --entrypoint sh dida/api:latest \
   -c "export PYTHONPATH=$PP_API; python -m dida_core.identity" \
   || { echo "FAILED: the keys service could not provision the database roles" >&2; exit 1; }
-docker run --rm --network "$NET" $APPENV $CHENV -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
+as_app -e CLICKHOUSE_HOST="$CHC" -e CLICKHOUSE_PASSWORD=test -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
   -e DIDA_NATS_URL="nats://$NATSC:4222" -e DIDA_MIGRATIONS_DIR=/w/db/migrations \
   -v "$ROOT:/w" -w /w --entrypoint sh dida/engine:latest \
   -c "$INSTALL; export PYTHONPATH=$PP_ENGINE:/w/services/api/src COVERAGE_FILE=/w/$COVN/.coverage.eng; \
       python -m pytest -q --no-header --cov=dida_engine --cov-report= \
         tests/test_engine_service.py tests/test_engine_projection.py tests/test_engine_lifecycle.py tests/test_history_writer.py tests/test_history_schema_fault.py tests/test_history_retry.py \
         tests/test_device_rename.py tests/test_engine_reachability.py tests/test_day_rollup.py tests/test_demo_history.py tests/test_history_maintenance.py tests/test_demo_visual.py tests/test_demo_recorder.py tests/test_demo_records.py"
-docker run --rm --network "$NET" $APPENV -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
+as_app -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
   -e DIDA_SECRET_KEY="$SECRET" \
   -v "$ROOT:/w" -w /w --entrypoint sh dida/api:latest \
   -c "$INSTALL; export PYTHONPATH=$PP_API COVERAGE_FILE=/w/$COVN/.coverage.apiint; \
@@ -350,7 +367,7 @@ docker run --rm --network "$NET" $APPENV -e UV_CACHE_DIR=/uvcache -v dida-uv-cac
 # the app role) and what each role is refused.
 echo "== database roles: hand-over and boundaries (own database) =="
 docker exec "$PGC" psql -U dida -d dida -q -c 'CREATE DATABASE didaroles' >/dev/null
-docker run --rm --network "$NET" $PGENV -e POSTGRES_DB=didaroles -e DIDA_SECRET_KEY="$SECRET" \
+as_pg -e POSTGRES_DB=didaroles -e DIDA_SECRET_KEY="$SECRET" \
   -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
   -v "$ROOT:/w" -w /w --entrypoint sh dida/api:latest \
   -c "$INSTALL; export PYTHONPATH=$PP_API COVERAGE_FILE=/w/$COVN/.coverage.roles; \
@@ -381,7 +398,7 @@ docker run --rm --network "$NET" -e DIDA_ACL_NATS="$ACLC:4222" -e DIDA_ACL_KEYS=
 echo "== migration integrity + upgrade path (own database) =="
 docker exec "$PGC" psql -U dida -d dida -q -c 'DROP DATABASE IF EXISTS didamig' >/dev/null
 docker exec "$PGC" psql -U dida -d dida -q -c 'CREATE DATABASE didamig' >/dev/null
-docker run --rm --network "$NET" $PGENV -e POSTGRES_DB=didamig \
+as_pg -e POSTGRES_DB=didamig \
   -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
   -v "$ROOT:/w" -w /w --entrypoint sh dida/api:latest \
   -c "$INSTALL; export PYTHONPATH=$PP_API COVERAGE_FILE=/w/$COVN/.coverage.mig; \
@@ -396,7 +413,7 @@ echo "== adapter mapping (per adapter image) =="
 adapter_test() {
   # Every extra file is a second suite for the same adapter (mapping + lifecycle);
   # they share one image and one coverage file, so they run in one pass.
-  local a=$1; shift
+  a="$1"; shift
   $RUN "dida/adapter-$a:latest" -c "$INSTALL; export PYTHONPATH=$CORE:/w/adapters/$a/src COVERAGE_FILE=/w/$COVN/.coverage.$a; \
     python -m pytest -q --no-header --cov=dida_adapter_$a --cov-report= tests/test_${a}_mapping.py $*"
 }
@@ -484,7 +501,7 @@ docker run --rm --pull=never --user 0 -v /var/run/docker.sock:/var/run/docker.so
 # tree holds another version than the lockfile pins (tests/npm-tree.mjs reads every
 # package; npm's own .package-lock.json said 3.2.0 over a kit 3.1.0 for two weeks),
 # so a dependency bump is tested against what it bumped to.
-NODE_AS_ME="--user $(id -u):$(id -g) -e HOME=/tmp -v $ROOT/tests/npm-tree.mjs:/npm-tree.mjs:ro"
+as_me() { docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$ROOT/tests/npm-tree.mjs:/npm-tree.mjs:ro" "$@"; }
 NPM_FRESH='{ node /npm-tree.mjs . >/dev/null 2>&1 || npm ci --no-audit --no-fund --no-update-notifier >/dev/null; } && node /npm-tree.mjs .'
 # --- matter-bridge (vitest) — the DIDA<->Matter conversions. A bug here moves a
 # real device the wrong way on a voice command with no DIDA-side symptom, so the
@@ -494,13 +511,13 @@ NPM_FRESH='{ node /npm-tree.mjs . >/dev/null 2>&1 || npm ci --no-audit --no-fund
 # call shows before a controller trips over it.
 echo ""
 echo "== matter-bridge (vitest + tsc) =="
-docker run --rm $NODE_AS_ME -v "$ROOT/services/matter-bridge:/w" -w /w node:26-slim sh -c \
+as_me -v "$ROOT/services/matter-bridge:/w" -w /w node:26-slim sh -c \
   "$NPM_FRESH && npx vitest run && npx tsc -p tsconfig.json" \
   || { echo "FAILED: matter-bridge suite" >&2; exit 1; }
 
 echo ""
 echo "== ui (vitest) =="
-docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:26-slim sh -c \
+as_me -v "$ROOT/ui:/w" -w /w node:26-slim sh -c \
   "$NPM_FRESH && npx svelte-kit sync && npx vitest run" \
   || { echo "FAILED: ui suite" >&2; exit 1; }
 
@@ -511,7 +528,7 @@ docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:26-slim sh -c \
 # clean, so this is a floor to hold rather than a backlog to burn down.
 echo ""
 echo "== ui (svelte-check) =="
-docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:26-slim sh -c \
+as_me -v "$ROOT/ui:/w" -w /w node:26-slim sh -c \
   "$NPM_FRESH && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --output human && npx tsc -p src/service-worker" \
   || { echo "FAILED: ui types" >&2; exit 1; }
 
@@ -520,14 +537,14 @@ docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w" -w /w node:26-slim sh -c \
 # journal's vocabulary to the catalogue; this reads the backend's vocabularies too.
 echo ""
 echo "== ui (words) =="
-docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/i18n/words.mjs \
+as_me -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/i18n/words.mjs \
   || { echo "FAILED: ui words" >&2; exit 1; }
 
 # --- UI (names) — the kit's rule for every product on it: a button, link or clicked
 # element has a name a screen reader can say, and a sign on its face (✕ ↻ −) is not one.
 echo ""
 echo "== ui (names) =="
-docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/kit/names.mjs ui/src \
+as_me -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/kit/names.mjs ui/src \
   || { echo "FAILED: ui names" >&2; exit 1; }
 
 # --- UI (type) — the kit's seven steps are Tailwind's text scale (app.css). A size
@@ -535,20 +552,20 @@ docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/sr
 # invites the next; above the top step is a glyph fitted to its box, not text.
 echo ""
 echo "== ui (type) =="
-docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/kit/type.mjs ui/src \
+as_me -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/kit/type.mjs ui/src \
   || { echo "FAILED: ui type" >&2; exit 1; }
 
 # --- UI (help) — the /help articles, which the assistant's explain_dida reads too:
 # every one whole in both languages, every link, Hint and page it names real.
 echo ""
 echo "== ui (help) =="
-docker run --rm $NODE_AS_ME -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/kit/articles.mjs ui/src/lib/help ui/src \
+as_me -v "$ROOT:/repo:ro" -w /repo node:26-slim node ui/src/lib/kit/articles.mjs ui/src/lib/help ui/src \
   || { echo "FAILED: ui help" >&2; exit 1; }
 
 # --- UI (kit) — the kit's own checks, tested where they run: in this product's gate.
 echo ""
 echo "== ui (kit checks) =="
-docker run --rm $NODE_AS_ME -v "$ROOT/ui:/w:ro" -w /w node:26-slim sh -c 'node --test --test-reporter=dot src/lib/kit/*.test.mjs' \
+as_me -v "$ROOT/ui:/w:ro" -w /w node:26-slim sh -c 'node --test --test-reporter=dot src/lib/kit/*.test.mjs' \
   || { echo "FAILED: ui kit checks" >&2; exit 1; }
 
 echo ""

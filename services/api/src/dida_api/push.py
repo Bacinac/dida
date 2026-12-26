@@ -77,7 +77,12 @@ class PushKeys(BaseModel):
 
 # The notify adapter POSTs to whatever endpoint is stored, so an endpoint outside
 # the browsers' own push services would turn it into a request to anywhere.
-PUSH_SERVICES = ("fcm.googleapis.com", "push.services.mozilla.com", "push.apple.com", "notify.windows.com")
+PUSH_SERVICES = (
+    "fcm.googleapis.com",
+    "push.services.mozilla.com",
+    "push.apple.com",
+    "notify.windows.com",
+)
 
 
 class PushSubscribeIn(BaseModel):
@@ -89,8 +94,11 @@ class PushSubscribeIn(BaseModel):
     def _a_browser_push_service(cls, v: str) -> str:
         parts = urlsplit(v)
         host = (parts.hostname or "").lower()
-        if parts.scheme != "https" or parts.port not in (None, 443) or not any(
-                host == s or host.endswith("." + s) for s in PUSH_SERVICES):
+        if (
+            parts.scheme != "https"
+            or parts.port not in (None, 443)
+            or not any(host == s or host.endswith("." + s) for s in PUSH_SERVICES)
+        ):
             raise ValueError("not a browser push service endpoint")
         return v
 
@@ -109,7 +117,11 @@ async def push_subscribe(
         "ON CONFLICT (endpoint) DO UPDATE SET "
         "p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, user_agent = EXCLUDED.user_agent "
         "WHERE push_subscriptions.user_id = EXCLUDED.user_id RETURNING true",
-        user.id, body.endpoint, body.keys.p256dh, body.keys.auth, ua,
+        user.id,
+        body.endpoint,
+        body.keys.p256dh,
+        body.keys.auth,
+        ua,
     )
     if not stored:
         raise Refusal(409, "push.foreign_subscription")
@@ -139,7 +151,8 @@ async def push_unsubscribe(
     # Own subscriptions only — one user can't silence another's device.
     await request.app.state.pool.execute(
         "DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id = $2",
-        body.endpoint, user.id,
+        body.endpoint,
+        user.id,
     )
 
 
@@ -156,15 +169,24 @@ async def push_test(
     (bus → notify adapter → push service → service worker)."""
     n = await request.app.state.pool.fetchval(
         "SELECT (SELECT count(*) FROM push_subscriptions WHERE user_id = $1) "
-        "     + (SELECT count(*) FROM fcm_tokens WHERE user_id = $1)", user.id
+        "     + (SELECT count(*) FROM fcm_tokens WHERE user_id = $1)",
+        user.id,
     )
     if not n:
         raise Refusal(400, "push.no_target")
-    [text] = await say(request.app.state.pool, user.locale or DEFAULT_LOCALE, Msg("Test notification"))
-    await request.app.state.bus.publish_command(await prepare_command(
-        request.app.state.pool, f"notify:{slug(user.username)}", "notify", "notify",
-        {"title": "DIDA", "message": (body.message or "").strip() or text},
-        source=f"user:{user.username}"))
+    [text] = await say(
+        request.app.state.pool, user.locale or DEFAULT_LOCALE, Msg("Test notification")
+    )
+    await request.app.state.bus.publish_command(
+        await prepare_command(
+            request.app.state.pool,
+            f"notify:{slug(user.username)}",
+            "notify",
+            "notify",
+            {"title": "DIDA", "message": (body.message or "").strip() or text},
+            source=f"user:{user.username}",
+        )
+    )
     return {"ok": True, "subscriptions": int(n)}
 
 
@@ -195,8 +217,7 @@ async def notify_targets(request: Request, _admin: AuthUser = Depends(require_ad
         u = r["username"]
         out.setdefault(f"notify:{slug(u)}", u[:1].upper() + u[1:])
     targets = [
-        {"entity_id": k, "label": v}
-        for k, v in sorted(out.items(), key=lambda kv: kv[1].lower())
+        {"entity_id": k, "label": v} for k, v in sorted(out.items(), key=lambda kv: kv[1].lower())
     ]
     if targets:
         targets.append({"entity_id": "notify:all", "label": ""})

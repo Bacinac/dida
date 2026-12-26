@@ -59,17 +59,28 @@ class MideaAdapter:
     def _build_maps(self, AC) -> None:
         M = AC.OperationalMode
         self._mode_to_str = {
-            M.COOL: "cool", M.HEAT: "heat", M.AUTO: "auto",
-            M.DRY: "dry", M.FAN_ONLY: "fan_only", M.SMART_DRY: "dry",
+            M.COOL: "cool",
+            M.HEAT: "heat",
+            M.AUTO: "auto",
+            M.DRY: "dry",
+            M.FAN_ONLY: "fan_only",
+            M.SMART_DRY: "dry",
         }
         self._str_to_mode = {
-            "cool": M.COOL, "heat": M.HEAT, "auto": M.AUTO,
-            "dry": M.DRY, "fan_only": M.FAN_ONLY,
+            "cool": M.COOL,
+            "heat": M.HEAT,
+            "auto": M.AUTO,
+            "dry": M.DRY,
+            "fan_only": M.FAN_ONLY,
         }
         F = AC.FanSpeed
         self._fan_to_str = {
-            F.AUTO: "auto", F.LOW: "low", F.MEDIUM: "medium",
-            F.HIGH: "high", F.SILENT: "silent", F.MAX: "max",
+            F.AUTO: "auto",
+            F.LOW: "low",
+            F.MEDIUM: "medium",
+            F.HIGH: "high",
+            F.SILENT: "silent",
+            F.MAX: "max",
         }
         self._str_to_fan = {v: k for k, v in self._fan_to_str.items()}
 
@@ -97,7 +108,9 @@ class MideaAdapter:
                 raise
             except Exception as exc:
                 failures += 1
-                log.warning("midea: refresh/publish failed (%d in a row): %s", failures, exc, exc_info=True)
+                log.warning(
+                    "midea: refresh/publish failed (%d in a row): %s", failures, exc, exc_info=True
+                )
                 if failures >= 3:
                     self.status.error(str(exc) or "AC unreachable")
             await asyncio.sleep(self._cfg.int("poll_seconds", 30) if self._cfg else 30)
@@ -145,10 +158,21 @@ class MideaAdapter:
                 continue
             self._last[cap] = value
             unit = "°C" if cap in ("temperature", "target_temperature") else None
-            spawn(self._bus.publish_state(StateUpdate(
-                entity_id=ENTITY_ID, capability=cap, value=value,
-                adapter=NAMESPACE, ts_ns=time.time_ns(), unit=unit, name="Air Conditioner",
-            )), log=log, name=f"publish {cap}")
+            spawn(
+                self._bus.publish_state(
+                    StateUpdate(
+                        entity_id=ENTITY_ID,
+                        capability=cap,
+                        value=value,
+                        adapter=NAMESPACE,
+                        ts_ns=time.time_ns(),
+                        unit=unit,
+                        name="Air Conditioner",
+                    )
+                ),
+                log=log,
+                name=f"publish {cap}",
+            )
 
     async def handle_command(self, command: Command) -> None:
         if command.entity_id != ENTITY_ID:

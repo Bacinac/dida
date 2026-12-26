@@ -19,6 +19,7 @@ Run inside the api image:
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_api_camera_auth.py"
 """
+
 import asyncio
 import json
 from base64 import b64decode
@@ -32,14 +33,22 @@ FAR_GO2RTC = "https://cabin.example/go2rtc"
 FAR_API = "https://cabin.example/api"
 
 HOME = {
-    "name": "Kuća", "nats_url": "nats://198.51.100.11:4222",
-    "go2rtc": GO2RTC, "go2rtc_user": "baba", "go2rtc_password": "G2PW",
-    "api_url": BABA_API, "peer_key": "PEER",
+    "name": "Kuća",
+    "nats_url": "nats://198.51.100.11:4222",
+    "go2rtc": GO2RTC,
+    "go2rtc_user": "baba",
+    "go2rtc_password": "G2PW",
+    "api_url": BABA_API,
+    "peer_key": "PEER",
 }
 FAR = {
-    "name": "Cabin", "nats_url": "nats://cabin.example:4222",
-    "go2rtc": FAR_GO2RTC, "go2rtc_user": "baba", "go2rtc_password": "FARPW",
-    "api_url": FAR_API, "peer_key": "FARPEER",
+    "name": "Cabin",
+    "nats_url": "nats://cabin.example:4222",
+    "go2rtc": FAR_GO2RTC,
+    "go2rtc_user": "baba",
+    "go2rtc_password": "FARPW",
+    "api_url": FAR_API,
+    "peer_key": "FARPEER",
 }
 
 DESC = {
@@ -163,7 +172,11 @@ def test_tile_width_is_asked_of_the_source_not_the_browser():
     assert headers(small) == headers(DESC["snapshot"])
     assert b64decode(headers(small)["Authorization"].split(" ", 1)[1]).decode() == "baba:G2PW"
     far = camera._scaled(FAR_DESC["snapshot"], 640)
-    assert headers(far, FAR_DESC) == headers(FAR_DESC["snapshot"], FAR_DESC) == {"X-Peer-Key": "FARPEER"}
+    assert (
+        headers(far, FAR_DESC)
+        == headers(FAR_DESC["snapshot"], FAR_DESC)
+        == {"X-Peer-Key": "FARPEER"}
+    )
 
 
 def test_unscalable_source_is_fetched_as_published():
@@ -207,7 +220,6 @@ def test_a_notification_frame_is_asked_for_at_phone_width(monkeypatch, tmp_path)
     assert link and (tmp_path / link.rsplit("/", 1)[1]).read_bytes() == b"\xff\xd8jpeg"
 
 
-
 def test_the_live_mp4_rides_the_media_plane_credentials():
     """The full-resolution stream is go2rtc's, like the snapshot: go2rtc's own
     basic auth on the LAN, the peer key through BABA's proxy, never the other
@@ -231,8 +243,11 @@ def test_a_descriptor_url_outside_its_location_is_not_proxied():
     """The descriptor is a bus message. One naming another host — with `auth: baba`
     and the house's site name — would otherwise have the proxy present that
     house's go2rtc password and peer key to it."""
-    forged = {**DESC, "snapshot": "http://203.0.113.9/api/frame.jpeg?src=gate",
-              "events": f"{BABA_API}/events"}
+    forged = {
+        **DESC,
+        "snapshot": "http://203.0.113.9/api/frame.jpeg?src=gate",
+        "events": f"{BABA_API}/events",
+    }
     out = _confined(forged)
     assert "snapshot" not in out and out["events"] == f"{BABA_API}/events"
 
@@ -250,10 +265,16 @@ def test_a_namespace_without_configured_locations_proxies_nothing():
 
 
 def test_frigate_is_confined_to_its_named_site(monkeypatch):
-    seed(monkeypatch, [{"name": "Seaside", "url": "https://nvr.example",
-                        "go2rtc": "https://nvr.example/go2rtc"}], adapter="frigate")
-    desc = {"site": "Seaside", "snapshot": "https://nvr.example/api/drive/latest.jpg?height=480",
-            "mp4": "https://nvr.example/go2rtc/api/stream.mp4?src=drive",
-            "events": "http://192.168.1.1/api/events"}
+    seed(
+        monkeypatch,
+        [{"name": "Seaside", "url": "https://nvr.example", "go2rtc": "https://nvr.example/go2rtc"}],
+        adapter="frigate",
+    )
+    desc = {
+        "site": "Seaside",
+        "snapshot": "https://nvr.example/api/drive/latest.jpg?height=480",
+        "mp4": "https://nvr.example/go2rtc/api/stream.mp4?src=drive",
+        "events": "http://192.168.1.1/api/events",
+    }
     out = _confined(desc, entity_id="frigate:drive")
     assert set(out) == {"site", "snapshot", "mp4"}

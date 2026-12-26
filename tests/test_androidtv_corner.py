@@ -90,7 +90,9 @@ def _rig(replies=None, *, screen_on=True, broker=None, ready=True):
 
 
 def _cmd(capability="corner", command="show", **args) -> Command:
-    return Command(entity_id=CORNER_ENTITY, capability=capability, command=command, ts_ns=1, args=args)
+    return Command(
+        entity_id=CORNER_ENTITY, capability=capability, command=command, ts_ns=1, args=args
+    )
 
 
 def _corner(a) -> dict[str, object]:
@@ -103,8 +105,11 @@ PLAYING = _said({"state": "playing", "error": "", "sound": False})
 
 # --- what travels to the box ----------------------------------------------------
 
+
 def test_an_order_cannot_end_the_shell_word():
-    line = tvapp.corner({"op": "play", "url": 'http://h/api/clip/x"; reboot #', "live": True, "sound": False})
+    line = tvapp.corner(
+        {"op": "play", "url": 'http://h/api/clip/x"; reboot #', "live": True, "sound": False}
+    )
     word = line.rsplit(" ", 1)[1]
     assert set(word) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=")
     assert ".CORNER -n biz.boskovic.dida.tv/.NotifyReceiver" in line
@@ -122,8 +127,18 @@ async def test_the_box_is_handed_the_api_link_and_nothing_else():
     await a.handle_command(_cmd(source="baba:gate"))
     assert a.broker.asked[0] == ("clip", {"source": "baba:gate"})
     (play,) = a._atv.orders
-    assert play == {"op": "play", "url": f"http://192.168.1.100:5273{CLIP}", "live": True, "sound": False}
-    assert _corner(a) == {"corner": "baba:gate", "corner_state": "starting", "corner_error": "", "corner_sound": False}
+    assert play == {
+        "op": "play",
+        "url": f"http://192.168.1.100:5273{CLIP}",
+        "live": True,
+        "sound": False,
+    }
+    assert _corner(a) == {
+        "corner": "baba:gate",
+        "corner_state": "starting",
+        "corner_error": "",
+        "corner_sound": False,
+    }
 
 
 async def test_a_film_is_not_played_as_live():
@@ -158,18 +173,31 @@ async def test_a_corner_the_app_refuses_is_a_remote_fault():
     a = _rig({"play": 'Broadcast completed: result=3, data="bad payload"'})
     with pytest.raises(CommandRejected, match="not taken"):
         await a.handle_command(_cmd(source="baba:gate"))
-    assert _corner(a) == {"corner": "", "corner_state": "failed", "corner_error": "remote", "corner_sound": False}
+    assert _corner(a) == {
+        "corner": "",
+        "corner_state": "failed",
+        "corner_error": "remote",
+        "corner_sound": False,
+    }
 
 
 async def test_the_screen_entity_does_not_take_a_corner():
     a = _rig({"play": PLAYING})
     with pytest.raises(CommandRejected):
-        await a.handle_command(Command(entity_id=SCREEN_ENTITY, capability="corner", command="show",
-                                       ts_ns=1, args={"source": "baba:gate"}))
+        await a.handle_command(
+            Command(
+                entity_id=SCREEN_ENTITY,
+                capability="corner",
+                command="show",
+                ts_ns=1,
+                args={"source": "baba:gate"},
+            )
+        )
     assert a._atv.orders == []
 
 
 # --- sound and close ------------------------------------------------------------
+
 
 async def test_sound_is_asked_for_on_its_own():
     a = _rig({"play": PLAYING, "sound": _said({"state": "playing", "sound": True})})
@@ -196,13 +224,17 @@ async def test_close_empties_the_corner():
 
 # --- following what the box says --------------------------------------------------
 
-@pytest.mark.parametrize("status, state, error, source", [
-    ({"state": "playing"}, "playing", "", "baba:gate"),
-    ({"state": "buffering"}, "starting", "", "baba:gate"),
-    ({"state": "error", "error": "ERROR_CODE_IO_BAD_HTTP_STATUS: 404"}, "failed", "source", ""),
-    ({"state": "ended"}, "idle", "", ""),
-    ({"state": "idle"}, "failed", "remote", ""),
-])
+
+@pytest.mark.parametrize(
+    "status, state, error, source",
+    [
+        ({"state": "playing"}, "playing", "", "baba:gate"),
+        ({"state": "buffering"}, "starting", "", "baba:gate"),
+        ({"state": "error", "error": "ERROR_CODE_IO_BAD_HTTP_STATUS: 404"}, "failed", "source", ""),
+        ({"state": "ended"}, "idle", "", ""),
+        ({"state": "idle"}, "failed", "remote", ""),
+    ],
+)
 async def test_the_corner_follows_the_box(status, state, error, source):
     a = _rig({"play": PLAYING, "status": _said(status)})
     await a.handle_command(_cmd(source="baba:gate"))

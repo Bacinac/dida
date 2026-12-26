@@ -28,7 +28,7 @@ import struct
 import zlib
 from dataclasses import dataclass
 
-MIN_ZONE_MM = 300.0      # the robot refuses anything under ~2 cells; keep clear of it
+MIN_ZONE_MM = 300.0  # the robot refuses anything under ~2 cells; keep clear of it
 MAX_ZONE_MM = 8000.0
 
 
@@ -38,10 +38,22 @@ class MapError(Exception):
 
 # The room "name" is a TYPE the owner picks in the app; this is that vocabulary.
 ROOM_TYPES: dict[int, str] = {
-    0: "Room", 1: "Living Room", 2: "Primary Bedroom", 3: "Study", 4: "Kitchen",
-    5: "Dining Hall", 6: "Bathroom", 7: "Balcony", 8: "Corridor", 9: "Utility Room",
-    10: "Closet", 11: "Meeting Room", 12: "Office", 13: "Fitness Area",
-    14: "Recreation Area", 15: "Secondary Bedroom",
+    0: "Room",
+    1: "Living Room",
+    2: "Primary Bedroom",
+    3: "Study",
+    4: "Kitchen",
+    5: "Dining Hall",
+    6: "Bathroom",
+    7: "Balcony",
+    8: "Corridor",
+    9: "Utility Room",
+    10: "Closet",
+    11: "Meeting Room",
+    12: "Office",
+    13: "Fitness Area",
+    14: "Recreation Area",
+    15: "Secondary Bedroom",
 }
 
 
@@ -65,7 +77,7 @@ class MapFrame:
     origin: tuple[int, int]
     charger: tuple[int, int]
     rooms: tuple[Room, ...] = ()
-    cells: bytes = b""     # the grid, CROPPED to what the robot has actually seen
+    cells: bytes = b""  # the grid, CROPPED to what the robot has actually seen
 
     def room(self, room_id: int) -> Room | None:
         return next((r for r in self.rooms if r.id == room_id), None)
@@ -73,9 +85,11 @@ class MapFrame:
 
 def _entry_charger(entry: dict) -> tuple[int, int] | None:
     try:
-        raw = zlib.decompress(base64.urlsafe_b64decode(entry["map"] + "=" * (-len(entry["map"]) % 4)))
+        raw = zlib.decompress(
+            base64.urlsafe_b64decode(entry["map"] + "=" * (-len(entry["map"]) % 4))
+        )
         return (struct.unpack_from("<h", raw, 11)[0], struct.unpack_from("<h", raw, 13)[0])
-    except (KeyError, TypeError, ValueError, struct.error, zlib.error):
+    except KeyError, TypeError, ValueError, struct.error, zlib.error:
         return None
 
 
@@ -101,13 +115,15 @@ def pick_map(blob: bytes, charger: tuple[int, int] | None = None) -> tuple[dict,
             raise MapError("the account has no saved map yet")
         entry = maps[0]
         if charger is not None:
+
             def distance(candidate: dict) -> float:
                 own = _entry_charger(candidate)
                 if own is None:
                     return float("inf")
                 return ((own[0] - charger[0]) ** 2 + (own[1] - charger[1]) ** 2) ** 0.5
+
             nearest = min(maps, key=distance)
-            if distance(nearest) < 1000:      # the dock never moves a metre on its own
+            if distance(nearest) < 1000:  # the dock never moves a metre on its own
                 entry = nearest
     except MapError:
         raise
@@ -122,7 +138,9 @@ def decode_map(blob: bytes, charger: tuple[int, int] | None = None) -> MapFrame:
     and charger win over the header when present (the app trusts those)."""
     try:
         entry, _key = pick_map(blob, charger)
-        raw = zlib.decompress(base64.urlsafe_b64decode(entry["map"] + "=" * (-len(entry["map"]) % 4)))
+        raw = zlib.decompress(
+            base64.urlsafe_b64decode(entry["map"] + "=" * (-len(entry["map"]) % 4))
+        )
     except MapError:
         raise
     except Exception as exc:  # malformed download, empty map, changed envelope
@@ -140,16 +158,16 @@ def decode_map(blob: bytes, charger: tuple[int, int] | None = None) -> MapFrame:
     charger = (i16(11), i16(13))
 
     extra: dict = {}
-    tail = raw[27 + width * height:]
+    tail = raw[27 + width * height :]
     try:
         text = tail.decode("utf-8", "replace")
-        extra = json.loads(text[text.index("{"):text.rindex("}") + 1])
+        extra = json.loads(text[text.index("{") : text.rindex("}") + 1])
     except ValueError:
         extra = {}
-    origin = tuple(extra.get("origin") or origin)        # type: ignore[assignment]
-    charger = tuple(extra.get("charger") or charger)     # type: ignore[assignment]
+    origin = tuple(extra.get("origin") or origin)  # type: ignore[assignment]
+    charger = tuple(extra.get("charger") or charger)  # type: ignore[assignment]
 
-    grid_bytes = raw[27:27 + width * height]
+    grid_bytes = raw[27 : 27 + width * height]
 
     # CROP to what the robot has actually driven through. The robot's canvas is
     # bigger than the house — it leaves room to grow — and an overlay padded with
@@ -168,7 +186,7 @@ def decode_map(blob: bytes, charger: tuple[int, int] | None = None) -> MapFrame:
     cells = bytearray(crop_w * crop_h)
     for row in range(crop_h):
         start = (top_c + row) * width + left_c
-        cells[row * crop_w:(row + 1) * crop_w] = grid_bytes[start:start + crop_w]
+        cells[row * crop_w : (row + 1) * crop_w] = grid_bytes[start : start + crop_w]
     origin = (origin[0] + left_c * grid, origin[1] + top_c * grid)
 
     # A cell carries its room in the low six bits; the seventh marks carpet and the
@@ -189,12 +207,14 @@ def decode_map(blob: bytes, charger: tuple[int, int] | None = None) -> MapFrame:
     rooms = []
     for room_id, (sx, sy, n) in sorted(sums.items()):
         kind = int((seg_inf.get(str(room_id)) or {}).get("type", 0))
-        rooms.append(Room(
-            id=room_id,
-            name=ROOM_TYPES.get(kind, "Room"),
-            centre=(origin[0] + (sx / n) * grid, origin[1] + (sy / n) * grid),
-            area_m2=round(n * (grid / 1000) ** 2, 1),
-        ))
+        rooms.append(
+            Room(
+                id=room_id,
+                name=ROOM_TYPES.get(kind, "Room"),
+                centre=(origin[0] + (sx / n) * grid, origin[1] + (sy / n) * grid),
+                area_m2=round(n * (grid / 1000) ** 2, 1),
+            )
+        )
     return MapFrame(grid, crop_w, crop_h, origin, charger, tuple(rooms), bytes(cells))
 
 
@@ -214,7 +234,7 @@ class Placement:
     w: float
     rotation: float = 0.0
     mirrored: bool = False
-    floor: str = ""        # which storey of OUR plan this map belongs to
+    floor: str = ""  # which storey of OUR plan this map belongs to
 
     def height_on_plan(self, frame: MapFrame) -> float:
         return self.w * (frame.height / frame.width)
@@ -231,8 +251,10 @@ class Placement:
         if self.mirrored:
             u = 1.0 - u
         v = (ry + h / 2) / h
-        return (frame.origin[0] + u * frame.width * frame.grid_mm,
-                frame.origin[1] + v * frame.height * frame.grid_mm)
+        return (
+            frame.origin[0] + u * frame.width * frame.grid_mm,
+            frame.origin[1] + v * frame.height * frame.grid_mm,
+        )
 
     @staticmethod
     def load(raw: str, map_key: str = "") -> Placement | None:
@@ -245,12 +267,16 @@ class Placement:
             d = store.get(map_key) if isinstance(store, dict) and "x" not in store else store
             if d is None:
                 return None
-            return Placement(float(d["x"]), float(d["y"]), float(d["w"]),
-                             float(d.get("rotation", 0)), bool(d.get("mirrored", False)),
-                             str(d.get("floor", "")))
+            return Placement(
+                float(d["x"]),
+                float(d["y"]),
+                float(d["w"]),
+                float(d.get("rotation", 0)),
+                bool(d.get("mirrored", False)),
+                str(d.get("floor", "")),
+            )
         except Exception as exc:
             raise MapError(f"unreadable placement: {exc}") from exc
-
 
 
 # ── the map as a picture ──────────────────────────────────────────────────────
@@ -261,8 +287,14 @@ class Placement:
 # no imaging library for what is, in the end, a palette lookup per cell.
 
 _ROOM_COLOURS: tuple[tuple[int, int, int], ...] = (
-    (56, 152, 236), (52, 199, 143), (233, 176, 61), (214, 106, 196),
-    (231, 111, 81), (86, 160, 211), (144, 190, 109), (244, 162, 97),
+    (56, 152, 236),
+    (52, 199, 143),
+    (233, 176, 61),
+    (214, 106, 196),
+    (231, 111, 81),
+    (86, 160, 211),
+    (144, 190, 109),
+    (244, 162, 97),
 )
 _WALL = (38, 44, 56)
 
@@ -272,17 +304,23 @@ def _png(width: int, height: int, rgba: bytearray) -> bytes:
     import struct as _struct
 
     def chunk(kind: bytes, payload: bytes) -> bytes:
-        return (_struct.pack(">I", len(payload)) + kind + payload
-                + _struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF))
+        return (
+            _struct.pack(">I", len(payload))
+            + kind
+            + payload
+            + _struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+        )
 
     raw = bytearray()
     for y in range(height):
-        raw.append(0)                                   # filter: none
-        raw += rgba[y * width * 4:(y + 1) * width * 4]
-    return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", _struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
-            + chunk(b"IEND", b""))
+        raw.append(0)  # filter: none
+        raw += rgba[y * width * 4 : (y + 1) * width * 4]
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", _struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+        + chunk(b"IEND", b"")
+    )
 
 
 def all_maps(blob: bytes) -> list[tuple[str, dict]]:
@@ -312,18 +350,22 @@ def render(blob: bytes, charger: tuple[int, int] | None = None) -> tuple[bytes, 
     for index, pixel in enumerate(frame.cells):
         at = index * 4
         if pixel >> 7:
-            pixels[at:at + 4] = bytes((*_WALL, 255))
+            pixels[at : at + 4] = bytes((*_WALL, 255))
             continue
         room = pixel & 0x3F
         if not room:
-            continue                                     # never seen: stays clear
+            continue  # never seen: stays clear
         colour = _ROOM_COLOURS[(room - 1) % len(_ROOM_COLOURS)]
-        pixels[at:at + 4] = bytes((*colour, 168))
+        pixels[at : at + 4] = bytes((*colour, 168))
     return _png(width, height, pixels), frame
 
 
-def zone_for(placement: Placement, frame: MapFrame,
-             corner_a: tuple[float, float], corner_b: tuple[float, float]) -> list[int]:
+def zone_for(
+    placement: Placement,
+    frame: MapFrame,
+    corner_a: tuple[float, float],
+    corner_b: tuple[float, float],
+) -> list[int]:
     """The area drawn on the plan, as [x1, y1, x2, y2] in the robot's millimetres.
 
     Both corners go through the placement and the result is normalised AFTERWARDS: a
@@ -343,6 +385,8 @@ def zone_for(placement: Placement, frame: MapFrame,
         mid = (y1 + y2) / 2
         y1, y2 = mid - MIN_ZONE_MM / 2, mid + MIN_ZONE_MM / 2
     if x2 - x1 > MAX_ZONE_MM or y2 - y1 > MAX_ZONE_MM:
-        raise MapError("that area is larger than the robot takes in one job — draw a "
-                       "smaller one, or simply start a full clean")
+        raise MapError(
+            "that area is larger than the robot takes in one job — draw a "
+            "smaller one, or simply start a full clean"
+        )
     return [round(x1), round(y1), round(x2), round(y2)]

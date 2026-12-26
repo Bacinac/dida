@@ -33,8 +33,14 @@ class _Broker:
 
 
 def _helper(entity_id: str, capability: str, name: str, options=None, category="control") -> dict:
-    return {"entity_id": entity_id, "name": name, "capability": capability,
-            "options": options, "category": category, "default_value": None}
+    return {
+        "entity_id": entity_id,
+        "name": name,
+        "capability": capability,
+        "options": options,
+        "category": category,
+        "default_value": None,
+    }
 
 
 def _adapter(helpers: list[dict]) -> tuple[VirtualAdapter, _Bus, _Broker]:
@@ -51,7 +57,12 @@ def test_a_new_helper_is_announced_before_its_state_and_only_once():
     info, seed = bus.sent
     assert isinstance(info, EntityInfo) and isinstance(seed, StateUpdate)
     assert (info.entity_id, info.adapter, info.capabilities, info.name, info.category) == (
-        "virtual:voice_show_ema", "virtual", ["on_off"], "Voice Show Ema", "control")
+        "virtual:voice_show_ema",
+        "virtual",
+        ["on_off"],
+        "Voice Show Ema",
+        "control",
+    )
     assert (seed.capability, seed.value) == ("on_off", False)
 
     broker.state = [{"entity_id": "virtual:voice_show_ema", "capability": "on_off", "value": False}]

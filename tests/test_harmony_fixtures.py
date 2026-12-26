@@ -7,6 +7,7 @@ breaks this suite instead of passing against a stale copy.
 
 Run inside the harmony adapter image (tests/run.sh supplies DIDA_REMOTE_FIXTURES).
 """
+
 from __future__ import annotations
 
 import httpx
@@ -34,7 +35,9 @@ class StubBus:
         self.states.append(update)
 
     def values(self, entity_id: str, capability: str) -> list:
-        return [s.value for s in self.states if s.entity_id == entity_id and s.capability == capability]
+        return [
+            s.value for s in self.states if s.entity_id == entity_id and s.capability == capability
+        ]
 
 
 def _adapter() -> tuple[HarmonyAdapter, StubBus]:
@@ -62,7 +65,9 @@ def test_slot_map_fixture_routes_keys_of_the_running_activity():
     assert "ok" not in tv, "Watch TV binds no Select"
     media = build_button_map(rf, "11")
     assert media["ok"] == ("2", "Select")
-    assert all(dev and cmd for dev, cmd in media.values()), "only device_cmd bindings count (no poweroff)"
+    assert all(dev and cmd for dev, cmd in media.values()), (
+        "only device_cmd bindings count (no poweroff)"
+    )
 
 
 def test_only_the_canonical_minus_one_entry_is_the_fallback():
@@ -78,7 +83,9 @@ async def test_snapshot_frame_publishes_the_running_activity_and_seeds_the_confi
     snap = load("snapshot.json")
     assert snap["type"] == "snapshot"
     await a._on_ws(snap)
-    assert bus.values("harmony:hub", "source") == [snap["activity_state"]["activity"]] == [POWER_OFF]
+    assert (
+        bus.values("harmony:hub", "source") == [snap["activity_state"]["activity"]] == [POWER_OFF]
+    )
     rf = snap.get("rf_status")
     if isinstance(rf, dict) and rf.get("hub_config_version") is not None:
         assert a._cfg_version == rf["hub_config_version"] and not a._catalog_dirty
@@ -94,8 +101,9 @@ async def test_activity_switch_recording_publishes_each_activity_once_in_order()
         await a._on_ws(frame)
     states = [f["activity"] for f in recording if f["type"] == "activity_state"]
     assert states[0] == POWER_OFF and "10" in states and states[-1] == POWER_OFF
-    assert bus.values("harmony:hub", "source") == [POWER_OFF, "10", POWER_OFF], \
+    assert bus.values("harmony:hub", "source") == [POWER_OFF, "10", POWER_OFF], (
         "a change publishes once; progress frames publish nothing"
+    )
 
 
 async def test_button_recording_is_a_press_and_a_release_on_the_remote_entity():
@@ -123,8 +131,11 @@ async def test_connect_reads_the_hub_name_and_catalog_from_the_fixtures(monkeypa
         return httpx.Response(200, json=body) if body is not None else httpx.Response(404)
 
     real = httpx.AsyncClient
-    monkeypatch.setattr(adapter_mod.httpx, "AsyncClient",
-                        lambda **kw: real(**kw, transport=httpx.MockTransport(hub)))
+    monkeypatch.setattr(
+        adapter_mod.httpx,
+        "AsyncClient",
+        lambda **kw: real(**kw, transport=httpx.MockTransport(hub)),
+    )
     monkeypatch.setattr(adapter_mod, "set_reachable", _noop)
     a, bus = _adapter()
     a._host = "hub.test"

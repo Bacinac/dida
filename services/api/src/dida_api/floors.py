@@ -24,9 +24,11 @@ from dida_api.errors import Refusal
 router = APIRouter(tags=["floors"])
 
 _PLANVISION = os.environ.get("DIDA_PLANVISION_URL", "http://planvision:8094")
-_COLS ="id, key, name, sort_order, img_path, img_w, img_h, borders, switch_x, switch_y, marker_scale"
-_DIR = Path("/state/floorplan")            # api mounts DIDA_STATE_HOST/api → /state
-_MAX_BYTES = 25 * 1024 * 1024              # 25 MB scaffold cap
+_COLS = (
+    "id, key, name, sort_order, img_path, img_w, img_h, borders, switch_x, switch_y, marker_scale"
+)
+_DIR = Path("/state/floorplan")  # api mounts DIDA_STATE_HOST/api → /state
+_MAX_BYTES = 25 * 1024 * 1024  # 25 MB scaffold cap
 _EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 _MEDIA = {v: k for k, v in _EXT.items()}
 _SLUG = re.compile(r"[^a-z0-9]+")
@@ -52,7 +54,9 @@ def _planvision_error(e: httpx.HTTPError) -> Refusal:
     investigation to the network and the container list while the real cause — an
     image OpenCV choked on — sat in planvision's own log, unread."""
     if isinstance(e, httpx.HTTPStatusError):
-        return Refusal(502, "planvision.failed", status=e.response.status_code, detail=e.response.text[:200])
+        return Refusal(
+            502, "planvision.failed", status=e.response.status_code, detail=e.response.text[:200]
+        )
     return Refusal(502, "planvision.unreachable", detail=str(e))
 
 
@@ -81,13 +85,18 @@ async def list_floors(request: Request, _user: AuthUser = Depends(current_user))
 
 
 @router.post("/floors", status_code=201)
-async def create_floor(body: FloorIn, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> dict:
+async def create_floor(
+    body: FloorIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Add a level. Its key is a unique slug of the name (areas/entities pin to it)."""
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         base = _slugify(body.name)
-        taken = {r["key"] for r in await conn.fetch(
-            "SELECT key FROM floors WHERE key = $1 OR key LIKE $2", base, f"{base}-%")}
+        taken = {
+            r["key"]
+            for r in await conn.fetch(
+                "SELECT key FROM floors WHERE key = $1 OR key LIKE $2", base, f"{base}-%"
+            )
+        }
         key = base
         i = 2
         while key in taken:
@@ -96,14 +105,17 @@ async def create_floor(body: FloorIn, request: Request,
         nxt = await conn.fetchval("SELECT COALESCE(MAX(sort_order) + 1, 0) FROM floors")
         row = await conn.fetchrow(
             f"INSERT INTO floors (key, name, sort_order) VALUES ($1, $2, $3) RETURNING {_COLS}",  # noqa: S608
-            key, body.name.strip(), nxt,
+            key,
+            body.name.strip(),
+            nxt,
         )
     return dict(row)
 
 
 @router.patch("/floors/{floor_id}")
-async def patch_floor(floor_id: int, body: FloorPatch, request: Request,
-                      _admin: AuthUser = Depends(require_admin)) -> dict:
+async def patch_floor(
+    floor_id: int, body: FloorPatch, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Rename or reorder a floor. The key is immutable (placements reference it)."""
     fields = body.model_dump(exclude_unset=True)
     if "name" in fields and fields["name"] is not None:
@@ -112,26 +124,32 @@ async def patch_floor(floor_id: int, body: FloorPatch, request: Request,
         raise Refusal(400, "nothing_to_update")
     sets = ", ".join(f"{k} = ${i + 2}" for i, k in enumerate(fields))
     row = await request.app.state.pool.fetchrow(
-        f"UPDATE floors SET {sets} WHERE id = $1 RETURNING {_COLS}", floor_id, *fields.values())  # noqa: S608
+        f"UPDATE floors SET {sets} WHERE id = $1 RETURNING {_COLS}",  # noqa: S608
+        floor_id,
+        *fields.values(),
+    )
     if row is None:
         raise Refusal(404, "floor.not_found")
     return dict(row)
 
 
 @router.delete("/floors/{floor_id}", status_code=204)
-async def delete_floor(floor_id: int, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> None:
+async def delete_floor(
+    floor_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     """Remove a floor + its scaffold image. Any area/entity still on it keeps its
     (now-orphaned) fp_floor key — placements are cleared from the floorplan UI."""
     row = await request.app.state.pool.fetchrow(
-        "DELETE FROM floors WHERE id = $1 RETURNING img_path", floor_id)
+        "DELETE FROM floors WHERE id = $1 RETURNING img_path", floor_id
+    )
     if row and row["img_path"]:
         (_DIR / row["img_path"]).unlink(missing_ok=True)
 
 
 @router.put("/floors/{floor_id}/image")
-async def upload_image(floor_id: int, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> dict:
+async def upload_image(
+    floor_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Upload/replace a floor's scaffold. Body = raw image bytes; ?w=&h= carry the
     natural pixel dims (the browser has them from decoding for preview)."""
     ctype = request.headers.get("content-type", "").split(";")[0].strip()
@@ -163,35 +181,40 @@ async def upload_image(floor_id: int, request: Request,
         await asyncio.to_thread(_store_image, fname, data, floor["img_path"])
         row = await conn.fetchrow(
             f"UPDATE floors SET img_path = $2, img_w = $3, img_h = $4 WHERE id = $1 RETURNING {_COLS}",  # noqa: S608
-            floor_id, fname, w, h,
+            floor_id,
+            fname,
+            w,
+            h,
         )
     return dict(row)
 
 
 @router.get("/floorplan/{key}")
-async def serve_image(key: str, request: Request,
-                      user: AuthUser = Depends(current_user)) -> Response:
+async def serve_image(
+    key: str, request: Request, user: AuthUser = Depends(current_user)
+) -> Response:
     """Serve a floor's scaffold image. Gated to users who can see the floorplan
     page — a narrow-scoped login (e.g. ulaz-only) has no business fetching the
     home's layout."""
     if not can_see_page(user, "floorplan"):
         raise Refusal(403, "floorplan.forbidden")
-    row = await request.app.state.pool.fetchrow(
-        "SELECT img_path FROM floors WHERE key = $1", key)
+    row = await request.app.state.pool.fetchrow("SELECT img_path FROM floors WHERE key = $1", key)
     if row is None or not row["img_path"]:
         raise Refusal(404, "floor.no_image")
     path = _DIR / row["img_path"]
     if not path.is_file():
         raise Refusal(404, "floor.no_image")
     ext = row["img_path"].rsplit(".", 1)[-1]
-    return Response(content=path.read_bytes(), media_type=_MEDIA.get(ext, "application/octet-stream"),
-                    headers={"Cache-Control": "no-cache"})
+    return Response(
+        content=path.read_bytes(),
+        media_type=_MEDIA.get(ext, "application/octet-stream"),
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 async def _scaffold_bytes(request: Request, key: str) -> tuple[bytes, str]:
     """The floor's stored scaffold bytes + media type, or a 400 if none."""
-    row = await request.app.state.pool.fetchrow(
-        "SELECT img_path FROM floors WHERE key = $1", key)
+    row = await request.app.state.pool.fetchrow("SELECT img_path FROM floors WHERE key = $1", key)
     if row is None or not row["img_path"]:
         raise Refusal(400, "floor.no_image")
     path = _DIR / row["img_path"]
@@ -201,15 +224,17 @@ async def _scaffold_bytes(request: Request, key: str) -> tuple[bytes, str]:
 
 
 @router.post("/floors/{key}/detect-borders")
-async def detect_borders(key: str, request: Request,
-                         _admin: AuthUser = Depends(require_admin)) -> dict:
+async def detect_borders(
+    key: str, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Vectorize the floor's scaffold into a border skeleton (planvision) — the editable
     draft: [x, y, w, h] rectangles in % coords. Nothing is persisted here."""
     data, ctype = await _scaffold_bytes(request, key)
     try:
         async with httpx.AsyncClient(timeout=90) as client:
-            resp = await client.post(f"{_PLANVISION}/borders", content=data,
-                                     headers={"content-type": ctype})
+            resp = await client.post(
+                f"{_PLANVISION}/borders", content=data, headers={"content-type": ctype}
+            )
         resp.raise_for_status()
     except httpx.HTTPError as e:
         raise _planvision_error(e) from e
@@ -221,29 +246,34 @@ class BordersIn(BaseModel):
 
 
 @router.put("/floors/{floor_id}/borders")
-async def save_borders(floor_id: int, body: BordersIn, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> dict:
+async def save_borders(
+    floor_id: int, body: BordersIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Persist the CONFIRMED border set the user edited (drag/add/delete/merge). Rooms
     derive from these — borders in % [x, y, w, h]."""
     row = await request.app.state.pool.fetchrow(
         f"UPDATE floors SET borders = $2::jsonb WHERE id = $1 RETURNING {_COLS}",  # noqa: S608
-        floor_id, body.borders)
+        floor_id,
+        body.borders,
+    )
     if row is None:
         raise Refusal(404, "floor.not_found")
     return dict(row)
 
 
 class RoomsFromBordersIn(BaseModel):
-    borders: list[list[float]] | None = None   # preview the current edit; else the saved set
+    borders: list[list[float]] | None = None  # preview the current edit; else the saved set
 
 
 @router.post("/floors/{key}/rooms-from-borders")
-async def rooms_from_borders(key: str, body: RoomsFromBordersIn, request: Request,
-                             _admin: AuthUser = Depends(require_admin)) -> dict:
+async def rooms_from_borders(
+    key: str, body: RoomsFromBordersIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Room polygons = the regions enclosed by the floor's borders (planvision) — the
     edit passed in the body, else the saved set. For the UI to preview + assign."""
     row = await request.app.state.pool.fetchrow(
-        "SELECT borders, img_w, img_h FROM floors WHERE key = $1", key)
+        "SELECT borders, img_w, img_h FROM floors WHERE key = $1", key
+    )
     if row is None:
         raise Refusal(404, "floor.not_found")
     borders = body.borders if body.borders is not None else (row["borders"] or [])
@@ -259,23 +289,29 @@ async def rooms_from_borders(key: str, body: RoomsFromBordersIn, request: Reques
 
 class EraseBorderIn(BaseModel):
     borders: list[list[float]] = Field(default_factory=list)
-    polys: list[list[list[float]]] = Field(default_factory=list)   # the two adjacent areas
+    polys: list[list[list[float]]] = Field(default_factory=list)  # the two adjacent areas
 
 
 @router.post("/floors/{key}/erase-border")
-async def erase_border(key: str, body: EraseBorderIn, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> dict:
+async def erase_border(
+    key: str, body: EraseBorderIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Merge two adjacent areas by ERASING the border between them — borders are the
     source of truth (planvision). Returns the thinned set + the erased pieces; the UI
     previews, then confirms into its draft (removed == [] → the areas aren't adjacent)."""
     if len(body.polys) != 2:
         raise Refusal(400, "floor.merge_two")
     row = await request.app.state.pool.fetchrow(
-        "SELECT img_w, img_h FROM floors WHERE key = $1", key)
+        "SELECT img_w, img_h FROM floors WHERE key = $1", key
+    )
     if row is None:
         raise Refusal(404, "floor.not_found")
-    payload = {"borders": body.borders, "polys": body.polys,
-               "w": row["img_w"] or 1000, "h": row["img_h"] or 1000}
+    payload = {
+        "borders": body.borders,
+        "polys": body.polys,
+        "w": row["img_w"] or 1000,
+        "h": row["img_h"] or 1000,
+    }
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(f"{_PLANVISION}/erase-border", json=payload)

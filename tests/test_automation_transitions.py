@@ -14,6 +14,7 @@ No DB/NATS needed — a fake pool/bus stands in. Asserts:
        but never fires an action, and is cache-only for holds: it neither arms nor
        cancels one (H — a stale move-away must not drop a reconstructed hold).
 """
+
 import asyncio
 import contextlib
 import time
@@ -61,7 +62,10 @@ def upd(eid, cap, val, *, age_s: float = 0.0, source_lag_s: float = 0.0):
     # or peer whose clock runs behind.
     now = time.time_ns()
     return StateUpdate(
-        entity_id=eid, capability=cap, value=val, adapter="test",
+        entity_id=eid,
+        capability=cap,
+        value=val,
+        adapter="test",
         ts_ns=now - int((age_s + source_lag_s) * 1e9),
         received_ns=now - int(age_s * 1e9),
     )
@@ -118,13 +122,16 @@ async def test_hold_fire_not_cancelled_by_moveaway():
 
     eng = AutomationEngine(FakeBus(), ConfirmPool())
     defn = AutomationDef(
-        triggers=[Trigger(entity_id="mqtt:pir", capability="occupancy", to=False, for_seconds=0.05)],
+        triggers=[
+            Trigger(entity_id="mqtt:pir", capability="occupancy", to=False, for_seconds=0.05)
+        ],
         actions=[Action(entity_id="mqtt:gate", capability="on_off", command="turn_on")],
     )
     eng._rules = [Rule(3, "gate", defn)]
     eng._last = {("mqtt:pir", "occupancy"): True}
 
     seen: dict = {}
+
     async def slow_fire(rule, trig, update):
         seen["pending_at_fire"] = eng._pending.get((3, 0))  # must be None (un-registered)
         await asyncio.sleep(0.15)  # a multi-step physical sequence
@@ -134,7 +141,9 @@ async def test_hold_fire_not_cancelled_by_moveaway():
     await eng.on_event(upd("mqtt:pir", "occupancy", False))  # arm the hold
     assert eng._pending.get((3, 0)) is not None, "hold armed on the transition"
 
-    await asyncio.sleep(0.10)  # for_seconds (0.05) elapses → sleep+reconfirm pass → _fire is now running
+    await asyncio.sleep(
+        0.10
+    )  # for_seconds (0.05) elapses → sleep+reconfirm pass → _fire is now running
     await eng.on_event(upd("mqtt:pir", "occupancy", True))  # MOVE-AWAY mid-fire
     await asyncio.sleep(0.20)  # let the fire finish
 
@@ -153,7 +162,11 @@ async def test_reconstruct_holds_rearms_mid_countdown():
 
     class HeldPool(FakePool):
         async def fetchrow(self, *a, **k):
-            return {"value": False, "age": 100.0, "evaluated": False}  # value == to(False), 100s already elapsed
+            return {
+                "value": False,
+                "age": 100.0,
+                "evaluated": False,
+            }  # value == to(False), 100s already elapsed
 
     eng = AutomationEngine(FakeBus(), HeldPool())
     eng._rules = [Rule(7, "lights-off", defn)]
@@ -166,7 +179,11 @@ async def test_reconstruct_holds_rearms_mid_countdown():
 
     class MovedAwayPool(FakePool):
         async def fetchrow(self, *a, **k):
-            return {"value": True, "age": 100.0, "evaluated": False}  # value != to → no longer qualifies
+            return {
+                "value": True,
+                "age": 100.0,
+                "evaluated": False,
+            }  # value != to → no longer qualifies
 
     eng2 = AutomationEngine(FakeBus(), MovedAwayPool())
     eng2._rules = [Rule(8, "lights-off", defn)]
@@ -245,13 +262,13 @@ async def test_stale_events_update_cache_but_never_act():
     # move-away cancels. First arm a REAL hold: the stale replay above already caught
     # the cache up to False, so a plain re-report of False is no longer a transition
     # (correctly won't arm) — we must go occupied→idle afresh to arm.
-    await eng.on_event(upd("mqtt:pir", "occupancy", True))   # fresh: occupied again
+    await eng.on_event(upd("mqtt:pir", "occupancy", True))  # fresh: occupied again
     await eng.on_event(upd("mqtt:pir", "occupancy", False))  # fresh transition → arms
     hold = eng._pending.get((2, 0))
     assert hold is not None
     await eng.on_event(upd("mqtt:pir", "occupancy", True, age_s=stale_age))  # stale move-away
     assert eng._pending.get((2, 0)) is hold, "stale move-away must NOT cancel the hold (H)"
-    await eng.on_event(upd("mqtt:pir", "occupancy", True))   # fresh move-away
+    await eng.on_event(upd("mqtt:pir", "occupancy", True))  # fresh move-away
     assert eng._pending.get((2, 0)) is None, "fresh move-away DOES cancel the hold"
     await asyncio.sleep(0.02)
 
@@ -260,10 +277,16 @@ async def test_a_source_clock_running_behind_does_not_make_triggers_stale():
     """A peer installation or a device whose clock lags reported every event as old,
     and every rule it triggered was skipped without a word."""
     eng = AutomationEngine(FakeBus(), FakePool())
-    eng._rules = [Rule(1, "alarm", AutomationDef(
-        triggers=[Trigger(entity_id="peer:door", capability="contact", to=True)],
-        actions=[Action(entity_id="mqtt:siren", capability="on_off", command="turn_on")],
-    ))]
+    eng._rules = [
+        Rule(
+            1,
+            "alarm",
+            AutomationDef(
+                triggers=[Trigger(entity_id="peer:door", capability="contact", to=True)],
+                actions=[Action(entity_id="mqtt:siren", capability="on_off", command="turn_on")],
+            ),
+        )
+    ]
     eng._last = {("peer:door", "contact"): False}
     await eng.on_event(upd("peer:door", "contact", True, source_lag_s=600))
     await asyncio.sleep(0.02)
@@ -285,17 +308,25 @@ async def test_skipped_stale_triggers_are_recorded_once_per_burst(monkeypatch):
         runs.append((rule.id, outcome, detail))
 
     eng._record_run = _record
-    eng._rules = [Rule(1, "motion", AutomationDef(
-        triggers=[Trigger(entity_id="mqtt:pir", capability="occupancy", to=True)],
-        actions=[Action(entity_id="mqtt:light", capability="on_off", command="turn_on")],
-    ))]
+    eng._rules = [
+        Rule(
+            1,
+            "motion",
+            AutomationDef(
+                triggers=[Trigger(entity_id="mqtt:pir", capability="occupancy", to=True)],
+                actions=[Action(entity_id="mqtt:light", capability="on_off", command="turn_on")],
+            ),
+        )
+    ]
     stale_age = (STALE_EVENT_NS / 1e9) + 10
     for value in (True, False, True):
         await eng.on_event(upd("mqtt:pir", "occupancy", value, age_s=stale_age))
-    await eng.on_event(msgspec.structs.replace(
-        upd("mqtt:pir", "occupancy", False), received_ns=None))
-    await eng.on_event(msgspec.structs.replace(
-        upd("mqtt:pir", "occupancy", True), received_ns=None))
+    await eng.on_event(
+        msgspec.structs.replace(upd("mqtt:pir", "occupancy", False), received_ns=None)
+    )
+    await eng.on_event(
+        msgspec.structs.replace(upd("mqtt:pir", "occupancy", True), received_ns=None)
+    )
     await asyncio.sleep(0.05)
     assert len(eng._bus.commands) == 0
     assert runs == [(1, "stale", "3")], "one run-log row per burst, with the count"
@@ -324,11 +355,29 @@ async def test_helper_transition_fires_consumer():
     holder["eng"] = eng
 
     # helper:zone → "Zone 1" once the sun dips below -0.5°, else "Off" (typed, no code).
-    eng._helpers = {"helper:zone": Helper("helper:zone", "Zone", "text", {
-        "branches": [{"conditions": [{"entity_id": "astro:sun", "capability": "sun_elevation",
-                                      "op": "<", "value": -0.5}], "value": "Zone 1"}],
-        "default": "Off",
-    })}
+    eng._helpers = {
+        "helper:zone": Helper(
+            "helper:zone",
+            "Zone",
+            "text",
+            {
+                "branches": [
+                    {
+                        "conditions": [
+                            {
+                                "entity_id": "astro:sun",
+                                "capability": "sun_elevation",
+                                "op": "<",
+                                "value": -0.5,
+                            }
+                        ],
+                        "value": "Zone 1",
+                    }
+                ],
+                "default": "Off",
+            },
+        )
+    }
     # Consumer: open a valve when helper:zone transitions INTO "Zone 1".
     defn = AutomationDef(
         triggers=[Trigger(entity_id="helper:zone", capability="text", to="Zone 1")],
@@ -342,7 +391,9 @@ async def test_helper_transition_fires_consumer():
     # Sun drops below -0.5 → helper recomputes "Zone 1" → publishes → round-trip → fires.
     await eng.on_event(upd("astro:sun", "sun_elevation", -1.0))
     await asyncio.sleep(0.05)
-    assert eng._last[("helper:zone", "text")] == "Zone 1", "helper value advanced via the round-trip"
+    assert eng._last[("helper:zone", "text")] == "Zone 1", (
+        "helper value advanced via the round-trip"
+    )
     assert len(eng._bus.commands) == 1, "consumer must fire on the helper's Off->Zone 1 transition"
     assert eng._bus.commands[0].entity_id == "esphome:valve"
 
@@ -450,13 +501,17 @@ class RowsPool(FakePool):
 def _music_off():
     return AutomationDef(
         triggers=[Trigger(entity_id="esphome:kitchen", capability="occupancy", to=False)],
-        conditions=[Condition(entity_id="homekit:living", capability="occupancy", op="==", value=False)],
+        conditions=[
+            Condition(entity_id="homekit:living", capability="occupancy", op="==", value=False)
+        ],
         actions=[Action(entity_id="denon:amp", capability="on_off", command="turn_off")],
     )
 
 
 async def _kitchen_empties(unreachable):
-    pool = RowsPool(rows=[{"entity_id": "homekit:living", "capability": "occupancy", "value": False}])
+    pool = RowsPool(
+        rows=[{"entity_id": "homekit:living", "capability": "occupancy", "value": False}]
+    )
     pool.unreachable = unreachable
     eng = AutomationEngine(FakeBus(), pool)
     await eng.refresh_reachability()
@@ -488,7 +543,9 @@ async def _hold_on(unreachable_after_arming):
     pool = RowsPool(held=False)
     eng = AutomationEngine(FakeBus(), pool)
     defn = AutomationDef(
-        triggers=[Trigger(entity_id="homekit:living", capability="occupancy", to=False, for_seconds=0.05)],
+        triggers=[
+            Trigger(entity_id="homekit:living", capability="occupancy", to=False, for_seconds=0.05)
+        ],
         actions=[Action(entity_id="denon:amp", capability="on_off", command="turn_off")],
     )
     eng._rules = [Rule(10, "held-off", defn)]
@@ -517,11 +574,29 @@ async def test_a_helper_reading_a_device_is_recomputed_when_the_device_drops_off
 
     pool = RowsPool()
     eng = AutomationEngine(Bus(), pool)
-    eng._helpers = {"helper:room": Helper("helper:room", "Room", "text", {
-        "branches": [{"conditions": [{"entity_id": "homekit:living", "capability": "occupancy",
-                                      "op": "==", "value": False}], "value": "empty"}],
-        "default": "unknown",
-    })}
+    eng._helpers = {
+        "helper:room": Helper(
+            "helper:room",
+            "Room",
+            "text",
+            {
+                "branches": [
+                    {
+                        "conditions": [
+                            {
+                                "entity_id": "homekit:living",
+                                "capability": "occupancy",
+                                "op": "==",
+                                "value": False,
+                            }
+                        ],
+                        "value": "empty",
+                    }
+                ],
+                "default": "unknown",
+            },
+        )
+    }
     eng._last = {("homekit:living", "occupancy"): False}
     eng._published = {("helper:room", "text"): "empty"}
     pool.unreachable = ("homekit:living",)
@@ -530,20 +605,27 @@ async def test_a_helper_reading_a_device_is_recomputed_when_the_device_drops_off
     assert published == ["unknown"]
 
 
-@pytest.mark.parametrize("run_mode,branches,runs", [
-    ("single", ["on", "on", "on"], 1),
-    ("queued", ["on", "on", "on"], 2),
-    ("queued", ["on", "on", "off"], 3),
-])
+@pytest.mark.parametrize(
+    "run_mode,branches,runs",
+    [
+        ("single", ["on", "on", "on"], 1),
+        ("queued", ["on", "on", "on"], 2),
+        ("queued", ["on", "on", "off"], 3),
+    ],
+)
 async def test_fires_landing_mid_run_are_dropped_or_run_after(run_mode, branches, runs):
     """Three sensors flip together while the first run is still going. A single rule
     drops the rest; a queued one runs the latest of each branch once the run ends, so
     repeats collapse and a different branch is never lost."""
     eng = AutomationEngine(FakeBus(), FakePool())
     defn = AutomationDef(
-        triggers=[Trigger(entity_id=f"mqtt:pir{i}", capability="occupancy", to=True, id=b)
-                  for i, b in enumerate(branches)],
-        actions=[Action(entity_id="mqtt:lamp", capability="on_off", command="turn_on", delay_ms=50)],
+        triggers=[
+            Trigger(entity_id=f"mqtt:pir{i}", capability="occupancy", to=True, id=b)
+            for i, b in enumerate(branches)
+        ],
+        actions=[
+            Action(entity_id="mqtt:lamp", capability="on_off", command="turn_on", delay_ms=50)
+        ],
         run_mode=run_mode,
     )
     eng._rules = [Rule(5, "kitchen", defn)]
@@ -563,12 +645,15 @@ def _activity_rule(rid: int, **trig) -> Rule:
     return Rule(rid, "activity", defn)
 
 
-@pytest.mark.parametrize(("steps", "fires"), [
-    (["4", "-1"], 1),       # left SHIELD TV for PowerOff
-    (["4", "1"], 1),        # left SHIELD TV for MUSIC
-    (["1", "-1"], 0),       # a step that never was in SHIELD TV
-    (["4", "4", "1"], 1),   # an unchanged re-report is no extra step out
-])
+@pytest.mark.parametrize(
+    ("steps", "fires"),
+    [
+        (["4", "-1"], 1),  # left SHIELD TV for PowerOff
+        (["4", "1"], 1),  # left SHIELD TV for MUSIC
+        (["1", "-1"], 0),  # a step that never was in SHIELD TV
+        (["4", "4", "1"], 1),  # an unchanged re-report is no extra step out
+    ],
+)
 async def test_from_fires_on_the_step_out_of_the_value(steps, fires):
     eng = AutomationEngine(FakeBus(), FakePool())
     eng._rules = [_activity_rule(20, from_="4")]
@@ -605,7 +690,9 @@ async def test_a_from_hold_measures_time_away_and_ignores_later_steps():
     held = eng._pending.get((23, 0))
     assert held is not None, "the step out of SHIELD TV arms the hold"
     await eng.on_event(upd("harmony:hub", "source", "-1"))
-    assert eng._pending.get((23, 0)) is held, "MUSIC -> PowerOff is still away: neither restart nor cancel"
+    assert eng._pending.get((23, 0)) is held, (
+        "MUSIC -> PowerOff is still away: neither restart nor cancel"
+    )
     await eng.on_event(upd("harmony:hub", "source", "4"))
     assert eng._pending.get((23, 0)) is None, "back in SHIELD TV cancels it"
     await asyncio.sleep(0.01)

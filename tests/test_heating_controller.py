@@ -6,6 +6,7 @@ The controller is driven with a stub pool (the four queries it makes) and a stub
 bus that records commands, so a whole heating season's worth of situations runs in
 milliseconds. Times are supplied, never slept through.
 """
+
 import json
 import time
 
@@ -36,8 +37,13 @@ class FakePool:
     reads; `state` is {(entity_id, capability): (value, age_seconds)}, or with a
     third element when the value last CHANGED longer ago than it was last reported."""
 
-    def __init__(self, settings: dict, rooms: list[tuple[int, str, dict]], state: dict,
-                 entities: list[tuple[str, int | None, list[str]]]):
+    def __init__(
+        self,
+        settings: dict,
+        rooms: list[tuple[int, str, dict]],
+        state: dict,
+        entities: list[tuple[str, int | None, list[str]]],
+    ):
         self.settings = settings
         self.rooms = rooms
         self.state = state
@@ -63,8 +69,13 @@ class FakePool:
         wanted = set(args[0])
         now = time.time()
         return [
-            Row(entity_id=eid, capability=cap, value=val[0],
-                updated_at=_Stamp(now - val[1]), changed_at=_Stamp(now - val[-1]))
+            Row(
+                entity_id=eid,
+                capability=cap,
+                value=val[0],
+                updated_at=_Stamp(now - val[1]),
+                changed_at=_Stamp(now - val[-1]),
+            )
             for (eid, cap), val in self.state.items()
             if eid in wanted
         ]
@@ -84,8 +95,13 @@ VALVE = "mqtt:trbedroom"
 
 
 def settings(**over) -> dict:
-    base = {"enabled": True, "boiler": BOILER, "mode": "comfort", "outdoor": "eco:outdoor",
-            "targets": {"comfort": 21.0}}
+    base = {
+        "enabled": True,
+        "boiler": BOILER,
+        "mode": "comfort",
+        "outdoor": "eco:outdoor",
+        "targets": {"comfort": 21.0},
+    }
     base.update(over)
     return base
 
@@ -107,8 +123,15 @@ ENTITIES = [
 ]
 
 
-def house(state_over=None, *, settings_over=None, room_over=None, boiler_on=False, outdoor=5.0,
-          entities=None):
+def house(
+    state_over=None,
+    *,
+    settings_over=None,
+    room_over=None,
+    boiler_on=False,
+    outdoor=5.0,
+    entities=None,
+):
     state = {
         (SENSOR, "temperature"): (19.0, 60),
         (VALVE, "target_temperature"): (15.0, 60),
@@ -116,9 +139,12 @@ def house(state_over=None, *, settings_over=None, room_over=None, boiler_on=Fals
         ("eco:outdoor", "temperature"): (outdoor, 60),
     }
     state.update(state_over or {})
-    return FakePool(settings(**(settings_over or {})),
-                    [(7, "Bedroom", room(**(room_over or {})))], state,
-                    list(ENTITIES if entities is None else entities))
+    return FakePool(
+        settings(**(settings_over or {})),
+        [(7, "Bedroom", room(**(room_over or {})))],
+        state,
+        list(ENTITIES if entities is None else entities),
+    )
 
 
 async def run(pool, unreachable=()) -> tuple[HeatingController, FakeBus]:
@@ -233,8 +259,10 @@ async def test_summer_cutoff_blocks_heating():
 async def test_the_valves_own_flag_is_used_only_where_nothing_better_exists():
     """A room with no thermometer of its own has nothing to reason from, so the
     valve's built-in guess is all there is."""
-    pool = house({(f"{VALVE}:window_open", "binary"): (True, 30), (VALVE, "temperature"): (19.0, 60)},
-                 entities=[(VALVE, 7, ["target_temperature", "temperature"]), (BOILER, 17, ["on_off"])])
+    pool = house(
+        {(f"{VALVE}:window_open", "binary"): (True, 30), (VALVE, "temperature"): (19.0, 60)},
+        entities=[(VALVE, 7, ["target_temperature", "temperature"]), (BOILER, 17, ["on_off"])],
+    )
     _, bus = await run(pool)
     assert commands(bus, VALVE)[0].args["value"] == 8.0
     assert commands(bus, BOILER) == []
@@ -254,13 +282,13 @@ async def test_our_own_detection_pauses_a_room_that_cools_too_fast():
     pool = house()
     ctrl, bus = await run(pool)
     assert published(bus, "heating:room:7", "text") == H.ST_WAITING
-    pool.state[(SENSOR, "temperature")] = (17.0, 30)   # someone opened the window
+    pool.state[(SENSOR, "temperature")] = (17.0, 30)  # someone opened the window
     await ctrl.tick()
     assert published(bus, "heating:room:7", "text") == H.ST_WINDOW
     assert commands(bus, VALVE)[-1].args["value"] == 8.0, "the valve is parked at frost"
     assert ctrl._rooms[0].demand is False, "and it stops asking for the boiler"
 
-    pool.state[(SENSOR, "temperature")] = (17.4, 30)   # …and shut it again
+    pool.state[(SENSOR, "temperature")] = (17.4, 30)  # …and shut it again
     await ctrl.tick()
     assert published(bus, "heating:room:7", "text") == H.ST_WAITING, "recovery ends the pause"
 
@@ -272,7 +300,7 @@ async def test_our_own_detection_gives_up_rather_than_freeze_the_house():
     pool.state[(SENSOR, "temperature")] = (17.0, 30)
     await ctrl.tick()
     assert published(bus, "heating:room:7", "text") == H.ST_WINDOW
-    ctrl._window_since[7] = time.time() - 120   # the cap has passed
+    ctrl._window_since[7] = time.time() - 120  # the cap has passed
     await ctrl.tick()
     assert published(bus, "heating:room:7", "text") == H.ST_WAITING
 
@@ -282,15 +310,17 @@ async def test_our_own_detection_gives_up_rather_than_freeze_the_house():
     # in a cold snap (exactly what it exists for) would never be heated at all.
     for _ in range(3):
         await ctrl.tick()
-        assert published(bus, "heating:room:7", "text") == H.ST_WAITING, \
+        assert published(bus, "heating:room:7", "text") == H.ST_WAITING, (
             "the cap must not be defeated by re-detecting the same drop"
+        )
 
     # A genuinely NEW drop, measured after the pause, still pauses the room again.
     pool.state[(SENSOR, "temperature")] = (15.0, 30)
     await ctrl.tick()
     await ctrl.tick()
-    assert published(bus, "heating:room:7", "text") == H.ST_WINDOW, \
+    assert published(bus, "heating:room:7", "text") == H.ST_WINDOW, (
         "a fresh fall is still a window — the cap suppresses the OLD drop, not detection"
+    )
 
 
 async def test_stale_reading_does_not_heat():
@@ -311,8 +341,10 @@ async def test_missing_sensor_is_reported_as_such():
 
 async def test_a_room_with_no_thermometer_falls_back_to_the_valve():
     """Biased by the radiator, but a room with only a TRV in it is still heated."""
-    pool = house({(VALVE, "temperature"): (18.0, 60)},
-                 entities=[(VALVE, 7, ["target_temperature", "temperature"]), (BOILER, 17, ["on_off"])])
+    pool = house(
+        {(VALVE, "temperature"): (18.0, 60)},
+        entities=[(VALVE, 7, ["target_temperature", "temperature"]), (BOILER, 17, ["on_off"])],
+    )
     ctrl, bus = await run(pool)
     assert ctrl._rooms[0].sensors == []
     assert ctrl._rooms[0].temperature == 18.0
@@ -344,8 +376,9 @@ async def test_a_valve_that_never_echoes_is_reported_faulty():
     assert published(bus, "heating:room:7", "text") == H.ST_VALVE_ERROR
     assert [c.command for c in commands(bus, VALVE)] == ["set_temperature"], "and it is retried"
     await ctrl.tick()
-    assert published(bus, "heating:room:7", "text") == H.ST_VALVE_ERROR, \
+    assert published(bus, "heating:room:7", "text") == H.ST_VALVE_ERROR, (
         "broken between retries too, not for one tick every quarter hour"
+    )
 
 
 async def test_a_faulty_valve_that_takes_the_setting_is_healthy_again():
@@ -381,7 +414,9 @@ async def test_a_faulty_valve_is_written_as_soon_as_it_reports_again():
 async def test_a_restart_inside_the_band_keeps_what_the_room_was_doing(published_before, calling):
     """At 21.0 against 21 a climbing room keeps calling and a cooling one does not;
     only the demand published before the restart can tell which this is."""
-    before = {} if published_before is None else {("heating:room:7", "binary"): (published_before, 60)}
+    before = (
+        {} if published_before is None else {("heating:room:7", "binary"): (published_before, 60)}
+    )
     _, bus = await run(house({(SENSOR, "temperature"): (21.0, 60), **before}))
     assert published(bus, "heating:room:7", "binary") is calling
 
@@ -401,8 +436,12 @@ async def test_a_write_lost_on_the_way_is_sent_again():
 
 
 async def test_a_valve_on_its_own_programme_is_put_back_to_manual():
-    pool = house({(f"{VALVE}:preset", "enum"): ("schedule", 60),
-                  (f"{VALVE}:preset", "enum_options"): ('["schedule", "manual"]', 60)})
+    pool = house(
+        {
+            (f"{VALVE}:preset", "enum"): ("schedule", 60),
+            (f"{VALVE}:preset", "enum_options"): ('["schedule", "manual"]', 60),
+        }
+    )
     _, bus = await run(pool)
     presets = commands(bus, f"{VALVE}:preset")
     assert [c.args["value"] for c in presets] == ["manual"]
@@ -471,18 +510,26 @@ async def test_an_unknown_valve_position_never_blocks_a_start():
 
 
 async def test_empty_house_uses_the_away_setpoint():
-    pool = house({("helper:house_empty", "boolean"): (True, 60, 3600)},
-                 settings_over={"away_helper": "helper:house_empty",
-                                "targets": {"comfort": 21.0, "away": 16.0}})
+    pool = house(
+        {("helper:house_empty", "boolean"): (True, 60, 3600)},
+        settings_over={
+            "away_helper": "helper:house_empty",
+            "targets": {"comfort": 21.0, "away": 16.0},
+        },
+    )
     _, bus = await run(pool)
     assert published(bus, "heating:room:7", "target_temperature") == 16.0
 
 
 async def test_a_house_empty_for_a_moment_is_not_away():
     """The flag follows phones; one GPS fix off by a street is not an empty house."""
-    pool = house({("helper:house_empty", "boolean"): (True, 60, 120)},
-                 settings_over={"away_helper": "helper:house_empty",
-                                "targets": {"comfort": 21.0, "away": 16.0}})
+    pool = house(
+        {("helper:house_empty", "boolean"): (True, 60, 120)},
+        settings_over={
+            "away_helper": "helper:house_empty",
+            "targets": {"comfort": 21.0, "away": 16.0},
+        },
+    )
     _, bus = await run(pool)
     assert published(bus, "heating:room:7", "target_temperature") == 21.0
 
@@ -503,13 +550,17 @@ async def test_the_room_thermometer_opens_and_shuts_the_valve():
 
 async def test_without_a_room_thermometer_the_valve_regulates_itself():
     """No better witness than the valve's own reading, so the valve keeps deciding."""
-    pool = house({(VALVE, "temperature"): (18.0, 60)},
-                 entities=[(VALVE, 7, ["target_temperature", "temperature"]), (BOILER, 17, ["on_off"])])
+    pool = house(
+        {(VALVE, "temperature"): (18.0, 60)},
+        entities=[(VALVE, 7, ["target_temperature", "temperature"]), (BOILER, 17, ["on_off"])],
+    )
     _, bus = await run(pool)
     assert [c.args["value"] for c in commands(bus, VALVE)] == [21.0]
 
 
-@pytest.mark.parametrize("left,handed", [(H.OPEN_SETPOINT, [21.0]), (H.SHUT_SETPOINT, [21.0]), (19.0, [])])
+@pytest.mark.parametrize(
+    "left,handed", [(H.OPEN_SETPOINT, [21.0]), (H.SHUT_SETPOINT, [21.0]), (19.0, [])]
+)
 async def test_switching_heating_off_hands_every_valve_back(left, handed):
     pool = house({(VALVE, "target_temperature"): (left, 60)}, settings_over={"enabled": False})
     _, bus = await run(pool)
@@ -521,9 +572,12 @@ WITH_PRESENCE = [*ENTITIES, (ROOM_PRESENCE, 7, ["occupancy"])]
 
 
 def empty_room(presence, **room_over):
-    return house({(SENSOR, "temperature"): (21.5, 60), **presence},
-                 settings_over={"targets": {"comfort": 22.0, "eco": 19.0}},
-                 room_over={"eco_when_empty": True, **room_over}, entities=WITH_PRESENCE)
+    return house(
+        {(SENSOR, "temperature"): (21.5, 60), **presence},
+        settings_over={"targets": {"comfort": 22.0, "eco": 19.0}},
+        room_over={"eco_when_empty": True, **room_over},
+        entities=WITH_PRESENCE,
+    )
 
 
 async def test_a_room_nobody_is_in_runs_eco():
@@ -535,11 +589,14 @@ async def test_a_room_nobody_is_in_runs_eco():
     assert not commands(bus, BOILER), "21.5 in an empty room is warm enough"
 
 
-@pytest.mark.parametrize("presence", [
-    {(ROOM_PRESENCE, "occupancy"): (True, 60, 3600)},     # someone is in
-    {(ROOM_PRESENCE, "occupancy"): (False, 60, 600)},     # just left
-    {},                                                   # never reported
-])
+@pytest.mark.parametrize(
+    "presence",
+    [
+        {(ROOM_PRESENCE, "occupancy"): (True, 60, 3600)},  # someone is in
+        {(ROOM_PRESENCE, "occupancy"): (False, 60, 600)},  # just left
+        {},  # never reported
+    ],
+)
 async def test_a_room_someone_might_be_in_stays_comfortable(presence):
     _, bus = await run(empty_room(presence))
     assert published(bus, "heating:room:7", "target_temperature") == 22.0
@@ -547,14 +604,16 @@ async def test_a_room_someone_might_be_in_stays_comfortable(presence):
 
 
 async def test_a_presence_sensor_that_dropped_off_cannot_vouch_for_an_empty_room():
-    _, bus = await run(empty_room({(ROOM_PRESENCE, "occupancy"): (False, 60, 3600)}),
-                       unreachable={ROOM_PRESENCE})
+    _, bus = await run(
+        empty_room({(ROOM_PRESENCE, "occupancy"): (False, 60, 3600)}), unreachable={ROOM_PRESENCE}
+    )
     assert published(bus, "heating:room:7", "target_temperature") == 22.0
 
 
 async def test_an_empty_room_stays_comfortable_unless_it_asked_for_eco():
-    _, bus = await run(empty_room({(ROOM_PRESENCE, "occupancy"): (False, 60, 3600)},
-                                  eco_when_empty=False))
+    _, bus = await run(
+        empty_room({(ROOM_PRESENCE, "occupancy"): (False, 60, 3600)}, eco_when_empty=False)
+    )
     assert published(bus, "heating:room:7", "target_temperature") == 22.0
 
 
@@ -591,7 +650,9 @@ async def test_a_room_that_may_not_start_the_boiler_does_not():
     pool = house(room_over={"can_call_boiler": False})
     _, bus = await run(pool)
     assert commands(bus, BOILER) == [], "it wants heat, but it may not ask for it"
-    assert commands(bus, VALVE)[0].args["value"] == H.OPEN_SETPOINT, "…and it takes heat the boiler makes for others"
+    assert commands(bus, VALVE)[0].args["value"] == H.OPEN_SETPOINT, (
+        "…and it takes heat the boiler makes for others"
+    )
 
 
 async def test_a_room_that_may_not_start_the_boiler_does_not_keep_it_burning():
@@ -625,8 +686,10 @@ async def test_a_room_offset_shifts_the_house_setpoint():
 
 async def test_a_contact_sensor_in_the_room_pauses_it():
     """A window sensor is a better witness than a valve inferring a draught."""
-    pool = house({("mqtt:windowbedroom", "contact"): (True, 30)},
-                 entities=[*ENTITIES, ("mqtt:windowbedroom", 7, ["contact", "battery"])])
+    pool = house(
+        {("mqtt:windowbedroom", "contact"): (True, 30)},
+        entities=[*ENTITIES, ("mqtt:windowbedroom", 7, ["contact", "battery"])],
+    )
     _, bus = await run(pool)
     assert published(bus, "heating:room:7", "text") == H.ST_WINDOW
     assert commands(bus, VALVE)[0].args["value"] == 8.0
@@ -636,9 +699,10 @@ async def test_a_contact_sensor_in_the_room_pauses_it():
 async def test_the_valves_own_detection_is_switched_on_only_where_it_is_needed():
     """A room with no thermometer has nothing else to detect with, so the valve's
     built-in version — which ships OFF — is switched on for it."""
-    pool = house({(f"{VALVE}:window_detection", "boolean"): (False, 60),
-                  (VALVE, "temperature"): (19.0, 60)},
-                 entities=[(VALVE, 7, ["target_temperature", "temperature"]), (BOILER, 17, ["on_off"])])
+    pool = house(
+        {(f"{VALVE}:window_detection", "boolean"): (False, 60), (VALVE, "temperature"): (19.0, 60)},
+        entities=[(VALVE, 7, ["target_temperature", "temperature"]), (BOILER, 17, ["on_off"])],
+    )
     _, bus = await run(pool)
     assert [c.command for c in commands(bus, f"{VALVE}:window_detection")] == ["turn_on"]
 
@@ -652,16 +716,21 @@ async def test_the_valve_does_not_second_guess_our_own_detection():
 async def test_a_room_with_a_contact_sensor_leaves_the_valve_detection_alone():
     """With a real sensor the valve's guesswork is redundant — and it closing the
     radiator on its own is exactly the second controller we avoid everywhere else."""
-    pool = house({(f"{VALVE}:window_detection", "boolean"): (True, 60),
-                  ("mqtt:windowbedroom", "contact"): (False, 30)},
-                 entities=[*ENTITIES, ("mqtt:windowbedroom", 7, ["contact"])])
+    pool = house(
+        {
+            (f"{VALVE}:window_detection", "boolean"): (True, 60),
+            ("mqtt:windowbedroom", "contact"): (False, 30),
+        },
+        entities=[*ENTITIES, ("mqtt:windowbedroom", 7, ["contact"])],
+    )
     _, bus = await run(pool)
     assert [c.command for c in commands(bus, f"{VALVE}:window_detection")] == ["turn_off"]
 
 
 async def test_window_pause_off_switches_the_valve_detection_off_too():
-    pool = house({(f"{VALVE}:window_detection", "boolean"): (True, 60)},
-                 room_over={"window_pause": False})
+    pool = house(
+        {(f"{VALVE}:window_detection", "boolean"): (True, 60)}, room_over={"window_pause": False}
+    )
     _, bus = await run(pool)
     assert [c.command for c in commands(bus, f"{VALVE}:window_detection")] == ["turn_off"]
 
@@ -672,12 +741,20 @@ SONOFF = {
     (f"{VALVE}:system_mode", "enum"): ("auto", 60),
     (f"{VALVE}:system_mode", "enum_options"): ('["off", "auto", "heat"]', 60),
     (f"{VALVE}:heating_valve_position", "number"): (50.0, 60),
-    (f"{VALVE}:heating_valve_position", "number_options"): ('{"min": 0, "max": 100, "step": 1}', 60),
+    (f"{VALVE}:heating_valve_position", "number_options"): (
+        '{"min": 0, "max": 100, "step": 1}',
+        60,
+    ),
     (f"{VALVE}:smart_temperature_control", "boolean"): (True, 60),
     (f"{VALVE}:temperature_sensor_select", "enum"): ("local_temperature", 60),
-    (f"{VALVE}:temperature_sensor_select", "enum_options"):
-        ('["local_temperature", "remote_temperature", "remote_source_offline"]', 60),
-    (f"{VALVE}:external_temperature_input", "number_options"): ('{"min": 0, "max": 99.9, "step": 0.1}', 60),
+    (f"{VALVE}:temperature_sensor_select", "enum_options"): (
+        '["local_temperature", "remote_temperature", "remote_source_offline"]',
+        60,
+    ),
+    (f"{VALVE}:external_temperature_input", "number_options"): (
+        '{"min": 0, "max": 99.9, "step": 0.1}',
+        60,
+    ),
     (f"{VALVE}:fault_status", "text"): ("none", 60),
 }
 
@@ -692,9 +769,13 @@ async def test_a_head_without_presets_is_held_in_heat_not_on_its_programme():
 
 
 async def test_a_head_with_presets_is_held_by_its_preset_alone():
-    pool = house({(f"{VALVE}:preset", "enum"): ("manual", 60),
-                  (f"{VALVE}:system_mode", "enum"): ("auto", 60),
-                  (f"{VALVE}:system_mode", "enum_options"): ('["heat", "auto", "off"]', 60)})
+    pool = house(
+        {
+            (f"{VALVE}:preset", "enum"): ("manual", 60),
+            (f"{VALVE}:system_mode", "enum"): ("auto", 60),
+            (f"{VALVE}:system_mode", "enum_options"): ('["heat", "auto", "off"]', 60),
+        }
+    )
     _, bus = await run(pool)
     assert commands(bus, f"{VALVE}:system_mode") == [], "a Tuya head's mode follows its preset"
 
@@ -714,11 +795,15 @@ async def test_the_room_reading_is_fed_to_a_head_that_takes_one():
     ctrl._pool.state[(f"{VALVE}:external_temperature_input", "number")] = (19.0, 5)
     bus.commands.clear()
     await ctrl.tick()
-    assert options(bus, "external_temperature_input") == [], "an echoed, recent reading is not resent"
+    assert options(bus, "external_temperature_input") == [], (
+        "an echoed, recent reading is not resent"
+    )
 
     ctrl._sent[f"{VALVE}:external_temperature_input"] = time.monotonic() - H.FEED_S - 1
     await ctrl.tick()
-    assert options(bus, "external_temperature_input") == [19.0], "but it is refreshed before the head gives up on it"
+    assert options(bus, "external_temperature_input") == [19.0], (
+        "but it is refreshed before the head gives up on it"
+    )
 
 
 async def test_a_moving_room_reading_is_fed_again():
@@ -740,7 +825,9 @@ async def test_a_head_that_never_takes_the_reading_is_a_valve_error_and_written_
     assert options(bus, "external_temperature_input") == [19.0]
     bus.commands.clear()
     await ctrl.tick()
-    assert options(bus, "external_temperature_input") == [], "too soon to tell a lost write from a slow echo"
+    assert options(bus, "external_temperature_input") == [], (
+        "too soon to tell a lost write from a slow echo"
+    )
     ctrl._sent[feed] = time.monotonic() - H.RESEND_S - 1
     await ctrl.tick()
     assert options(bus, "external_temperature_input") == [19.0]
@@ -751,14 +838,18 @@ async def test_a_head_that_never_takes_the_reading_is_a_valve_error_and_written_
     bus.commands.clear()
     await ctrl.tick()
     assert published(bus, "heating:room:7", "text") == H.ST_VALVE_ERROR
-    assert options(bus, "external_temperature_input") == [], "a broken head is retried at the slow pace"
+    assert options(bus, "external_temperature_input") == [], (
+        "a broken head is retried at the slow pace"
+    )
     ctrl._sent[feed] = time.monotonic() - H.VERIFY_S - 1
     await ctrl.tick()
     assert options(bus, "external_temperature_input") == [19.0]
 
     ctrl._pool.state[(feed, "number")] = (19.0, 5)
     await ctrl.tick()
-    assert published(bus, "heating:room:7", "text") != H.ST_VALVE_ERROR, "an echo makes it healthy again"
+    assert published(bus, "heating:room:7", "text") != H.ST_VALVE_ERROR, (
+        "an echo makes it healthy again"
+    )
 
 
 async def test_a_room_that_moves_while_the_head_echoes_is_never_a_valve_error():
@@ -777,18 +868,30 @@ async def test_a_room_that_moves_while_the_head_echoes_is_never_a_valve_error():
 
 
 async def test_a_head_in_a_room_without_a_thermometer_uses_its_own():
-    pool = house({**SONOFF, (f"{VALVE}:temperature_sensor_select", "enum"): ("remote_temperature", 60),
-                  (VALVE, "temperature"): (19.0, 60)},
-                 entities=[(VALVE, 7, ["target_temperature", "temperature"]), (BOILER, 17, ["on_off"])])
+    pool = house(
+        {
+            **SONOFF,
+            (f"{VALVE}:temperature_sensor_select", "enum"): ("remote_temperature", 60),
+            (VALVE, "temperature"): (19.0, 60),
+        },
+        entities=[(VALVE, 7, ["target_temperature", "temperature"]), (BOILER, 17, ["on_off"])],
+    )
     _, bus = await run(pool)
     assert options(bus, "temperature_sensor_select") == ["local_temperature"]
     assert options(bus, "external_temperature_input") == []
 
 
 async def test_a_sensor_vocabulary_we_do_not_know_is_a_valve_error_not_a_crash():
-    pool = house({**SONOFF, (f"{VALVE}:temperature_sensor_select", "enum"): ("internal", 60),
-                  (f"{VALVE}:temperature_sensor_select", "enum_options"):
-                      ('["internal", "external", "external_2", "external_3"]', 60)})
+    pool = house(
+        {
+            **SONOFF,
+            (f"{VALVE}:temperature_sensor_select", "enum"): ("internal", 60),
+            (f"{VALVE}:temperature_sensor_select", "enum_options"): (
+                '["internal", "external", "external_2", "external_3"]',
+                60,
+            ),
+        }
+    )
     _, bus = await run(pool)
     assert options(bus, "temperature_sensor_select") == []
     assert published(bus, "heating:room:7", "text") == H.ST_VALVE_ERROR
@@ -796,7 +899,11 @@ async def test_a_sensor_vocabulary_we_do_not_know_is_a_valve_error_not_a_crash()
 
 
 async def test_a_fault_the_head_reports_is_a_valve_error():
-    _, bus = await run(house({**SONOFF, (f"{VALVE}:fault_status", "text"): ("valve_adjustment_issue_detected", 60)}))
+    _, bus = await run(
+        house(
+            {**SONOFF, (f"{VALVE}:fault_status", "text"): ("valve_adjustment_issue_detected", 60)}
+        )
+    )
     assert published(bus, "heating:room:7", "text") == H.ST_VALVE_ERROR
     _, bus = await run(house(SONOFF))
     assert published(bus, "heating:room:7", "text") != H.ST_VALVE_ERROR
@@ -804,7 +911,10 @@ async def test_a_fault_the_head_reports_is_a_valve_error():
 
 async def test_a_setting_the_head_will_not_take_is_a_valve_error():
     ctrl, _ = await run(house(SONOFF))
-    ctrl._written[f"{VALVE}:heating_valve_position"] = (H.HEATING_VALVE_POSITION, time.monotonic() - H.VERIFY_S - 1)
+    ctrl._written[f"{VALVE}:heating_valve_position"] = (
+        H.HEATING_VALVE_POSITION,
+        time.monotonic() - H.VERIFY_S - 1,
+    )
     ctrl._bus = bus = FakeBus()
     await ctrl.tick()
     assert published(bus, "heating:room:7", "text") == H.ST_VALVE_ERROR
@@ -819,15 +929,20 @@ async def test_a_sonoff_heads_window_detection_follows_the_room_too():
 def monday_at(hour: int, minute: int = 0) -> float:
     from datetime import datetime
     from zoneinfo import ZoneInfo
+
     return datetime(2026, 1, 5, hour, minute, tzinfo=ZoneInfo("Europe/Zagreb")).timestamp()
 
 
 PREHEAT_HOUSE = {
     "mode": "auto",
-    "schedule": [{"days": [0, 1, 2, 3, 4, 5, 6], "at": "06:30", "profile": "comfort"},
-                 {"days": [0, 1, 2, 3, 4, 5, 6], "at": "23:00", "profile": "night"}],
+    "schedule": [
+        {"days": [0, 1, 2, 3, 4, 5, 6], "at": "06:30", "profile": "comfort"},
+        {"days": [0, 1, 2, 3, 4, 5, 6], "at": "23:00", "profile": "night"},
+    ],
     "targets": {"comfort": 21.0, "night": 18.0},
-    "preheat_rate": 20.0, "preheat_reference": 10.0, "preheat_cold_factor": 0.04,
+    "preheat_rate": 20.0,
+    "preheat_reference": 10.0,
+    "preheat_cold_factor": 0.04,
 }
 
 
@@ -854,10 +969,15 @@ async def test_an_empty_room_does_not_climb_to_comfort(someone_in, target):
     would only be held at eco when comfort starts, so climbing past it is gas spent
     on nobody: 18 → 19 needs 24 minutes, so at 05:30 it is still at night."""
     since = time.time() - monday_at(4, 0)
-    pool = house({(SENSOR, "temperature"): (18.0, 60),
-                  (ROOM_PRESENCE, "occupancy"): (someone_in, 60, since)},
-                 settings_over={**PREHEAT_HOUSE, "targets": {"comfort": 21.0, "eco": 19.0, "night": 18.0}},
-                 room_over={"eco_when_empty": True}, entities=WITH_PRESENCE)
+    pool = house(
+        {
+            (SENSOR, "temperature"): (18.0, 60),
+            (ROOM_PRESENCE, "occupancy"): (someone_in, 60, since),
+        },
+        settings_over={**PREHEAT_HOUSE, "targets": {"comfort": 21.0, "eco": 19.0, "night": 18.0}},
+        room_over={"eco_when_empty": True},
+        entities=WITH_PRESENCE,
+    )
     bus = FakeBus()
     ctrl = HeatingController(bus, pool, frozenset)
     await ctrl.reload()
@@ -889,8 +1009,11 @@ async def test_a_pinned_mode_is_not_second_guessed_by_preheat():
 async def test_the_frost_floor_rises_with_the_weather():
     """A room switched off in a cold snap gets a higher freeze guard, not the mild
     one it would hold in April."""
-    pool = house(outdoor=-10.0, room_over={"enabled": False},
-                 settings_over={"frost_target": 8.0, "frost_per_degree": 0.3})
+    pool = house(
+        outdoor=-10.0,
+        room_over={"enabled": False},
+        settings_over={"frost_target": 8.0, "frost_per_degree": 0.3},
+    )
     _, bus = await run(pool)
     assert commands(bus, VALVE)[0].args["value"] == 11.0
 
@@ -901,7 +1024,9 @@ async def test_the_frost_floor_rises_with_the_weather():
 async def test_a_window_contact_that_dropped_off_while_open_does_not_hold_the_room_at_frost():
     open_window = {("mqtt:windowbedroom", "contact"): (True, 30)}
     with_contact = [*ENTITIES, ("mqtt:windowbedroom", 7, ["contact", "battery"])]
-    _, bus = await run(house(open_window, entities=with_contact), unreachable=["mqtt:windowbedroom"])
+    _, bus = await run(
+        house(open_window, entities=with_contact), unreachable=["mqtt:windowbedroom"]
+    )
     assert published(bus, "heating:room:7", "text") == H.ST_WAITING
     _, bus = await run(house(open_window, entities=with_contact))
     assert published(bus, "heating:room:7", "text") == H.ST_WINDOW

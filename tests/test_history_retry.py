@@ -49,12 +49,15 @@ async def test_a_committed_insert_with_lost_response_is_not_repeated_in_raw_or_r
     assert writer.stats()["buffered"] == 1
     assert await writer.flush() is True
 
-    raw = await client.query("SELECT value_num FROM state_history WHERE entity_id = {entity:String} ORDER BY value_num",
-                             parameters={"entity": entity})
+    raw = await client.query(
+        "SELECT value_num FROM state_history WHERE entity_id = {entity:String} ORDER BY value_num",
+        parameters={"entity": entity},
+    )
     assert raw.result_rows == [(10.0,), (20.0,)]
     for table in ("state_history_1h", "state_history_1d"):
         rollup = await client.query(
             f"SELECT countMerge(cnt), avgMerge(avg_v) FROM {table} WHERE entity_id = {{entity:String}}",  # noqa: S608
-            parameters={"entity": entity})
+            parameters={"entity": entity},
+        )
         assert rollup.result_rows == [(2, 15.0)]
     assert lost.closed

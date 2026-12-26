@@ -11,6 +11,7 @@ Create/delete are admin. Recall runs the SAME per-entity boundary as /command
 (is_hidden + require_control) on every target, silently skipping what the caller
 may not see or control — a scene can never become a permission-escalation path.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -92,17 +93,23 @@ async def create_scene(
         # string and break jsonb_array_length in the list query.
         row = await pool.fetchrow(
             "INSERT INTO scenes (name, states) VALUES ($1, $2) RETURNING id, name, created_at",
-            body.name.strip(), states,
+            body.name.strip(),
+            states,
         )
     except asyncpg.UniqueViolationError as exc:
         raise Refusal(409, "scene.exists") from exc
-    return {"id": row["id"], "name": row["name"], "count": len(states),
-            "created_at": row["created_at"]}
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "count": len(states),
+        "created_at": row["created_at"],
+    }
 
 
 @router.get("/scenes/{scene_id}")
-async def get_scene(scene_id: int, request: Request,
-                    user: AuthUser = Depends(current_user)) -> dict:
+async def get_scene(
+    scene_id: int, request: Request, user: AuthUser = Depends(current_user)
+) -> dict:
     """One scene WITH its contents. The list endpoint returns only a count, so
     until this existed there was no way to see what a scene would do before
     pressing recall — including, in the whole-house snapshots the UI used to
@@ -121,13 +128,13 @@ async def get_scene(scene_id: int, request: Request,
     hidden = await hidden_for(request.app.state.pool, user)
     if hidden:
         states = [s for s in states if s.get("entity_id") not in hidden]
-    return {"id": row["id"], "name": row["name"], "created_at": row["created_at"],
-            "states": states}
+    return {"id": row["id"], "name": row["name"], "created_at": row["created_at"], "states": states}
 
 
 @router.put("/scenes/{scene_id}")
-async def update_scene(scene_id: int, body: SceneUpdate, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> dict:
+async def update_scene(
+    scene_id: int, body: SceneUpdate, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Replace a scene's name and contents.
 
     Every entry is re-validated the same way a captured one was: it must be a
@@ -142,24 +149,30 @@ async def update_scene(scene_id: int, body: SceneUpdate, request: Request,
             raise Refusal(400, "scene.not_settable", entity=s.entity_id, capability=s.capability)
         command, args = setter
         try:
-            await prepare_command(request.app.state.pool, s.entity_id, s.capability,
-                                  command, args, source="")
+            await prepare_command(
+                request.app.state.pool, s.entity_id, s.capability, command, args, source=""
+            )
         except CapabilityError as exc:
             raise Refusal(400, "scene.invalid_state", entity=s.entity_id, detail=str(exc)) from exc
         states.append({"entity_id": s.entity_id, "capability": s.capability, "value": s.value})
 
     try:
         row = await request.app.state.pool.fetchrow(
-            "UPDATE scenes SET name = $2, states = $3 WHERE id = $1 "
-            "RETURNING id, name, created_at",
-            scene_id, body.name.strip(), states,
+            "UPDATE scenes SET name = $2, states = $3 WHERE id = $1 RETURNING id, name, created_at",
+            scene_id,
+            body.name.strip(),
+            states,
         )
     except asyncpg.UniqueViolationError as exc:
         raise Refusal(409, "scene.exists") from exc
     if row is None:
         raise Refusal(404, "scene.not_found")
-    return {"id": row["id"], "name": row["name"], "count": len(states),
-            "created_at": row["created_at"]}
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "count": len(states),
+        "created_at": row["created_at"],
+    }
 
 
 # A scene of 200+ entries used to go out as one uninterrupted burst. NATS copes;
@@ -205,8 +218,14 @@ async def apply_scene(pool, bus, user: AuthUser, scene_id: int, source: str | No
             continue
         command, args = setter
         try:
-            cmd = await prepare_command(pool, eid, cap, command, args,
-                                        source=source or f"user:{user.username}:scene:{scene_id}")
+            cmd = await prepare_command(
+                pool,
+                eid,
+                cap,
+                command,
+                args,
+                source=source or f"user:{user.username}:scene:{scene_id}",
+            )
         except CapabilityError:
             skipped += 1
             continue
@@ -225,9 +244,7 @@ async def recall_scene(
     allowed to control. Returns how many were applied vs skipped (hidden / not
     permitted / no longer settable)."""
     try:
-        return await apply_scene(
-            request.app.state.pool, request.app.state.bus, user, scene_id
-        )
+        return await apply_scene(request.app.state.pool, request.app.state.bus, user, scene_id)
     except CapabilityError as exc:
         raise Refusal(404, "scene.refused", detail=str(exc)) from exc
 

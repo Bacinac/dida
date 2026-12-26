@@ -3,6 +3,7 @@
 23.10.2026: a second method took the entity announcement's name, every read died
 on a TypeError before publishing, and the Living room card stood on a song that
 had ended hours before while the DAC played something else."""
+
 from __future__ import annotations
 
 import pytest
@@ -57,8 +58,15 @@ def rig(dac):
 
 
 def song(title, position):
-    return {"name": "iFi DAC", "transport": "playing", "kind": "track", "title": title,
-            "artist": "R.E.M.", "position": position, "duration": 252}
+    return {
+        "name": "iFi DAC",
+        "transport": "playing",
+        "kind": "track",
+        "title": title,
+        "artist": "R.E.M.",
+        "position": position,
+        "duration": 252,
+    }
 
 
 @pytest.mark.asyncio

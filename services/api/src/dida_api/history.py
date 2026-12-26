@@ -17,9 +17,9 @@ from __future__ import annotations
 
 import json
 
-RAW_MAX_HOURS = 24 * 90          # raw retention window (days_raw default)
+RAW_MAX_HOURS = 24 * 90  # raw retention window (days_raw default)
 HOUR_TIER_MAX_HOURS = 24 * 366 * 2
-MAX_HOURS = 24 * 366 * 11        # clamp: ~11y so year-over-year (10y solar) works
+MAX_HOURS = 24 * 366 * 11  # clamp: ~11y so year-over-year (10y solar) works
 TARGET_POINTS = 1500
 
 
@@ -75,7 +75,12 @@ async def query_series(ch, entity_id: str, capability: str, hours: int, tz: str)
         for s, av, mn, mx, lv in res.result_rows
     ]
     if points:
-        return {"capability": capability, "numeric": True, "bucket_seconds": bucket, "points": points}
+        return {
+            "capability": capability,
+            "numeric": True,
+            "bucket_seconds": bucket,
+            "points": points,
+        }
 
     # No numeric data — fall back to raw string changes (enums), so an enum/text
     # capability still has a (step) history. Only raw carries value_str.
@@ -89,7 +94,7 @@ async def query_series(ch, entity_id: str, capability: str, hours: int, tz: str)
     str_points = [{"ts": int(ms), "s": s} for ms, s in res.result_rows]
     return {
         "capability": capability,
-        "numeric": not str_points,   # empty → treat as numeric-empty
+        "numeric": not str_points,  # empty → treat as numeric-empty
         "bucket_seconds": bucket,
         "points": str_points,
     }
@@ -148,7 +153,7 @@ def _blank_named_stay(value: str) -> str | None:
     """The `since` of a descriptor whose name is blank, else None."""
     try:
         v = json.loads(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if not isinstance(v, dict) or v.get("name") != "" or not v.get("since"):
         return None
@@ -161,8 +166,8 @@ def _blank_named_stay(value: str) -> str | None:
 # cards — one request each would be dozens of ClickHouse round trips on every load
 # of the busiest page in the app. This answers them in ONE query and returns only
 # what a 40-pixel-wide chart can actually use.
-SPARK_POINTS = 24          # a day at hourly resolution — more is invisible at this size
-SPARK_MAX_ENTITIES = 200   # bound the fan-out; a house has tens of devices, not thousands
+SPARK_POINTS = 24  # a day at hourly resolution — more is invisible at this size
+SPARK_MAX_ENTITIES = 200  # bound the fan-out; a house has tens of devices, not thousands
 
 
 async def query_sparklines(ch, pairs: list[tuple[str, str]], hours: int = 24) -> dict:
@@ -197,4 +202,3 @@ async def query_sparklines(ch, pairs: list[tuple[str, str]], hours: int = 24) ->
     for entity_id, _s, av in res.result_rows:
         out.setdefault(entity_id, []).append(float(av))
     return out
-

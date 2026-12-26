@@ -47,15 +47,20 @@ async def _enabled_by(app) -> dict[str, bool]:
     (fail loud)."""
     try:
         resp = await app.state.bus.nc.request(
-            "dida.runner.ctl", b'{"action": "state"}', timeout=1.5)
+            "dida.runner.ctl", b'{"action": "state"}', timeout=1.5
+        )
         profiles = json.loads(resp.data).get("profiles") or {}
     except Exception:
         if not getattr(app.state, "runner_silent", False):
             app.state.runner_silent = True
             known = getattr(app.state, "runner_enabled", None)
-            log.warning("system: runner not answering — %s", "keeping its last profile state"
-                        if known is not None else "every adapter counts as enabled",
-                        exc_info=True)
+            log.warning(
+                "system: runner not answering — %s",
+                "keeping its last profile state"
+                if known is not None
+                else "every adapter counts as enabled",
+                exc_info=True,
+            )
         return dict(getattr(app.state, "runner_enabled", None) or {})
     enabled = {n: bool(p.get("enabled")) for n, p in profiles.items() if isinstance(p, dict)}
     app.state.runner_enabled = enabled
@@ -92,8 +97,14 @@ async def _gather(app) -> dict:
     for name, st in zip(names, raw, strict=True):
         state = (st or {}).get("state") or "offline"
         counts[state if state in counts else "offline"] += 1
-        adapters.append({"name": name, "state": state, "detail": (st or {}).get("detail", ""),
-                         "enabled": enabled_by.get(name, True)})
+        adapters.append(
+            {
+                "name": name,
+                "state": state,
+                "detail": (st or {}).get("detail", ""),
+                "enabled": enabled_by.get(name, True),
+            }
+        )
 
     # Datastore reachability.
     pg_ok = False
@@ -137,15 +148,43 @@ def _prom(stats: dict) -> str:
     eng = stats.get("engine")
     metric("dida_engine_up", 1 if eng else 0, "Engine answered the stats request.")
     if eng:
-        metric("dida_engine_accepted_total", eng.get("accepted", 0), "State updates validated + projected.", "counter")
-        metric("dida_engine_rejected_total", eng.get("rejected", 0), "Updates rejected at the capability boundary.", "counter")
-        metric("dida_engine_stale_total", eng.get("stale", 0), "Out-of-order / duplicate updates dropped.", "counter")
-        metric("dida_engine_backlog", eng.get("backlog", -1), "Pending JetStream messages on the state consumer.")
+        metric(
+            "dida_engine_accepted_total",
+            eng.get("accepted", 0),
+            "State updates validated + projected.",
+            "counter",
+        )
+        metric(
+            "dida_engine_rejected_total",
+            eng.get("rejected", 0),
+            "Updates rejected at the capability boundary.",
+            "counter",
+        )
+        metric(
+            "dida_engine_stale_total",
+            eng.get("stale", 0),
+            "Out-of-order / duplicate updates dropped.",
+            "counter",
+        )
+        metric(
+            "dida_engine_backlog",
+            eng.get("backlog", -1),
+            "Pending JetStream messages on the state consumer.",
+        )
         metric("dida_engine_uptime_seconds", eng.get("uptime_s", 0), "Engine process uptime.")
         h = eng.get("history") or {}
         metric("dida_history_buffered", h.get("buffered", 0), "Rows queued for ClickHouse.")
-        metric("dida_history_dropped_total", h.get("dropped", 0), "History rows dropped (ClickHouse down, buffer full).", "counter")
-        metric("dida_history_connected", 1 if h.get("connected") else 0, "History writer has a live ClickHouse client.")
+        metric(
+            "dida_history_dropped_total",
+            h.get("dropped", 0),
+            "History rows dropped (ClickHouse down, buffer full).",
+            "counter",
+        )
+        metric(
+            "dida_history_connected",
+            1 if h.get("connected") else 0,
+            "History writer has a live ClickHouse client.",
+        )
 
     for state, n in stats.get("adapter_counts", {}).items():
         metric("dida_adapters", n, "Adapters by connection state.", "gauge", f'state="{state}"')
@@ -165,4 +204,6 @@ async def metrics(request: Request, token: str = "", authorization: str = Header
     got = token or authorization.removeprefix("Bearer ").strip()
     if not (got and hmac.compare_digest(got, want)):
         raise Refusal(401, "metrics.bad_token")
-    return Response(_prom(await _gather(request.app)), media_type="text/plain; version=0.0.4; charset=utf-8")
+    return Response(
+        _prom(await _gather(request.app)), media_type="text/plain; version=0.0.4; charset=utf-8"
+    )

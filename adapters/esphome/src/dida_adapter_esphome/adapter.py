@@ -33,6 +33,7 @@ from dida_adapter_esphome.mapping import (
 
 log = logging.getLogger("dida.adapter.esphome")
 
+
 # NATS subjects (dida.state.<entity_id>) can't contain spaces/dots/wildcards.
 # ESPHome device names are free-form ("PMIS Cleo Room"), so slugify both parts
 # into a stable, subject-safe entity_id used identically for state and commands.
@@ -63,16 +64,18 @@ class EsphomeAdapter:
         self._bus: Bus | None = None
         self._azc = None
         self._cfg: AdapterConfig | None = None
-        self._conns: dict[str, DeviceConn] = {}     # key -> DeviceConn
-        self._sig: dict[str, str] = {}              # key -> config signature
+        self._conns: dict[str, DeviceConn] = {}  # key -> DeviceConn
+        self._sig: dict[str, str] = {}  # key -> config signature
         self._routing: dict[str, tuple[DeviceConn, EntityMap]] = {}  # entity_id -> (conn, em)
-        self._state: dict[tuple[str, str], object] = {}             # (entity_id, cap) -> value
-        self._unit: dict[tuple[str, str], str | None] = {}          # (entity_id, cap) -> unit
-        self._unexposed: set[str] = set()   # entity_ids the user turned off (don't publish state)
+        self._state: dict[tuple[str, str], object] = {}  # (entity_id, cap) -> value
+        self._unit: dict[tuple[str, str], str | None] = {}  # (entity_id, cap) -> unit
+        self._unexposed: set[str] = set()  # entity_ids the user turned off (don't publish state)
         # Per-node liveness, keyed by device_key (slug), surfaced to the UI so a
         # node that can't connect fails LOUD (why) instead of a silent "Connecting…".
-        self._status: dict[str, dict] = {}  # slug -> {state, code, reason, since, entities, host, name}
-        self._reach: dict[str, bool] = {}   # slug -> last reachability we published (edge-trigger)
+        self._status: dict[
+            str, dict
+        ] = {}  # slug -> {state, code, reason, since, entities, host, name}
+        self._reach: dict[str, bool] = {}  # slug -> last reachability we published (edge-trigger)
 
     @staticmethod
     def _node_key(name_or_host: str) -> str:
@@ -107,7 +110,7 @@ class EsphomeAdapter:
             return []
         try:
             data = json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
+        except json.JSONDecodeError, TypeError:
             return None
         if not isinstance(data, list):
             return None
@@ -130,8 +133,10 @@ class EsphomeAdapter:
                 if parsed is None:
                     # Broken config JSON: keep the CURRENT node set running and
                     # scream — tearing everything down over a typo is the outage.
-                    log.error("esphome: config JSON invalid — keeping current %d node(s)",
-                              len(self._conns))
+                    log.error(
+                        "esphome: config JSON invalid — keeping current %d node(s)",
+                        len(self._conns),
+                    )
                     self.status.error("config JSON invalid")
                     await asyncio.sleep(10)
                     continue
@@ -156,7 +161,9 @@ class EsphomeAdapter:
                 raise
             except Exception as exc:
                 log.exception("esphome: supervise loop error")
-                self.status.error(str(exc) or "supervise error")  # fail loud, don't leave a stale badge
+                self.status.error(
+                    str(exc) or "supervise error"
+                )  # fail loud, don't leave a stale badge
             await asyncio.sleep(10)
 
     async def _load_unexposed(self) -> set[str]:
@@ -167,7 +174,12 @@ class EsphomeAdapter:
         except Exception as exc:
             # Keep the last-known expose set, but don't do it silently — a dead
             # query here means expose toggles stop taking effect.
-            log.warning("esphome: could not reload expose set, keeping %d cached: %s", len(self._unexposed), exc, exc_info=True)
+            log.warning(
+                "esphome: could not reload expose set, keeping %d cached: %s",
+                len(self._unexposed),
+                exc,
+                exc_info=True,
+            )
             return self._unexposed
 
     def _republish(self, entity_ids: set[str]) -> None:
@@ -177,12 +189,23 @@ class EsphomeAdapter:
                 continue
             route = self._routing.get(eid)
             em = route[1] if route else None
-            spawn(self._bus.publish_state(
-                StateUpdate(entity_id=eid, capability=cap, value=value, adapter=NAMESPACE,
-                            ts_ns=ts, unit=self._unit.get((eid, cap)),
-                            name=(em.name or None) if em else None,
-                            diagnostic=em.diagnostic if em else False, device=eid.split(":")[1]),
-            ), log=log, name=f"republish {eid}")
+            spawn(
+                self._bus.publish_state(
+                    StateUpdate(
+                        entity_id=eid,
+                        capability=cap,
+                        value=value,
+                        adapter=NAMESPACE,
+                        ts_ns=ts,
+                        unit=self._unit.get((eid, cap)),
+                        name=(em.name or None) if em else None,
+                        diagnostic=em.diagnostic if em else False,
+                        device=eid.split(":")[1],
+                    ),
+                ),
+                log=log,
+                name=f"republish {eid}",
+            )
 
     async def _on_discover(self, msg) -> None:
         await answer_discover(self._bus, msg, "esphome", self._discover)
@@ -192,7 +215,7 @@ class EsphomeAdapter:
         the UI can show online/connecting/offline/error(+reason) per card."""
         try:
             req = json.loads(msg.data) if msg.data else {}
-        except (json.JSONDecodeError, TypeError):
+        except json.JSONDecodeError, TypeError:
             req = {}
         result: dict = {"error": "unknown action"}
         if req.get("action") == "status":
@@ -215,22 +238,30 @@ class EsphomeAdapter:
             log.debug("esphome mdns failed: %s", exc, exc_info=True)
         for ip in await self._scan(subnet_hosts(subnets)):
             found.setdefault(ip, "")
-        return {"devices": [
-            {"label": f"{name or 'ESPHome node'} ({ip})",
-             "appendJson": {"config": {"name": name, "host": ip, "noise_psk": ""}}}
-            for ip, name in sorted(found.items()) if ip not in have
-        ]}
+        return {
+            "devices": [
+                {
+                    "label": f"{name or 'ESPHome node'} ({ip})",
+                    "appendJson": {"config": {"name": name, "host": ip, "noise_psk": ""}},
+                }
+                for ip, name in sorted(found.items())
+                if ip not in have
+            ]
+        }
 
     @staticmethod
     async def _scan(hosts: list[str]) -> list[str]:
         def api_port(timeout: float):
             async def probe(ip: str) -> str | None:
                 try:
-                    _r, w = await asyncio.wait_for(asyncio.open_connection(ip, 6053), timeout=timeout)
+                    _r, w = await asyncio.wait_for(
+                        asyncio.open_connection(ip, 6053), timeout=timeout
+                    )
                     w.close()
                     return ip
-                except (OSError, TimeoutError):
+                except OSError, TimeoutError:
                     return None
+
             return probe
 
         # A node momentarily busy (serving another connection) can miss the first
@@ -247,15 +278,20 @@ class EsphomeAdapter:
 
         name = dev.get("name") or dev["host"]
         client = APIClient(
-            dev["host"], int(dev.get("port", 6053)),
+            dev["host"],
+            int(dev.get("port", 6053)),
             dev.get("password") or "",
             noise_psk=dev.get("noise_psk") or None,
         )
         conn = DeviceConn(name, client)
         self._conns[key] = conn
         self._status[self._node_key(name)] = {
-            "state": "connecting", "code": None, "reason": None,
-            "since": time.time(), "entities": 0, "host": dev["host"],
+            "state": "connecting",
+            "code": None,
+            "reason": None,
+            "since": time.time(),
+            "entities": 0,
+            "host": dev["host"],
             "name": dev.get("name") or None,
         }
         conn.reconnect = ReconnectLogic(
@@ -282,8 +318,13 @@ class EsphomeAdapter:
         reachable = st.get("state") == "online"
         if self._reach.get(key) != reachable:
             self._reach[key] = reachable
-            await set_reachable(self._bus, key, NAMESPACE, reachable,
-                                detail="" if reachable else (st.get("reason") or st.get("code") or ""))
+            await set_reachable(
+                self._bus,
+                key,
+                NAMESPACE,
+                reachable,
+                detail="" if reachable else (st.get("reason") or st.get("code") or ""),
+            )
 
     def _update_badge(self) -> None:
         """Global adapter badge DERIVED from the per-node dict — never a stale
@@ -327,8 +368,9 @@ class EsphomeAdapter:
             entities, _services = await conn.client.list_entities_services()
         except Exception as exc:
             log.exception("list_entities failed for %s", conn.name)
-            await self._set_status(conn.name, state="error",
-                             code=self._classify_error(exc), reason=str(exc))
+            await self._set_status(
+                conn.name, state="error", code=self._classify_error(exc), reason=str(exc)
+            )
             return
         # The node's own friendly name (e.g. "pmis-bea-room") — the scan can't read
         # it over the VLAN, but device_info can once connected. Used as the card header.
@@ -352,9 +394,18 @@ class EsphomeAdapter:
                 # Unsupported type (camera, date, …): announce it (no caps) so the UI
                 # lists it as a field DIDA can't expose yet — then skip routing/state.
                 etype = type(info).__name__.removesuffix("Info").lower()
-                await self._bus.publish_entity(EntityInfo(
-                    entity_id=entity_id, adapter=NAMESPACE, capabilities=[], name=name,
-                    device=device_key, device_name=dev_name, device_type=etype, diagnostic=diag))
+                await self._bus.publish_entity(
+                    EntityInfo(
+                        entity_id=entity_id,
+                        adapter=NAMESPACE,
+                        capabilities=[],
+                        name=name,
+                        device=device_key,
+                        device_name=dev_name,
+                        device_type=etype,
+                        diagnostic=diag,
+                    )
+                )
                 continue
             em.name = name
             em.diagnostic = diag
@@ -362,13 +413,23 @@ class EsphomeAdapter:
             self._routing[entity_id] = (conn, em)
             # Announce the entity (catalog) so it shows even before/without state
             # (e.g. a write-only press button) and carries its full capability set.
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=entity_id, adapter=NAMESPACE, capabilities=em.caps, name=name,
-                device=device_key, device_name=dev_name, device_type=em.etype, diagnostic=diag))
+            await self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=entity_id,
+                    adapter=NAMESPACE,
+                    capabilities=em.caps,
+                    name=name,
+                    device=device_key,
+                    device_name=dev_name,
+                    device_type=em.etype,
+                    diagnostic=diag,
+                )
+            )
             mapped += 1
         conn.client.subscribe_states(lambda state, c=conn: self._on_state(c, state))
-        await self._set_status(conn.name, state="online", code=None, reason=None,
-                         entities=len(entities))
+        await self._set_status(
+            conn.name, state="online", code=None, reason=None, entities=len(entities)
+        )
         log.info("connected %s — %d/%d entities mapped", conn.name, mapped, len(entities))
 
     async def _on_disconnect(self, conn: DeviceConn, expected: bool) -> None:
@@ -383,8 +444,9 @@ class EsphomeAdapter:
         # A connect attempt failed (bad/absent noise_psk, host unreachable, name
         # unresolved…). ReconnectLogic keeps retrying; we surface WHY so the card
         # shows a real reason instead of a perpetual "Connecting…".
-        await self._set_status(conn.name, state="error",
-                         code=self._classify_error(err), reason=str(err))
+        await self._set_status(
+            conn.name, state="error", code=self._classify_error(err), reason=str(err)
+        )
         log.warning("connect error %s: %s", conn.name, err)
 
     def _on_state(self, conn: DeviceConn, state) -> None:
@@ -406,11 +468,23 @@ class EsphomeAdapter:
                 # Held, not published: exposing it again republishes this value, and
                 # a toggle sent to it still knows which way to go.
                 continue
-            spawn(self._bus.publish_state(
-                StateUpdate(entity_id=entity_id, capability=cap, value=value,
-                            adapter=NAMESPACE, ts_ns=ts, unit=unit, name=em.name or None,
-                            diagnostic=em.diagnostic, device=device_key)
-            ), log=log, name=f"publish {entity_id}/{cap}")
+            spawn(
+                self._bus.publish_state(
+                    StateUpdate(
+                        entity_id=entity_id,
+                        capability=cap,
+                        value=value,
+                        adapter=NAMESPACE,
+                        ts_ns=ts,
+                        unit=unit,
+                        name=em.name or None,
+                        diagnostic=em.diagnostic,
+                        device=device_key,
+                    )
+                ),
+                log=log,
+                name=f"publish {entity_id}/{cap}",
+            )
 
     async def handle_command(self, command: Command) -> None:
         route = self._routing.get(command.entity_id)
@@ -419,8 +493,9 @@ class EsphomeAdapter:
         conn, em = route
         cur = self._state.get((command.entity_id, "on_off"))
         try:
-            ok = await send_command(conn.client, em, command.command, dict(command.args),
-                                    current_on=(cur is True))
+            ok = await send_command(
+                conn.client, em, command.command, dict(command.args), current_on=(cur is True)
+            )
         except Exception as exc:
             raise CommandRejected(f"device refused: {exc}") from exc
         if not ok:

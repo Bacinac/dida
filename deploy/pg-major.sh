@@ -29,13 +29,13 @@ env_read() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"
 PG_USER=$(env_read POSTGRES_USER); PG_USER=${PG_USER:-dida}
 PG_DB=$(env_read POSTGRES_DB);     PG_DB=${PG_DB:-dida}
 
-if ! docker compose ps --status running --format '{{.Service}}' | grep -qx postgres; then
+if ! grep -qx postgres < <(docker compose ps --status running --format '{{.Service}}'); then
   echo "FAILED: postgres is not running — cannot read the current major" >&2
   exit 1
 fi
 CUR=$(docker compose exec -T postgres sh -c 'echo "$PG_MAJOR"')
 NEW=$(docker compose run --rm --no-deps -T --entrypoint sh postgres -c 'echo "$PG_MAJOR"')
-case "$CUR$NEW" in *[!0-9]*|"") echo "FAILED: cannot read the Postgres majors (running '$CUR', compose '$NEW')" >&2; exit 1 ;; esac
+case "$CUR$NEW" in *[!0-9]*|"") echo "FAILED: cannot read the Postgres majors (running '$CUR', compose '$NEW')" >&2; exit 1 ;; *) ;; esac
 if [ "$CUR" -eq "$NEW" ]; then
   echo "postgres stays on $CUR"
   exit 0
@@ -62,7 +62,7 @@ FINGERPRINT="SELECT string_agg(format('%s=%s', c.relname,
 
 others=$(docker compose ps --status running --format '{{.Service}}' | grep -vx postgres || true)
 if [ -n "$others" ]; then
-  echo "stopping every other service: $(echo $others)"
+  echo "stopping every other service: ${others//$'\n'/ }"
   # shellcheck disable=SC2086
   docker compose stop $others
 fi
@@ -75,7 +75,7 @@ docker compose exec -T postgres pg_restore -f /dev/null < "$DUMP" >/dev/null 2>&
   || { echo "FAILED: the dump is not a readable archive (kept at $DUMP)" >&2; exit 1; }
 before=$(psql_tcp -c "$FINGERPRINT")
 case "$before" in *schema_migrations=[1-9]*) ;; *) echo "FAILED: Postgres $CUR shows no applied migrations — refusing to move an empty database" >&2; exit 1 ;; esac
-echo "dump OK — $(ls -lh "$DUMP" | awk '{print $5}') at $DUMP"
+echo "dump OK — $(numfmt --to=iec "$(stat -c %s "$DUMP")") at $DUMP"
 
 docker compose stop postgres
 # A directory of this major left by an earlier failed move holds nothing the dump

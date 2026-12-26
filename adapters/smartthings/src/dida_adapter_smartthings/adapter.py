@@ -53,7 +53,17 @@ def _type_hint(caps: set[str]) -> str | None:
         return "lock"
     if "open_close" in caps:
         return "cover"
-    if caps & {"temperature", "humidity", "contact", "motion", "occupancy", "battery", "power", "energy", "smoke"}:
+    if caps & {
+        "temperature",
+        "humidity",
+        "contact",
+        "motion",
+        "occupancy",
+        "battery",
+        "power",
+        "energy",
+        "smoke",
+    }:
         return "sensor"
     return None
 
@@ -83,20 +93,22 @@ class SmartThingsAdapter:
         self._st = None  # pysmartthings.SmartThings client
         self._client_id = ""
         self._client_secret = ""
-        self._tokens: dict = {}                         # {access_token, refresh_token, expires_at}
+        self._tokens: dict = {}  # {access_token, refresh_token, expires_at}
         self._oauth_raw: str | None = None
-        self._token_lock = asyncio.Lock()               # serialise refresh (rolling token!)
-        self._labels: dict[str, str] = {}               # device_id -> label
-        self._state: dict[str, dict] = {}               # entity_id -> {cap: value} (change detection)
-        self._routes: dict[str, dict] = {}              # entity_id -> {device_id, component, routes}
-        self._announced: dict[str, tuple] = {}          # entity_id -> catalog signature
+        self._token_lock = asyncio.Lock()  # serialise refresh (rolling token!)
+        self._labels: dict[str, str] = {}  # device_id -> label
+        self._state: dict[str, dict] = {}  # entity_id -> {cap: value} (change detection)
+        self._routes: dict[str, dict] = {}  # entity_id -> {device_id, component, routes}
+        self._announced: dict[str, tuple] = {}  # entity_id -> catalog signature
         # entity_id -> {cap: (expected_value, expiry_ns)}: after an optimistic echo,
         # HOLD that value against a still-stale cloud poll until the cloud confirms
         # it (or the grace window lapses), so the switch doesn't flip back and forth.
         self._pending: dict[str, dict] = {}
-        self._reach: dict[str, bool] = {}               # device_key -> last published reachability (edge-trigger)
-        self._locations_synced = False                  # published the account's locations to app_settings?
-        self._loc_fails = 0                              # consecutive get_locations() failures (surface a persistent one)
+        self._reach: dict[
+            str, bool
+        ] = {}  # device_key -> last published reachability (edge-trigger)
+        self._locations_synced = False  # published the account's locations to app_settings?
+        self._loc_fails = 0  # consecutive get_locations() failures (surface a persistent one)
 
     # ── OAuth token lifecycle ────────────────────────────────────────────────
 
@@ -114,7 +126,13 @@ class SmartThingsAdapter:
         for key, reachable in list(self._reach.items()):
             self._reach[key] = False
             if reachable and self._bus is not None:
-                await set_reachable(self._bus, key, NAMESPACE, False, detail="SmartThings grant changed or disconnected")
+                await set_reachable(
+                    self._bus,
+                    key,
+                    NAMESPACE,
+                    False,
+                    detail="SmartThings grant changed or disconnected",
+                )
 
     async def _adopt_oauth(self) -> None:
         try:
@@ -131,7 +149,11 @@ class SmartThingsAdapter:
         await self._reset_oauth()
         if blob is None:
             return
-        if not isinstance(blob, dict) or not blob.get("refresh_token") or not blob.get("access_token"):
+        if (
+            not isinstance(blob, dict)
+            or not blob.get("refresh_token")
+            or not blob.get("access_token")
+        ):
             raise ReauthNeeded("stored OAuth grant is invalid")
         self._oauth_raw = raw
         self._tokens = blob
@@ -154,9 +176,16 @@ class SmartThingsAdapter:
             raise ReauthNeeded("no refresh token / client credentials")
         assert self._session is not None
         authorization = aiohttp.encode_basic_auth(self._client_id, self._client_secret)
-        data = {"grant_type": "refresh_token", "refresh_token": refresh, "client_id": self._client_id}
+        data = {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh,
+            "client_id": self._client_id,
+        }
         async with self._session.post(
-            TOKEN_URL, data=data, headers={"Authorization": authorization}, timeout=aiohttp.ClientTimeout(total=20)
+            TOKEN_URL,
+            data=data,
+            headers={"Authorization": authorization},
+            timeout=aiohttp.ClientTimeout(total=20),
         ) as r:
             body = await r.text()
             if r.status != 200:
@@ -197,19 +226,24 @@ class SmartThingsAdapter:
                 self._client_id = self._cfg.get("client_id").strip()
                 self._client_secret = self._cfg.get("client_secret").strip()
                 await self._load_oauth()
-                if not (self._client_id and self._client_secret and self._tokens.get("refresh_token")):
+                if not (
+                    self._client_id and self._client_secret and self._tokens.get("refresh_token")
+                ):
                     self._st = None
                     self.status.idle("Connect SmartThings in Settings → Adapters")
                 else:
                     token = await self._ensure_token()
                     if self._st is None:
                         from pysmartthings import SmartThings
+
                         # refresh_token_function = the CHEAP _ensure_token (returns the
                         # cached token, refreshing only near expiry). pysmartthings
                         # calls it per request; a function that always did a full OAuth
                         # exchange would roll the single-use refresh token several times
                         # per cycle and kill the grant — the bug this replaces.
-                        self._st = SmartThings(session=self._session, refresh_token_function=self._ensure_token)
+                        self._st = SmartThings(
+                            session=self._session, refresh_token_function=self._ensure_token
+                        )
                     self._st.authenticate(token)
                     if not self._locations_synced:
                         await self._publish_locations()
@@ -249,10 +283,20 @@ class SmartThingsAdapter:
             # home-location picker just stays empty. Log loud once the streak shows
             # it's no longer a transient blip.
             if self._loc_fails == self._FAIL_THRESHOLD:
-                log.warning("smartthings: get_locations still failing after %d tries: %s "
-                            "(home-location picker unavailable)", self._loc_fails, exc, exc_info=True)
+                log.warning(
+                    "smartthings: get_locations still failing after %d tries: %s "
+                    "(home-location picker unavailable)",
+                    self._loc_fails,
+                    exc,
+                    exc_info=True,
+                )
             else:
-                log.debug("smartthings: get_locations failed (%d): %s", self._loc_fails, exc, exc_info=True)
+                log.debug(
+                    "smartthings: get_locations failed (%d): %s",
+                    self._loc_fails,
+                    exc,
+                    exc_info=True,
+                )
             return
         self._loc_fails = 0
         payload = json.dumps([{"id": loc.location_id, "name": loc.name} for loc in locs])
@@ -317,7 +361,9 @@ class SmartThingsAdapter:
         except Exception as exc:
             if _is_auth_error(exc):
                 raise ReauthNeeded(str(exc)) from exc
-            log.debug("smartthings: health failed for %s: %s", self._labels.get(device_id, device_id), exc)
+            log.debug(
+                "smartthings: health failed for %s: %s", self._labels.get(device_id, device_id), exc
+            )
             return
         state = str(getattr(health.state, "value", health.state))
         ok = state == "ONLINE"
@@ -325,8 +371,9 @@ class SmartThingsAdapter:
         if self._reach.get(key) == ok:
             return
         self._reach[key] = ok
-        await set_reachable(self._bus, key, NAMESPACE, ok,
-                            detail=f"SmartThings reports the device {state.lower()}")
+        await set_reachable(
+            self._bus, key, NAMESPACE, ok, detail=f"SmartThings reports the device {state.lower()}"
+        )
 
     async def _refresh_device(self, device_id: str) -> set[str]:
         """Fetch one device's status and project every component onto DIDA. Returns
@@ -341,7 +388,11 @@ class SmartThingsAdapter:
             readings, routes = map_component(comp)
             if not readings and not routes:
                 continue
-            entity_id = f"{NAMESPACE}:{device_id}" if comp_id == "main" else f"{NAMESPACE}:{device_id}:{comp_id}"
+            entity_id = (
+                f"{NAMESPACE}:{device_id}"
+                if comp_id == "main"
+                else f"{NAMESPACE}:{device_id}:{comp_id}"
+            )
             name = label if comp_id == "main" else f"{label} · {comp_id}"
             await self._project(entity_id, device_id, comp_id, label, name, readings, routes)
             owned.add(entity_id)
@@ -352,10 +403,17 @@ class SmartThingsAdapter:
         device_key = f"{NAMESPACE}:{device_id}"
         sig = (tuple(caps), name)
         if self._announced.get(entity_id) != sig:
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=entity_id, adapter=NAMESPACE, capabilities=caps, name=name,
-                device=device_key, device_name=label, device_type=_type_hint(set(caps)),
-            ))
+            await self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=entity_id,
+                    adapter=NAMESPACE,
+                    capabilities=caps,
+                    name=name,
+                    device=device_key,
+                    device_name=label,
+                    device_type=_type_hint(set(caps)),
+                )
+            )
             self._announced[entity_id] = sig
         prev = self._state.get(entity_id, {})
         pending = self._pending.get(entity_id, {})
@@ -367,24 +425,40 @@ class SmartThingsAdapter:
             if p is not None:
                 exp_val, expiry = p
                 if val == exp_val:
-                    pending.pop(r.cap, None)     # cloud caught up → optimistic confirmed
+                    pending.pop(r.cap, None)  # cloud caught up → optimistic confirmed
                 elif now < expiry:
-                    newst[r.cap] = exp_val        # cloud still lagging → hold the echo, ignore stale
+                    newst[r.cap] = exp_val  # cloud still lagging → hold the echo, ignore stale
                     continue
                 else:
-                    pending.pop(r.cap, None)      # grace lapsed → the command really didn't take; accept reality
+                    pending.pop(
+                        r.cap, None
+                    )  # grace lapsed → the command really didn't take; accept reality
             newst[r.cap] = val
             # No per-reading category or diagnostic flag: the engine stamps the ENTITY with
             # whatever the last update carried, so one flagged reading hides the whole device.
             if prev.get(r.cap) != val:  # publish only real changes (history-friendly)
-                await self._bus.publish_state(StateUpdate(
-                    entity_id=entity_id, capability=r.cap, value=val, adapter=NAMESPACE,
-                    ts_ns=time.time_ns(), unit=r.unit, name=name, device=device_key,
-                    device_name=label,
-                ))
+                await self._bus.publish_state(
+                    StateUpdate(
+                        entity_id=entity_id,
+                        capability=r.cap,
+                        value=val,
+                        adapter=NAMESPACE,
+                        ts_ns=time.time_ns(),
+                        unit=r.unit,
+                        name=name,
+                        device=device_key,
+                        device_name=label,
+                    )
+                )
         self._state[entity_id] = newst
-        self._routes[entity_id] = {"device_id": device_id, "component": comp_id, "routes": routes,
-                                   "name": name, "label": label, "device_key": device_key}
+        self._routes[entity_id] = {
+            "device_id": device_id,
+            "component": comp_id,
+            "routes": routes,
+            "name": name,
+            "label": label,
+            "device_key": device_key,
+        }
 
     # ── commands ─────────────────────────────────────────────────────────────
 
@@ -431,7 +505,9 @@ class SmartThingsAdapter:
             raise CommandRejected(f"{command.capability} is not controllable here")
         cmd = self._resolve(command.entity_id, command.capability, command.command)
         try:
-            stcap, stcmd, argument = translate_command(command.capability, cmd, dict(command.args or {}), route)
+            stcap, stcmd, argument = translate_command(
+                command.capability, cmd, dict(command.args or {}), route
+            )
         except (ValueError, TypeError, KeyError) as exc:
             raise CommandRejected(f"cannot translate {command.capability}/{cmd}: {exc}") from exc
         try:
@@ -452,15 +528,24 @@ class SmartThingsAdapter:
         if opt is not None:
             # Hold this value against stale polls until the cloud confirms it.
             self._pending.setdefault(command.entity_id, {})[command.capability] = (
-                opt, time.time_ns() + _ECHO_GRACE_NS)
+                opt,
+                time.time_ns() + _ECHO_GRACE_NS,
+            )
             if self._state.get(command.entity_id, {}).get(command.capability) != opt:
                 self._state.setdefault(command.entity_id, {})[command.capability] = opt
-                await self._bus.publish_state(StateUpdate(
-                    entity_id=command.entity_id, capability=command.capability, value=opt,
-                    adapter=NAMESPACE, ts_ns=time.time_ns(),
-                    unit="%" if command.capability == "volume" else None,
-                    name=ent.get("name"), device=ent.get("device_key"), device_name=ent.get("label"),
-                ))
+                await self._bus.publish_state(
+                    StateUpdate(
+                        entity_id=command.entity_id,
+                        capability=command.capability,
+                        value=opt,
+                        adapter=NAMESPACE,
+                        ts_ns=time.time_ns(),
+                        unit="%" if command.capability == "volume" else None,
+                        name=ent.get("name"),
+                        device=ent.get("device_key"),
+                        device_name=ent.get("label"),
+                    )
+                )
         # Confirm against the cloud with spaced refreshes across the grace window;
         # a poll that still reports the old value is held (not re-published), so the
         # switch stays put until the cloud actually catches up.

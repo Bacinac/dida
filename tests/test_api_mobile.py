@@ -16,6 +16,7 @@ Covers the three legs the app stands on:
 Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (tests/run.sh). Lifespan is bypassed — app.state wired directly.
 """
+
 import os
 import time
 
@@ -176,7 +177,9 @@ async def test_fcm_token_registration():
     appmod.app.state.secret_key = SECRET
     try:
         async with _client() as c:
-            assert (await c.post("/me/fcm-token", json={"token": "tok-abcdefghijklmno"})).status_code == 401
+            assert (
+                await c.post("/me/fcm-token", json={"token": "tok-abcdefghijklmno"})
+            ).status_code == 401
 
             await c.post("/auth/login", json={"username": "zzmobuser", "password": PW})
             r = await c.post("/me/fcm-token", json={"token": "tok-abcdefghijklmno"})
@@ -190,7 +193,9 @@ async def test_fcm_token_registration():
             # Same token, different user → moves (ON CONFLICT (token) DO UPDATE).
             async with _client() as c2:
                 await c2.post("/auth/login", json={"username": "zzmobuser2", "password": PW})
-                assert (await c2.post("/me/fcm-token", json={"token": "tok-abcdefghijklmno"})).status_code == 204
+                assert (
+                    await c2.post("/me/fcm-token", json={"token": "tok-abcdefghijklmno"})
+                ).status_code == 204
             owner = await pool.fetchval(
                 "SELECT u.username FROM fcm_tokens f JOIN users u ON u.id = f.user_id "
                 "WHERE f.token = 'tok-abcdefghijklmno'"
@@ -250,7 +255,9 @@ async def test_apk_artifact_serving(tmp_path, monkeypatch):
                 assert r.status_code == 200
                 assert r.content == b"not-a-real-" + stem.encode()
                 cd = r.headers["content-disposition"]
-                assert cd.startswith(f'attachment; filename="{stem}-v0.1.7-') and cd.endswith('.apk"')
+                assert cd.startswith(f'attachment; filename="{stem}-v0.1.7-') and cd.endswith(
+                    '.apk"'
+                )
                 assert r.headers["cache-control"] == "no-store"
     finally:
         await pool.close()
@@ -276,9 +283,9 @@ async def test_auth_me_slides_the_session_cookie():
             uid = await pool.fetchval("SELECT id FROM users WHERE username = 'zzmobuser'")
             old_iat = int(time.time() - (TOKEN_TTL.total_seconds() / 2 + 3600))
             aged = jwt.encode(
-                {"sub": str(uid), "iat": old_iat,
-                 "exp": int(time.time() + 3600), "tv": 0},
-                SECRET, algorithm="HS256",
+                {"sub": str(uid), "iat": old_iat, "exp": int(time.time() + 3600), "tv": 0},
+                SECRET,
+                algorithm="HS256",
             )
             c.cookies.set(SESSION_COOKIE.name, aged)
             r = await c.get("/auth/me")
@@ -323,8 +330,7 @@ async def test_car_token_bearer_flow():
                 assert r.status_code == 200
 
             await pool.execute(
-                "UPDATE users SET token_version = token_version + 1 "
-                "WHERE username = 'zzmobuser'"
+                "UPDATE users SET token_version = token_version + 1 WHERE username = 'zzmobuser'"
             )
             async with _client() as car:
                 r = await car.get("/state", headers={"Authorization": f"Bearer {token}"})
@@ -446,8 +452,9 @@ async def test_location_status_reports_why_a_phone_stayed_dark():
 
             wrong = base64.b64encode(b"zzmobuser:not-the-token").decode()
             assert (
-                await phone.post("/app/location-status", json=body,
-                                 headers={"Authorization": f"Basic {wrong}"})
+                await phone.post(
+                    "/app/location-status", json=body, headers={"Authorization": f"Basic {wrong}"}
+                )
             ).status_code == 401
 
             assert (
@@ -507,17 +514,27 @@ async def test_a_lost_notification_picture_is_reported_by_the_phone():
             assert r.status_code == 200
             token = (await c.get("/me/mobile-config")).json()["token"]
 
-        auth = {"Authorization": "Basic " + base64.b64encode(f"zzmobuser:{token}".encode()).decode()}
-        body = {"failure": "SocketTimeoutException: timeout", "version": "v0.1.871",
-                "device": "samsung SM-S721B / Android 16"}
+        auth = {
+            "Authorization": "Basic " + base64.b64encode(f"zzmobuser:{token}".encode()).decode()
+        }
+        body = {
+            "failure": "SocketTimeoutException: timeout",
+            "version": "v0.1.871",
+            "device": "samsung SM-S721B / Android 16",
+        }
 
         async with _client() as phone:
             assert (await phone.post("/app/push-image", json=body)).status_code == 401
-            assert (await phone.post("/app/push-image", json={**body, "failure": ""},
-                                     headers=auth)).status_code == 422
+            assert (
+                await phone.post("/app/push-image", json={**body, "failure": ""}, headers=auth)
+            ).status_code == 422
             assert (await phone.post("/app/push-image", json=body, headers=auth)).status_code == 204
             [record] = bus.published
-            assert (record.service, record.logger, record.level) == ("app-android", "push", "WARNING")
+            assert (record.service, record.logger, record.level) == (
+                "app-android",
+                "push",
+                "WARNING",
+            )
             assert "zzmobuser" in record.message and "SocketTimeoutException" in record.message
             assert "v0.1.871" in record.message and "SM-S721B" in record.message
     finally:

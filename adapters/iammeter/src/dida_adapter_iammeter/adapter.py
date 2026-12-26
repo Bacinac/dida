@@ -10,7 +10,7 @@ from home_core.tasks import spawn
 log = logging.getLogger("dida.adapter.iammeter")
 
 NAMESPACE = "iammeter"
-DEVICE = "meter"                 # entity-id segment: iammeter:meter:<facet>
+DEVICE = "meter"  # entity-id segment: iammeter:meter:<facet>
 DEVICE_GROUP = "iammeter:meter"  # UI grouping key — all facets render as one card
 DEVICE_NAME = "Grid meter"
 
@@ -21,15 +21,15 @@ DEVICE_NAME = "Grid meter"
 # to the bare capability label — three "Napon"/"Struja" with no way to tell which).
 # (suffix, capability, name, diagnostic, unit, row index)
 CATALOG: list[tuple[str, str, str, bool, str | None, int]] = [
-    ("voltage",       "voltage",      "Grid voltage",           False, None, 0),
-    ("current",       "current",      "Grid current",          False, None, 1),
+    ("voltage", "voltage", "Grid voltage", False, None, 0),
+    ("current", "current", "Grid current", False, None, 1),
     # NET grid power: negative = exporting to the grid (solar surplus), positive =
     # importing. `power` has no minimum in the capability model, so the sign lands.
-    ("power",         "power",        "Grid power (− export)", False, None, 2),
-    ("import_energy", "energy",       "Imported energy",      False, None, 3),
-    ("export_energy", "energy",       "Exported energy",     False, None, 4),
-    ("frequency",     "frequency",    "Grid frequency",     True,  None, 5),
-    ("power_factor",  "power_factor", "Power factor",          True,  None, 6),
+    ("power", "power", "Grid power (− export)", False, None, 2),
+    ("import_energy", "energy", "Imported energy", False, None, 3),
+    ("export_energy", "energy", "Exported energy", False, None, 4),
+    ("frequency", "frequency", "Grid frequency", True, None, 5),
+    ("power_factor", "power_factor", "Power factor", True, None, 6),
 ]
 
 # On a three-phase meter the CATALOG facets describe the WHOLE service, so the same
@@ -41,14 +41,18 @@ SUMMED = {"current", "power", "import_energy", "export_energy"}
 # Per-phase facets ride along as diagnostics. Energy is deliberately NOT among them:
 # the energy dashboard groups counters by device and reads every `*_energy` leaf on a
 # grid meter as import/export, so per-phase counters would double the house total.
-PHASE_FACETS = {"voltage": "voltage", "current": "current",
-                "power": "power", "power_factor": "power factor"}
+PHASE_FACETS = {
+    "voltage": "voltage",
+    "current": "current",
+    "power": "power",
+    "power_factor": "power factor",
+}
 
 
 def _num(v: object) -> float | None:
     try:
         return float(v)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -60,8 +64,10 @@ def _rows(data: object) -> list[list]:
     if isinstance(single, list) and len(single) >= 5:
         return [single]
     phases = data.get("Datas")
-    if isinstance(phases, list) and phases and all(
-        isinstance(r, list) and len(r) >= 5 for r in phases
+    if (
+        isinstance(phases, list)
+        and phases
+        and all(isinstance(r, list) and len(r) >= 5 for r in phases)
     ):
         return list(phases)
     return []
@@ -75,11 +81,21 @@ def _facets(rows: list[list]) -> list[tuple[str, str, str, bool, str | None, flo
     """Rows → (suffix, capability, name, diagnostic, unit, value) for every reading."""
     out: list[tuple[str, str, str, bool, str | None, float]] = []
     for suffix, cap, name, diag, unit, idx in CATALOG:
-        values = [v for v in (_num(r[idx]) if idx < len(r) else None for r in rows) if v is not None]
+        values = [
+            v for v in (_num(r[idx]) if idx < len(r) else None for r in rows) if v is not None
+        ]
         if not values:
             continue
-        out.append((suffix, cap, name, diag, unit,
-                    sum(values) if suffix in SUMMED else sum(values) / len(values)))
+        out.append(
+            (
+                suffix,
+                cap,
+                name,
+                diag,
+                unit,
+                sum(values) if suffix in SUMMED else sum(values) / len(values),
+            )
+        )
     if len(rows) == 1:
         return out
     for n, row in enumerate(rows, 1):
@@ -124,11 +140,17 @@ class IammeterAdapter:
             if suffix in seen:
                 continue
             seen.add(suffix)
-            await self._bus.publish_entity(EntityInfo(  # type: ignore[union-attr]
-                entity_id=f"{NAMESPACE}:{DEVICE}:{suffix}", adapter=NAMESPACE,
-                capabilities=[cap], name=name, device=DEVICE_GROUP,
-                device_name=DEVICE_NAME, diagnostic=diag,
-            ))
+            await self._bus.publish_entity(
+                EntityInfo(  # type: ignore[union-attr]
+                    entity_id=f"{NAMESPACE}:{DEVICE}:{suffix}",
+                    adapter=NAMESPACE,
+                    capabilities=[cap],
+                    name=name,
+                    device=DEVICE_GROUP,
+                    device_name=DEVICE_NAME,
+                    diagnostic=diag,
+                )
+            )
 
     async def _get(self, url: str) -> object:
         import aiohttp
@@ -185,10 +207,23 @@ class IammeterAdapter:
         ts = time.time_ns()
         for suffix, cap, name, diag, unit, value in facets:
             entity_id = f"{NAMESPACE}:{DEVICE}:{suffix}"
-            spawn(self._bus.publish_state(StateUpdate(  # type: ignore[union-attr]
-                entity_id=entity_id, capability=cap, value=round(value, 3), adapter=NAMESPACE,
-                ts_ns=ts, unit=unit, name=name, diagnostic=diag, device=DEVICE_GROUP,
-            )), log=log, name=f"publish {entity_id}")
+            spawn(
+                self._bus.publish_state(
+                    StateUpdate(  # type: ignore[union-attr]
+                        entity_id=entity_id,
+                        capability=cap,
+                        value=round(value, 3),
+                        adapter=NAMESPACE,
+                        ts_ns=ts,
+                        unit=unit,
+                        name=name,
+                        diagnostic=diag,
+                        device=DEVICE_GROUP,
+                    )
+                ),
+                log=log,
+                name=f"publish {entity_id}",
+            )
 
     async def handle_command(self, command: Command) -> None:
         return  # read-only sensor

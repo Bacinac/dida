@@ -66,10 +66,14 @@ TRANSPORT_STATE: dict[str, str] = {
 # ADB shell queries that enumerate LAUNCHABLE apps (what shows on the TV home) —
 # NOT `pm list packages`, which dumps ~150 system packages. Leanback is the TV
 # home category; plain LAUNCHER catches sideloaded phone-style apps (e.g. Immich).
-LEANBACK_QUERY = ("cmd package query-activities --brief -a android.intent.action.MAIN "
-                  "-c android.intent.category.LEANBACK_LAUNCHER")
-LAUNCHER_QUERY = ("cmd package query-activities --brief -a android.intent.action.MAIN "
-                  "-c android.intent.category.LAUNCHER")
+LEANBACK_QUERY = (
+    "cmd package query-activities --brief -a android.intent.action.MAIN "
+    "-c android.intent.category.LEANBACK_LAUNCHER"
+)
+LAUNCHER_QUERY = (
+    "cmd package query-activities --brief -a android.intent.action.MAIN "
+    "-c android.intent.category.LAUNCHER"
+)
 
 _ACT_LINE = re.compile(r"^([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/")
 
@@ -125,9 +129,20 @@ _LAUNCHERS = {
 
 # Substrings that mark a system surface we never surface as a launchable app —
 # even the leanback launcher lists Settings / Store / vendor tools as tiles.
-_SYSTEM_MARKERS = ("settings", "systemui", "packageinstaller", "inputmethod",
-                   "provision", "setupwizard", "frameworkpackagestubs", "documentsui",
-                   "vending", "inputviewer", "remotelocator", "com.wolf.google")
+_SYSTEM_MARKERS = (
+    "settings",
+    "systemui",
+    "packageinstaller",
+    "inputmethod",
+    "provision",
+    "setupwizard",
+    "frameworkpackagestubs",
+    "documentsui",
+    "vending",
+    "inputviewer",
+    "remotelocator",
+    "com.wolf.google",
+)
 
 
 def is_launcher(app_id: str) -> bool:
@@ -156,7 +171,7 @@ def parse_apps(raw: str) -> list[dict]:
         return []
     try:
         data = json.loads(raw)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return []
     if not isinstance(data, list):
         return []
@@ -209,18 +224,27 @@ def merge_pulled(pulled: list[str], existing: list[dict]) -> list[dict]:
     out = []
     for pkg in sorted(set(pulled)):
         p = prev.get(pkg)
-        out.append({
-            "name": p["name"] if p and p["name"] != pkg else app_friendly(pkg, []),
-            "link": pkg,
-            "hidden": bool(p.get("hidden")) if p else False,
-        })
+        out.append(
+            {
+                "name": p["name"] if p and p["name"] != pkg else app_friendly(pkg, []),
+                "link": pkg,
+                "hidden": bool(p.get("hidden")) if p else False,
+            }
+        )
     return out
 
 
 # --- now-playing from `dumpsys media_session` ------------------------------------
 # Apps that publish a MediaSession (YouTube, Netflix, Plex, Jellyfin, Kodi, …) expose
 # the real title/artist + playback state; live-TV apps often publish none.
-_PB_STATE = {"3": "playing", "2": "paused", "6": "buffering", "1": "stopped", "0": "idle", "7": "idle"}
+_PB_STATE = {
+    "3": "playing",
+    "2": "paused",
+    "6": "buffering",
+    "1": "stopped",
+    "0": "idle",
+    "7": "idle",
+}
 _SESSION_SPLIT = re.compile(r"\n(?=\s*[\w.]+/\S* \(userId=)")
 
 
@@ -245,7 +269,9 @@ def parse_media_session(output: str) -> dict | None:
         if md:
             raw = md.group(1).strip()
             if raw and raw != "null":
-                for key, val in zip(("title", "artist", "album"), (p.strip() for p in raw.split(", ")), strict=False):
+                for key, val in zip(
+                    ("title", "artist", "album"), (p.strip() for p in raw.split(", ")), strict=False
+                ):
                     if val and val != "null":
                         info[key] = val
         mp = re.search(r"position=(\d+)", block)
@@ -254,7 +280,9 @@ def parse_media_session(output: str) -> dict | None:
         dur = re.search(r"(?:DURATION|duration)=(\d+)", block)
         if dur and int(dur.group(1)) > 0:
             info["duration_s"] = int(dur.group(1)) // 1000
-        art = re.search(r"(?:ART_URI|ALBUM_ART_URI|DISPLAY_ICON_URI|iconUri)=(https?://[^\s,}]+)", block)
+        art = re.search(
+            r"(?:ART_URI|ALBUM_ART_URI|DISPLAY_ICON_URI|iconUri)=(https?://[^\s,}]+)", block
+        )
         if art:
             info["art"] = art.group(1)
         if info.get("title"):

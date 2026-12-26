@@ -88,7 +88,9 @@ def _rig(shell=None, fail=None, ready=True, screen_on=True):
 
 
 def _cmd(**args) -> Command:
-    return Command(entity_id=SCREEN_ENTITY, capability="notify", command="notify", ts_ns=1, args=args)
+    return Command(
+        entity_id=SCREEN_ENTITY, capability="notify", command="notify", ts_ns=1, args=args
+    )
 
 
 def _payload(query: str) -> dict:
@@ -110,12 +112,17 @@ def _no_settle(monkeypatch):
 
 # --- what travels to the app ----------------------------------------------------
 
+
 def test_a_message_cannot_end_the_shell_word():
     """The text is whatever an automation wrote. It reaches `sh` on the box."""
     line = tvapp.broadcast('gotova"; reboot #', "Perilica $(id)")
     word = line.rsplit(" ", 1)[1]
     assert set(word) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=")
-    assert _payload(line) == {"message": 'gotova"; reboot #', "title": "Perilica $(id)", "seconds": 10}
+    assert _payload(line) == {
+        "message": 'gotova"; reboot #',
+        "title": "Perilica $(id)",
+        "seconds": 10,
+    }
 
 
 def test_the_broadcast_reaches_a_package_nobody_ever_opened():
@@ -131,10 +138,15 @@ def test_no_receiver_reached_reads_as_result_zero():
 
 # --- what the adapter decides ---------------------------------------------------
 
+
 async def test_shown_only_on_the_apps_own_word():
     a = _rig(shell={"am broadcast": SHOWN, "pidof": "4242"})
     await a.handle_command(_cmd(message="Perilica je gotova", title="DIDA"))
-    assert a._bus.states == [("notify_state", "sending"), ("notify_error", ""), ("notify_state", "shown")]
+    assert a._bus.states == [
+        ("notify_state", "sending"),
+        ("notify_error", ""),
+        ("notify_state", "shown"),
+    ]
     sent = _payload(_sent(a))
     assert sent["message"] == "Perilica je gotova" and sent["title"] == "DIDA"
 
@@ -149,7 +161,11 @@ async def test_a_card_whose_app_was_reaped_is_not_shown():
 
 
 async def test_an_app_that_may_not_draw_is_a_fault_not_a_delivery():
-    a = _rig(shell={"am broadcast": 'Broadcast completed: result=2, data="overlay permission not granted"'})
+    a = _rig(
+        shell={
+            "am broadcast": 'Broadcast completed: result=2, data="overlay permission not granted"'
+        }
+    )
     with pytest.raises(CommandRejected, match=r"not shown \(2: overlay permission"):
         await a.handle_command(_cmd(message="x"))
     assert a._bus.states[-2:] == [("notify_state", "failed"), ("notify_error", "remote")]
@@ -200,6 +216,7 @@ async def test_a_link_that_is_not_a_snapshot_never_reaches_the_box():
 
 # --- install -------------------------------------------------------------------
 
+
 @pytest.fixture
 def artifact(tmp_path, monkeypatch):
     apk, meta = tmp_path / "dida-tv.apk", tmp_path / "tv.json"
@@ -218,14 +235,19 @@ async def test_a_missing_app_is_installed_and_allowed_to_draw(artifact):
 
 
 async def test_a_current_app_is_not_reinstalled(artifact):
-    a = _rig(shell={"dumpsys package": "    versionCode=10100131 minSdk=26 targetSdk=36"}, ready=False)
+    a = _rig(
+        shell={"dumpsys package": "    versionCode=10100131 minSdk=26 targetSdk=36"}, ready=False
+    )
     assert await a._ensure_app() is True
     assert a._atv.pushed == []
     assert not any("pm install" in q for q in a._atv.queries)
 
 
 async def test_an_older_app_is_updated(artifact):
-    a = _rig(shell={"dumpsys package": "versionCode=10100099 minSdk=26", "pm install": "Success"}, ready=False)
+    a = _rig(
+        shell={"dumpsys package": "versionCode=10100099 minSdk=26", "pm install": "Success"},
+        ready=False,
+    )
     assert await a._ensure_app() is True
     assert len(a._atv.pushed) == 1
 
@@ -272,6 +294,7 @@ async def test_only_a_box_with_the_app_is_announced_as_a_screen():
 
 def test_the_screen_is_the_entity_notify_is_let_to_command():
     from dida_core import identity
+
     assert SCREEN_ENTITY in identity.COMMAND_ENTITIES["notify"]
     assert EID not in identity.COMMAND_ENTITIES["notify"]
 
@@ -279,19 +302,26 @@ def test_the_screen_is_the_entity_notify_is_let_to_command():
 async def test_the_screen_takes_nothing_but_a_notification():
     a = _rig()
     with pytest.raises(CommandRejected, match="takes only notify"):
-        await a.handle_command(Command(entity_id=SCREEN_ENTITY, capability="on_off",
-                                       command="turn_off", ts_ns=1, args={}))
+        await a.handle_command(
+            Command(
+                entity_id=SCREEN_ENTITY, capability="on_off", command="turn_off", ts_ns=1, args={}
+            )
+        )
     assert a._atv.queries == []
 
 
 # --- the boundary --------------------------------------------------------------
 
+
 def _open_receivers(manifest: str) -> list[str]:
     """Exported receivers any app on the box could send to."""
     root = ET.fromstring(manifest)
-    return [r.get(f"{ANDROID}name") for r in root.iter("receiver")
-            if r.get(f"{ANDROID}exported") == "true"
-            and r.get(f"{ANDROID}permission") != "android.permission.DUMP"]
+    return [
+        r.get(f"{ANDROID}name")
+        for r in root.iter("receiver")
+        if r.get(f"{ANDROID}exported") == "true"
+        and r.get(f"{ANDROID}permission") != "android.permission.DUMP"
+    ]
 
 
 def test_only_the_adb_shell_can_put_text_on_the_screen():
@@ -300,13 +330,17 @@ def test_only_the_adb_shell_can_put_text_on_the_screen():
     assert _open_receivers(manifest) == []
     root = ET.fromstring(manifest)
     assert {p.get(f"{ANDROID}name") for p in root.iter("uses-permission")} == {
-        "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.INTERNET",
-        "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_SPECIAL_USE"}
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.INTERNET",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+    }
     assert not list(root.iter("activity"))
     assert [s.get(f"{ANDROID}exported") for s in root.iter("service")] == ["false"]
 
 
 def test_the_boundary_check_fires_on_an_open_receiver():
     opened = MANIFEST.read_text(encoding="utf-8").replace(
-        'android:permission="android.permission.DUMP"', "")
+        'android:permission="android.permission.DUMP"', ""
+    )
     assert _open_receivers(opened) == [".NotifyReceiver"]

@@ -55,6 +55,7 @@ def rig(monkeypatch):
 
     async def _recast(player):
         recasts.append(player.entity_id)
+
     monkeypatch.setattr(a, "_recast_radio", _recast)
 
     status: dict = {}
@@ -63,6 +64,7 @@ def rig(monkeypatch):
         if status.get("__raise__"):
             raise RuntimeError("MPD hung")
         return {k: v for k, v in status.items() if not k.startswith("__")}
+
     monkeypatch.setattr(a, "_mpd_status", _mpd_status)
 
     p.live_at = clock.t
@@ -82,10 +84,10 @@ async def test_a_moving_playhead_is_never_touched(rig):
 async def test_a_frozen_playhead_while_claiming_play_is_a_wedge(rig):
     """The original incident, in three lines."""
     a, p, clock, status, recasts = rig
-    status.update({"state": "play", "elapsed": "4035"})   # 67:15
-    await a._radio_watchdog(p)                            # first sample
+    status.update({"state": "play", "elapsed": "4035"})  # 67:15
+    await a._radio_watchdog(p)  # first sample
     clock.advance(_STALL_AFTER + 1)
-    await a._radio_watchdog(p)                            # same elapsed, later
+    await a._radio_watchdog(p)  # same elapsed, later
     assert recasts == ["volumio:zen"]
     assert p.stalled is True
 
@@ -133,7 +135,7 @@ async def test_MPD_STOPPED_while_volumio_claims_play_is_the_SECOND_wedge(rig):
     hours in production while every screen said play."""
     a, p, clock, status, recasts = rig
     status.update({"state": "stop"})
-    await a._radio_watchdog(p)            # arms the stop timer
+    await a._radio_watchdog(p)  # arms the stop timer
     clock.advance(_STALL_AFTER + 1)
     await a._radio_watchdog(p)
     assert recasts == ["volumio:zen"]

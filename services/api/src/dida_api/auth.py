@@ -105,7 +105,8 @@ async def session_user(pool: asyncpg.Pool, token: str, secret: str) -> AuthUser:
         "SELECT id, username, role, token_version, allowed_pages, can_control, theme, locale, "
         "EXISTS (SELECT 1 FROM revoked_sessions WHERE token_hash = $2) AS signed_out "
         "FROM users WHERE id = $1",
-        user_id, _token_hash(token),
+        user_id,
+        _token_hash(token),
     )
     if row is None:
         raise Refusal(401, "auth.user_gone")
@@ -120,13 +121,15 @@ async def revoke_session(pool: asyncpg.Pool, token: str, secret: str) -> None:
         payload = jwt.decode(token, secret, algorithms=[ALGO])
         user_id = int(payload["sub"])
         expires_at = datetime.fromtimestamp(int(payload["exp"]), UTC)
-    except (jwt.InvalidTokenError, KeyError, ValueError):
+    except jwt.InvalidTokenError, KeyError, ValueError:
         return
     await pool.execute(
         "WITH expired AS (DELETE FROM revoked_sessions WHERE expires_at < now()) "
         "INSERT INTO revoked_sessions (token_hash, user_id, expires_at) "
         "SELECT $1, id, $3 FROM users WHERE id = $2 ON CONFLICT DO NOTHING",
-        _token_hash(token), user_id, expires_at,
+        _token_hash(token),
+        user_id,
+        expires_at,
     )
 
 

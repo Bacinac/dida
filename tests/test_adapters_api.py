@@ -89,6 +89,7 @@ class _Request:
 @pytest.fixture
 def scan(monkeypatch):
     """Drive `_scan_subnets` with scripted VLAN feet and settings."""
+
     async def run(*, vlans=(), subnets="", lan_status=None, lan_raw=None):
         async def _vlan_networks(_pool):
             return [(f"vlan{i}", n) for i, n in enumerate(vlans)]
@@ -108,6 +109,7 @@ def scan(monkeypatch):
         monkeypatch.setattr(mod, "vlan_networks", _vlan_networks)
         monkeypatch.setattr(mod, "get_setting", _get_setting)
         return await _scan_subnets(_Request(_Pool({})))
+
     return run
 
 

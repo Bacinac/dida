@@ -41,24 +41,41 @@ class FcmSender:
         if self._token and now < self._exp - 60:
             return self._token
         header = _b64(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
-        claims = _b64(json.dumps({
-            "iss": self._email, "scope": _SCOPE, "aud": _TOKEN_URI,
-            "iat": int(now), "exp": int(now) + 3600,
-        }).encode())
+        claims = _b64(
+            json.dumps(
+                {
+                    "iss": self._email,
+                    "scope": _SCOPE,
+                    "aud": _TOKEN_URI,
+                    "iat": int(now),
+                    "exp": int(now) + 3600,
+                }
+            ).encode()
+        )
         signing_input = f"{header}.{claims}".encode()
         sig = self._key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
         assertion = f"{header}.{claims}.{_b64(sig)}"
-        async with session.post(_TOKEN_URI, data={
-            "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion,
-        }, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+        async with session.post(
+            _TOKEN_URI,
+            data={
+                "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                "assertion": assertion,
+            },
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
             body = await resp.json()
         self._token = body["access_token"]
         self._exp = now + int(body.get("expires_in", 3600))
         return self._token
 
     async def send(
-        self, session: aiohttp.ClientSession, token: str,
-        title: str, message: str, image: str | None = None, url: str | None = None,
+        self,
+        session: aiohttp.ClientSession,
+        token: str,
+        title: str,
+        message: str,
+        image: str | None = None,
+        url: str | None = None,
     ) -> str:
         """Returns "ok", "gone" (prune this token), or "error:<detail>"."""
         data = {"title": title or "DIDA", "message": message}
@@ -69,7 +86,10 @@ class FcmSender:
         return await self.send_data(session, token, data)
 
     async def send_data(
-        self, session: aiohttp.ClientSession, token: str, data: dict[str, str],
+        self,
+        session: aiohttp.ClientSession,
+        token: str,
+        data: dict[str, str],
     ) -> str:
         """Raw data-only message. A payload the app acts on without rendering
         anything (no title/message keys) reaches it silently — that is how a
@@ -79,7 +99,8 @@ class FcmSender:
         payload = {"message": {"token": token, "data": data, "android": {"priority": "HIGH"}}}
         async with session.post(
             f"https://fcm.googleapis.com/v1/projects/{self.project_id}/messages:send",
-            json=payload, headers={"Authorization": f"Bearer {access}"},
+            json=payload,
+            headers={"Authorization": f"Bearer {access}"},
             timeout=aiohttp.ClientTimeout(total=10),
         ) as resp:
             if resp.status == 200:

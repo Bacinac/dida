@@ -28,8 +28,17 @@ router = APIRouter(tags=["users"])
 # orders allowed_pages); the frontend mirrors it in CONSUMER_PAGES
 # (ui/src/lib/pages.ts, its single source for nav/tabs/guard/users-admin). Keep
 # the two lists (keys + order) identical. See migration 0013.
-PAGE_ORDER: tuple[str, ...] = ("entry", "floorplan", "devices", "cameras", "media", "heating",
-                               "assistant", "history", "adapters")
+PAGE_ORDER: tuple[str, ...] = (
+    "entry",
+    "floorplan",
+    "devices",
+    "cameras",
+    "media",
+    "heating",
+    "assistant",
+    "history",
+    "adapters",
+)
 SELECTABLE_PAGES = frozenset(PAGE_ORDER)
 
 
@@ -54,8 +63,8 @@ class UserPatch(BaseModel):
     # or omission is meaningful — presence is checked via model_fields_set.
     allowed_pages: list[str] | None = None
     can_control: bool | None = None
-    control_rules: list[ControlRule] | None = None   # kind='control' (flip rules)
-    view_hides: list[ControlRule] | None = None      # kind='view' (hide rules)
+    control_rules: list[ControlRule] | None = None  # kind='control' (flip rules)
+    view_hides: list[ControlRule] | None = None  # kind='view' (hide rules)
 
 
 def _norm_role(role: str) -> str:
@@ -79,7 +88,9 @@ async def _replace_rules(conn, user_id: int, kind: str, rules: list[ControlRule]
     tuples = _norm_rules(rules)
     if await conn.fetchval("SELECT 1 FROM users WHERE id = $1", user_id) is None:
         raise Refusal(404, "user.not_found")
-    await conn.execute("DELETE FROM user_access_rules WHERE user_id = $1 AND kind = $2", user_id, kind)
+    await conn.execute(
+        "DELETE FROM user_access_rules WHERE user_id = $1 AND kind = $2", user_id, kind
+    )
     if tuples:
         await conn.executemany(
             "INSERT INTO user_access_rules (user_id, kind, scope, ref) VALUES ($1, $2, $3, $4)",
@@ -121,23 +132,33 @@ async def list_users(request: Request, _admin: AuthUser = Depends(require_admin)
         "FROM users u ORDER BY u.username"
     )
     return [
-        {"id": str(r["id"]), "username": r["username"], "role": r["role"],
-         "last_login_at": r["last_login_at"], "allowed_pages": r["allowed_pages"],
-         "can_control": r["can_control"], "control_rules": r["control_rules"],
-         "view_hides": r["view_hides"]}
+        {
+            "id": str(r["id"]),
+            "username": r["username"],
+            "role": r["role"],
+            "last_login_at": r["last_login_at"],
+            "allowed_pages": r["allowed_pages"],
+            "can_control": r["can_control"],
+            "control_rules": r["control_rules"],
+            "view_hides": r["view_hides"],
+        }
         for r in rows
     ]
 
 
 @router.post("/users", status_code=201)
-async def create_user(body: UserCreate, request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def create_user(
+    body: UserCreate, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     role = _norm_role(body.role)
     pw_hash = await hash_password(body.password)
     try:
         row = await request.app.state.pool.fetchrow(
             "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, $3) "
             "RETURNING id, username, role",
-            body.username.strip(), pw_hash, role,
+            body.username.strip(),
+            pw_hash,
+            role,
         )
     except asyncpg.UniqueViolationError as exc:
         raise Refusal(409, "user.exists") from exc
@@ -145,8 +166,9 @@ async def create_user(body: UserCreate, request: Request, _admin: AuthUser = Dep
 
 
 @router.patch("/users/{user_id}", status_code=204)
-async def update_user(user_id: int, body: UserPatch, request: Request,
-                      _admin: AuthUser = Depends(require_admin)) -> None:
+async def update_user(
+    user_id: int, body: UserPatch, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     """Set role and/or reset password. A password reset bumps token_version so
     that user's other sessions are revoked."""
     pool = request.app.state.pool
@@ -154,8 +176,11 @@ async def update_user(user_id: int, body: UserPatch, request: Request,
     if body.role is not None:
         fields["role"] = _norm_role(body.role)
     if body.password is not None:
-        fields.update(password_hash=await hash_password(body.password),
-                      login_token=None, login_token_expires_at=None)
+        fields.update(
+            password_hash=await hash_password(body.password),
+            login_token=None,
+            login_token_expires_at=None,
+        )
     if "allowed_pages" in body.model_fields_set:
         fields["allowed_pages"] = _norm_pages(body.allowed_pages)
     if body.can_control is not None:
@@ -171,18 +196,23 @@ async def update_user(user_id: int, body: UserPatch, request: Request,
                 sets.append("token_version = token_version + 1")
             await conn.execute(
                 f"UPDATE users SET {', '.join(sets)} WHERE id = $1",  # noqa: S608
-                user_id, *fields.values(),
+                user_id,
+                *fields.values(),
             )
         if "control_rules" in body.model_fields_set:
             await _replace_rules(conn, user_id, "control", body.control_rules)
         if "view_hides" in body.model_fields_set:
             await _replace_rules(conn, user_id, "view", body.view_hides)
     if body.model_fields_set:
-        await request.app.state.hub.disconnect_user(user_id, 4401 if body.password is not None else 1012)
+        await request.app.state.hub.disconnect_user(
+            user_id, 4401 if body.password is not None else 1012
+        )
 
 
 @router.delete("/users/{user_id}", status_code=204)
-async def delete_user(user_id: int, request: Request, admin: AuthUser = Depends(require_admin)) -> None:
+async def delete_user(
+    user_id: int, request: Request, admin: AuthUser = Depends(require_admin)
+) -> None:
     if admin.id == user_id:
         raise Refusal(400, "user.delete_self")
     pool = request.app.state.pool
@@ -201,6 +231,7 @@ async def delete_user(user_id: int, request: Request, admin: AuthUser = Depends(
 # DELETE revokes. `_access_payload` builds the QR; the OwnTracks receiver +
 # artifact builders live in dida_api.owntracks.
 
+
 async def _user_row(pool: asyncpg.Pool, user_id: int) -> asyncpg.Record:
     row = await pool.fetchrow(
         "SELECT username, owntracks_token, login_token FROM users WHERE id = $1", user_id
@@ -211,7 +242,9 @@ async def _user_row(pool: asyncpg.Pool, user_id: int) -> asyncpg.Record:
 
 
 @router.delete("/users/{user_id}/owntracks", status_code=204)
-async def owntracks_revoke(user_id: int, request: Request, _admin: AuthUser = Depends(require_admin)) -> None:
+async def owntracks_revoke(
+    user_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     """Admin revokes a person's location sharing (nulls their OwnTracks token) —
     e.g. someone leaves the household. The onboarding "remove access" action
     calls this alongside access revocation."""
@@ -263,7 +296,9 @@ async def mint_login_token(
     token = secrets.token_urlsafe(24)
     await pool.execute(
         "UPDATE users SET login_token = $2, login_token_expires_at = $3 WHERE id = $1",
-        user_id, token, datetime.now(UTC) + ttl,
+        user_id,
+        token,
+        datetime.now(UTC) + ttl,
     )
     return token
 
@@ -286,7 +321,9 @@ async def ensure_login_token(pool: asyncpg.Pool, user_id: int) -> str:
 
 
 @router.get("/users/{user_id}/access")
-async def access_setup(user_id: int, request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def access_setup(
+    user_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Show the current setup QR, minting one if none is live. A token past its TTL
     counts as absent, so opening this panel always yields a scannable QR."""
     pool = request.app.state.pool
@@ -298,7 +335,9 @@ async def access_setup(user_id: int, request: Request, _admin: AuthUser = Depend
 
 
 @router.post("/users/{user_id}/access")
-async def access_rotate(user_id: int, request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def access_rotate(
+    user_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     pool = request.app.state.pool
     row = await _user_row(pool, user_id)
     token = await mint_login_token(pool, user_id)
@@ -306,7 +345,9 @@ async def access_rotate(user_id: int, request: Request, _admin: AuthUser = Depen
 
 
 @router.delete("/users/{user_id}/access", status_code=204)
-async def access_revoke(user_id: int, request: Request, _admin: AuthUser = Depends(require_admin)) -> None:
+async def access_revoke(
+    user_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     pool = request.app.state.pool
     res = await pool.execute("UPDATE users SET login_token = NULL WHERE id = $1", user_id)
     if res.endswith("0"):

@@ -7,6 +7,7 @@ admin-only to change but readable by the wallpanel.
 Runs in the api image; the runner supplies the ephemeral Postgres (tests/run.sh).
 Bypasses the app lifespan by wiring app.state directly.
 """
+
 import dida_api.app as appmod
 from dida_api.panel import DEFAULTS
 from dida_core import apply_migrations, jsonb_init, pg_pool
@@ -59,31 +60,50 @@ async def test_panel_event_and_config():
         r = await c.get("/panel/config")
         cfg = r.json()
         assert cfg["idle_s"] == 90 and cfg["transition"] == "fade"
-        assert cfg["photo_interval_s"] == DEFAULTS["photo_interval_s"], "untouched field kept its default"
+        assert cfg["photo_interval_s"] == DEFAULTS["photo_interval_s"], (
+            "untouched field kept its default"
+        )
         assert cfg["photo_fit"] == "blur"
 
         # ── validation: range, enum and entity shape all rejected loud ──
-        assert (await c.put("/panel/config", json={"idle_s": 5})).status_code == 422, "below the 30 s floor"
+        assert (await c.put("/panel/config", json={"idle_s": 5})).status_code == 422, (
+            "below the 30 s floor"
+        )
         assert (await c.put("/panel/config", json={"photo_interval_s": 9999})).status_code == 422
-        assert (await c.put("/panel/config", json={"transition": "wipe"})).status_code == 400, "unknown transition"
-        assert (await c.put("/panel/config", json={"photo_fit": "squish"})).status_code == 400, "unknown fit"
-        assert (await c.put("/panel/config", json={"presence_entity": "bad id!"})).status_code == 400, "bad presence entity"
+        assert (await c.put("/panel/config", json={"transition": "wipe"})).status_code == 400, (
+            "unknown transition"
+        )
+        assert (await c.put("/panel/config", json={"photo_fit": "squish"})).status_code == 400, (
+            "unknown fit"
+        )
+        assert (
+            await c.put("/panel/config", json={"presence_entity": "bad id!"})
+        ).status_code == 400, "bad presence entity"
         # a rejected write left the prior value intact
         assert (await c.get("/panel/config")).json()["idle_s"] == 90
 
         # ── a field the panel no longer has (the Immich album) is not kept ──
-        assert (await c.put("/panel/config", json={"album_id": "x", "idle_s": 90})).status_code == 204
+        assert (
+            await c.put("/panel/config", json={"album_id": "x", "idle_s": 90})
+        ).status_code == 204
         assert "album_id" not in (await c.get("/panel/config")).json()
 
         # ── presence gating: a valid entity id, then cleared back to always-on ──
-        assert (await c.put("/panel/config", json={"presence_entity": "homekit:pislivingroom:presence_sensor_1"})).status_code == 204
-        assert (await c.get("/panel/config")).json()["presence_entity"] == "homekit:pislivingroom:presence_sensor_1"
+        assert (
+            await c.put(
+                "/panel/config", json={"presence_entity": "homekit:pislivingroom:presence_sensor_1"}
+            )
+        ).status_code == 204
+        assert (await c.get("/panel/config")).json()[
+            "presence_entity"
+        ] == "homekit:pislivingroom:presence_sensor_1"
         assert (await c.put("/panel/config", json={"presence_entity": ""})).status_code == 204
         assert (await c.get("/panel/config")).json()["presence_entity"] == ""
 
         # ── only known keys are stored — an unexpected field never rides in ──
         row = await pool.fetchval("SELECT value FROM app_settings WHERE key = 'panel_config'")
         import json
+
         assert set(json.loads(row)) == set(DEFAULTS), "stored blob is exactly the known fields"
 
     # ── the wallpanel (non-admin) reads config but cannot change it ──
@@ -112,21 +132,31 @@ async def test_panel_alive_heartbeat():
     for name, role in (("panuser", "user"), ("wallpanel", "user")):
         await pool.execute(
             "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, $3)",
-            name, await hash_password("userpw12"), role,
+            name,
+            await hash_password("userpw12"),
+            role,
         )
     appmod.app.state.pool = pool
     appmod.app.state.secret_key = "panel-test-secret-0123456789abcdef"
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "panuser", "password": "userpw12"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "panuser", "password": "userpw12"})
+        ).status_code == 200
         assert (await c.post("/panel/alive")).status_code == 204
-        seen = await pool.fetchval("SELECT updated_at FROM app_settings WHERE key = 'panel_seen_at'")
+        seen = await pool.fetchval(
+            "SELECT updated_at FROM app_settings WHERE key = 'panel_seen_at'"
+        )
         assert seen is None, "a non-kiosk user's beat never feeds the watchdog"
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "wallpanel", "password": "userpw12"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "wallpanel", "password": "userpw12"})
+        ).status_code == 200
         assert (await c.post("/panel/alive")).status_code == 204
-        first = await pool.fetchval("SELECT updated_at FROM app_settings WHERE key = 'panel_seen_at'")
+        first = await pool.fetchval(
+            "SELECT updated_at FROM app_settings WHERE key = 'panel_seen_at'"
+        )
         assert first is not None, "the kiosk's beat is recorded"
 
         # Age the stamp past the adapter's 300 s window, then beat again: the row

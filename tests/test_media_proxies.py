@@ -35,14 +35,26 @@ def sent(monkeypatch):
     async def fetch(pool, path):
         out.append(path)
         return b"not a picture"
+
     monkeypatch.setattr(ph.opus, "fetch", fetch)
     return out
 
 
-@pytest.mark.parametrize("bad", [
-    "..", "../../api/users", "abc/def", "'; DROP", "", "x" * 200,
-    CHECKSUM.upper(), CHECKSUM[:-1], CHECKSUM + "0", f"{CHECKSUM}/../wall",
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "..",
+        "../../api/users",
+        "abc/def",
+        "'; DROP",
+        "",
+        "x" * 200,
+        CHECKSUM.upper(),
+        CHECKSUM[:-1],
+        CHECKSUM + "0",
+        f"{CHECKSUM}/../wall",
+    ],
+)
 async def test_a_photo_id_that_is_not_a_checksum_never_reaches_opus(bad, sent):
     """The proxy carries the house's OPUS token, so a steerable path is a
     token-bearing reader for everything that token opens."""
@@ -69,6 +81,7 @@ async def test_bytes_that_are_no_picture_are_502_not_a_traceback(sent):
 async def test_an_unreachable_opus_is_502_not_a_traceback(monkeypatch):
     async def fetch(pool, path):
         raise opus.OpusUnavailable("OPUS did not answer: connection refused")
+
     monkeypatch.setattr(ph.opus, "fetch", fetch)
     with pytest.raises(HTTPException) as e:
         await ph.photo_preview(CHECKSUM, _Request(), user=USER)
@@ -80,11 +93,13 @@ def pictured(monkeypatch):
     """Every picture that would be asked of OPUS, by its number."""
     import httpx
     from dida_api import opus_media
+
     out: list[tuple[int, int]] = []
 
     async def art(pool, picture_id, w):
         out.append((picture_id, w))
         return httpx.Response(200, content=b"jpeg", headers={"content-type": "image/jpeg"})
+
     monkeypatch.setattr(opus_media.opus, "art", art)
     return opus_media.art, out
 
@@ -97,8 +112,10 @@ async def test_an_opus_picture_is_asked_for_by_its_number(pictured, u):
     assert out == [(7, 256)]
 
 
-@pytest.mark.parametrize("u", ["https://image.tmdb.org/t/p/w342/a.jpg", "/api/pictures/7/../../tv/control",
-                               "/api/art?u=x"])
+@pytest.mark.parametrize(
+    "u",
+    ["https://image.tmdb.org/t/p/w342/a.jpg", "/api/pictures/7/../../tv/control", "/api/art?u=x"],
+)
 async def test_anything_else_never_reaches_opus(pictured, u):
     route, out = pictured
     with pytest.raises(HTTPException) as refused:

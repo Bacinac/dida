@@ -9,6 +9,7 @@ Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import dida_api.app as appmod
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from home_core.auth import hash_password
@@ -29,7 +30,8 @@ async def test_floors_crud():
     await pool.execute("DELETE FROM floors WHERE key LIKE 'zztest%'")
     await pool.execute("DELETE FROM users WHERE username = 'flradmin'")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('flradmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('flradmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
 
     appmod.app.state.pool = pool
@@ -65,7 +67,9 @@ async def test_floors_crud():
 
         # new floor appears in the list
         r = await c.get("/floors")
-        assert {f["key"] for f in r.json()} >= {"zztest-floor", "zztest-floor-2"}, "both floors appear in the list"
+        assert {f["key"] for f in r.json()} >= {"zztest-floor", "zztest-floor-2"}, (
+            "both floors appear in the list"
+        )
 
         # patch → rename + reorder; key is immutable
         r = await c.patch(f"/floors/{fid1}", json={"name": "zztest_floor_renamed", "sort_order": 5})
@@ -75,7 +79,9 @@ async def test_floors_crud():
         assert patched["sort_order"] == 5
         assert patched["key"] == "zztest-floor", "key never changes on rename"
         r = await c.get("/floors")
-        assert next(f for f in r.json() if f["id"] == fid1)["name"] == "zztest_floor_renamed", "rename persisted"
+        assert next(f for f in r.json() if f["id"] == fid1)["name"] == "zztest_floor_renamed", (
+            "rename persisted"
+        )
 
         # patch with no fields → 400
         r = await c.patch(f"/floors/{fid1}", json={})

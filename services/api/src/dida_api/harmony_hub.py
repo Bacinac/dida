@@ -30,6 +30,7 @@ the hub hears (the result is a draft until Send).
 The hub's address is the harmony adapter's own `host`/`port` — one place, read
 here as the adapter reads it.
 """
+
 from __future__ import annotations
 
 import base64
@@ -88,6 +89,7 @@ class HubRejected(Exception):
 
 # ---- hub client ------------------------------------------------------------
 
+
 async def _hub_config(pool) -> dict[str, str]:
     rows = await pool.fetch(
         "SELECT key, value FROM adapter_config WHERE adapter = 'harmony' AND key IN ('host', 'port', 'token')"
@@ -109,8 +111,13 @@ async def hub_token(pool) -> str:
     sealed = (await _hub_config(pool)).get("token", "")
     if not sealed:
         return ""
-    return decrypt_secret(os.environ.get("DIDA_SECRET_KEY", ""), sealed,
-                          adapter="harmony", key="token", raise_on_error=True).strip()
+    return decrypt_secret(
+        os.environ.get("DIDA_SECRET_KEY", ""),
+        sealed,
+        adapter="harmony",
+        key="token",
+        raise_on_error=True,
+    ).strip()
 
 
 def client(base_url: str) -> httpx.AsyncClient:
@@ -151,8 +158,9 @@ async def hub_bytes(http: httpx.AsyncClient, path: str) -> bytes:
     return resp.content
 
 
-async def hub_call(http: httpx.AsyncClient, path: str, body: object, wait_s: float = _TIMEOUT,
-                   **params) -> httpx.Response:
+async def hub_call(
+    http: httpx.AsyncClient, path: str, body: object, wait_s: float = _TIMEOUT, **params
+) -> httpx.Response:
     try:
         return await http.post(path, params=params or None, json=body, timeout=wait_s)
     except httpx.HTTPError as exc:
@@ -188,6 +196,7 @@ def _hub_error(exc: Exception) -> Refusal:
 
 
 # ---- documents, etags, diff ------------------------------------------------
+
 
 def _canon(doc: object) -> str:
     return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -261,8 +270,12 @@ def _with_house(doc: object, rows: dict[str, dict]) -> object:
     house = doc.get("house") if isinstance(doc, dict) else None
     if not isinstance(house, list):
         return doc
-    return {**doc, "house": [{**it, **rows.get(it.get("item"), {})} if isinstance(it, dict) else it
-                             for it in house]}
+    return {
+        **doc,
+        "house": [
+            {**it, **rows.get(it.get("item"), {})} if isinstance(it, dict) else it for it in house
+        ],
+    }
 
 
 def _hub_mapping(body: dict) -> dict:
@@ -270,7 +283,10 @@ def _hub_mapping(body: dict) -> dict:
     house = body.get("house")
     if not isinstance(house, list):
         return body
-    return {**body, "house": [{k: v for k, v in it.items() if k in _HOUSE_HUB_FIELDS} for it in house]}
+    return {
+        **body,
+        "house": [{k: v for k, v in it.items() if k in _HOUSE_HUB_FIELDS} for it in house],
+    }
 
 
 class HubView:
@@ -299,9 +315,13 @@ class HubView:
     async def mapping(self, slot: int) -> dict:
         key = ("house", slot)
         if key not in self._cache:
-            rows = await self.pool.fetch("SELECT item, entity_id, command FROM harmony_house WHERE slot = $1", slot)
-            self._cache[key] = _with_house(await self.get("/api/rf-mapping", slot=slot),
-                                           {r["item"]: {"entity": r["entity_id"], "command": r["command"]} for r in rows})
+            rows = await self.pool.fetch(
+                "SELECT item, entity_id, command FROM harmony_house WHERE slot = $1", slot
+            )
+            self._cache[key] = _with_house(
+                await self.get("/api/rf-mapping", slot=slot),
+                {r["item"]: {"entity": r["entity_id"], "command": r["command"]} for r in rows},
+            )
         return self._cache[key]
 
     async def screen(self, slot: int) -> dict:
@@ -404,7 +424,9 @@ def rule_activity_refs(
     triggered = []
     for trig in definition.get("triggers") or []:
         if trig.get("entity_id") == HUB_ENTITY and trig.get("capability", "source") == "source":
-            triggered += [(str(trig[side]), side) for side in ("to", "from") if trig.get(side) is not None]
+            triggered += [
+                (str(trig[side]), side) for side in ("to", "from") if trig.get(side) is not None
+            ]
     requires: list[tuple[str, str]] = []
     _source_conditions(definition.get("conditions"), requires)
     starts: list[str] = []
@@ -455,9 +477,12 @@ async def diff(pool, hub: HubView) -> dict:
     for row in rows:
         current = await hub.current(row["kind"], row["ref"])
         item = {
-            "kind": row["kind"], "ref": row["ref"], "label": _label(row),
+            "kind": row["kind"],
+            "ref": row["ref"],
+            "label": _label(row),
             "status": "conflict" if _conflict(row, current) else "changed",
-            "fields": _fields(row, current), "updated_at": row["updated_at"].isoformat(),
+            "fields": _fields(row, current),
+            "updated_at": row["updated_at"].isoformat(),
         }
         if row["kind"] == "activity_delete":
             item["rules"] = rules[row["ref"]]
@@ -471,6 +496,7 @@ async def diff(pool, hub: HubView) -> dict:
 
 
 # ---- validation ------------------------------------------------------------
+
 
 def _check_actions(buttons: dict, where: str, device_ids: set[str]) -> None:
     for key, action in buttons.items():
@@ -490,7 +516,9 @@ def _check_action(action: object, where: str, device_ids: set[str]) -> None:
         raise Refusal(422, "hub.must_be_object", where=where)
     if action.get("action") == "device_cmd":
         if not isinstance(action.get("deviceId"), str):
-            raise Refusal(422, "hub.device_id_not_string", where=where, value=repr(action.get("deviceId")))
+            raise Refusal(
+                422, "hub.device_id_not_string", where=where, value=repr(action.get("deviceId"))
+            )
         if action["deviceId"] not in device_ids:
             raise Refusal(422, "hub.device_unknown_at", where=where, id=action.get("deviceId"))
         if not isinstance(action.get("command"), str) or not action["command"]:
@@ -518,9 +546,16 @@ def _check_activity(body: dict, ref: str, device_ids: set[str]) -> None:
             if "deviceId" not in step:
                 continue
             if not isinstance(step["deviceId"], str):
-                raise Refusal(422, "hub.device_id_not_string", where=f"{seq}[{i}]", value=repr(step["deviceId"]))
+                raise Refusal(
+                    422,
+                    "hub.device_id_not_string",
+                    where=f"{seq}[{i}]",
+                    value=repr(step["deviceId"]),
+                )
             if step["deviceId"] not in device_ids:
-                raise Refusal(422, "hub.device_unknown_at", where=f"{seq}[{i}]", id=step["deviceId"])
+                raise Refusal(
+                    422, "hub.device_unknown_at", where=f"{seq}[{i}]", id=step["deviceId"]
+                )
 
 
 async def _check_house(pool, house: object) -> None:
@@ -530,8 +565,10 @@ async def _check_house(pool, house: object) -> None:
         raise Refusal(422, "hub.house_not_list")
     if len(house) > HOUSE_MAX:
         raise Refusal(422, "hub.house_too_long", max=HOUSE_MAX)
-    switchable = {r["entity_id"] for r in await pool.fetch(
-        "SELECT entity_id FROM entities WHERE capabilities ? 'on_off'")}
+    switchable = {
+        r["entity_id"]
+        for r in await pool.fetch("SELECT entity_id FROM entities WHERE capabilities ? 'on_off'")
+    }
     seen: set[str] = set()
     for i, it in enumerate(house):
         where = f"house[{i}]"
@@ -587,6 +624,7 @@ async def validate(pool, hub: HubView, kind: str, ref: str, body: dict) -> None:
 
 # ---- send ------------------------------------------------------------------
 
+
 def _step(row: dict) -> int:
     kind = row["kind"]
     if kind == "activity":
@@ -627,11 +665,14 @@ async def _adopt_id(pool, tmp: str, aid: str) -> None:
             if tmp in (body.get("activities") or {}):
                 body["activities"][aid] = body["activities"].pop(tmp)
                 await conn.execute(
-                    "UPDATE harmony_drafts SET body = $2 WHERE kind = 'mapping' AND ref = $1", row["ref"], body
+                    "UPDATE harmony_drafts SET body = $2 WHERE kind = 'mapping' AND ref = $1",
+                    row["ref"],
+                    body,
                 )
         await conn.execute(
             "UPDATE harmony_drafts SET ref = $2 WHERE kind = 'icon' AND ref = $1",
-            f"activity_{tmp}.png", f"activity_{aid}.png",
+            f"activity_{tmp}.png",
+            f"activity_{aid}.png",
         )
 
 
@@ -643,9 +684,13 @@ async def _forget_new(pool, tmp: str) -> None:
             if tmp in (body.get("activities") or {}):
                 del body["activities"][tmp]
                 await conn.execute(
-                    "UPDATE harmony_drafts SET body = $2 WHERE kind = 'mapping' AND ref = $1", row["ref"], body
+                    "UPDATE harmony_drafts SET body = $2 WHERE kind = 'mapping' AND ref = $1",
+                    row["ref"],
+                    body,
                 )
-        await conn.execute("DELETE FROM harmony_drafts WHERE kind = 'icon' AND ref = $1", f"activity_{tmp}.png")
+        await conn.execute(
+            "DELETE FROM harmony_drafts WHERE kind = 'icon' AND ref = $1", f"activity_{tmp}.png"
+        )
 
 
 async def _write_mapping(pool, http: httpx.AsyncClient, slot: int, body: dict) -> None:
@@ -657,11 +702,17 @@ async def _write_mapping(pool, http: httpx.AsyncClient, slot: int, body: dict) -
             await conn.execute(
                 "INSERT INTO harmony_house (slot, item, entity_id, command) VALUES ($1, $2, $3, $4) "
                 "ON CONFLICT (slot, item) DO UPDATE SET entity_id = EXCLUDED.entity_id, command = EXCLUDED.command",
-                slot, it["item"], it["entity"], it["command"],
+                slot,
+                it["item"],
+                it["entity"],
+                it["command"],
             )
     await hub_post(http, "/api/rf-mapping-save", _hub_mapping(body), slot=slot)
-    await pool.execute("DELETE FROM harmony_house WHERE slot = $1 AND NOT (item = ANY($2::text[]))",
-                       slot, [it["item"] for it in house])
+    await pool.execute(
+        "DELETE FROM harmony_house WHERE slot = $1 AND NOT (item = ANY($2::text[]))",
+        slot,
+        [it["item"] for it in house],
+    )
 
 
 async def _write(pool, http: httpx.AsyncClient, row: dict) -> None:
@@ -708,7 +759,9 @@ async def send(pool, http: httpx.AsyncClient) -> dict:
         log.info("harmony: created activity %s as %s on the hub", row["ref"], aid)
     for row in sorted(await drafts(pool), key=lambda r: (_step(r), r["ref"])):
         await _write(pool, http, row)
-        await pool.execute("DELETE FROM harmony_drafts WHERE kind = $1 AND ref = $2", row["kind"], row["ref"])
+        await pool.execute(
+            "DELETE FROM harmony_drafts WHERE kind = $1 AND ref = $2", row["kind"], row["ref"]
+        )
         sent.append({"kind": row["kind"], "ref": row["ref"]})
         log.info("harmony: sent %s %s to the hub", row["kind"], row["ref"])
     result = await hub_post(http, "/api/rf/push-config", {})
@@ -731,7 +784,9 @@ async def icon_archive(http: httpx.AsyncClient) -> tuple[str, bytes]:
         except httpx.HTTPError as exc:
             raise HubUnavailable(f"hub did not answer /api/icons/archive: {exc}") from exc
         if resp.status_code != 200 or resp.content[:2] != b"\x1f\x8b":
-            raise HubUnavailable(f"hub sent no icon archive ({resp.status_code} for /api/icons/archive)")
+            raise HubUnavailable(
+                f"hub sent no icon archive ({resp.status_code} for /api/icons/archive)"
+            )
         tag = '"' + hashlib.sha256(resp.content).hexdigest()[:32] + '"'
         _archive.clear()
         _archive.update(key=key, etag=tag, body=resp.content)
@@ -739,6 +794,7 @@ async def icon_archive(http: httpx.AsyncClient) -> tuple[str, bytes]:
 
 
 # ---- routes: reads ---------------------------------------------------------
+
 
 async def _view(request: Request, read):
     async with await _connect(request) as http:
@@ -752,8 +808,10 @@ async def _view(request: Request, read):
 async def hub_status(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     """The hub (`/api/status`) and its remotes (`/api/rf/status`), as the hub says,
     plus how many drafts wait to be sent."""
+
     async def read(hub: HubView):
         return await hub.get("/api/status"), await hub.rf()
+
     status, rf = await _view(request, read)
     count = await request.app.state.pool.fetchval("SELECT count(*) FROM harmony_drafts")
     return {"hub": status, "rf": rf, "changes": count}
@@ -794,13 +852,17 @@ async def _slot_document(request: Request, kind: str, slot: int) -> dict:
 
 
 @router.get("/mapping")
-async def hub_mapping(request: Request, slot: int = Query(1), _admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_mapping(
+    request: Request, slot: int = Query(1), _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """A slot's buttons per activity and device (`/api/rf-mapping`)."""
     return await _slot_document(request, "mapping", slot)
 
 
 @router.get("/screen")
-async def hub_screen(request: Request, slot: int = Query(1), _admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_screen(
+    request: Request, slot: int = Query(1), _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """A slot's screen settings (`/api/rf/remote-config`)."""
     return await _slot_document(request, "screen", slot)
 
@@ -811,8 +873,7 @@ async def hub_devices(request: Request, _admin: AuthUser = Depends(require_admin
     learned commands waiting to be sent."""
     hub = await _view(request, lambda h: h.devices())
     rows = await drafts(request.app.state.pool, "command")
-    return {"hub": redact_devices(hub),
-            "learned": [{"ref": r["ref"], **r["body"]} for r in rows]}
+    return {"hub": redact_devices(hub), "learned": [{"ref": r["ref"], **r["body"]} for r in rows]}
 
 
 @router.get("/icons/archive")
@@ -822,17 +883,26 @@ async def hub_icon_archive(request: Request, _admin: AuthUser = Depends(require_
     tag, body = await _view(request, lambda h: icon_archive(h.http))
     if request.headers.get("if-none-match") == tag:
         return Response(status_code=304, headers={"ETag": tag})
-    return Response(body, media_type="application/gzip", headers={"ETag": tag, "Cache-Control": "private, no-cache"})
+    return Response(
+        body,
+        media_type="application/gzip",
+        headers={"ETag": tag, "Cache-Control": "private, no-cache"},
+    )
 
 
 @router.get("/icons")
 async def hub_icons(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     """Custom icons on the hub, and those waiting to be sent, with the images the
     screen preview draws (base64 by file name; a draft replaces the hub's file)."""
+
     async def read(hub: HubView):
         listed = await hub.get("/api/custom-icons")
-        images = {i["filename"]: base64.b64encode(await hub_bytes(hub.http, i["url"])).decode() for i in listed or []}
+        images = {
+            i["filename"]: base64.b64encode(await hub_bytes(hub.http, i["url"])).decode()
+            for i in listed or []
+        }
         return listed, images
+
     hub, images = await _view(request, read)
     rows = await drafts(request.app.state.pool, "icon")
     images.update({r["ref"]: r["body"]["image_base64"] for r in rows})
@@ -848,6 +918,7 @@ async def hub_diff(request: Request, _admin: AuthUser = Depends(require_admin)) 
 
 # ---- routes: drafts --------------------------------------------------------
 
+
 class DraftIn(BaseModel):
     etag: str | None = Field(None, max_length=64)
     body: dict | None = None
@@ -862,7 +933,11 @@ async def _store_draft(pool, kind: str, ref: str, body: dict, base: object, user
         "INSERT INTO harmony_drafts (kind, ref, body, base, updated_by) VALUES ($1, $2, $3, $4, $5) "
         "ON CONFLICT (kind, ref) DO UPDATE SET body = EXCLUDED.body, base = EXCLUDED.base, "
         "updated_at = now(), updated_by = EXCLUDED.updated_by",
-        kind, ref, body, base, user.id,
+        kind,
+        ref,
+        body,
+        base,
+        user.id,
     )
 
 
@@ -895,15 +970,17 @@ async def _put(request: Request, user: AuthUser, kind: str, ref: str, draft: Dra
 
 
 @router.put("/draft/activity/{ref}")
-async def put_activity(ref: str, draft: DraftIn, request: Request,
-                       user: AuthUser = Depends(require_admin)) -> dict:
+async def put_activity(
+    ref: str, draft: DraftIn, request: Request, user: AuthUser = Depends(require_admin)
+) -> dict:
     """An activity edited (`ref` = its hub id) or created (`ref` = `new-<a–z0–9>`)."""
     return await _put(request, user, "activity", ref, draft)
 
 
 @router.put("/draft/activity-delete/{aid}")
-async def put_activity_delete(aid: str, draft: DraftIn, request: Request,
-                              user: AuthUser = Depends(require_admin)) -> dict:
+async def put_activity_delete(
+    aid: str, draft: DraftIn, request: Request, user: AuthUser = Depends(require_admin)
+) -> dict:
     """Mark a hub activity for deletion; Send deletes it last. A new one that was
     never sent is simply discarded."""
     pool = request.app.state.pool
@@ -920,26 +997,35 @@ async def put_activity_delete(aid: str, draft: DraftIn, request: Request,
 
     current = await _view(request, check)
     await pool.execute("DELETE FROM harmony_drafts WHERE kind = 'activity' AND ref = $1", aid)
-    await _store_draft(pool, "activity_delete", aid, {"id": aid, "name": current.get("name")}, current, user)
-    return {"kind": "activity_delete", "ref": aid, "changed": True,
-            "rules": (await rules_for(pool, [aid]))[aid]}
+    await _store_draft(
+        pool, "activity_delete", aid, {"id": aid, "name": current.get("name")}, current, user
+    )
+    return {
+        "kind": "activity_delete",
+        "ref": aid,
+        "changed": True,
+        "rules": (await rules_for(pool, [aid]))[aid],
+    }
 
 
 @router.put("/draft/mapping/{slot}")
-async def put_mapping(slot: int, draft: DraftIn, request: Request,
-                      user: AuthUser = Depends(require_admin)) -> dict:
+async def put_mapping(
+    slot: int, draft: DraftIn, request: Request, user: AuthUser = Depends(require_admin)
+) -> dict:
     return await _put(request, user, "mapping", str(_slot(slot)), draft)
 
 
 @router.put("/draft/screen/{slot}")
-async def put_screen(slot: int, draft: DraftIn, request: Request,
-                     user: AuthUser = Depends(require_admin)) -> dict:
+async def put_screen(
+    slot: int, draft: DraftIn, request: Request, user: AuthUser = Depends(require_admin)
+) -> dict:
     return await _put(request, user, "screen", str(_slot(slot)), draft)
 
 
 @router.put("/draft/icon/{name}")
-async def put_icon(name: str, icon: IconIn, request: Request,
-                   user: AuthUser = Depends(require_admin)) -> dict:
+async def put_icon(
+    name: str, icon: IconIn, request: Request, user: AuthUser = Depends(require_admin)
+) -> dict:
     """A custom icon: a PNG of at most 16 KB (what the Elite takes over RF), named
     `activity_<id>.png`, `device_<id>.png` or `custom_<name>.png` as the hub
     files it; a new activity's icon uses its `new-…` ref as the id."""
@@ -953,13 +1039,16 @@ async def put_icon(name: str, icon: IconIn, request: Request,
         raise Refusal(422, "hub.icon_png_only")
     if len(png) > ICON_MAX_BYTES:
         raise Refusal(422, "hub.icon_too_big", size=len(png), max=ICON_MAX_BYTES)
-    await _store_draft(request.app.state.pool, "icon", name, {"image_base64": icon.image_base64}, None, user)
+    await _store_draft(
+        request.app.state.pool, "icon", name, {"image_base64": icon.image_base64}, None, user
+    )
     return {"kind": "icon", "ref": name, "changed": True}
 
 
 @router.delete("/draft/{kind}/{ref}")
-async def discard_draft(kind: str, ref: str, request: Request,
-                        _admin: AuthUser = Depends(require_admin)) -> dict:
+async def discard_draft(
+    kind: str, ref: str, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     kind = kind.replace("-", "_")
     if kind not in KINDS:
         raise Refusal(404, "hub.draft_kind_unknown")
@@ -984,6 +1073,7 @@ async def discard_all(request: Request, _admin: AuthUser = Depends(require_admin
 
 # ---- routes: actions at the hub --------------------------------------------
 
+
 class TryIn(BaseModel):
     command: str = Field(..., min_length=1, max_length=64)
     learned: bool = False
@@ -995,15 +1085,17 @@ class LearnIn(BaseModel):
 
 
 @router.post("/devices/{did}/try")
-async def try_command(did: str, body: TryIn, request: Request,
-                      admin: AuthUser = Depends(require_admin)) -> dict:
+async def try_command(
+    did: str, body: TryIn, request: Request, admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Send one command of a device now, as a press of the remote would. A
     learned command not yet sent is played from its captured code."""
     pool = request.app.state.pool
     payload: dict = {"deviceId": did, "command": body.command}
     if body.learned:
         row = await pool.fetchrow(
-            "SELECT body FROM harmony_drafts WHERE kind = 'command' AND ref = $1", f"{did}:{body.command}"
+            "SELECT body FROM harmony_drafts WHERE kind = 'command' AND ref = $1",
+            f"{did}:{body.command}",
         )
         if row is None:
             raise Refusal(404, "hub.no_learned_command", command=body.command, device=did)
@@ -1014,7 +1106,9 @@ async def try_command(did: str, body: TryIn, request: Request,
         if device is None:
             raise Refusal(404, "hub.no_such", kind="device", ref=did)
         if not body.learned and _command(device, body.command) is None:
-            raise Refusal(404, "hub.device_no_command", device=device.get("name"), command=body.command)
+            raise Refusal(
+                404, "hub.device_no_command", device=device.get("name"), command=body.command
+            )
         return await hub_post(hub.http, "/api/ir-send", payload)
 
     try:
@@ -1026,8 +1120,9 @@ async def try_command(did: str, body: TryIn, request: Request,
 
 
 @router.post("/devices/{did}/learn")
-async def learn_command(did: str, body: LearnIn, request: Request,
-                        user: AuthUser = Depends(require_admin)) -> dict:
+async def learn_command(
+    did: str, body: LearnIn, request: Request, user: AuthUser = Depends(require_admin)
+) -> dict:
     """Capture the next IR signal the hub hears (point the original remote at it
     and press) as a command of an IR device. The capture is a draft until Send."""
     if not _COMMAND_NAME.match(body.name):
@@ -1040,7 +1135,9 @@ async def learn_command(did: str, body: LearnIn, request: Request,
             raise Refusal(404, "hub.no_such", kind="device", ref=did)
         if device.get("type") in _NOT_IR:
             raise Refusal(422, "hub.not_ir", device=device.get("name"))
-        resp = await hub_call(hub.http, "/api/capture", {"timeout": body.timeout}, wait_s=body.timeout + 5)
+        resp = await hub_call(
+            hub.http, "/api/capture", {"timeout": body.timeout}, wait_s=body.timeout + 5
+        )
         data = _answer(resp)
         detail = (data or {}).get("error") if isinstance(data, dict) else None
         if resp.status_code in (408, 409):
@@ -1048,14 +1145,20 @@ async def learn_command(did: str, body: LearnIn, request: Request,
                 raise Refusal(resp.status_code, "hub.refused", detail=detail)
             raise Refusal(resp.status_code, "hub.no_ir_signal")
         if resp.status_code >= 400 or not isinstance(data, dict) or not data.get("raw"):
-            raise Refusal(502, "hub.capture_failed", status=resp.status_code, detail=detail or resp.text[:200])
+            raise Refusal(
+                502, "hub.capture_failed", status=resp.status_code, detail=detail or resp.text[:200]
+            )
         return data
 
     data = await _view(request, capture)
     ref = f"{did}:{body.name}"
-    await _store_draft(pool, "command", ref, {"deviceId": did, "name": body.name, "raw": data["raw"]}, None, user)
+    await _store_draft(
+        pool, "command", ref, {"deviceId": did, "name": body.name, "raw": data["raw"]}, None, user
+    )
     return {
-        "kind": "command", "ref": ref, "changed": True,
+        "kind": "command",
+        "ref": ref,
+        "changed": True,
         "capture": {k: data.get(k) for k in ("carrier_hz", "pulses", "duration_us", "frames")},
     }
 
@@ -1095,8 +1198,15 @@ def _secret() -> str:
     return secret
 
 
-async def _hub_send(http: httpx.AsyncClient, method: str, path: str, *, auth: httpx.Auth | None = None,
-                    body: object = None, wait_s: float = _TIMEOUT) -> dict:
+async def _hub_send(
+    http: httpx.AsyncClient,
+    method: str,
+    path: str,
+    *,
+    auth: httpx.Auth | None = None,
+    body: object = None,
+    wait_s: float = _TIMEOUT,
+) -> dict:
     """One request to the hub whose refusal is an error: any status of 400 or more,
     or `ok: false`."""
     try:
@@ -1132,7 +1242,9 @@ async def _store_token(pool, sealed: str | None) -> None:
         return
     await pool.execute(
         "INSERT INTO adapter_config (adapter, key, value) VALUES ('harmony', 'token', $1) "
-        "ON CONFLICT (adapter, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", sealed)
+        "ON CONFLICT (adapter, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+        sealed,
+    )
 
 
 async def _check_token(http: httpx.AsyncClient, token: str) -> None:
@@ -1140,19 +1252,29 @@ async def _check_token(http: httpx.AsyncClient, token: str) -> None:
     async with client(str(http.base_url)) as bare:
         try:
             without = await bare.get("/api/activity")
-            with_token = await bare.get("/api/activity", headers={"Authorization": f"Bearer {token}"})
+            with_token = await bare.get(
+                "/api/activity", headers={"Authorization": f"Bearer {token}"}
+            )
         except httpx.HTTPError as exc:
             raise HubUnavailable(f"hub did not answer /api/activity: {exc}") from exc
     if without.status_code != 401:
-        raise HubRejected(f"the hub answers {without.status_code} without a token: its login is not on")
+        raise HubRejected(
+            f"the hub answers {without.status_code} without a token: its login is not on"
+        )
     if with_token.status_code != 200:
         raise HubRejected(f"the hub answers {with_token.status_code} to DIDA's new token")
 
 
 async def _revoke_old_tokens(http: httpx.AsyncClient, basic: httpx.Auth, keep: str) -> int:
     listed = await _hub_send(http, "GET", "/api/auth/tokens", auth=basic)
-    old = [t["id"] for t in listed.get("tokens") or []
-           if isinstance(t, dict) and t.get("name") == HUB_TOKEN_NAME and t.get("id") and t.get("id") != keep]
+    old = [
+        t["id"]
+        for t in listed.get("tokens") or []
+        if isinstance(t, dict)
+        and t.get("name") == HUB_TOKEN_NAME
+        and t.get("id")
+        and t.get("id") != keep
+    ]
     for tid in old:
         await _hub_send(http, "DELETE", f"/api/auth/tokens?id={tid}", auth=basic)
     return len(old)
@@ -1172,28 +1294,46 @@ async def hub_login(request: Request, _admin: AuthUser = Depends(require_admin))
 
 
 @router.post("/login")
-async def hub_login_on(body: LoginIn, request: Request, admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_login_on(
+    body: LoginIn, request: Request, admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Turn the hub's login on with this admin account (or, when it is on, sign in
     with it), make DIDA's token, keep it and check it. A failure after the login
     went on turns it back off with the same account, so DIDA is never locked out
     of the hub; a failure of that is said too."""
     pool = request.app.state.pool
-    before = await pool.fetchval("SELECT value FROM adapter_config WHERE adapter = 'harmony' AND key = 'token'")
+    before = await pool.fetchval(
+        "SELECT value FROM adapter_config WHERE adapter = 'harmony' AND key = 'token'"
+    )
     basic = httpx.BasicAuth(body.username, body.password)
     async with await _connect(request) as http:
         try:
             was_on, _accepted = await _login_state(http)
             to_check = None
             if not was_on:
-                done = await _hub_send(http, "POST", "/api/system-action", auth=basic, body={
-                    "action": "auth", "authEnabled": True,
-                    "authUsername": body.username, "authPassword": body.password})
+                done = await _hub_send(
+                    http,
+                    "POST",
+                    "/api/system-action",
+                    auth=basic,
+                    body={
+                        "action": "auth",
+                        "authEnabled": True,
+                        "authUsername": body.username,
+                        "authPassword": body.password,
+                    },
+                )
                 to_check = done.get("to_check")
         except (HubUnavailable, HubRejected) as exc:
             raise _hub_error(exc) from exc
         try:
-            made = await _hub_send(http, "POST", "/api/auth/tokens", auth=basic,
-                                   body={"name": HUB_TOKEN_NAME, "role": "admin"})
+            made = await _hub_send(
+                http,
+                "POST",
+                "/api/auth/tokens",
+                auth=basic,
+                body={"name": HUB_TOKEN_NAME, "role": "admin"},
+            )
             token = str(made.get("token") or "")
             if not token.startswith("pat_"):
                 raise HubRejected(f"the hub made no personal access token: {made}")
@@ -1206,22 +1346,47 @@ async def hub_login_on(body: LoginIn, request: Request, admin: AuthUser = Depend
                     raise _hub_error(exc) from exc
                 raise
             try:
-                await _hub_send(http, "POST", "/api/system-action", auth=basic,
-                                body={"action": "auth", "authEnabled": False})
+                await _hub_send(
+                    http,
+                    "POST",
+                    "/api/system-action",
+                    auth=basic,
+                    body={"action": "auth", "authEnabled": False},
+                )
             except (HubUnavailable, HubRejected) as off:
-                log.error("harmony: hub login left ON without a DIDA token: %s; turning it off: %s", exc, off)
-                raise Refusal(502, "hub.refused", detail=(
-                    f"making DIDA's token failed ({exc}) and turning the hub's login back off failed "
-                    f"too ({off}): the hub's login is on and DIDA has no token")) from exc
+                log.error(
+                    "harmony: hub login left ON without a DIDA token: %s; turning it off: %s",
+                    exc,
+                    off,
+                )
+                raise Refusal(
+                    502,
+                    "hub.refused",
+                    detail=(
+                        f"making DIDA's token failed ({exc}) and turning the hub's login back off failed "
+                        f"too ({off}): the hub's login is on and DIDA has no token"
+                    ),
+                ) from exc
             log.warning("harmony: hub login turned back off, DIDA's token failed: %s", exc)
-            raise Refusal(502, "hub.refused", detail=f"the hub's login is off again: {exc}") from exc
+            raise Refusal(
+                502, "hub.refused", detail=f"the hub's login is off again: {exc}"
+            ) from exc
         try:
             revoked = await _revoke_old_tokens(http, basic, str(made.get("id") or ""))
         except (HubUnavailable, HubRejected) as exc:
-            raise Refusal(502, "hub.refused", detail=(
-                f"the hub's login is on and takes DIDA's new token, but older DIDA tokens stay: {exc}")) from exc
-    log.info("harmony: hub login %s by %s, DIDA token made, %d old revoked",
-             "signed in" if was_on else "turned on", admin.username, revoked)
+            raise Refusal(
+                502,
+                "hub.refused",
+                detail=(
+                    f"the hub's login is on and takes DIDA's new token, but older DIDA tokens stay: {exc}"
+                ),
+            ) from exc
+    log.info(
+        "harmony: hub login %s by %s, DIDA token made, %d old revoked",
+        "signed in" if was_on else "turned on",
+        admin.username,
+        revoked,
+    )
     return {"to_check": to_check, "revoked": revoked}
 
 
@@ -1231,7 +1396,9 @@ async def hub_login_on(body: LoginIn, request: Request, admin: AuthUser = Depend
 # what the hub's own restore is: `POST /import` of the bundle, its network kept
 # (no `restore_network`), after the icons, which the bundle does not carry.
 
-_ICON_FILE = re.compile(r"^(?:custom_(?P<name>[A-Za-z0-9_.-]{1,63})|(?P<type>[A-Za-z0-9]{1,31})_(?P<id>[A-Za-z0-9_.-]{1,63}))\.png$")
+_ICON_FILE = re.compile(
+    r"^(?:custom_(?P<name>[A-Za-z0-9_.-]{1,63})|(?P<type>[A-Za-z0-9]{1,31})_(?P<id>[A-Za-z0-9_.-]{1,63}))\.png$"
+)
 
 
 def _icon_upload(filename: str, image_b64: str) -> dict:
@@ -1247,8 +1414,15 @@ async def _copy(pool, cid: int) -> tuple[dict, dict[str, str]]:
     sealed = await pool.fetchval("SELECT copy FROM harmony_hub_backups WHERE id = $1", cid)
     if sealed is None:
         raise Refusal(404, "hub.copy_not_found")
-    plain = json.loads(zlib.decompress(base64.b64decode(
-        decrypt_secret(_secret(), sealed, adapter="harmony", key="hub_backup", raise_on_error=True))))
+    plain = json.loads(
+        zlib.decompress(
+            base64.b64decode(
+                decrypt_secret(
+                    _secret(), sealed, adapter="harmony", key="hub_backup", raise_on_error=True
+                )
+            )
+        )
+    )
     return json.loads(plain["bundle"]), plain["icons"]
 
 
@@ -1256,9 +1430,18 @@ async def _copy(pool, cid: int) -> tuple[dict, dict[str, str]]:
 async def hub_copies(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
     """The copies of the hub's setup DIDA keeps, newest first."""
     rows = await request.app.state.pool.fetch(
-        "SELECT id, taken_at, confirmed_at FROM harmony_hub_backups ORDER BY confirmed_at DESC, id DESC")
-    return {"copies": [{"id": r["id"], "taken_at": r["taken_at"].isoformat(),
-                        "confirmed_at": r["confirmed_at"].isoformat()} for r in rows]}
+        "SELECT id, taken_at, confirmed_at FROM harmony_hub_backups ORDER BY confirmed_at DESC, id DESC"
+    )
+    return {
+        "copies": [
+            {
+                "id": r["id"],
+                "taken_at": r["taken_at"].isoformat(),
+                "confirmed_at": r["confirmed_at"].isoformat(),
+            }
+            for r in rows
+        ]
+    }
 
 
 @router.post("/copies/{cid}/restore")
@@ -1270,12 +1453,19 @@ async def hub_restore(cid: int, request: Request, admin: AuthUser = Depends(requ
     async with await _connect(request) as http:
         try:
             for filename, image in sorted(icons.items()):
-                await _hub_send(http, "POST", "/api/custom-icons", body=_icon_upload(filename, image))
-            done = await _hub_send(http, "POST", "/import", body={"target": "bundle", "payload": bundle},
-                                   wait_s=60.0)
+                await _hub_send(
+                    http, "POST", "/api/custom-icons", body=_icon_upload(filename, image)
+                )
+            done = await _hub_send(
+                http, "POST", "/import", body={"target": "bundle", "payload": bundle}, wait_s=60.0
+            )
             on, accepted = await _login_state(http)
         except (HubUnavailable, HubRejected) as exc:
             raise _hub_error(exc) from exc
-    log.warning("harmony: copy %d of the hub's setup restored by %s (%d icons)", cid, admin.username, len(icons))
+    log.warning(
+        "harmony: copy %d of the hub's setup restored by %s (%d icons)",
+        cid,
+        admin.username,
+        len(icons),
+    )
     return {"icons": len(icons), "reachable": accepted or not on, "to_check": done.get("to_check")}
-

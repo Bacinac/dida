@@ -12,6 +12,7 @@ Volume Scale = "0-98"), so DIDA shows that number verbatim — no invented perce
 Covers the half-step MV parse, the pass-through display, the outgoing clamp to MVMAX
 (the Volume Limit), and the SSFUN/SSSOD source-table merge.
 """
+
 from dida_adapter_denon.protocol import (
     build_sources,
     parse_volume,
@@ -54,7 +55,9 @@ def test_pct_to_raw_passthrough_and_clamp():
     assert pct_to_raw(50, 80.0) == 50, "50 is below the limit -> unchanged"
     assert pct_to_raw(90, 80.0) == 80, "90 clamped to the Volume Limit 80"
     assert pct_to_raw(100, 80.0) == 80, "100 request snaps to the real ceiling 80"
-    assert vol_to_pct(pct_to_raw(100, 80.0)) == 80, "and the slider settles at 80, matching the unit"
+    assert vol_to_pct(pct_to_raw(100, 80.0)) == 80, (
+        "and the slider settles at 80, matching the unit"
+    )
 
 
 def test_pct_to_raw_bounds():

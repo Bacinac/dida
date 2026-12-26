@@ -48,8 +48,11 @@ from dida_adapter_samsung.mapping import (
 from dida_core import Command, CommandRejected, StateUpdate
 from dida_core.health import StatusReporter
 
-WASHER = flatten(json.loads(
-    (pathlib.Path(__file__).parent / "fixtures" / "samsung_washer_device0.json").read_text()))
+WASHER = flatten(
+    json.loads(
+        (pathlib.Path(__file__).parent / "fixtures" / "samsung_washer_device0.json").read_text()
+    )
+)
 DEVICE_ID = "00000000-0000-4000-8000-000000000001"
 STATE = "/operational/state/vs/0"
 
@@ -57,8 +60,14 @@ STATE = "/operational/state/vs/0"
 def _washer(**changes) -> dict:
     res = copy.deepcopy(WASHER)
     for href, fields in changes.items():
-        res[{"state": STATE, "remote": "/remotectrl/0", "setinfo": "/wm/setinfo/vs/0",
-             "energy": "/energy/consumption/vs/0"}[href]].update(fields)
+        res[
+            {
+                "state": STATE,
+                "remote": "/remotectrl/0",
+                "setinfo": "/wm/setinfo/vs/0",
+                "energy": "/energy/consumption/vs/0",
+            }[href]
+        ].update(fields)
     return res
 
 
@@ -66,23 +75,36 @@ def _values(res) -> dict:
     return {r.cap: r.value for r in readings(res)}
 
 
-RUNNING = {"x.com.samsung.da.state": "Run", "x.com.samsung.da.progress": "Rinse",
-           "x.com.samsung.da.remainingTime": "00:41:30"}
+RUNNING = {
+    "x.com.samsung.da.state": "Run",
+    "x.com.samsung.da.progress": "Rinse",
+    "x.com.samsung.da.remainingTime": "00:41:30",
+}
 
 # --- reading ---------------------------------------------------------------------
 
 
 def test_a_washer_at_rest():
     assert _values(WASHER) == {
-        "on_off": False, "enum": "stop", "enum_options": '["run", "pause", "stop"]',
-        "text": "", "remaining": 0, "energy": 1369.3,
+        "on_off": False,
+        "enum": "stop",
+        "enum_options": '["run", "pause", "stop"]',
+        "text": "",
+        "remaining": 0,
+        "energy": 1369.3,
     }
 
 
 def test_every_reading_survives_the_wire():
     for r in readings(_washer(state=RUNNING)):
-        sent = StateUpdate(entity_id="samsung:x", capability=r.cap, value=r.value, adapter="samsung",
-                           ts_ns=1, unit=r.unit)
+        sent = StateUpdate(
+            entity_id="samsung:x",
+            capability=r.cap,
+            value=r.value,
+            adapter="samsung",
+            ts_ns=1,
+            unit=r.unit,
+        )
         assert msgspec.json.decode(msgspec.json.encode(sent), type=StateUpdate) == sent, r.cap
 
 
@@ -103,8 +125,17 @@ def test_a_paused_cycle_keeps_no_countdown():
 
 
 def test_energy_is_reported_in_kwh_whatever_unit_the_board_uses():
-    assert _values(_washer(energy={"x.com.samsung.da.cumulativePower": "12.5",
-                                   "x.com.samsung.da.cumulativeUnit": "kWh"}))["energy"] == 12.5
+    assert (
+        _values(
+            _washer(
+                energy={
+                    "x.com.samsung.da.cumulativePower": "12.5",
+                    "x.com.samsung.da.cumulativeUnit": "kWh",
+                }
+            )
+        )["energy"]
+        == 12.5
+    )
 
 
 def test_identity_comes_from_the_ocf_device_description():
@@ -139,7 +170,9 @@ def test_the_cycle_is_commanded_once_smart_control_is_on():
     write = write_for("enum", "set_option", {"value": "run"}, res)
     assert write.path == ("operational", "state", "vs", "0")
     assert write.body == {"x.com.samsung.da.state": "Run"}
-    assert write_for("enum", "set_option", {"value": "stop"}, res).body == {"x.com.samsung.da.state": "Ready"}
+    assert write_for("enum", "set_option", {"value": "stop"}, res).body == {
+        "x.com.samsung.da.state": "Ready"
+    }
     with pytest.raises(Refused):
         write_for("enum", "set_option", {"value": "spin"}, res)
 
@@ -207,7 +240,9 @@ def test_a_delay_is_written_only_at_rest_with_smart_control_on_and_has_taken_whi
     with pytest.raises(Refused, match="Smart Control"):
         delay_write(5 * 3600, WASHER)
     with pytest.raises(Refused, match="before the cycle starts"):
-        delay_write(5 * 3600, _washer(remote={"value": True}, state={"x.com.samsung.da.state": "Run"}))
+        delay_write(
+            5 * 3600, _washer(remote={"value": True}, state={"x.com.samsung.da.state": "Run"})
+        )
     res = _washer(remote={"value": True})
     write = delay_write(5 * 3600 + 29 * 60 + 10, res)
     assert write.path == ("operational", "state", "vs", "0")
@@ -217,7 +252,9 @@ def test_a_delay_is_written_only_at_rest_with_smart_control_on_and_has_taken_whi
     assert not took(write, {"x.com.samsung.da.delayEndTime": "00:00:00"})
     assert not took(write, {"x.com.samsung.da.delayEndTime": "06:00:00"})
     assert not took(write, {})
-    off = delay_write(0, _washer(remote={"value": True}, state={"x.com.samsung.da.delayEndTime": "05:00:00"}))
+    off = delay_write(
+        0, _washer(remote={"value": True}, state={"x.com.samsung.da.delayEndTime": "05:00:00"})
+    )
     assert off.body == {"x.com.samsung.da.delayEndTime": "00:00:00"}
     assert took(off, {"x.com.samsung.da.delayEndTime": "00:00:00"})
     assert not took(off, {"x.com.samsung.da.delayEndTime": "05:00:00"})
@@ -289,7 +326,9 @@ class _Bus:
     async def publish_state(self, update) -> None:
         # The appliance's own readings by capability, a setting's as `<setting>/<capability>`.
         setting = update.entity_id.partition(":")[2].partition(":")[2]
-        self.states[f"{setting}/{update.capability}" if setting else update.capability] = update.value
+        self.states[f"{setting}/{update.capability}" if setting else update.capability] = (
+            update.value
+        )
 
     async def publish_entity(self, info) -> None:
         self.entities.append(info)
@@ -381,7 +420,9 @@ async def test_a_connected_washer_is_announced_and_its_state_published(rig):
     assert rig._bus.entities[0].name == "Washer"
     assert rig._bus.states["enum"] == "stop"
     assert rig._bus.reach[-1].reachable is True
-    assert json.loads(rig.broker.kept["_devices"]) == {"192.0.2.25": {"di": DEVICE_ID, "kind": "washer"}}
+    assert json.loads(rig.broker.kept["_devices"]) == {
+        "192.0.2.25": {"di": DEVICE_ID, "kind": "washer"}
+    }
     await rig._drop(washer)
 
 
@@ -394,12 +435,20 @@ async def test_washer_records_the_full_selection_even_without_smart_control(rig)
     assert not rig._bus.journal
     a.res["/power/0"]["value"] = True
     await rig._record_selection(a)
-    first, = rig._bus.journal
+    (first,) = rig._bus.journal
     assert first.kind == "washer_programme" and first.entity_id == a.entity
     assert json.loads(first.data) == {
-        "course": "Table_02_Course_1C", "table": "Table_02", "state": "stop",
-        "temperature": "40", "spin": "1400", "rinse": "2", "smart_control": False,
-        "remaining_seconds": 9840, "delay_seconds": 0, "detergentLevel": "0", "softenerLevel": "0",
+        "course": "Table_02_Course_1C",
+        "table": "Table_02",
+        "state": "stop",
+        "temperature": "40",
+        "spin": "1400",
+        "rinse": "2",
+        "smart_control": False,
+        "remaining_seconds": 9840,
+        "delay_seconds": 0,
+        "detergentLevel": "0",
+        "softenerLevel": "0",
     }
     course = "/st/washercourse/vs/0"
     changed = {"x.com.samsung.da.st.washerMode": "Table_02_Course_02"}
@@ -411,8 +460,12 @@ async def test_washer_records_the_full_selection_even_without_smart_control(rig)
     await rig._record_selection(a)
     a.res[STATE]["x.com.samsung.da.remainingTime"] = "00:40:30"
     await rig._record_selection(a)
-    assert [(json.loads(e.data)["course"], json.loads(e.data)["state"]) for e in rig._bus.journal] == [
-        ("Table_02_Course_1C", "stop"), ("Table_02_Course_02", "stop"), ("Table_02_Course_02", "run"),
+    assert [
+        (json.loads(e.data)["course"], json.loads(e.data)["state"]) for e in rig._bus.journal
+    ] == [
+        ("Table_02_Course_1C", "stop"),
+        ("Table_02_Course_02", "stop"),
+        ("Table_02_Course_02", "run"),
     ]
 
 
@@ -442,7 +495,9 @@ async def test_an_appliance_that_stops_answering_becomes_unreachable(rig, monkey
 async def test_a_command_is_sent_and_read_back(rig):
     washer = await _served(rig, lambda a: a.reachable)
     await rig.handle_command(_command(washer, "enum", "set_option", {"value": "run"}))
-    assert washer.link.written == [(("operational", "state", "vs", "0"), {"x.com.samsung.da.state": "Run"})]
+    assert washer.link.written == [
+        (("operational", "state", "vs", "0"), {"x.com.samsung.da.state": "Run"})
+    ]
     assert rig._bus.states["enum"] == "run"
     await rig._drop(washer)
 
@@ -454,8 +509,15 @@ async def test_a_setting_is_its_own_entity_and_is_set_through_it(rig):
     assert spin.device == f"samsung:{DEVICE_ID}"
     assert rig._bus.states["spin/enum"] == "1400"
     assert json.loads(rig._bus.states["spin/enum_options"])[-1] == "1400"
-    await rig.handle_command(Command(entity_id=spin.entity_id, capability="enum", command="set_option",
-                                     args={"value": "800"}, ts_ns=1))
+    await rig.handle_command(
+        Command(
+            entity_id=spin.entity_id,
+            capability="enum",
+            command="set_option",
+            args={"value": "800"},
+            ts_ns=1,
+        )
+    )
     assert washer.link.written == [(("washer", "vs", "0"), {"x.com.samsung.da.spinLevel": "800"})]
     assert rig._bus.states["spin/enum"] == "800"
     assert rig._bus.states["enum"] == "stop"
@@ -492,11 +554,18 @@ async def test_a_command_the_model_cannot_take_never_leaves(rig):
 
 
 def _setting(washer, key: str, cap: str, command: str, value) -> Command:
-    return Command(entity_id=f"{washer.entity}:{key}", capability=cap, command=command,
-                   args={"value": value}, ts_ns=1)
+    return Command(
+        entity_id=f"{washer.entity}:{key}",
+        capability=cap,
+        command=command,
+        args={"value": value},
+        ts_ns=1,
+    )
 
 
-async def test_finish_at_chosen_before_its_time_waits_for_the_time_and_then_is_sent(rig, monkeypatch):
+async def test_finish_at_chosen_before_its_time_waits_for_the_time_and_then_is_sent(
+    rig, monkeypatch
+):
     # 01:11, a programme of 2 h 44 min: the time offered is the earliest end, never one
     # reckoned hours before (12.12.: an hour-old 03:40 refused "finish at" outright).
     monkeypatch.setattr(SamsungAdapter, "_now", lambda self: 1 * 3600 + 11 * 60)
@@ -504,12 +573,12 @@ async def test_finish_at_chosen_before_its_time_waits_for_the_time_and_then_is_s
     assert rig._bus.states["delay/enum"] == "off"
     assert rig._bus.states["delay_at/time"] == 3 * 60 + 55
     await rig.handle_command(_setting(washer, "delay", "enum", "set_option", "finish at"))
-    assert washer.link.written == []                    # no time chosen yet: nothing leaves
+    assert washer.link.written == []  # no time chosen yet: nothing leaves
     assert rig._bus.states["delay/enum"] == "finish at"
     await rig.handle_command(_setting(washer, "delay_at", "time", "set_time", 10 * 60))
     path, body = washer.link.written[-1]
     assert path == ("operational", "state", "vs", "0")
-    assert body == {"x.com.samsung.da.delayEndTime": "08:49:00"}   # 01:11 → 10:00
+    assert body == {"x.com.samsung.da.delayEndTime": "08:49:00"}  # 01:11 → 10:00
     assert rig._bus.states["delay/enum"] == "finish at"
     assert rig._bus.states["delay_at/time"] == 10 * 60
     await rig._drop(washer)
@@ -519,7 +588,7 @@ async def test_a_time_chosen_first_is_sent_when_finish_at_is_chosen(rig, monkeyp
     monkeypatch.setattr(SamsungAdapter, "_now", lambda self: 1 * 3600 + 11 * 60)
     washer = await _served(rig, lambda a: a.reachable)
     await rig.handle_command(_setting(washer, "delay_at", "time", "set_time", 10 * 60))
-    assert washer.link.written == []                    # off: the time is only kept
+    assert washer.link.written == []  # off: the time is only kept
     assert rig._bus.states["delay_at/time"] == 10 * 60
     await rig.handle_command(_setting(washer, "delay", "enum", "set_option", "finish at"))
     assert washer.link.written[-1][1] == {"x.com.samsung.da.delayEndTime": "08:49:00"}

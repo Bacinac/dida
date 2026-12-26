@@ -42,8 +42,9 @@ def _format_exc(record: logging.LogRecord) -> str:
 class NatsLogHandler(logging.Handler):
     """A logging handler that mirrors records onto `dida.logs`."""
 
-    def __init__(self, bus, service: str, *, level: int = logging.INFO,
-                 mute: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, bus, service: str, *, level: int = logging.INFO, mute: tuple[str, ...] = ()
+    ) -> None:
         super().__init__(level=level)
         self._bus = bus
         self._service = service
@@ -56,25 +57,30 @@ class NatsLogHandler(logging.Handler):
         self._task = self._loop.create_task(self._publisher())
 
     def stats(self) -> dict:
-        return {"published": self._published, "dropped": self._dropped,
-                "queued": self._queue.qsize()}
+        return {
+            "published": self._published,
+            "dropped": self._dropped,
+            "queued": self._queue.qsize(),
+        }
 
     def emit(self, record: logging.LogRecord) -> None:
         if record.name.startswith(self._muted):
             return
         try:
-            payload = self._bus.encode_log(LogRecord(
-                ts_ns=int(record.created * 1e9),
-                service=self._service,
-                level=record.levelname,
-                logger=record.name,
-                message=record.getMessage()[:4000],
-                # An adapter can tag a line with the device it is about by passing
-                # `extra={"entity_id": ...}`; the timeline then shows the line next
-                # to that device's events instead of only in a global list.
-                entity_id=str(getattr(record, "entity_id", "") or "")[:512],
-                exc=(_format_exc(record) if record.exc_info else ""),
-            ))
+            payload = self._bus.encode_log(
+                LogRecord(
+                    ts_ns=int(record.created * 1e9),
+                    service=self._service,
+                    level=record.levelname,
+                    logger=record.name,
+                    message=record.getMessage()[:4000],
+                    # An adapter can tag a line with the device it is about by passing
+                    # `extra={"entity_id": ...}`; the timeline then shows the line next
+                    # to that device's events instead of only in a global list.
+                    entity_id=str(getattr(record, "entity_id", "") or "")[:512],
+                    exc=(_format_exc(record) if record.exc_info else ""),
+                )
+            )
         except Exception:  # noqa: BLE001
             return  # a record we cannot encode must not break the caller's logging
         try:
@@ -115,8 +121,9 @@ class NatsLogHandler(logging.Handler):
         super().close()
 
 
-def attach_log_bus(bus, service: str, *, level: int = logging.INFO,
-                   mute: tuple[str, ...] = ()) -> NatsLogHandler | None:
+def attach_log_bus(
+    bus, service: str, *, level: int = logging.INFO, mute: tuple[str, ...] = ()
+) -> NatsLogHandler | None:
     """Add the handler to the root logger. Returns None (and logs a warning) if it
     cannot be created, so a caller can wire this in unconditionally.
 
@@ -131,4 +138,3 @@ def attach_log_bus(bus, service: str, *, level: int = logging.INFO,
         return None
     logging.getLogger().addHandler(handler)
     return handler
-

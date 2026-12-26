@@ -119,22 +119,19 @@ def _build(*services, alias="hub"):
 
 
 def test_a_readable_characteristic_becomes_a_reading():
-    a = _build(_svc(_char(C.NAME, 1, value="Kitchen Motion"),
-                    _char(C.MOTION_DETECTED, 2)))
+    a = _build(_svc(_char(C.NAME, 1, value="Kitchen Motion"), _char(C.MOTION_DETECTED, 2)))
     assert [r.capability for r in a._readings.values()] == [_cap(C.MOTION_DETECTED)]
     assert next(iter(a._readings.values())).name == "Kitchen Motion"
 
 
 def test_a_characteristic_without_READ_permission_is_not_a_reading():
     """Publishing a value for something never read means inventing it."""
-    a = _build(_svc(_char(C.NAME, 1, value="Lamp"),
-                    _char(C.ON, 2, perms=("pw",))))
+    a = _build(_svc(_char(C.NAME, 1, value="Lamp"), _char(C.ON, 2, perms=("pw",))))
     assert a._readings == {}
 
 
 def test_a_writable_target_becomes_a_command_target():
-    a = _build(_svc(_char(C.NAME, 1, value="Lamp"),
-                    _char(C.ON, 2, perms=("pr", "pw"))))
+    a = _build(_svc(_char(C.NAME, 1, value="Lamp"), _char(C.ON, 2, perms=("pr", "pw"))))
     entity = next(iter(a._readings.values())).entity_id
     assert (entity, _cap(C.ON)) in a._writable
 
@@ -146,8 +143,7 @@ def test_a_READ_ONLY_characteristic_is_not_offered_as_a_control():
     thing keeping it out of `_writable`. A first draft used MOTION_DETECTED, which
     is in no WRITE_MAP entry at all — so the assertion held no matter what the
     permission check did, and deleting that check left the test green."""
-    a = _build(_svc(_char(C.NAME, 1, value="Reporting-only switch"),
-                    _char(C.ON, 2, perms=("pr",))))
+    a = _build(_svc(_char(C.NAME, 1, value="Reporting-only switch"), _char(C.ON, 2, perms=("pr",))))
     assert a._readings, "the fixture must produce a reading, or this proves nothing"
     assert a._writable == {}
 
@@ -173,8 +169,11 @@ def test_a_device_with_ONLY_diagnostics_is_not_curated():
 
 
 def test_one_primary_characteristic_curates_the_whole_entity():
-    a = _build(_svc(_char(C.NAME, 1, value="Sensor"),
-                    _char(C.MOTION_DETECTED, 2), _char(C.BATTERY_LEVEL, 3)))
+    a = _build(
+        _svc(
+            _char(C.NAME, 1, value="Sensor"), _char(C.MOTION_DETECTED, 2), _char(C.BATTERY_LEVEL, 3)
+        )
+    )
     assert len(a._curated) == 1
 
 

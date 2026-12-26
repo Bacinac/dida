@@ -3,6 +3,7 @@ rule set (migration 0028) is readable + tunable by an admin, the tuning guards
 hold, and /system/alerts returns the live/active shape. Runs in the api image; the
 runner supplies the ephemeral Postgres (see tests/run.sh).
 """
+
 import dida_api.app as appmod
 import pytest
 from dida_core import apply_migrations, jsonb_init, pg_pool
@@ -12,12 +13,24 @@ from httpx import ASGITransport, AsyncClient
 # The rules the platform ships with. Asserted against the live seed below, and
 # reused by the catalogue check — so a rule added without a label fails HERE
 # rather than printing its raw key at an admin who is trying to read the page.
-SEEDED_RULES = {"adapter_offline", "consumer_lag", "buffer_drop", "breaker_open",
-                "disk_low", "device_unreachable", "backup_stale", "alert_unrouted",
-                "service_down", "heating_fault", "baba_health", "lens_obstructed",
-                "emergency_holding", "emergency_copy_stale", "installation_behind",
-                "hub_backup_stale"}
-
+SEEDED_RULES = {
+    "adapter_offline",
+    "consumer_lag",
+    "buffer_drop",
+    "breaker_open",
+    "disk_low",
+    "device_unreachable",
+    "backup_stale",
+    "alert_unrouted",
+    "service_down",
+    "heating_fault",
+    "baba_health",
+    "lens_obstructed",
+    "emergency_holding",
+    "emergency_copy_stale",
+    "installation_behind",
+    "hub_backup_stale",
+}
 
 
 class StubBus:
@@ -46,8 +59,14 @@ async def test_alert_rules_read_and_tune():
     pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(pool, "db/migrations")
     await pool.execute("DELETE FROM users WHERE username IN ('aladmin', 'aluser')")
-    await pool.execute("INSERT INTO users (username, password_hash, role) VALUES ('aladmin', $1, 'admin')", await hash_password("pw12"))
-    await pool.execute("INSERT INTO users (username, password_hash, role) VALUES ('aluser', $1, 'user')", await hash_password("pw12"))
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('aladmin', $1, 'admin')",
+        await hash_password("pw12"),
+    )
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('aluser', $1, 'user')",
+        await hash_password("pw12"),
+    )
 
     appmod.app.state.pool = pool
     appmod.app.state.secret_key = "alerts-test-secret-0123456789abcdef"
@@ -66,7 +85,9 @@ async def test_alert_rules_read_and_tune():
 
         # a non-admin cannot read or tune the rules
         assert (await c.get("/system/alert-rules")).status_code == 403, "rules are admin-only"
-        assert (await c.put("/system/alert-rules/consumer_lag", json={"threshold": 5})).status_code == 403, "tuning is admin-only"
+        assert (
+            await c.put("/system/alert-rules/consumer_lag", json={"threshold": 5})
+        ).status_code == 403, "tuning is admin-only"
 
         # admin sees the seeded rules
         c.cookies.clear()
@@ -75,19 +96,31 @@ async def test_alert_rules_read_and_tune():
         assert r.status_code == 200, "admin reads the rules"
         rules = {row["key"]: row for row in r.json()}
         assert set(rules) == SEEDED_RULES, "seeded rules"
-        assert rules["consumer_lag"]["severity"] == "critical" and rules["consumer_lag"]["threshold"] == 1000, "lag seed"
-        assert rules["disk_low"]["severity"] == "warning" and rules["disk_low"]["enabled"] is True, "disk seed"
-        assert rules["device_unreachable"]["severity"] == "warning" and rules["device_unreachable"]["hold_s"] == 300, "unreachable seed"
+        assert (
+            rules["consumer_lag"]["severity"] == "critical"
+            and rules["consumer_lag"]["threshold"] == 1000
+        ), "lag seed"
+        assert (
+            rules["disk_low"]["severity"] == "warning" and rules["disk_low"]["enabled"] is True
+        ), "disk seed"
+        assert (
+            rules["device_unreachable"]["severity"] == "warning"
+            and rules["device_unreachable"]["hold_s"] == 300
+        ), "unreachable seed"
         # 36 h: past one missed daily run so a hiccup does not cry wolf, well short
         # of a second. No hold — a backup that is a day and a half late has already
         # been late for a day and a half.
-        assert rules["backup_stale"]["threshold"] == 36 and rules["backup_stale"]["hold_s"] == 0, "backup seed"
+        assert rules["backup_stale"]["threshold"] == 36 and rules["backup_stale"]["hold_s"] == 0, (
+            "backup seed"
+        )
 
         # tune one rule — only the sent fields change
         r = await c.put("/system/alert-rules/consumer_lag", json={"threshold": 2500, "hold_s": 30})
         assert r.status_code == 204, "admin tunes a rule"
         rules = {row["key"]: row for row in (await c.get("/system/alert-rules")).json()}
-        assert rules["consumer_lag"]["threshold"] == 2500 and rules["consumer_lag"]["hold_s"] == 30, "tuning persisted"
+        assert (
+            rules["consumer_lag"]["threshold"] == 2500 and rules["consumer_lag"]["hold_s"] == 30
+        ), "tuning persisted"
         assert rules["consumer_lag"]["enabled"] is True, "untouched field unchanged"
 
         # disable a rule
@@ -97,8 +130,12 @@ async def test_alert_rules_read_and_tune():
         assert rules["disk_low"]["enabled"] is False, "disable persisted"
 
         # empty patch is a 400; unknown rule is a 404
-        assert (await c.put("/system/alert-rules/consumer_lag", json={})).status_code == 400, "empty patch rejected"
-        assert (await c.put("/system/alert-rules/nope", json={"enabled": True})).status_code == 404, "unknown rule is 404"
+        assert (await c.put("/system/alert-rules/consumer_lag", json={})).status_code == 400, (
+            "empty patch rejected"
+        )
+        assert (
+            await c.put("/system/alert-rules/nope", json={"enabled": True})
+        ).status_code == 404, "unknown rule is 404"
 
     await pool.execute("DELETE FROM users WHERE username IN ('aladmin', 'aluser')")
     await pool.close()
@@ -139,12 +176,14 @@ def test_a_backup_that_stopped_arriving_is_measured_from_the_files():
         # as zero hours old.
         assert age([], tmp) is None
     with tempfile.TemporaryDirectory() as tmp:
-        assert age([("dida-config-1.dump", 40), ("dida-history-2.tar.gz", 5)], tmp) == \
-            pytest.approx(5, abs=0.1), "the NEWEST file is the answer"
+        assert age(
+            [("dida-config-1.dump", 40), ("dida-history-2.tar.gz", 5)], tmp
+        ) == pytest.approx(5, abs=0.1), "the NEWEST file is the answer"
     with tempfile.TemporaryDirectory() as tmp:
         # Anything that is not a backup does not count as one.
-        assert age([("notes.txt", 1), ("dida-config-1.dump", 30)], tmp) == \
-            pytest.approx(30, abs=0.1)
+        assert age([("notes.txt", 1), ("dida-config-1.dump", 30)], tmp) == pytest.approx(
+            30, abs=0.1
+        )
     # A missing directory is the mount being gone, which is the alarm itself.
     mod._BACKUP_DIR, old = "/nonexistent-share", mod._BACKUP_DIR
     try:
@@ -190,9 +229,17 @@ async def test_recipients_and_silences_over_http():
     pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(pool, "db/migrations")
     await pool.execute("DELETE FROM users WHERE username IN ('aladmin', 'aluser')")
-    await pool.execute("INSERT INTO users (username, password_hash, role) VALUES ('aladmin', $1, 'admin')", await hash_password("pw12"))
-    await pool.execute("INSERT INTO users (username, password_hash, role) VALUES ('aluser', $1, 'user')", await hash_password("pw12"))
-    await pool.execute("DELETE FROM entities WHERE entity_id IN ('notify:zzivo', 'notify:zzdesk', 'notify:all')")
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('aladmin', $1, 'admin')",
+        await hash_password("pw12"),
+    )
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('aluser', $1, 'user')",
+        await hash_password("pw12"),
+    )
+    await pool.execute(
+        "DELETE FROM entities WHERE entity_id IN ('notify:zzivo', 'notify:zzdesk', 'notify:all')"
+    )
     await pool.execute(
         "INSERT INTO entities (entity_id, adapter, name, capabilities) VALUES "
         "('notify:zzivo', 'notify', 'Zzivo', '[\"notify\"]'), ('notify:zzdesk', 'notify', 'Zzdesk', '[\"notify\"]'), "
@@ -208,10 +255,14 @@ async def test_recipients_and_silences_over_http():
         del appmod.app.state.alert_evaluator
     appmod.app.state.ch = None
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             await _login(c, "aluser", "pw12")
             assert (await c.get("/system/alert-recipients")).status_code == 403
-            assert (await c.post("/system/alerts/silence", json={"key": "adapter_offline"})).status_code == 403
+            assert (
+                await c.post("/system/alerts/silence", json={"key": "adapter_offline"})
+            ).status_code == 403
 
             c.cookies.clear()
             await _login(c, "aladmin", "pw12")
@@ -221,26 +272,63 @@ async def test_recipients_and_silences_over_http():
             assert "notify:all" not in ids, "a broadcast is not a recipient"
             assert r["routes"] == ["notify:zzivo"]
 
-            assert (await c.put("/system/alert-recipients", json={"recipients": ["notify:nobody"]})).status_code == 400
-            assert (await c.put("/system/alert-recipients", json={"recipients": ["notify:zzivo", "notify:zzivo"]})).status_code == 204
-            assert (await c.get("/system/alert-recipients")).json()["recipients"] == ["notify:zzivo"]
+            assert (
+                await c.put("/system/alert-recipients", json={"recipients": ["notify:nobody"]})
+            ).status_code == 400
+            assert (
+                await c.put(
+                    "/system/alert-recipients",
+                    json={"recipients": ["notify:zzivo", "notify:zzivo"]},
+                )
+            ).status_code == 204
+            assert (await c.get("/system/alert-recipients")).json()["recipients"] == [
+                "notify:zzivo"
+            ]
 
             assert (await c.post("/system/alerts/silence", json={"key": "nope"})).status_code == 404
-            assert (await c.post("/system/alerts/silence", json={"key": "adapter_offline", "scope": "peer", "hours": 0})).status_code == 422
-            assert (await c.post("/system/alerts/silence", json={"key": "adapter_offline", "scope": "peer", "hours": 8})).status_code == 204
-            row = await pool.fetchrow("SELECT until, created_by FROM alert_silences WHERE key = 'adapter_offline' AND scope = 'peer'")
+            assert (
+                await c.post(
+                    "/system/alerts/silence",
+                    json={"key": "adapter_offline", "scope": "peer", "hours": 0},
+                )
+            ).status_code == 422
+            assert (
+                await c.post(
+                    "/system/alerts/silence",
+                    json={"key": "adapter_offline", "scope": "peer", "hours": 8},
+                )
+            ).status_code == 204
+            row = await pool.fetchrow(
+                "SELECT until, created_by FROM alert_silences WHERE key = 'adapter_offline' AND scope = 'peer'"
+            )
             assert row["until"] is not None and row["created_by"] == "aladmin"
-            assert (await c.post("/system/alerts/silence", json={"key": "adapter_offline", "scope": "peer"})).status_code == 204
-            assert await pool.fetchval("SELECT until FROM alert_silences WHERE key = 'adapter_offline' AND scope = 'peer'") is None, \
-                "no hours = until it resolves"
-            assert (await c.delete("/system/alerts/silence", params={"key": "adapter_offline", "scope": "peer"})).status_code == 204
+            assert (
+                await c.post(
+                    "/system/alerts/silence", json={"key": "adapter_offline", "scope": "peer"}
+                )
+            ).status_code == 204
+            assert (
+                await pool.fetchval(
+                    "SELECT until FROM alert_silences WHERE key = 'adapter_offline' AND scope = 'peer'"
+                )
+                is None
+            ), "no hours = until it resolves"
+            assert (
+                await c.delete(
+                    "/system/alerts/silence", params={"key": "adapter_offline", "scope": "peer"}
+                )
+            ).status_code == 204
             assert await pool.fetchval("SELECT count(*) FROM alert_silences") == 0
     finally:
         await pool.execute("DELETE FROM alert_silences")
-        await pool.execute("DELETE FROM entities WHERE entity_id IN ('notify:zzivo', 'notify:zzdesk', 'notify:all')")
+        await pool.execute(
+            "DELETE FROM entities WHERE entity_id IN ('notify:zzivo', 'notify:zzdesk', 'notify:all')"
+        )
         if before is None:
             await pool.execute("DELETE FROM app_settings WHERE key = 'alert_recipients'")
         else:
-            await pool.execute("UPDATE app_settings SET value = $1 WHERE key = 'alert_recipients'", before)
+            await pool.execute(
+                "UPDATE app_settings SET value = $1 WHERE key = 'alert_recipients'", before
+            )
         await pool.execute("DELETE FROM users WHERE username IN ('aladmin', 'aluser')")
         await pool.close()

@@ -21,6 +21,9 @@ RUN wget -q "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-
 # as the invoking user and cannot add to the SDK, so a component AGP asks for
 # fails the build until it is listed here.
 ARG CMDLINE_TOOLS=16111833
+# `yes` ends by SIGPIPE once sdkmanager has read its answers; under pipefail that
+# exit would fail the step.
+# hadolint ignore=DL4006
 RUN mkdir -p "$ANDROID_HOME/cmdline-tools" \
     && wget -q "https://dl.google.com/android/repository/commandlinetools-linux-${CMDLINE_TOOLS}_latest.zip" -O /tmp/ct.zip \
     && unzip -q /tmp/ct.zip -d "$ANDROID_HOME/cmdline-tools" \

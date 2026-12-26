@@ -54,9 +54,17 @@ _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 # internal temperature (a Shelly's 55 °C) and a TRV pressed against a radiator both
 # report a temperature that is NOT the room's — same rule the floor-plan room label
 # already applies, so both surfaces agree on which thermometer speaks for a room.
-_CONTROL_CAPS = frozenset({
-    "on_off", "open_close", "lock", "hvac_mode", "fan_speed", "media_transport", "target_temperature",
-})
+_CONTROL_CAPS = frozenset(
+    {
+        "on_off",
+        "open_close",
+        "lock",
+        "hvac_mode",
+        "fan_speed",
+        "media_transport",
+        "target_temperature",
+    }
+)
 # Sub-entities every thermostatic head publishes. They are how a TRV is recognised
 # when its battery has died and it has stopped reporting a setpoint entirely.
 _VALVE_MARKERS = ("comfort_temperature", "eco_temperature", "valve_detection")
@@ -69,8 +77,8 @@ class RoomEntities(NamedTuple):
 
     valves: list[str]
     sensors: list[str]
-    contacts: list[str]   # door/window sensors in the room (open = true)
-    presence: list[str]   # occupancy/motion sensors in the room (someone here = true)
+    contacts: list[str]  # door/window sensors in the room (open = true)
+    presence: list[str]  # occupancy/motion sensors in the room (someone here = true)
 
 
 def valve_ids(rows) -> set[str]:
@@ -83,11 +91,15 @@ def valve_ids(rows) -> set[str]:
     device in its own right), or it publishes a valve's own settings — which is how
     a TRV with a flat battery, reporting nothing but its temperature, is still
     recognised as one."""
-    caps = {r["entity_id"]: set(r["capabilities"] or ()) for r in rows if not _is_own(r["entity_id"])}
+    caps = {
+        r["entity_id"]: set(r["capabilities"] or ()) for r in rows if not _is_own(r["entity_id"])
+    }
     heads = {eid.rsplit(":", 1)[0] for eid in caps if eid.rsplit(":", 1)[-1] in _VALVE_MARKERS}
     return {
-        eid for eid, c in caps.items()
-        if "hvac_mode" not in c and ("target_temperature" in c or (eid in heads and "temperature" in c))
+        eid
+        for eid, c in caps.items()
+        if "hvac_mode" not in c
+        and ("target_temperature" in c or (eid in heads and "temperature" in c))
     }
 
 
@@ -98,8 +110,10 @@ def _is_own(entity_id: str) -> bool:
     return entity_id.split(":", 1)[0] == "heating"
 
 
-def classify_entities(rows, sensor_configs: dict[int, dict | None] | None = None,
-                      ) -> tuple[dict[int, RoomEntities], list[str]]:
+def classify_entities(
+    rows,
+    sensor_configs: dict[int, dict | None] | None = None,
+) -> tuple[dict[int, RoomEntities], list[str]]:
     """Sort every entity into the room it is assigned to: which are thermostatic
     heads, and which are the room's own thermometers. Returns that mapping plus the
     valves that belong to no room (they can't be heated until someone puts them in
@@ -213,7 +227,7 @@ class HeatingSettings(msgspec.Struct, frozen=True):
 
     enabled: bool = False
     mode: str = "auto"
-    boiler: str = ""            # relay entity (on_off) wired to the boiler's thermostat contact
+    boiler: str = ""  # relay entity (on_off) wired to the boiler's thermostat contact
     # The house's own setpoints and weekly schedule — what every room runs unless it
     # says otherwise. Heating is a house-wide habit with exceptions, not eight
     # independent programmes that happen to agree.
@@ -224,38 +238,40 @@ class HeatingSettings(msgspec.Struct, frozen=True):
     # purpose (see `boiler_demand`): it takes N to START, but only 0 to stop, or the
     # boiler would chatter around the threshold.
     min_calling: int = 1
-    hysteresis: float = 0.3     # °C below target before a room calls for heat
-    deadband: float = 0.3       # °C above target before its call ends
-    min_on_s: int = 300         # once fired, keep the boiler on this long (anti-cycling)
-    min_off_s: int = 600        # once stopped, keep it off this long
-    outdoor: str = ""           # outdoor temperature entity
-    summer_cutoff: float = 17.0 # outdoor °C above which no room may fire the boiler
-    away_helper: str = ""       # boolean entity (helper:house_empty): true → away profile
-    vacant_minutes: int = 30    # quiet this long (a room's presence, or the house flag) = empty
-    frost_target: float = 8.0   # setpoint written to a room that is off/paused (freeze guard)
-    stale_after_s: int = 7200   # a room reading older than this is NOT heated on (fail loud)
-    force_manual: bool = True   # hold TRVs in manual so their own weekly schedule can't fight us
+    hysteresis: float = 0.3  # °C below target before a room calls for heat
+    deadband: float = 0.3  # °C above target before its call ends
+    min_on_s: int = 300  # once fired, keep the boiler on this long (anti-cycling)
+    min_off_s: int = 600  # once stopped, keep it off this long
+    outdoor: str = ""  # outdoor temperature entity
+    summer_cutoff: float = 17.0  # outdoor °C above which no room may fire the boiler
+    away_helper: str = ""  # boolean entity (helper:house_empty): true → away profile
+    vacant_minutes: int = 30  # quiet this long (a room's presence, or the house flag) = empty
+    frost_target: float = 8.0  # setpoint written to a room that is off/paused (freeze guard)
+    stale_after_s: int = 7200  # a room reading older than this is NOT heated on (fail loud)
+    force_manual: bool = True  # hold TRVs in manual so their own weekly schedule can't fight us
     # DIDA's OWN open-window detection: a room cooling far faster than heating can
     # explain. Better evidence than the TRV's built-in version, which watches the air
     # at the radiator; this watches the room's own thermometer.
     window_detect: bool = True
-    window_drop: float = 1.2      # °C lost inside the window below = someone opened something
-    window_minutes: int = 10      # how far back the drop is measured
-    window_recover: float = 0.3   # °C back up from the low = it's shut again
-    window_max_pause_s: int = 1800  # give up and heat anyway after this (a cold snap is not a window)
+    window_drop: float = 1.2  # °C lost inside the window below = someone opened something
+    window_minutes: int = 10  # how far back the drop is measured
+    window_recover: float = 0.3  # °C back up from the low = it's shut again
+    window_max_pause_s: int = (
+        1800  # give up and heat anyway after this (a cold snap is not a window)
+    )
     # Optimum start: begin early enough to ARRIVE at the scheduled temperature, rather
     # than to start heating at it. How much earlier depends on how far the room has to
     # climb and on how cold it is outside — a house loses heat to the outdoors while
     # it is warming up, so the same climb takes longer in January than in April.
     preheat: bool = True
-    preheat_rate: float = 20.0        # minutes per °C of climb at the reference outdoor temp
-    preheat_reference: float = 10.0   # outdoor °C the rate above was measured at
-    preheat_cold_factor: float = 0.04 # each °C below the reference adds this fraction to the rate
-    preheat_max_minutes: int = 180    # never start more than this far ahead
+    preheat_rate: float = 20.0  # minutes per °C of climb at the reference outdoor temp
+    preheat_reference: float = 10.0  # outdoor °C the rate above was measured at
+    preheat_cold_factor: float = 0.04  # each °C below the reference adds this fraction to the rate
+    preheat_max_minutes: int = 180  # never start more than this far ahead
     # Frost protection follows the weather: 8 °C is enough at -2 outside and thin at
     # -15, and an unheated room is exactly the one nobody is watching.
-    frost_cold_below: float = 0.0     # outdoor °C under which the floor starts rising
-    frost_per_degree: float = 0.2     # …by this much per °C below it
+    frost_cold_below: float = 0.0  # outdoor °C under which the floor starts rising
+    frost_per_degree: float = 0.2  # …by this much per °C below it
     frost_max: float = 12.0
     require_open_valve: bool = True  # stop a running boiler once every valve is confirmed shut
 
@@ -296,12 +312,16 @@ def validate_settings(raw: object) -> HeatingSettings:
             raise CapabilityError(f"{name} must be between {lo} and {hi}{unit}, got {val}")
     if not (math.isfinite(cfg.frost_max) and cfg.frost_target <= cfg.frost_max <= 18):
         raise CapabilityError(
-            f"frost_max must be between the frost target and 18 °C, got {cfg.frost_max}")
+            f"frost_max must be between the frost target and 18 °C, got {cfg.frost_max}"
+        )
     if not 60 <= cfg.window_max_pause_s <= 6 * 3600:
         raise CapabilityError(
-            f"window_max_pause_s must be between 60 and {6 * 3600} s, got {cfg.window_max_pause_s}")
+            f"window_max_pause_s must be between 60 and {6 * 3600} s, got {cfg.window_max_pause_s}"
+        )
     if not 60 <= cfg.stale_after_s <= 86400:
-        raise CapabilityError(f"stale_after_s must be between 60 and 86400 s, got {cfg.stale_after_s}")
+        raise CapabilityError(
+            f"stale_after_s must be between 60 and 86400 s, got {cfg.stale_after_s}"
+        )
     # Actuation without a relay is a rule that can never do anything — reject it at
     # the boundary rather than run a controller that silently drives nothing.
     if cfg.enabled and not cfg.boiler.strip():
@@ -316,7 +336,9 @@ def validate_room(raw: object) -> RoomHeating:
     except msgspec.ValidationError as exc:
         raise CapabilityError(f"malformed room heating config: {exc}") from exc
     if not (math.isfinite(room.offset) and -MAX_OFFSET <= room.offset <= MAX_OFFSET):
-        raise CapabilityError(f"room offset must be between -{MAX_OFFSET} and {MAX_OFFSET} °C, got {room.offset}")
+        raise CapabilityError(
+            f"room offset must be between -{MAX_OFFSET} and {MAX_OFFSET} °C, got {room.offset}"
+        )
     _check_schedule(room.schedule)
     if len(set(room.valves)) != len(room.valves):
         raise CapabilityError("the same valve is listed twice")
@@ -335,7 +357,9 @@ def validate_room(raw: object) -> RoomHeating:
 
 def _check_target(what: str, val: float) -> None:
     if not (math.isfinite(val) and TARGET_MIN <= val <= TARGET_MAX):
-        raise CapabilityError(f"{what} target must be between {TARGET_MIN} and {TARGET_MAX} °C, got {val}")
+        raise CapabilityError(
+            f"{what} target must be between {TARGET_MIN} and {TARGET_MAX} °C, got {val}"
+        )
 
 
 def _check_targets(targets: dict[str, float]) -> None:
@@ -353,7 +377,8 @@ def _check_schedule(schedule: list[Slot]) -> None:
             raise CapabilityError(f"schedule time must be HH:MM, got {slot.at!r}")
         if slot.profile not in SCHEDULE_PROFILES:
             raise CapabilityError(
-                f"unknown heating profile {slot.profile!r}; allowed: {list(SCHEDULE_PROFILES)}")
+                f"unknown heating profile {slot.profile!r}; allowed: {list(SCHEDULE_PROFILES)}"
+            )
         if not slot.days or any(d < 0 or d > 6 for d in slot.days):
             raise CapabilityError("schedule days must be a non-empty list of 0..6 (Mon..Sun)")
 
@@ -386,14 +411,26 @@ def _minutes(hhmm: str) -> int:
     return int(hh) * 60 + int(mm)
 
 
-def target_for(room: RoomHeating, settings: HeatingSettings, weekday: int, minutes: int,
-               *, away: bool, vacant: bool, now: float) -> tuple[float, str]:
+def target_for(
+    room: RoomHeating,
+    settings: HeatingSettings,
+    weekday: int,
+    minutes: int,
+    *,
+    away: bool,
+    vacant: bool,
+    now: float,
+) -> tuple[float, str]:
     """A room's setpoint right now, and the reason for it (the profile name, or
     `override` / `away` / `vacant`). Precedence: an unexpired manual override beats
     everything, then an empty house, then the house mode, then the schedule — the
     room's own if it has one, otherwise the house's. An empty room only ever trims
     comfort down to eco: night, away and off are already set for nobody."""
-    if room.override_target is not None and room.override_until is not None and now < room.override_until:
+    if (
+        room.override_target is not None
+        and room.override_until is not None
+        and now < room.override_until
+    ):
         return room.override_target, "override"
     if away:
         profile = "away"
@@ -407,8 +444,9 @@ def target_for(room: RoomHeating, settings: HeatingSettings, weekday: int, minut
     return profile_setpoint(room, settings, profile, vacant=vacant)
 
 
-def profile_setpoint(room: RoomHeating, settings: HeatingSettings, profile: str,
-                     *, vacant: bool) -> tuple[float, str]:
+def profile_setpoint(
+    room: RoomHeating, settings: HeatingSettings, profile: str, *, vacant: bool
+) -> tuple[float, str]:
     """A profile's setpoint for this room, with comfort trimmed to eco while the room
     is empty — the one place that rule lives, so the morning climb aims where the
     room will actually be held, not at a comfort nobody is there for."""
@@ -420,7 +458,9 @@ def profile_setpoint(room: RoomHeating, settings: HeatingSettings, profile: str,
     return target, profile
 
 
-def room_vacant(presence: list[tuple[object, float]], now: float, settings: HeatingSettings) -> bool:
+def room_vacant(
+    presence: list[tuple[object, float]], now: float, settings: HeatingSettings
+) -> bool:
     """Has nobody been in the room for `vacant_minutes`? `presence` is each of its
     sensors' (value, when that value last changed). Every sensor must have read an
     explicit false for the whole hold: one that is on, unknown or unreachable keeps
@@ -461,8 +501,9 @@ def boiler_demand(calling: int, is_on: bool, settings: HeatingSettings) -> bool:
     return calling >= settings.min_calling
 
 
-def demands_heat(was_demanding: bool, temperature: float, target: float,
-                 settings: HeatingSettings) -> bool:
+def demands_heat(
+    was_demanding: bool, temperature: float, target: float, settings: HeatingSettings
+) -> bool:
     """Does this room call for heat? A latch, not a comparison: it starts calling a
     hysteresis below target and keeps calling until a deadband above it, so a room
     sitting exactly on its setpoint can't chatter the boiler."""
@@ -471,8 +512,9 @@ def demands_heat(was_demanding: bool, temperature: float, target: float,
     return temperature <= target - settings.hysteresis
 
 
-def boiler_decision(want_on: bool, is_on: bool, held_for_s: float,
-                    settings: HeatingSettings) -> bool | None:
+def boiler_decision(
+    want_on: bool, is_on: bool, held_for_s: float, settings: HeatingSettings
+) -> bool | None:
     """The boiler state to write, or None to leave it alone.
 
     `held_for_s` is how long it has been in its current state. Anti-cycling is the
@@ -489,8 +531,12 @@ def boiler_decision(want_on: bool, is_on: bool, held_for_s: float,
     return want_on
 
 
-def detect_window(samples: list[tuple[float, float]], open_since: float | None,
-                  now: float, settings: HeatingSettings) -> bool:
+def detect_window(
+    samples: list[tuple[float, float]],
+    open_since: float | None,
+    now: float,
+    settings: HeatingSettings,
+) -> bool:
     """Is a window open in this room, judged from its temperature alone?
 
     A heated room loses heat slowly — walls, furniture and water in the radiator all
@@ -516,7 +562,11 @@ def detect_window(samples: list[tuple[float, float]], open_since: float | None,
         return max(t for _, t in samples) - newest >= settings.window_drop
     if now - open_since >= settings.window_max_pause_s:
         return False
-    low = min(t for ts, t in samples if ts >= open_since) if any(ts >= open_since for ts, _ in samples) else newest
+    low = (
+        min(t for ts, t in samples if ts >= open_since)
+        if any(ts >= open_since for ts, _ in samples)
+        else newest
+    )
     return newest - low < settings.window_recover
 
 
@@ -527,7 +577,9 @@ def frost_for(settings: HeatingSettings, outdoor: float | None) -> float:
     reading the base target stands: a guess in either direction would be worse."""
     if outdoor is None or outdoor >= settings.frost_cold_below:
         return settings.frost_target
-    lifted = settings.frost_target + (settings.frost_cold_below - outdoor) * settings.frost_per_degree
+    lifted = (
+        settings.frost_target + (settings.frost_cold_below - outdoor) * settings.frost_per_degree
+    )
     return min(settings.frost_max, lifted)
 
 
@@ -551,8 +603,9 @@ def next_step(schedule: list[Slot], weekday: int, minutes: int) -> tuple[str, in
     return None
 
 
-def preheat_minutes(current: float, target: float, outdoor: float | None,
-                    settings: HeatingSettings) -> int:
+def preheat_minutes(
+    current: float, target: float, outdoor: float | None, settings: HeatingSettings
+) -> int:
     """How long this room needs to climb from `current` to `target`.
 
     Rate × climb, with the rate stretched by how far below the reference the outdoor

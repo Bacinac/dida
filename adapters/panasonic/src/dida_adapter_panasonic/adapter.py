@@ -28,10 +28,10 @@ class _Facet:
     """One switchable thing a unit carries next to its climate control."""
 
     name: str
-    setter: str                       # ChangeRequestBuilder method
-    attr: str                         # PanasonicDeviceParameters attribute
-    unavailable: object = None        # the value that means "this unit lacks it"
-    feature: str | None = None        # PanasonicDeviceFeatures flag that gates it
+    setter: str  # ChangeRequestBuilder method
+    attr: str  # PanasonicDeviceParameters attribute
+    unavailable: object = None  # the value that means "this unit lacks it"
+    feature: str | None = None  # PanasonicDeviceFeatures flag that gates it
     category: str = "control"
 
     def supported(self, features, params) -> bool:
@@ -45,7 +45,7 @@ class _Facet:
 
 @dataclass(frozen=True)
 class _Enum(_Facet):
-    values: dict = field(default_factory=dict)   # vendor constant -> canonical name
+    values: dict = field(default_factory=dict)  # vendor constant -> canonical name
 
     @property
     def options(self) -> list[str]:
@@ -85,10 +85,10 @@ class PanasonicAdapter:
     def __init__(self) -> None:
         self._cfg: AdapterConfig | None = None
         self._bus: Bus | None = None
-        self._session = None            # aiohttp ClientSession
-        self._client = None             # ApiClient
+        self._session = None  # aiohttp ClientSession
+        self._client = None  # ApiClient
         self._active_key: tuple | None = None
-        self._lock = asyncio.Lock()     # a command and a poll never share a call
+        self._lock = asyncio.Lock()  # a command and a poll never share a call
         # Every entity we publish, back to the unit that owns it and the facet it
         # drives ("" = the climate control itself) — commands route through this.
         self._targets: dict[str, tuple[object, str]] = {}
@@ -114,7 +114,11 @@ class PanasonicAdapter:
 
         M = constants.OperationMode
         self._mode_to_str = {
-            M.Auto: "auto", M.Dry: "dry", M.Cool: "cool", M.Heat: "heat", M.Fan: "fan_only",
+            M.Auto: "auto",
+            M.Dry: "dry",
+            M.Cool: "cool",
+            M.Heat: "heat",
+            M.Fan: "fan_only",
         }
         self._str_to_mode = {v: k for k, v in self._mode_to_str.items()}
         # Five discrete speeds folded onto the canonical ladder in order, so
@@ -122,8 +126,12 @@ class PanasonicAdapter:
         # ranking does not.
         F = constants.FanSpeed
         self._fan_to_str = {
-            F.Auto: "auto", F.Low: "silent", F.LowMid: "low",
-            F.Mid: "medium", F.HighMid: "high", F.High: "max",
+            F.Auto: "auto",
+            F.Low: "silent",
+            F.LowMid: "low",
+            F.Mid: "medium",
+            F.HighMid: "high",
+            F.High: "max",
         }
         self._str_to_fan = {v: k for k, v in self._fan_to_str.items()}
         self._power = constants.Power
@@ -138,43 +146,85 @@ class PanasonicAdapter:
         S_UD, S_LR = constants.AirSwingUD, constants.AirSwingLR
         self._facets = {
             "eco": _Enum(
-                name="Eco mode", setter="set_eco_mode", attr="eco_mode",
-                values={constants.EcoMode.Auto: "auto", constants.EcoMode.Powerful: "powerful",
-                        constants.EcoMode.Quiet: "quiet"},
+                name="Eco mode",
+                setter="set_eco_mode",
+                attr="eco_mode",
+                values={
+                    constants.EcoMode.Auto: "auto",
+                    constants.EcoMode.Powerful: "powerful",
+                    constants.EcoMode.Quiet: "quiet",
+                },
             ),
             "nanoe": _Enum(
-                name="nanoe", setter="set_nanoe_mode", attr="nanoe_mode",
-                values={constants.NanoeMode.Off: "off", constants.NanoeMode.On: "on",
-                        constants.NanoeMode.ModeG: "mode_g", constants.NanoeMode.All: "all"},
-                unavailable=constants.NanoeMode.Unavailable, feature="nanoe",
+                name="nanoe",
+                setter="set_nanoe_mode",
+                attr="nanoe_mode",
+                values={
+                    constants.NanoeMode.Off: "off",
+                    constants.NanoeMode.On: "on",
+                    constants.NanoeMode.ModeG: "mode_g",
+                    constants.NanoeMode.All: "all",
+                },
+                unavailable=constants.NanoeMode.Unavailable,
+                feature="nanoe",
             ),
             "swing_ud": _Enum(
-                name="Swing (up/down)", setter="set_vertical_swing", attr="vertical_swing_mode",
-                values={S_UD.Auto: "auto", S_UD.Up: "up", S_UD.UpMid: "up_mid", S_UD.Mid: "mid",
-                        S_UD.DownMid: "down_mid", S_UD.Down: "down", S_UD.Swing: "swing"},
+                name="Swing (up/down)",
+                setter="set_vertical_swing",
+                attr="vertical_swing_mode",
+                values={
+                    S_UD.Auto: "auto",
+                    S_UD.Up: "up",
+                    S_UD.UpMid: "up_mid",
+                    S_UD.Mid: "mid",
+                    S_UD.DownMid: "down_mid",
+                    S_UD.Down: "down",
+                    S_UD.Swing: "swing",
+                },
                 feature="auto_swing_ud",
             ),
             "swing_lr": _Enum(
-                name="Swing (left/right)", setter="set_horizontal_swing", attr="horizontal_swing_mode",
-                values={S_LR.Auto: "auto", S_LR.Left: "left", S_LR.LeftMid: "left_mid",
-                        S_LR.Mid: "mid", S_LR.RightMid: "right_mid", S_LR.Right: "right"},
-                unavailable=S_LR.Unavailable, feature="air_swing_lr",
+                name="Swing (left/right)",
+                setter="set_horizontal_swing",
+                attr="horizontal_swing_mode",
+                values={
+                    S_LR.Auto: "auto",
+                    S_LR.Left: "left",
+                    S_LR.LeftMid: "left_mid",
+                    S_LR.Mid: "mid",
+                    S_LR.RightMid: "right_mid",
+                    S_LR.Right: "right",
+                },
+                unavailable=S_LR.Unavailable,
+                feature="air_swing_lr",
             ),
             "eco_navi": _Toggle(
-                name="ECONAVI", setter="set_eco_navi_mode", attr="eco_navi_mode",
-                on=constants.EcoNaviMode.On, off=constants.EcoNaviMode.Off,
-                unavailable=constants.EcoNaviMode.Unavailable, feature="eco_navi",
+                name="ECONAVI",
+                setter="set_eco_navi_mode",
+                attr="eco_navi_mode",
+                on=constants.EcoNaviMode.On,
+                off=constants.EcoNaviMode.Off,
+                unavailable=constants.EcoNaviMode.Unavailable,
+                feature="eco_navi",
                 category="config",
             ),
             "eco_function": _Toggle(
-                name="Eco function", setter="set_eco_function_mode", attr="eco_function_mode",
-                on=constants.EcoFunctionMode.On, off=constants.EcoFunctionMode.Off,
-                unavailable=constants.EcoFunctionMode.Unavailable, category="config",
+                name="Eco function",
+                setter="set_eco_function_mode",
+                attr="eco_function_mode",
+                on=constants.EcoFunctionMode.On,
+                off=constants.EcoFunctionMode.Off,
+                unavailable=constants.EcoFunctionMode.Unavailable,
+                category="config",
             ),
             "iautox": _Toggle(
-                name="iAUTO-X", setter="set_iautox_mode", attr="iautox_mode",
-                on=constants.IAutoXMode.On, off=constants.IAutoXMode.Off,
-                unavailable=constants.IAutoXMode.Unavailable, category="config",
+                name="iAUTO-X",
+                setter="set_iautox_mode",
+                attr="iautox_mode",
+                on=constants.IAutoXMode.On,
+                off=constants.IAutoXMode.Off,
+                unavailable=constants.IAutoXMode.Unavailable,
+                category="config",
             ),
         }
 
@@ -200,7 +250,9 @@ class PanasonicAdapter:
             except Exception as exc:
                 failures += 1
                 blocked = self._blocked_reason(exc)
-                log.warning("panasonic: cloud cycle failed (%d in a row): %s", failures, exc, exc_info=True)
+                log.warning(
+                    "panasonic: cloud cycle failed (%d in a row): %s", failures, exc, exc_info=True
+                )
                 # Something only Ivo can clear (terms, 2FA, a wrong password) is
                 # not a flaky cloud: say so on the FIRST failure instead of
                 # looking merely slow for three minutes.
@@ -244,8 +296,10 @@ class PanasonicAdapter:
 
         if isinstance(exc, pexc.AgreementNotAcceptedError):
             pending = getattr(exc, "pending_types", None)
-            return ("Panasonic updated its terms — open the Comfort Cloud app "
-                    f"and accept them (pending: {pending or 'unspecified'})")
+            return (
+                "Panasonic updated its terms — open the Comfort Cloud app "
+                f"and accept them (pending: {pending or 'unspecified'})"
+            )
         if isinstance(exc, pexc.MFARequiredError):
             return "the account has 2FA on; this adapter signs in with e-mail + password only"
         if isinstance(exc, pexc.LoginError):
@@ -311,12 +365,25 @@ class PanasonicAdapter:
         # The outdoor probe is a real sensor of its own, not a facet of the
         # climate control — its own entity, grouped on the same device card.
         if params.outside_temperature is not None:
-            self._pub(f"{eid}:outside", "temperature", float(params.outside_temperature),
-                      name=f"{info.name} outside", device=eid, device_name=info.name)
+            self._pub(
+                f"{eid}:outside",
+                "temperature",
+                float(params.outside_temperature),
+                name=f"{info.name} outside",
+                device=eid,
+                device_name=info.name,
+            )
         if getattr(params, "air_quality", None) is not None:
-            self._pub(f"{eid}:air_quality", "measurement", float(params.air_quality),
-                      name=f"{info.name} air quality", device=eid, device_name=info.name,
-                      category="diagnostic", diagnostic=True)
+            self._pub(
+                f"{eid}:air_quality",
+                "measurement",
+                float(params.air_quality),
+                name=f"{info.name} air quality",
+                device=eid,
+                device_name=info.name,
+                category="diagnostic",
+                diagnostic=True,
+            )
         self._publish_facets(info, device, eid)
         self._publish_zones(info, params, eid)
 
@@ -332,16 +399,41 @@ class PanasonicAdapter:
                 if value is None:
                     # A vendor value we have no canonical name for: publishing a
                     # guess would let an automation compare against a lie.
-                    log.warning("panasonic: %s reports an unmapped %s (%s)",
-                                info.name, key, getattr(params, facet.attr, None))
+                    log.warning(
+                        "panasonic: %s reports an unmapped %s (%s)",
+                        info.name,
+                        key,
+                        getattr(params, facet.attr, None),
+                    )
                     continue
-                self._pub(feid, "enum", value, name=name, device=eid,
-                          device_name=info.name, category=facet.category)
-                self._pub(feid, "enum_options", json.dumps(facet.options), name=name,
-                          device=eid, device_name=info.name, category=facet.category)
+                self._pub(
+                    feid,
+                    "enum",
+                    value,
+                    name=name,
+                    device=eid,
+                    device_name=info.name,
+                    category=facet.category,
+                )
+                self._pub(
+                    feid,
+                    "enum_options",
+                    json.dumps(facet.options),
+                    name=name,
+                    device=eid,
+                    device_name=info.name,
+                    category=facet.category,
+                )
             else:
-                self._pub(feid, "boolean", facet.read(params), name=name, device=eid,
-                          device_name=info.name, category=facet.category)
+                self._pub(
+                    feid,
+                    "boolean",
+                    facet.read(params),
+                    name=name,
+                    device=eid,
+                    device_name=info.name,
+                    category=facet.category,
+                )
             self._targets[feid] = (info, key)
 
     def _publish_zones(self, info, params, eid: str) -> None:
@@ -349,30 +441,77 @@ class PanasonicAdapter:
         for zone in getattr(params, "zones", None) or []:
             zname = zone.name or f"Zone {zone.id}"
             zeid = f"{eid}:zone:{zone.id}"
-            self._pub(zeid, "boolean", zone.mode == self._zone_mode.On, name=zname,
-                      device=eid, device_name=info.name)
+            self._pub(
+                zeid,
+                "boolean",
+                zone.mode == self._zone_mode.On,
+                name=zname,
+                device=eid,
+                device_name=info.name,
+            )
             self._targets[zeid] = (info, f"zone:{zone.id}")
-            self._pub(f"{zeid}:level", "number", float(zone.level), name=f"{zname} damper",
-                      device=eid, device_name=info.name)
-            self._pub(f"{zeid}:level", "number_options",
-                      json.dumps({"min": 0, "max": 100, "unit": "%"}), name=f"{zname} damper",
-                      device=eid, device_name=info.name)
+            self._pub(
+                f"{zeid}:level",
+                "number",
+                float(zone.level),
+                name=f"{zname} damper",
+                device=eid,
+                device_name=info.name,
+            )
+            self._pub(
+                f"{zeid}:level",
+                "number_options",
+                json.dumps({"min": 0, "max": 100, "unit": "%"}),
+                name=f"{zname} damper",
+                device=eid,
+                device_name=info.name,
+            )
             self._targets[f"{zeid}:level"] = (info, f"zone_level:{zone.id}")
             if zone.has_temperature and zone.temperature is not None:
-                self._pub(f"{zeid}:temperature", "temperature", float(zone.temperature),
-                          name=f"{zname} temperature", device=eid, device_name=info.name)
+                self._pub(
+                    f"{zeid}:temperature",
+                    "temperature",
+                    float(zone.temperature),
+                    name=f"{zname} temperature",
+                    device=eid,
+                    device_name=info.name,
+                )
 
-    def _pub(self, entity_id: str, cap: str, value, *, name: str, device: str,
-             device_name: str, category: str = "control", diagnostic: bool = False) -> None:
+    def _pub(
+        self,
+        entity_id: str,
+        cap: str,
+        value,
+        *,
+        name: str,
+        device: str,
+        device_name: str,
+        category: str = "control",
+        diagnostic: bool = False,
+    ) -> None:
         if self._last.get((entity_id, cap)) == value:
             return
         self._last[(entity_id, cap)] = value
         unit = "°C" if cap in ("temperature", "target_temperature") else None
-        spawn(self._bus.publish_state(StateUpdate(
-            entity_id=entity_id, capability=cap, value=value, adapter=NAMESPACE,
-            ts_ns=time.time_ns(), unit=unit, name=name, device=device, device_name=device_name,
-            category=category, diagnostic=diagnostic,
-        )), log=log, name=f"publish {cap}")
+        spawn(
+            self._bus.publish_state(
+                StateUpdate(
+                    entity_id=entity_id,
+                    capability=cap,
+                    value=value,
+                    adapter=NAMESPACE,
+                    ts_ns=time.time_ns(),
+                    unit=unit,
+                    name=name,
+                    device=device,
+                    device_name=device_name,
+                    category=category,
+                    diagnostic=diagnostic,
+                )
+            ),
+            log=log,
+            name=f"publish {cap}",
+        )
 
     async def handle_command(self, command: Command) -> None:
         target = self._targets.get(command.entity_id)
@@ -446,7 +585,8 @@ class PanasonicAdapter:
         zone = params.get_zone(zone_id)
         on_now = zone.mode == self._zone_mode.On
         builder.set_zone_mode(
-            zone_id, self._zone_mode.Off if self._wants_off(command, on_now) else self._zone_mode.On)
+            zone_id, self._zone_mode.Off if self._wants_off(command, on_now) else self._zone_mode.On
+        )
 
     @staticmethod
     def _wants_off(command: Command, on_now: bool) -> bool:

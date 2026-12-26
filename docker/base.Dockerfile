@@ -45,12 +45,11 @@ ENV UV_EXCLUDE=/app/excludes.txt
 # Core is shared by every service; install it into the base venv so each
 # service image is a thin delta on top.
 COPY core/ ./core/
-RUN uv pip install --python /opt/venv/bin/python ./core
-
 # dida-core exists here and nowhere else, yet every image built FROM this one asked
 # the package index for it: a public name anyone could register, and a pypi 503 on
 # it failed the Cabin deploy on 2026-09-25. Resolved from this directory instead.
-RUN echo "dida-core @ file:///app/core" > ./overrides.txt
+RUN uv pip install --python /opt/venv/bin/python ./core \
+    && echo "dida-core @ file:///app/core" > ./overrides.txt
 ENV UV_OVERRIDE=/app/overrides.txt
 
 # Numbered SQL migrations — the single source of truth for the Postgres schema.
@@ -70,4 +69,4 @@ COPY ch/migrations/ ./ch/migrations/
 RUN groupadd -g 1000 dida \
     && useradd -u 1000 -g 1000 -m -s /usr/sbin/nologin dida \
     && chown -R dida:dida /opt/venv /app
-USER dida
+USER 1000

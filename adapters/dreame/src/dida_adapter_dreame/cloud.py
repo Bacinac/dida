@@ -38,7 +38,9 @@ class DreameCloudError(Exception):
 
 
 class DreameCloud:
-    def __init__(self, email: str, password: str, country: str = "eu", *, timeout: float = 20.0) -> None:
+    def __init__(
+        self, email: str, password: str, country: str = "eu", *, timeout: float = 20.0
+    ) -> None:
         self._email = email
         self._password = password
         self._country = country if country in COUNTRIES else "eu"
@@ -51,7 +53,7 @@ class DreameCloud:
         self._model = ""
         self._uid = ""
         self._broker: tuple[str, int] | None = None
-        self._suffix = ""      # per-device shard of the command endpoint
+        self._suffix = ""  # per-device shard of the command endpoint
         self._id = 0
 
     @property
@@ -101,14 +103,18 @@ class DreameCloud:
     # ── auth ──────────────────────────────────────────────────────────────────
 
     def _grant(self, form: str) -> dict:
-        return self._post("/dreame-auth/oauth/token", form.encode(), {
-            "Accept": "*/*",
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept-Language": "en-US;q=0.8",
-            "User-Agent": _UA,
-            "Authorization": _BASIC,
-            "Tenant-Id": self._tenant,
-        })
+        return self._post(
+            "/dreame-auth/oauth/token",
+            form.encode(),
+            {
+                "Accept": "*/*",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept-Language": "en-US;q=0.8",
+                "User-Agent": _UA,
+                "Authorization": _BASIC,
+                "Tenant-Id": self._tenant,
+            },
+        )
 
     def _accept(self, data: dict) -> None:
         token = data.get("access_token")
@@ -122,10 +128,12 @@ class DreameCloud:
 
     def login(self) -> None:
         digest = hashlib.md5((self._password + _SALT).encode()).hexdigest()
-        self._accept(self._grant(
-            "platform=IOS&scope=all&grant_type=password"
-            f"&username={urllib.parse.quote(self._email)}&password={digest}&type=account"
-        ))
+        self._accept(
+            self._grant(
+                "platform=IOS&scope=all&grant_type=password"
+                f"&username={urllib.parse.quote(self._email)}&password={digest}&type=account"
+            )
+        )
         log.info("dreame: logged in to the %s cloud", self._country)
 
     def _ensure_token(self) -> None:
@@ -133,8 +141,11 @@ class DreameCloud:
             return
         if self._refresh_token:
             try:
-                self._accept(self._grant(
-                    f"platform=IOS&scope=all&grant_type=refresh_token&refresh_token={self._refresh_token}"))
+                self._accept(
+                    self._grant(
+                        f"platform=IOS&scope=all&grant_type=refresh_token&refresh_token={self._refresh_token}"
+                    )
+                )
                 return
             except DreameCloudError as exc:
                 # A refused refresh is normal after a long outage; fall through to
@@ -148,14 +159,18 @@ class DreameCloud:
     def _api(self, path: str, body: dict | None = None) -> dict:
         self._ensure_token()
         data = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
-        out = self._post(path, data, {
-            "Accept": "*/*",
-            "Content-Type": "application/json",
-            "User-Agent": _UA,
-            "Authorization": _BASIC,
-            "Tenant-Id": self._tenant,
-            "Dreame-Auth": self._token,
-        })
+        out = self._post(
+            path,
+            data,
+            {
+                "Accept": "*/*",
+                "Content-Type": "application/json",
+                "User-Agent": _UA,
+                "Authorization": _BASIC,
+                "Tenant-Id": self._tenant,
+                "Dreame-Auth": self._token,
+            },
+        )
         if out.get("code") != 0:
             raise DreameCloudError(f"{path}: code {out.get('code')} {out.get('msg', '')}".strip())
         return out.get("data") or {}
@@ -182,8 +197,11 @@ class DreameCloud:
         if not self._did:
             raise DreameCloudError("no device bound")
         self._id += 1
-        payload = {"did": self._did, "id": self._id,
-                   "data": {"did": self._did, "id": self._id, "method": method, "params": params}}
+        payload = {
+            "did": self._did,
+            "id": self._id,
+            "data": {"did": self._did, "id": self._id, "method": method, "params": params},
+        }
         data = self._api(f"/dreame-iot-com{self._suffix}/device/sendCommand", payload)
         return data.get("result")
 
@@ -202,11 +220,15 @@ class DreameCloud:
         return out
 
     def action(self, siid: int, aiid: int, params: list[dict] | None = None) -> None:
-        result = self._send("action", {"did": self._did, "siid": siid, "aiid": aiid, "in": params or []})
+        result = self._send(
+            "action", {"did": self._did, "siid": siid, "aiid": aiid, "in": params or []}
+        )
         self._check_operation(result, "action")
 
     def set_property(self, siid: int, piid: int, value: object) -> None:
-        result = self._send("set_properties", [{"did": self._did, "siid": siid, "piid": piid, "value": value}])
+        result = self._send(
+            "set_properties", [{"did": self._did, "siid": siid, "piid": piid, "value": value}]
+        )
         if not isinstance(result, list) or len(result) != 1:
             raise DreameCloudError("set_properties returned an invalid operation count")
         self._check_operation(result[0], "set_properties")
@@ -242,9 +264,10 @@ class DreameCloud:
     def map_file(self, siid: int, piid: int) -> bytes:
         name, _md5 = self.map_stamp(siid, piid)
 
-        data = self._api("/dreame-user-iot/iotfile/getDownloadUrl",
-                         {"did": self._did, "model": self._model, "filename": name,
-                          "region": self._country})
+        data = self._api(
+            "/dreame-user-iot/iotfile/getDownloadUrl",
+            {"did": self._did, "model": self._model, "filename": name, "region": self._country},
+        )
         url = data.get("url") if isinstance(data, dict) else data
         if not isinstance(url, str) or not url.startswith("https://"):
             raise DreameCloudError("no download url for the map")

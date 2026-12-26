@@ -128,9 +128,13 @@ class HomekitAdapter:
         self._publish_status()
         # Control plane: the API drives discover/pair through this subject.
         await bus.nc.subscribe(CTL_SUBJECT, cb=self._on_ctl)
-        log.info("homekit adapter up — %d pairing(s), control on %s", len(self._pairings), CTL_SUBJECT)
+        log.info(
+            "homekit adapter up — %d pairing(s), control on %s", len(self._pairings), CTL_SUBJECT
+        )
         for alias, data in self._pairings.items():
-            self._tasks[alias] = spawn(self._run_pairing(alias, data), log=log, name=f"homekit {alias}")
+            self._tasks[alias] = spawn(
+                self._run_pairing(alias, data), log=log, name=f"homekit {alias}"
+            )
         await asyncio.Event().wait()  # stay alive for control + characteristic pushes
 
     async def _on_ctl(self, msg) -> None:
@@ -142,7 +146,9 @@ class HomekitAdapter:
                 result = await self._discover()
             elif action == "pair":
                 result = await self._do_pair(
-                    req.get("device_id", ""), req.get("pin", ""), req.get("name") or "",
+                    req.get("device_id", ""),
+                    req.get("pin", ""),
+                    req.get("name") or "",
                 )
             else:
                 result = {"error": f"unknown action {action!r}"}
@@ -153,22 +159,22 @@ class HomekitAdapter:
             await self._bus.nc.publish(msg.reply, json.dumps(result).encode())  # type: ignore[union-attr]
 
     async def _discover(self) -> dict:
-        paired_ids = {
-            str(d.get("AccessoryPairingID", "")).lower() for d in self._pairings.values()
-        }
+        paired_ids = {str(d.get("AccessoryPairingID", "")).lower() for d in self._pairings.values()}
         devices = []
         try:
             async for disc in self._controller.async_discover(10):  # type: ignore[union-attr]
                 d = disc.description
                 unpaired = bool(int(getattr(d, "status_flags", 0)) & 0x01)
-                devices.append({
-                    "device_id": d.id,
-                    "name": d.name,
-                    "model": getattr(d, "model", "") or "",
-                    "address": getattr(d, "address", "") or "",
-                    # pairable = advertises unpaired AND we don't already have it
-                    "pairable": unpaired and d.id.lower() not in paired_ids,
-                })
+                devices.append(
+                    {
+                        "device_id": d.id,
+                        "name": d.name,
+                        "model": getattr(d, "model", "") or "",
+                        "address": getattr(d, "address", "") or "",
+                        # pairable = advertises unpaired AND we don't already have it
+                        "pairable": unpaired and d.id.lower() not in paired_ids,
+                    }
+                )
         except Exception as exc:
             log.warning("homekit: discovery failed", exc_info=True)
             return {"error": f"discovery failed: {exc}"}
@@ -243,11 +249,20 @@ class HomekitAdapter:
         except AccessoryNotFoundError:
             return
         d = disc.description
-        if d.address == data.get("AccessoryIP") and d.port == data.get("AccessoryPort") \
-                and list(d.addresses) == data.get("AccessoryIPs", [data.get("AccessoryIP")]):
+        if (
+            d.address == data.get("AccessoryIP")
+            and d.port == data.get("AccessoryPort")
+            and list(d.addresses) == data.get("AccessoryIPs", [data.get("AccessoryIP")])
+        ):
             return
-        log.warning("homekit %s: accessory moved from %s:%s to %s:%s — pairing updated",
-                    alias, data.get("AccessoryIP"), data.get("AccessoryPort"), d.address, d.port)
+        log.warning(
+            "homekit %s: accessory moved from %s:%s to %s:%s — pairing updated",
+            alias,
+            data.get("AccessoryIP"),
+            data.get("AccessoryPort"),
+            d.address,
+            d.port,
+        )
         data["AccessoryIP"] = d.address
         data["AccessoryIPs"] = list(d.addresses)
         data["AccessoryPort"] = d.port
@@ -299,8 +314,15 @@ class HomekitAdapter:
             k = (r.entity_id, r.capability)
             if actual is None or k not in self._last or self._last[k] == actual:
                 continue
-            log.warning("homekit %s: %s %s is %r on the accessory but %r here for %.0f s — event missed, corrected",
-                        alias, r.name, r.capability, actual, self._last[k], now - self._last_at.get(k, now))
+            log.warning(
+                "homekit %s: %s %s is %r on the accessory but %r here for %.0f s — event missed, corrected",
+                alias,
+                r.name,
+                r.capability,
+                actual,
+                self._last[k],
+                now - self._last_at.get(k, now),
+            )
         self._emit(alias, chars)
 
     def _build_entities(self, alias: str, accessories: list) -> None:
@@ -313,13 +335,18 @@ class HomekitAdapter:
             for svc in acc.get("services", []):
                 chars = svc.get("characteristics", [])
                 svc_name = next(
-                    (c.get("value") for c in chars if normalize_type(c.get("type", "")) == name_uuid and c.get("value")),
+                    (
+                        c.get("value")
+                        for c in chars
+                        if normalize_type(c.get("type", "")) == name_uuid and c.get("value")
+                    ),
                     None,
                 )
                 mapped = [
                     (c, READ_MAP[normalize_type(c.get("type", ""))])
                     for c in chars
-                    if normalize_type(c.get("type", "")) in READ_MAP and "pr" in (c.get("perms") or [])
+                    if normalize_type(c.get("type", "")) in READ_MAP
+                    and "pr" in (c.get("perms") or [])
                 ]
                 if not mapped:
                     continue
@@ -328,7 +355,9 @@ class HomekitAdapter:
                 if any(not diag for _c, (_cap, _dec, diag) in mapped):
                     self._curated.add(entity_id)
                 for c, (cap, decode, _diag) in mapped:
-                    self._readings[(alias, aid, c["iid"])] = _Reading(entity_id, label, cap, decode, _diag)
+                    self._readings[(alias, aid, c["iid"])] = _Reading(
+                        entity_id, label, cap, decode, _diag
+                    )
                 # Command targets: writable target char in the same service.
                 for c in chars:
                     nt = normalize_type(c.get("type", ""))
@@ -352,8 +381,13 @@ class HomekitAdapter:
             # state (e.g. lock=unlocked). None-safe decoders are the backstop.
             if isinstance(payload, dict):
                 if payload.get("status"):
-                    log.warning("homekit %s: characteristic %s/%s read error status=%s",
-                                alias, aid, iid, payload.get("status"))
+                    log.warning(
+                        "homekit %s: characteristic %s/%s read error status=%s",
+                        alias,
+                        aid,
+                        iid,
+                        payload.get("status"),
+                    )
                     continue
                 raw = payload.get("value")
             else:

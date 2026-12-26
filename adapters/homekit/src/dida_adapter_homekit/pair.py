@@ -32,8 +32,12 @@ from dida_core.broker import Broker
 
 # Accessory identity (same for every controller); only the iOSDevice* differ.
 _ACCESSORY_KEYS = (
-    "AccessoryPairingID", "AccessoryLTPK", "AccessoryIP",
-    "AccessoryIPs", "AccessoryPort", "Connection",
+    "AccessoryPairingID",
+    "AccessoryLTPK",
+    "AccessoryIP",
+    "AccessoryIPs",
+    "AccessoryPort",
+    "Connection",
 )
 
 

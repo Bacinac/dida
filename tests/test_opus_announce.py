@@ -1,4 +1,5 @@
 """A sentence over the music on OPUS's DAC: the sound travels, never its address."""
+
 from __future__ import annotations
 
 import pytest
@@ -25,6 +26,7 @@ class Answer:
         class Content:
             async def read(self, n):
                 return answer.body[:n]
+
         return Content()
 
     async def text(self):
@@ -51,13 +53,20 @@ def adapter(session):
 
     async def where():
         return "http://192.168.1.103:8098", "house-token"
+
     a._where = where
     return a
 
 
 def say(entity_id):
-    return Command(entity_id=entity_id, capability="media_transport", command="play_media", ts_ns=1,
-                   args={"uri": CLIP, "mime": "audio/mpeg", "announce": True}, source="automation:56:DOORBELL-Ring")
+    return Command(
+        entity_id=entity_id,
+        capability="media_transport",
+        command="play_media",
+        ts_ns=1,
+        args={"uri": CLIP, "mime": "audio/mpeg", "announce": True},
+        source="automation:56:DOORBELL-Ring",
+    )
 
 
 @pytest.mark.asyncio

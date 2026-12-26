@@ -11,6 +11,7 @@ status / health); only the collaborators are stubbed, the orchestration is real.
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_adapter_runner.py"
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -156,11 +157,14 @@ async def test_run_adapter_wires_collaborators_and_shuts_down_on_signal(monkeypa
     assert created["status"].served_on is bus, "the status reporter is served on the bus"
     assert adapter.status is created["status"], "runner injects the reporter as adapter.status"
     assert adapter.broker is created["broker"], "runner injects the broker as adapter.broker"
-    assert (created["broker"].bus, created["broker"].adapter) == (bus, "loopy"), \
+    assert (created["broker"].bus, created["broker"].adapter) == (bus, "loopy"), (
         "the broker asks on the adapter's own bus, in its own name"
+    )
     assert created["health"].service == "adapter-loopy", "health marker names the adapter"
     assert created["health"].ran is True, "the health touch-loop was started"
-    assert bus.command_handler is not None, "a command dispatcher is subscribed (see the dispatch test)"
+    assert bus.command_handler is not None, (
+        "a command dispatcher is subscribed (see the dispatch test)"
+    )
     assert bus.command_namespace == "loopy", "it hears the commands for its own namespace only"
     # SIGINT flips the internal stop event -> graceful teardown.
     assert adapter.start_cancelled is True, "a forever-looping start() is cancelled at shutdown"
@@ -216,16 +220,24 @@ async def test_a_rejected_command_reaches_the_journal(monkeypatch):
     await _run_until_signal(adapter)
 
     await created["bus"].command_handler(
-        Command(entity_id="refuser:plug", capability="on_off", command="turn_on", ts_ns=1))
+        Command(entity_id="refuser:plug", capability="on_off", command="turn_on", ts_ns=1)
+    )
     for _ in range(50):
         if journal:
             break
         await asyncio.sleep(0.01)
-    assert journal == [("command_failed", {
-        "entity_id": "refuser:plug", "source": "adapter:refuser", "severity": "error",
-        "message": "device not connected",
-        "data": {"capability": "on_off", "command": "turn_on"},
-    })]
+    assert journal == [
+        (
+            "command_failed",
+            {
+                "entity_id": "refuser:plug",
+                "source": "adapter:refuser",
+                "severity": "error",
+                "message": "device not connected",
+                "data": {"capability": "on_off", "command": "turn_on"},
+            },
+        )
+    ]
 
 
 async def test_run_adapter_start_crash_fails_loud(monkeypatch, caplog):
@@ -244,8 +256,9 @@ async def test_run_adapter_start_crash_fails_loud(monkeypatch, caplog):
     assert created["status"].served_on is created["bus"], "status was served before the crash"
     assert adapter.status is created["status"], "status was injected before the crash"
     assert created["bus"].command_handler is not None, "commands were subscribed before the crash"
-    assert any("crashed" in r.getMessage() for r in caplog.records), \
+    assert any("crashed" in r.getMessage() for r in caplog.records), (
         "the start() crash is logged at ERROR, never swallowed"
+    )
 
 
 async def test_run_adapter_stop_error_does_not_block_bus_close(monkeypatch):
@@ -261,5 +274,6 @@ async def test_run_adapter_stop_error_does_not_block_bus_close(monkeypatch):
     adapter = StopRaisesAdapter()
     await _run_until_signal(adapter)
 
-    assert created["bus"].closed is True, \
+    assert created["bus"].closed is True, (
         "a raising adapter.stop() is suppressed so the bus still closes (fault isolation)"
+    )

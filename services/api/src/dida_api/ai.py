@@ -36,9 +36,13 @@ def _seal(key: str) -> bytes:
 
 def _open(sealed: bytes) -> str | None:
     try:
-        return decrypt_secret(os.environ.get("DIDA_SECRET_KEY", ""), sealed.decode(), raise_on_error=True)
+        return decrypt_secret(
+            os.environ.get("DIDA_SECRET_KEY", ""), sealed.decode(), raise_on_error=True
+        )
     except ConfigDecryptError:
-        log.error("the stored AI key is undecryptable (key rotated or value corrupt) — re-enter it in Settings → AI")
+        log.error(
+            "the stored AI key is undecryptable (key rotated or value corrupt) — re-enter it in Settings → AI"
+        )
         return None
 
 
@@ -58,10 +62,18 @@ class Llm:
     model: str
     ai: AiSettings | None = None
 
-    async def create(self, *, think: bool, effort: str = "low", schema: dict[str, Any] | None = None,
-                     **kwargs: Any) -> Any:
+    async def create(
+        self,
+        *,
+        think: bool,
+        effort: str = "low",
+        schema: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
         resp = await self.client.messages.create(
-            model=self.model, **kwargs, **claude_options(self.model, think=think, effort=effort, schema=schema)
+            model=self.model,
+            **kwargs,
+            **claude_options(self.model, think=think, effort=effort, schema=schema),
         )
         if self.ai is not None:
             await self.ai.touch("anthropic")

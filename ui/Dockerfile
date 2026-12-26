@@ -55,6 +55,6 @@ COPY --chown=node:node ui/server.js ./server.js
 # unprivileged `node` user (uid 1000) for exactly this. Nothing here is written at
 # runtime (the build is baked, state lives in the API), so read-only ownership is
 # all it needs.
-USER node
+USER 1000
 EXPOSE 5173
 CMD ["node", "server.js"]

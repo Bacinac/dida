@@ -58,7 +58,8 @@ class Dav:
             raise DavError("address, e-mail and app password are all required")
         self._base = url.rstrip("/") + "/"
         self._client = httpx.AsyncClient(
-            auth=(email, password), timeout=timeout, follow_redirects=True)
+            auth=(email, password), timeout=timeout, follow_redirects=True
+        )
 
     async def __aenter__(self) -> Dav:
         return self
@@ -69,8 +70,12 @@ class Dav:
     async def _ask(self, method: str, path: str, body: bytes, depth: str) -> ET.Element:
         url = urljoin(self._base, path)
         try:
-            resp = await self._client.request(method, url, content=body, headers={
-                "Depth": depth, "Content-Type": "application/xml; charset=utf-8"})
+            resp = await self._client.request(
+                method,
+                url,
+                content=body,
+                headers={"Depth": depth, "Content-Type": "application/xml; charset=utf-8"},
+            )
         except httpx.HTTPError as exc:
             raise DavError(f"{url}: {exc}") from exc
         if resp.status_code == 401:
@@ -92,8 +97,9 @@ class Dav:
     async def home(self, kind: str) -> str:
         """The user's address-book (`carddav`) or calendar (`caldav`) home."""
         home_set, _ = _KIND[kind]
-        root = await self._ask("PROPFIND", f".well-known/{kind}",
-                               _propfind("<d:current-user-principal/>"), "0")
+        root = await self._ask(
+            "PROPFIND", f".well-known/{kind}", _propfind("<d:current-user-principal/>"), "0"
+        )
         principal = self._href(root, f"{{{D}}}current-user-principal")
         tag = home_set.rpartition("}")[2]
         prefix = "card" if kind == "carddav" else "cal"
@@ -104,14 +110,17 @@ class Dav:
         """The address books or calendars in the user's home, in the server's order."""
         _, marker = _KIND[kind]
         home = await self.home(kind)
-        root = await self._ask("PROPFIND", home,
-                               _propfind("<d:resourcetype/>", "<d:displayname/>"), "1")
+        root = await self._ask(
+            "PROPFIND", home, _propfind("<d:resourcetype/>", "<d:displayname/>"), "1"
+        )
         out = []
         for response in root.iter(f"{{{D}}}response"):
             href = (response.findtext(f"{{{D}}}href") or "").strip()
             if response.find(f".//{{{D}}}resourcetype/{marker}") is None or not href:
                 continue
-            out.append(Collection(href, (response.findtext(f".//{{{D}}}displayname") or "").strip()))
+            out.append(
+                Collection(href, (response.findtext(f".//{{{D}}}displayname") or "").strip())
+            )
         return out
 
     @staticmethod
@@ -123,7 +132,7 @@ class Dav:
         body = (
             f'<?xml version="1.0" encoding="utf-8"?><card:addressbook-query xmlns:d="{D}" '
             f'xmlns:card="{CARD}"><d:prop><d:getetag/><card:address-data/></d:prop>'
-            f'</card:addressbook-query>'
+            f"</card:addressbook-query>"
         ).encode()
         root = await self._ask("REPORT", book.href, body, "1")
         return "\r\n".join(self._data(root, f"{{{CARD}}}address-data"))
@@ -136,7 +145,7 @@ class Dav:
             f'xmlns:cal="{CAL}"><d:prop><d:getetag/><cal:calendar-data/></d:prop>'
             f'<cal:filter><cal:comp-filter name="VCALENDAR"><cal:comp-filter name="VEVENT">'
             f'<cal:time-range start="{_stamp(start)}" end="{_stamp(end)}"/>'
-            f'</cal:comp-filter></cal:comp-filter></cal:filter></cal:calendar-query>'
+            f"</cal:comp-filter></cal:comp-filter></cal:filter></cal:calendar-query>"
         ).encode()
         root = await self._ask("REPORT", calendar.href, body, "1")
         return self._data(root, f"{{{CAL}}}calendar-data")

@@ -51,8 +51,12 @@ DAC = "opus:dac"
 # Renderer node label = how DIDA drives the device (its adapter), not a fixed wire
 # protocol. The iFi is now the native Volumio adapter (it used to be DLNA/UPnP).
 _RENDERER_PROTO = {
-    "volumio": "Volumio", "dlna": "DLNA", "cast": "Cast",
-    "heos": "HEOS", "denon": "Denon", "harmony": "Harmony",
+    "volumio": "Volumio",
+    "dlna": "DLNA",
+    "cast": "Cast",
+    "heos": "HEOS",
+    "denon": "Denon",
+    "harmony": "Harmony",
 }
 
 
@@ -120,8 +124,12 @@ async def _probe_renderer(url: str) -> dict | None:
     # Bit-perfect / Exclusive mode: Volumio bypasses the software mixer + volume,
     # so nothing scales the samples. `disableVolumeControl` is its tell; mixer None
     # and full unattenuated volume reinforce it.
-    exclusive = bool(d.get("disableVolumeControl")) and not d.get("mixer") \
-        and not d.get("mute") and (d.get("volume") in (None, 100))
+    exclusive = (
+        bool(d.get("disableVolumeControl"))
+        and not d.get("mixer")
+        and not d.get("mute")
+        and (d.get("volume") in (None, 100))
+    )
     return {
         "format": fmt or None,
         "bitrate": str(d.get("bitrate") or "") or None,
@@ -182,11 +190,15 @@ async def _measure_dac(pool) -> dict | None:
 
 
 @router.get("/pipeline/{entity_id}")
-async def pipeline(entity_id: str, request: Request, user: AuthUser = Depends(current_user)) -> dict:
+async def pipeline(
+    entity_id: str, request: Request, user: AuthUser = Depends(current_user)
+) -> dict:
     pool = request.app.state.pool
     if await is_hidden(pool, user, entity_id):
         raise Refusal(404, "entity.not_found")
-    rows = await pool.fetch("SELECT capability, value FROM current_state WHERE entity_id = $1", entity_id)
+    rows = await pool.fetch(
+        "SELECT capability, value FROM current_state WHERE entity_id = $1", entity_id
+    )
     if not rows:
         raise Refusal(404, "entity.not_found")
     st = {r["capability"]: r["value"] for r in rows}
@@ -204,8 +216,14 @@ async def pipeline(entity_id: str, request: Request, user: AuthUser = Depends(cu
     nodes: list[dict] = []
 
     # 1) Source — where the audio originates + the format it's served at.
-    nodes.append({"kind": "source", "source": source or "unknown",
-                  "format": quality or None, "measured": bool(quality)})
+    nodes.append(
+        {
+            "kind": "source",
+            "source": source or "unknown",
+            "format": quality or None,
+            "measured": bool(quality),
+        }
+    )
 
     # 2) Transform — only when a file is served (the library): pass-through, so
     #    bit-perfect. Radio is never proxied — the renderer fetches the station
@@ -220,8 +238,9 @@ async def pipeline(entity_id: str, request: Request, user: AuthUser = Depends(cu
     media_host = urllib.parse.urlparse(await opus_base(pool)).hostname
     # The player's DAC is fed on the player's own host: a file never touches the
     # network, so there is no transport to draw; a station still comes in over it.
-    renderer_host = media_host if is_dac else (urllib.parse.urlparse(probe_url).hostname
-                                               if probe_url else None)
+    renderer_host = (
+        media_host if is_dac else (urllib.parse.urlparse(probe_url).hostname if probe_url else None)
+    )
     if source == "library" and not is_dac:
         nodes.append({"kind": "transport", "via": "http", "from": media_host, "to": renderer_host})
     elif source == "radio":
@@ -251,22 +270,45 @@ async def pipeline(entity_id: str, request: Request, user: AuthUser = Depends(cu
     if rate_class is None and source == "radio" and playing:
         rate_class = "r48"
     # the DAC's renderer is the MPD in front of it, not the device the house names
-    nodes.append({"kind": "renderer", "name": "MPD" if is_dac else name, "proto": proto,
-                  "format": (live or {}).get("format"), "bitrate": (live or {}).get("bitrate"),
-                  "channels": (live or {}).get("channels"), "rate_class": rate_class,
-                  "measured": bool(live and live.get("format")), "match": match})
+    nodes.append(
+        {
+            "kind": "renderer",
+            "name": "MPD" if is_dac else name,
+            "proto": proto,
+            "format": (live or {}).get("format"),
+            "bitrate": (live or {}).get("bitrate"),
+            "channels": (live or {}).get("channels"),
+            "rate_class": rate_class,
+            "measured": bool(live and live.get("format")),
+            "match": match,
+        }
+    )
 
     # 5) DAC — a digital DAC fed over USB/SPDIF. The renderer outputs bit-perfect,
     #    so the DAC's digital INPUT is the format above (measured). We stop here:
     #    after the DAC it's analog (amp, speakers) — DIDA can't measure that.
     if is_dac:
-        nodes.append({"kind": "dac", "name": (live or {}).get("dac") or name, "link": "USB",
-                      "format": (live or {}).get("format"), "rate_class": rate_class,
-                      "measured": bool(live and live.get("format"))})
+        nodes.append(
+            {
+                "kind": "dac",
+                "name": (live or {}).get("dac") or name,
+                "link": "USB",
+                "format": (live or {}).get("format"),
+                "rate_class": rate_class,
+                "measured": bool(live and live.get("format")),
+            }
+        )
     elif cfg and cfg["dac"]:
-        nodes.append({"kind": "dac", "name": cfg["dac"], "link": cfg["link"],
-                      "format": (live or {}).get("format"), "rate_class": rate_class,
-                      "measured": bool(live and live.get("format"))})
+        nodes.append(
+            {
+                "kind": "dac",
+                "name": cfg["dac"],
+                "link": cfg["link"],
+                "format": (live or {}).get("format"),
+                "rate_class": rate_class,
+                "measured": bool(live and live.get("format")),
+            }
+        )
 
     # "bit-perfect" is claimed ONLY when BOTH hold: the renderer decodes at the
     # exact source format (no resampling / requantisation) AND it's in Exclusive
@@ -274,15 +316,27 @@ async def pipeline(entity_id: str, request: Request, user: AuthUser = Depends(cu
     # the weaker "lossless format preserved".
     output = None
     if live:
-        output = {"volume": live.get("volume"), "mixer": live.get("mixer"),
-                  "volume_control_disabled": live.get("volume_control_disabled"),
-                  "mute": live.get("mute"),
-                  "replay_gain": live.get("replay_gain"), "crossfade": live.get("crossfade")}
-    return {"entity_id": entity_id, "name": name, "playing": playing,
-            "source": source or None, "quality": quality or None,
-            "format_match": match, "exclusive": exclusive, "output": output,
-            "verified": (match is True) and exclusive, "nodes": nodes,
-            "health": (live or {}).get("health")}
+        output = {
+            "volume": live.get("volume"),
+            "mixer": live.get("mixer"),
+            "volume_control_disabled": live.get("volume_control_disabled"),
+            "mute": live.get("mute"),
+            "replay_gain": live.get("replay_gain"),
+            "crossfade": live.get("crossfade"),
+        }
+    return {
+        "entity_id": entity_id,
+        "name": name,
+        "playing": playing,
+        "source": source or None,
+        "quality": quality or None,
+        "format_match": match,
+        "exclusive": exclusive,
+        "output": output,
+        "verified": (match is True) and exclusive,
+        "nodes": nodes,
+        "health": (live or {}).get("health"),
+    }
 
 
 # What the renderer is playing is read back off it: the streamer's getState `uri`
@@ -309,7 +363,9 @@ async def lyrics(entity_id: str, request: Request, user: AuthUser = Depends(curr
     if await is_hidden(pool, user, entity_id):
         raise Refusal(404, "entity.not_found")
     source = await pool.fetchval(
-        "SELECT value FROM current_state WHERE entity_id = $1 AND capability = 'media_source'", entity_id)
+        "SELECT value FROM current_state WHERE entity_id = $1 AND capability = 'media_source'",
+        entity_id,
+    )
     if str(source or "") != "library":
         return {"text": None, "subtitles": None}
     # the player says outright which song each of its outputs is playing
@@ -322,7 +378,9 @@ async def lyrics(entity_id: str, request: Request, user: AuthUser = Depends(curr
         except opus.OpusUnavailable as exc:
             raise Refusal(503, "opus.unavailable", detail=str(exc)) from exc
         return {"text": words.get("plain") or None, "subtitles": _lrc(words.get("lines") or [])}
-    cfg = await pool.fetchrow("SELECT probe_url FROM media_renderer_output WHERE entity_id = $1", entity_id)
+    cfg = await pool.fetchrow(
+        "SELECT probe_url FROM media_renderer_output WHERE entity_id = $1", entity_id
+    )
     if not cfg or not cfg["probe_url"]:
         return {"text": None, "subtitles": None}
     try:

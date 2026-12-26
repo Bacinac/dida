@@ -23,9 +23,14 @@ MAINTENANCE = 4
 
 def _default_max_size() -> int:
     tree = ast.parse((ROOT / "core/src/dida_core/db.py").read_text())
-    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "pg_pool")
-    return next(d.value for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True)
-                if a.arg == "max_size")
+    fn = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "pg_pool"
+    )
+    return next(
+        d.value
+        for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True)
+        if a.arg == "max_size"
+    )
 
 
 def _pools() -> list[tuple[str, int]]:
@@ -39,9 +44,15 @@ def _pools() -> list[tuple[str, int]]:
                 if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "pg_pool"):
                     continue
                 size = next((k.value for k in node.keywords if k.arg == "max_size"), None)
-                assert size is None or isinstance(size, ast.Constant), \
+                assert size is None or isinstance(size, ast.Constant), (
                     f"{path.relative_to(ROOT)}:{node.lineno}: max_size must be a literal to be counted"
-                found.append((f"{path.relative_to(ROOT)}:{node.lineno}", default if size is None else size.value))
+                )
+                found.append(
+                    (
+                        f"{path.relative_to(ROOT)}:{node.lineno}",
+                        default if size is None else size.value,
+                    )
+                )
     return found
 
 
@@ -56,13 +67,17 @@ def test_the_pools_fit_in_postgres():
     room = _max_connections() - SUPERUSER_RESERVED
     assert total <= room, (
         f"{total} connections wanted, {room} available; the biggest: "
-        + ", ".join(f"{w}={s}" for w, s in sorted(pools, key=lambda p: -p[1])[:6]))
+        + ", ".join(f"{w}={s}" for w, s in sorted(pools, key=lambda p: -p[1])[:6])
+    )
 
 
 def test_the_scan_sees_every_service():
     where = {w.split(":")[0] for w, _ in _pools()}
-    assert {"services/engine/src/dida_engine/__main__.py", "services/api/src/dida_api/app.py",
-            "services/automation/src/dida_automation/__main__.py"} <= where
+    assert {
+        "services/engine/src/dida_engine/__main__.py",
+        "services/api/src/dida_api/app.py",
+        "services/automation/src/dida_automation/__main__.py",
+    } <= where
 
 
 def test_no_adapter_opens_a_pool():

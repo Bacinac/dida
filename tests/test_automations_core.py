@@ -13,6 +13,7 @@ and the uncovered validate_definition() paths — to=None capability probing acr
 every value type, the Starlark layer, typed-rule rejections, and condition
 (leaf + group) validation including the numeric-ordering guard.
 """
+
 import pytest
 from dida_core.automations import (
     AutomationDef,
@@ -34,8 +35,9 @@ def test_triggerless_and_pre_migration_shapes_are_rejected():
     # unknown field, so such a rule must be REJECTED rather than stored disarmed —
     # 0064 folds those rows before this code ever sees them.
     with pytest.raises(CapabilityError, match="no trigger"):
-        validate_definition({"trigger": {"entity_id": "mqtt:a", "capability": "occupancy"},
-                             "actions": []})
+        validate_definition(
+            {"trigger": {"entity_id": "mqtt:a", "capability": "occupancy"}, "actions": []}
+        )
 
 
 def test_compare_ordering_and_equality_edges():
@@ -68,13 +70,15 @@ def test_eval_condition_leaf():
 
 def test_eval_condition_groups():
     snap = {("a", "occupancy"): True, ("b", "contact"): False}
-    la = Condition(entity_id="a", capability="occupancy", op="==", value=True)   # met
-    lb = Condition(entity_id="b", capability="contact", op="==", value=True)     # unmet
+    la = Condition(entity_id="a", capability="occupancy", op="==", value=True)  # met
+    lb = Condition(entity_id="b", capability="contact", op="==", value=True)  # unmet
     assert eval_condition(Condition(kind="and", conditions=[la, lb]), snap) is False
     assert eval_condition(Condition(kind="or", conditions=[la, lb]), snap) is True
     assert eval_condition(Condition(kind="not", conditions=[lb]), snap) is True, "NOT(false)=true"
     assert eval_condition(Condition(kind="not", conditions=[la]), snap) is False, "NOT(true)=false"
-    assert eval_condition(Condition(kind="xor", conditions=[la]), snap) is False, "unknown kind -> not met"
+    assert eval_condition(Condition(kind="xor", conditions=[la]), snap) is False, (
+        "unknown kind -> not met"
+    )
 
 
 def test_trigger_matches():
@@ -100,8 +104,15 @@ def test_validate_definition_to_none_probes_each_value_type():
     # validate_state must then accept — one capability per branch:
     #   occupancy=bool, hvac_mode=choices, color_rgb=pattern, effect_options=json,
     #   person_count=numeric-with-minimum, measurement=numeric-no-minimum, location=plain-string.
-    for cap in ("occupancy", "hvac_mode", "color_rgb", "effect_options",
-                "person_count", "measurement", "location"):
+    for cap in (
+        "occupancy",
+        "hvac_mode",
+        "color_rgb",
+        "effect_options",
+        "person_count",
+        "measurement",
+        "location",
+    ):
         validate_definition(_rule(cap))  # raises if the synthesised probe fails to validate
     # an unknown capability with no `to` is still rejected (the probe's _spec lookup).
     with pytest.raises(CapabilityError):
@@ -117,10 +128,12 @@ def test_validate_definition_starlark_layer():
     assert defn.script and not defn.actions, "a script-only rule is accepted as Layer 2"
     # a Starlark rule must NOT also carry typed actions/conditions (layers stay separate).
     with pytest.raises(CapabilityError):
-        validate_definition({
-            **ok,
-            "actions": [{"entity_id": "x:l", "capability": "on_off", "command": "turn_on"}],
-        })
+        validate_definition(
+            {
+                **ok,
+                "actions": [{"entity_id": "x:l", "capability": "on_off", "command": "turn_on"}],
+            }
+        )
 
 
 def test_validate_definition_typed_rejections():
@@ -132,16 +145,26 @@ def test_validate_definition_typed_rejections():
     with pytest.raises(CapabilityError):  # typed rule requires actions
         validate_definition({"triggers": [base_trig], "actions": []})
     with pytest.raises(CapabilityError):  # finite but negative hold
-        validate_definition({"triggers": [{**base_trig, "for_seconds": -1.0}], "actions": [good_action]})
+        validate_definition(
+            {"triggers": [{**base_trig, "for_seconds": -1.0}], "actions": [good_action]}
+        )
     with pytest.raises(CapabilityError):  # non-finite action delay
-        validate_definition({"triggers": [base_trig],
-                             "actions": [{**good_action, "delay_ms": float("inf")}]})
+        validate_definition(
+            {"triggers": [base_trig], "actions": [{**good_action, "delay_ms": float("inf")}]}
+        )
     with pytest.raises(CapabilityError):  # unknown command for the capability
-        validate_definition({"triggers": [base_trig],
-                             "actions": [{**good_action, "command": "explode"}]})
-    with pytest.raises(CapabilityError):  # malformed shape (entity_id must be str) -> ValidationError
-        validate_definition({"triggers": [{"entity_id": 123, "capability": "occupancy", "to": True}],
-                             "actions": [good_action]})
+        validate_definition(
+            {"triggers": [base_trig], "actions": [{**good_action, "command": "explode"}]}
+        )
+    with pytest.raises(
+        CapabilityError
+    ):  # malformed shape (entity_id must be str) -> ValidationError
+        validate_definition(
+            {
+                "triggers": [{"entity_id": 123, "capability": "occupancy", "to": True}],
+                "actions": [good_action],
+            }
+        )
 
 
 def _typed(conditions):
@@ -158,8 +181,14 @@ def test_validate_definition_conditions_valid():
     group = {"kind": "or", "conditions": [leaf, {"kind": "not", "conditions": [numeric]}]}
     # A set_ action too, to also exercise the command-args value validation branch.
     raw = _typed([leaf, numeric, group])
-    raw["actions"].append({"entity_id": "x:dim", "capability": "brightness",
-                           "command": "set_brightness", "args": {"value": 40}})
+    raw["actions"].append(
+        {
+            "entity_id": "x:dim",
+            "capability": "brightness",
+            "command": "set_brightness",
+            "args": {"value": 40},
+        }
+    )
     defn = validate_definition(raw)
     assert len(defn.conditions) == 3, "leaf + numeric-ordering + or/not group all validate"
 
@@ -169,15 +198,34 @@ def test_validate_definition_conditions_rejections():
         with pytest.raises(CapabilityError):
             validate_definition(_typed([c]))
 
-    bad_cond({"entity_id": "", "capability": "occupancy", "op": "==", "value": True})   # empty leaf id
-    bad_cond({"entity_id": "x", "capability": "occupancy", "op": "@@", "value": True})  # bad operator
+    bad_cond(
+        {"entity_id": "", "capability": "occupancy", "op": "==", "value": True}
+    )  # empty leaf id
+    bad_cond(
+        {"entity_id": "x", "capability": "occupancy", "op": "@@", "value": True}
+    )  # bad operator
     bad_cond({"entity_id": "x", "capability": "occupancy", "op": "==", "value": None})  # no value
-    bad_cond({"entity_id": "x", "capability": "occupancy", "op": "==", "value": True,
-              "conditions": [{"entity_id": "y", "capability": "contact", "op": "==", "value": True}]})  # leaf nests
-    bad_cond({"entity_id": "x", "capability": "on_off", "op": ">", "value": True})      # ordering on non-numeric
-    bad_cond({"kind": "xor", "conditions": [
-        {"entity_id": "x", "capability": "occupancy", "op": "==", "value": True}]})     # bad group kind
-    bad_cond({"kind": "and", "conditions": []})                                         # empty group
+    bad_cond(
+        {
+            "entity_id": "x",
+            "capability": "occupancy",
+            "op": "==",
+            "value": True,
+            "conditions": [{"entity_id": "y", "capability": "contact", "op": "==", "value": True}],
+        }
+    )  # leaf nests
+    bad_cond(
+        {"entity_id": "x", "capability": "on_off", "op": ">", "value": True}
+    )  # ordering on non-numeric
+    bad_cond(
+        {
+            "kind": "xor",
+            "conditions": [
+                {"entity_id": "x", "capability": "occupancy", "op": "==", "value": True}
+            ],
+        }
+    )  # bad group kind
+    bad_cond({"kind": "and", "conditions": []})  # empty group
 
 
 def test_cooldown_seconds_validates_and_defaults_off():
@@ -201,23 +249,33 @@ def test_from_narrows_a_trigger_to_the_step_out_of_a_value():
 
 
 def test_from_is_stored_and_read_as_from():
-    defn = validate_definition({
-        "triggers": [{"entity_id": "harmony:hub", "capability": "source", "from": "4"}],
-        "actions": [{"entity_id": "denon:amp", "capability": "on_off", "command": "turn_off"}],
-    })
+    defn = validate_definition(
+        {
+            "triggers": [{"entity_id": "harmony:hub", "capability": "source", "from": "4"}],
+            "actions": [{"entity_id": "denon:amp", "capability": "on_off", "command": "turn_off"}],
+        }
+    )
     assert defn.triggers[0].from_ == "4"
     import msgspec
+
     assert msgspec.to_builtins(defn.triggers[0])["from"] == "4"
 
 
-@pytest.mark.parametrize(("trig", "match"), [
-    ({"capability": "button", "from": "on"}, "momentary"),
-    ({"capability": "source", "from": "4", "to": "4"}, "same value"),
-    ({"capability": "on_off", "from": "yes"}, None),
-])
+@pytest.mark.parametrize(
+    ("trig", "match"),
+    [
+        ({"capability": "button", "from": "on"}, "momentary"),
+        ({"capability": "source", "from": "4", "to": "4"}, "same value"),
+        ({"capability": "on_off", "from": "yes"}, None),
+    ],
+)
 def test_a_from_that_can_never_fire_is_rejected(trig, match):
     with pytest.raises(CapabilityError, match=match):
-        validate_definition({
-            "triggers": [{"entity_id": "x:y", **trig}],
-            "actions": [{"entity_id": "denon:amp", "capability": "on_off", "command": "turn_off"}],
-        })
+        validate_definition(
+            {
+                "triggers": [{"entity_id": "x:y", **trig}],
+                "actions": [
+                    {"entity_id": "denon:amp", "capability": "on_off", "command": "turn_off"}
+                ],
+            }
+        )

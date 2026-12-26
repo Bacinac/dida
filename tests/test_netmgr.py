@@ -2,6 +2,7 @@
 the parts where a mistake either strands DIDA off the IoT VLAN or publishes an
 address that isn't real.
 """
+
 import json
 from unittest.mock import AsyncMock
 
@@ -30,7 +31,7 @@ def test_placeholder_is_never_mistaken_for_a_real_lease():
     # Docker re-applies its IPAM placeholder to the iface on every reattach. Reading
     # it as a lease would publish a bogus 10.x address as DIDA's VLAN presence.
     m = _mgr()
-    ph = m._dummy_subnet(20)                      # '10.240.20.0/24'
+    ph = m._dummy_subnet(20)  # '10.240.20.0/24'
     assert m._is_placeholder(20, ph.replace(".0/24", ".1/24"))
     assert not m._is_placeholder(20, "192.168.20.57/24"), "a real DHCP lease is not a placeholder"
     assert not m._is_placeholder(20, "10.240.21.1/24"), "another VLAN's placeholder is not ours"
@@ -53,8 +54,11 @@ def test_dhcp_hostname_cannot_inject_dhclient_directives():
 @pytest.mark.parametrize("attached", [True, False])
 async def test_parent_change_recreates_attached_and_detached_networks(monkeypatch, attached):
     m = NetManager(None)
-    network = {"Driver": "macvlan", "Options": {"parent": "eth0.20"},
-               "Containers": {"self": {"Name": CONTAINER}} if attached else {}}
+    network = {
+        "Driver": "macvlan",
+        "Options": {"parent": "eth0.20"},
+        "Containers": {"self": {"Name": CONTAINER}} if attached else {},
+    }
     calls = []
 
     async def docker(method, path, body=None):
@@ -85,8 +89,11 @@ async def test_parent_change_recreates_attached_and_detached_networks(monkeypatc
     await m.reconcile()
     assert network["Options"]["parent"] == "eth1.20"
     mutations = [(method, path) for method, path, _ in calls if method != "GET"]
-    assert mutations == ([('POST', '/networks/dida-vlan20/disconnect')] if attached else []) + [
-        ('DELETE', '/networks/dida-vlan20'), ('POST', '/networks/create'), ('POST', '/networks/dida-vlan20/connect')]
+    assert mutations == ([("POST", "/networks/dida-vlan20/disconnect")] if attached else []) + [
+        ("DELETE", "/networks/dida-vlan20"),
+        ("POST", "/networks/create"),
+        ("POST", "/networks/dida-vlan20/connect"),
+    ]
     connect = next(body for _, path, body in calls if path.endswith("/connect"))
     assert connect["EndpointConfig"]["MacAddress"] == "02:00:00:00:00:20"
     calls.clear()

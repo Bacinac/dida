@@ -31,7 +31,8 @@ async def can_control_entity(
                ARRAY(SELECT scope || ':' || ref FROM user_access_rules
                      WHERE user_id = $1 AND kind = 'control') AS rules
         """,
-        user.id, entity_id,
+        user.id,
+        entity_id,
     )
     rules: set[str] = set(row["rules"] or ())
     area_id = row["area_id"]

@@ -4,20 +4,35 @@ Presence for the whole household hangs off these two functions: a person mapped 
 the wrong client is silently reported home while they are away, which is worse than
 no presence at all.
 """
+
 from dida_adapter_unifi.adapter import UnifiAdapter, _parse_people
 
 CLIENTS = [
-    {"name": "Mobile Marko", "macAddress": "BA:00:53:00:02:29", "type": "WIRELESS",
-     "uplinkDeviceId": "ap-down"},
-    {"name": "Mobile Ana", "macAddress": "92:00:53:00:AC:D6", "type": "WIRELESS",
-     "uplinkDeviceId": "ap-up"},
-    {"name": "Speaker Kitchen", "macAddress": "AA:BB:CC:DD:EE:FF", "type": "WIRELESS",
-     "uplinkDeviceId": "ap-north"},
+    {
+        "name": "Mobile Marko",
+        "macAddress": "BA:00:53:00:02:29",
+        "type": "WIRELESS",
+        "uplinkDeviceId": "ap-down",
+    },
+    {
+        "name": "Mobile Ana",
+        "macAddress": "92:00:53:00:AC:D6",
+        "type": "WIRELESS",
+        "uplinkDeviceId": "ap-up",
+    },
+    {
+        "name": "Speaker Kitchen",
+        "macAddress": "AA:BB:CC:DD:EE:FF",
+        "type": "WIRELESS",
+        "uplinkDeviceId": "ap-north",
+    },
 ]
 
 
 def test_parses_a_person_per_line():
-    people = _parse_people("marko: Mobile Marko\n\n# komentar\nana: Mobile Ana | 92:00:53:00:ac:d6\n")
+    people = _parse_people(
+        "marko: Mobile Marko\n\n# komentar\nana: Mobile Ana | 92:00:53:00:ac:d6\n"
+    )
     assert [p["user"] for p in people] == ["marko", "ana"]
     assert people[0]["name"] == "Marko" and people[0]["macs"] == set()
     assert people[1]["macs"] == {"92:00:53:00:ac:d6"}
@@ -46,8 +61,15 @@ def test_absent_client_is_no_match():
 
 def test_mac_picks_one_of_two_clients_sharing_a_name():
     # Two clients are genuinely called "Mobile Marko"; a name alone cannot say which.
-    clients = [*CLIENTS, {"name": "Mobile Marko", "macAddress": "22:00:53:00:F3:29",
-                          "type": "WIRELESS", "uplinkDeviceId": "ap-up"}]
+    clients = [
+        *CLIENTS,
+        {
+            "name": "Mobile Marko",
+            "macAddress": "22:00:53:00:F3:29",
+            "type": "WIRELESS",
+            "uplinkDeviceId": "ap-up",
+        },
+    ]
     person = _parse_people("marko: Mobile Marko | 22:00:53:00:f3:29")[0]
     assert UnifiAdapter._match(clients, person)["macAddress"] == "22:00:53:00:F3:29"
 
@@ -63,11 +85,16 @@ def test_match_carries_the_access_point_so_the_zone_is_known():
 def test_a_failure_streak_is_said_once_and_the_recovery_once(caplog):
     # A controller that was down for six hours used to write 1 506 traces.
     import logging
+
     a = UnifiAdapter()
-    assert [a._fail_level("client poll") for _ in range(4)] == [logging.WARNING] + [logging.DEBUG] * 3
+    assert [a._fail_level("client poll") for _ in range(4)] == [logging.WARNING] + [
+        logging.DEBUG
+    ] * 3
     assert a._fail_level("device poll") == logging.WARNING, "each poll keeps its own streak"
     with caplog.at_level(logging.INFO, logger="dida.adapter.unifi"):
         a._log_ok("client poll")
         a._log_ok("client poll")
-    assert [r.getMessage() for r in caplog.records] == ["unifi: client poll answering again after 4 failure(s)"]
+    assert [r.getMessage() for r in caplog.records] == [
+        "unifi: client poll answering again after 4 failure(s)"
+    ]
     assert a._fail_level("client poll") == logging.WARNING, "a new streak is loud again"

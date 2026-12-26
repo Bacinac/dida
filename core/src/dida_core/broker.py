@@ -53,7 +53,9 @@ class Broker:
         return self._adapter
 
     def _seal(self, op: str, args: dict) -> bytes:
-        return self._fernet.encrypt(json.dumps({"op": op, "args": args}, default=_jsonable).encode())
+        return self._fernet.encrypt(
+            json.dumps({"op": op, "args": args}, default=_jsonable).encode()
+        )
 
     async def call(self, op: str, *, patience: float = PATIENCE, **args: Any) -> Any:
         """Ask the api. Waits out an api restart (no responder / no answer) for up to
@@ -69,7 +71,7 @@ class Broker:
             try:
                 msg = await self._bus.nc.request(subject(self._adapter), body, timeout=10)
                 break
-            except (NoRespondersError, NatsTimeout):
+            except NoRespondersError, NatsTimeout:
                 if time.monotonic() + delay > deadline:
                     raise
                 await asyncio.sleep(delay)

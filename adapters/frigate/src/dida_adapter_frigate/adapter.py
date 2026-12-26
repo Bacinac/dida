@@ -80,12 +80,13 @@ _TLS_SCHEMES = {"mqtts", "ssl", "tls"}
 def _as_num(text: str) -> float | None:
     try:
         return float(text)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
-def _descriptor(frigate_url: str, go2rtc_url: str, cam: str, site: str = "", *,
-                authed: bool = False) -> str:
+def _descriptor(
+    frigate_url: str, go2rtc_url: str, cam: str, site: str = "", *, authed: bool = False
+) -> str:
     """Stream descriptor the UI player consumes. Frigate's latest frame always
     works through whatever proxy fronts `frigate_url`; the live streams (WebRTC,
     HLS, MP4) are added only when a go2rtc URL is known. `site` is the location
@@ -145,11 +146,13 @@ class FrigateAdapter:
         # Live translation state (cameras are globally namespaced, so keyed flat).
         self._known_cameras: set[str] = set()
         self._known_zones: set[str] = set()
-        self._known_features: set[str] = set()   # "<cslug>:<feature>" announced
-        self._known_measures: set[str] = set()   # "<cslug>:<key>" measurement entities announced
-        self._feature_cap: dict[str, str] = {}   # "<cslug>:<feature>" -> "on_off" | "number" (command routing)
-        self._cam_name: dict[str, str] = {}   # slug -> authoritative Frigate camera name
-        self._cam_site: dict[str, str] = {}    # slug -> owning site name (command routing)
+        self._known_features: set[str] = set()  # "<cslug>:<feature>" announced
+        self._known_measures: set[str] = set()  # "<cslug>:<key>" measurement entities announced
+        self._feature_cap: dict[
+            str, str
+        ] = {}  # "<cslug>:<feature>" -> "on_off" | "number" (command routing)
+        self._cam_name: dict[str, str] = {}  # slug -> authoritative Frigate camera name
+        self._cam_site: dict[str, str] = {}  # slug -> owning site name (command routing)
         self._camera_zones: dict[str, set[str]] = {}  # camera -> configured zones
         self._events: dict[tuple[str, str], tuple[str, set[str]]] = {}
         self._event_ts: dict[tuple[str, str], int] = {}
@@ -194,7 +197,9 @@ class FrigateAdapter:
                 try:
                     await self._cfg.load()
                     await self.broker.call("frigate_migrate")
-                    want = {s["name"]: self._conn_key(s) for s in self._sites() if s.get("mqtt_url")}
+                    want = {
+                        s["name"]: self._conn_key(s) for s in self._sites() if s.get("mqtt_url")
+                    }
                     # Drop tasks for sites gone or reconfigured.
                     for name in list(tasks):
                         dead = tasks[name].done()
@@ -208,8 +213,9 @@ class FrigateAdapter:
                     for name, key in want.items():
                         if name not in tasks and key is not None:
                             keys[name] = key
-                            tasks[name] = spawn(self._consume(name, key), log=log,
-                                                name=f"frigate consume {name}")
+                            tasks[name] = spawn(
+                                self._consume(name, key), log=log, name=f"frigate consume {name}"
+                            )
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
@@ -231,8 +237,15 @@ class FrigateAdapter:
             return None
         tls = parts.scheme in _TLS_SCHEMES or site.get("tls")
         port = parts.port or (8883 if tls else 1883)
-        return (host, port, site.get("mqtt_user") or None, site.get("mqtt_password") or None,
-                site.get("topic_prefix") or "frigate", bool(tls), bool(site.get("tls_insecure")))
+        return (
+            host,
+            port,
+            site.get("mqtt_user") or None,
+            site.get("mqtt_password") or None,
+            site.get("topic_prefix") or "frigate",
+            bool(tls),
+            bool(site.get("tls_insecure")),
+        )
 
     async def _consume(self, site_name: str, key: tuple) -> None:
         import aiomqtt
@@ -247,21 +260,40 @@ class FrigateAdapter:
         while True:
             try:
                 async with aiomqtt.Client(
-                    hostname=host, port=port, username=username, password=password,
-                    tls_context=tls_context, identifier=f"dida-adapter-frigate-{site_key(site_name)}",
+                    hostname=host,
+                    port=port,
+                    username=username,
+                    password=password,
+                    tls_context=tls_context,
+                    identifier=f"dida-adapter-frigate-{site_key(site_name)}",
                 ) as client:
                     self._clients[site_name] = client
                     await client.subscribe(f"{prefix}/#")
-                    log.info("frigate[%s]: connected %s:%d, subscribed %s/#", site_name, host, port, prefix)
+                    log.info(
+                        "frigate[%s]: connected %s:%d, subscribed %s/#",
+                        site_name,
+                        host,
+                        port,
+                        prefix,
+                    )
                     async for message in client.messages:
                         try:
-                            await self._handle(site_name, prefix, str(message.topic), message.payload)
+                            await self._handle(
+                                site_name, prefix, str(message.topic), message.payload
+                            )
                         except Exception:
-                            log.exception("frigate[%s]: error handling %s", site_name, message.topic)
+                            log.exception(
+                                "frigate[%s]: error handling %s", site_name, message.topic
+                            )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                log.warning("frigate[%s]: mqtt error (%s); reconnecting in 5s", site_name, exc, exc_info=True)
+                log.warning(
+                    "frigate[%s]: mqtt error (%s); reconnecting in 5s",
+                    site_name,
+                    exc,
+                    exc_info=True,
+                )
                 await asyncio.sleep(5)
             finally:
                 self._clients.pop(site_name, None)
@@ -320,7 +352,7 @@ class FrigateAdapter:
     def _on_event(self, site_name: str, payload: object) -> None:
         try:
             ev = json.loads(payload)  # type: ignore[arg-type]
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(ev, dict):
             return
@@ -338,22 +370,37 @@ class FrigateAdapter:
         if etype in ("new", "update"):
             self._events[event_key] = (ckey, set(after.get("current_zones") or []))
             self._event_ts[event_key] = time.time_ns()
-            self._pub(device, "object_class", object_class(after.get("label")),
-                      name=self._camera_name(site_name, cam), device=device)
+            self._pub(
+                device,
+                "object_class",
+                object_class(after.get("label")),
+                name=self._camera_name(site_name, cam),
+                device=device,
+            )
             self._sync_zones(site_name, cam)
         elif etype == "end":
             self._events.pop(event_key, None)
             self._event_ts.pop(event_key, None)
             self._sync_zones(site_name, cam)
             if not any(c == ckey for c, _z in self._events.values()):
-                self._pub(device, "object_class", "none",
-                          name=self._camera_name(site_name, cam), device=device)
+                self._pub(
+                    device,
+                    "object_class",
+                    "none",
+                    name=self._camera_name(site_name, cam),
+                    device=device,
+                )
 
     def _on_motion(self, site_name: str, cam: str, text: str) -> None:
         self._register_camera(site_name, cam)
         device = f"{NAMESPACE}:{camera_key(site_name, cam)}"
-        self._pub(device, "motion", text.upper() == "ON",
-                  name=self._camera_name(site_name, cam), device=device)
+        self._pub(
+            device,
+            "motion",
+            text.upper() == "ON",
+            name=self._camera_name(site_name, cam),
+            device=device,
+        )
 
     def _on_count(self, site_name: str, cam: str, obj: str, n: float) -> None:
         """Live per-object count. `person` is the camera hero's `person_count`;
@@ -362,12 +409,25 @@ class FrigateAdapter:
         self._register_camera(site_name, cam)
         device = f"{NAMESPACE}:{camera_key(site_name, cam)}"
         if obj == "person":
-            self._pub(device, "person_count", max(0, int(n)),
-                      name=self._camera_name(site_name, cam), device=device)
+            self._pub(
+                device,
+                "person_count",
+                max(0, int(n)),
+                name=self._camera_name(site_name, cam),
+                device=device,
+            )
             return
         entity = f"{device}:count:{slug(obj)}"
-        self._register_measurement(site_name, cam, entity, f"{self._camera_name(site_name, cam)} {obj}")
-        self._pub(entity, "measurement", n, name=f"{self._camera_name(site_name, cam)} {obj}", device=device)
+        self._register_measurement(
+            site_name, cam, entity, f"{self._camera_name(site_name, cam)} {obj}"
+        )
+        self._pub(
+            entity,
+            "measurement",
+            n,
+            name=f"{self._camera_name(site_name, cam)} {obj}",
+            device=device,
+        )
 
     def _on_feature(self, site_name: str, cam: str, feature: str, text: str) -> None:
         """A Frigate feature mirrored read/write: ON/OFF → an `on_off` switch, a
@@ -379,27 +439,40 @@ class FrigateAdapter:
         up = text.strip().upper()
         if up in _ONOFF:
             self._register_feature(site_name, cam, feature, "on_off")
-            self._pub(entity, "on_off", up == "ON",
-                      name=f"{self._camera_name(site_name, cam)} {feature}", device=device)
+            self._pub(
+                entity,
+                "on_off",
+                up == "ON",
+                name=f"{self._camera_name(site_name, cam)} {feature}",
+                device=device,
+            )
             return
         n = _as_num(text)
         if n is not None:
             self._register_feature(site_name, cam, feature, "number")
-            self._pub(entity, "number", n,
-                      name=f"{self._camera_name(site_name, cam)} {feature}", device=device)
+            self._pub(
+                entity,
+                "number",
+                n,
+                name=f"{self._camera_name(site_name, cam)} {feature}",
+                device=device,
+            )
 
     def _on_stats(self, site_name: str, payload: object) -> None:
         """Per-camera processing rates from `frigate/stats` → `measurement` entities
         (diagnostic). Defensive: only numeric leaves under an ALREADY-known camera."""
         try:
             data = json.loads(payload)  # type: ignore[arg-type]
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         cams = (data or {}).get("cameras") if isinstance(data, dict) else None
         if not isinstance(cams, dict):
             return
         for cam, metrics in cams.items():
-            if not isinstance(metrics, dict) or camera_key(site_name, cam) not in self._known_cameras:
+            if (
+                not isinstance(metrics, dict)
+                or camera_key(site_name, cam) not in self._known_cameras
+            ):
                 continue
             device = f"{NAMESPACE}:{camera_key(site_name, cam)}"
             for key in ("camera_fps", "detection_fps", "process_fps", "skipped_fps"):
@@ -407,9 +480,16 @@ class FrigateAdapter:
                 if not isinstance(val, (int, float)):
                     continue
                 entity = f"{device}:fps:{key.replace('_fps', '')}"
-                self._register_measurement(site_name, cam, entity, f"{self._camera_name(site_name, cam)} {key}")
-                self._pub(entity, "measurement", float(val),
-                          name=f"{self._camera_name(site_name, cam)} {key}", device=device)
+                self._register_measurement(
+                    site_name, cam, entity, f"{self._camera_name(site_name, cam)} {key}"
+                )
+                self._pub(
+                    entity,
+                    "measurement",
+                    float(val),
+                    name=f"{self._camera_name(site_name, cam)} {key}",
+                    device=device,
+                )
 
     def _sync_zones(self, site_name: str, cam: str) -> None:
         """A zone is occupied iff any still-active event lists it in current_zones."""
@@ -482,10 +562,15 @@ class FrigateAdapter:
             self._known_cameras.discard(cslug)
             self._camera_zones.pop(cslug, None)
             self._known_zones = {z for z in self._known_zones if not z.startswith(f"{cslug}:")}
-            self._known_features = {f for f in self._known_features if not f.startswith(f"{cslug}:")}
-            self._feature_cap = {k: v for k, v in self._feature_cap.items() if not k.startswith(f"{cslug}:")}
-            self._known_measures = {m for m in self._known_measures
-                                    if not m.startswith(f"{NAMESPACE}:{cslug}:")}
+            self._known_features = {
+                f for f in self._known_features if not f.startswith(f"{cslug}:")
+            }
+            self._feature_cap = {
+                k: v for k, v in self._feature_cap.items() if not k.startswith(f"{cslug}:")
+            }
+            self._known_measures = {
+                m for m in self._known_measures if not m.startswith(f"{NAMESPACE}:{cslug}:")
+            }
         for event_key, (camera, _zones) in list(self._events.items()):
             if camera in gone:
                 self._events.pop(event_key, None)
@@ -509,8 +594,13 @@ class FrigateAdapter:
                 published += 1
                 self._register_camera(name, cam, cam_name=cam)
                 device = f"{NAMESPACE}:{camera_key(site_name, cam)}"
-                self._pub(device, "camera", _descriptor(base, go2rtc, cam, name, authed=authed),
-                          name=self._camera_name(site_name, cam), device=device)
+                self._pub(
+                    device,
+                    "camera",
+                    _descriptor(base, go2rtc, cam, name, authed=authed),
+                    name=self._camera_name(site_name, cam),
+                    device=device,
+                )
                 zones = cam_cfg.get("zones")
                 if isinstance(zones, dict):
                     self._camera_zones[camera_key(site_name, cam)] = set(zones.keys())
@@ -540,7 +630,8 @@ class FrigateAdapter:
             return False
         try:
             async with self._session(site).post(
-                f"{site['url'].rstrip('/')}/api/login", json={"user": user, "password": pw},
+                f"{site['url'].rstrip('/')}/api/login",
+                json={"user": user, "password": pw},
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as resp:
                 if resp.status == 200:
@@ -605,14 +696,20 @@ class FrigateAdapter:
                 # latest.jpg's own "Unable to get valid frame" (no card to fall back on).
                 await self._set_picture(site_name, cam, False)
             else:
-                log.warning("frigate[%s]: frame check of %s answered HTTP %s", site_name, cam, status)
+                log.warning(
+                    "frigate[%s]: frame check of %s answered HTTP %s", site_name, cam, status
+                )
 
     async def _set_picture(self, site_name: str, cam: str, picture: bool) -> None:
         cslug = camera_key(site_name, cam)
         if self._picture.get(cslug) is picture or self._bus is None:
             return
         self._picture[cslug] = picture
-        detail = "" if picture else f"{self._camera_name(site_name, cam)}: Frigate has no picture from the camera"
+        detail = (
+            ""
+            if picture
+            else f"{self._camera_name(site_name, cam)}: Frigate has no picture from the camera"
+        )
         if not picture:
             log.warning("frigate[%s]: %s", site_name, detail)
         await set_reachable(self._bus, f"{NAMESPACE}:{cslug}", NAMESPACE, picture, detail=detail)
@@ -645,8 +742,13 @@ class FrigateAdapter:
             self._sync_zones(site_name, cam)
             if not any(c == ckey for c, _z in self._events.values()):
                 device = f"{NAMESPACE}:{camera_key(site_name, cam)}"
-                self._pub(device, "object_class", "none",
-                          name=self._camera_name(site_name, cam), device=device)
+                self._pub(
+                    device,
+                    "object_class",
+                    "none",
+                    name=self._camera_name(site_name, cam),
+                    device=device,
+                )
 
     # ---- commands (feature switches) ----------------------------------------
 
@@ -668,10 +770,14 @@ class FrigateAdapter:
             raise CommandRejected(f"bad command: {exc}") from exc
         value = self._feature_set_value(command, cap)
         if value is None:
-            raise CommandRejected(f"no /set payload for {cap}/{command.command} {dict(command.args)}")
+            raise CommandRejected(
+                f"no /set payload for {cap}/{command.command} {dict(command.args)}"
+            )
         cam = self._cam_name.get(cam_slug, cam_slug)
-        prefix = next((s.get("topic_prefix") or "frigate"
-                       for s in self._sites() if s["name"] == site_name), "frigate")
+        prefix = next(
+            (s.get("topic_prefix") or "frigate" for s in self._sites() if s["name"] == site_name),
+            "frigate",
+        )
         await client.publish(f"{prefix}/{cam}/{feature}/set", value)
 
     def _feature_set_value(self, command: Command, cap: str) -> str | None:
@@ -710,14 +816,27 @@ class FrigateAdapter:
             return
         device = f"{NAMESPACE}:{cslug}"
         site = next((s for s in self._sites() if s["name"] == site_name), None)
-        native = hashlib.sha256(f"{site['url'].rstrip('/')}\0{camera}".encode()).hexdigest() if site else None
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=device, adapter=NAMESPACE,
-            capabilities=["camera", "motion", "person_count", "object_class"],
-            name=self._camera_name(site_name, camera), device=device,
-            device_name=self._cam_name.get(cslug), site=site_name,
-            native_key=native,
-        )), log=log, name=f"announce {device}")
+        native = (
+            hashlib.sha256(f"{site['url'].rstrip('/')}\0{camera}".encode()).hexdigest()
+            if site
+            else None
+        )
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=device,
+                    adapter=NAMESPACE,
+                    capabilities=["camera", "motion", "person_count", "object_class"],
+                    name=self._camera_name(site_name, camera),
+                    device=device,
+                    device_name=self._cam_name.get(cslug),
+                    site=site_name,
+                    native_key=native,
+                )
+            ),
+            log=log,
+            name=f"announce {device}",
+        )
 
     def _register_zone(self, site_name: str, camera: str, zone: str) -> None:
         key = f"{camera_key(site_name, camera)}:{slug(zone)}"
@@ -726,11 +845,21 @@ class FrigateAdapter:
         self._known_zones.add(key)
         device = f"{NAMESPACE}:{camera_key(site_name, camera)}"
         zid = f"{device}:zone:{slug(zone)}"
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=zid, adapter=NAMESPACE, capabilities=["occupancy"],
-            name=zone, device=device, device_name=self._cam_name.get(camera_key(site_name, camera)),
-            site=site_name,
-        )), log=log, name=f"announce {zid}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=zid,
+                    adapter=NAMESPACE,
+                    capabilities=["occupancy"],
+                    name=zone,
+                    device=device,
+                    device_name=self._cam_name.get(camera_key(site_name, camera)),
+                    site=site_name,
+                )
+            ),
+            log=log,
+            name=f"announce {zid}",
+        )
 
     def _register_feature(self, site_name: str, camera: str, feature: str, cap: str) -> None:
         key = f"{camera_key(site_name, camera)}:{slug(feature)}"
@@ -740,26 +869,55 @@ class FrigateAdapter:
         self._known_features.add(key)
         device = f"{NAMESPACE}:{camera_key(site_name, camera)}"
         entity = f"{device}:{slug(feature)}"
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=entity, adapter=NAMESPACE, capabilities=[cap],
-            name=f"{self._camera_name(site_name, camera)} {feature}", device=device,
-            device_name=self._cam_name.get(camera_key(site_name, camera)), category="config",
-            site=site_name,
-        )), log=log, name=f"announce {entity}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=entity,
+                    adapter=NAMESPACE,
+                    capabilities=[cap],
+                    name=f"{self._camera_name(site_name, camera)} {feature}",
+                    device=device,
+                    device_name=self._cam_name.get(camera_key(site_name, camera)),
+                    category="config",
+                    site=site_name,
+                )
+            ),
+            log=log,
+            name=f"announce {entity}",
+        )
 
     def _register_measurement(self, site_name: str, camera: str, entity: str, name: str) -> None:
         if entity in self._known_measures or self._bus is None:
             return
         self._known_measures.add(entity)
         device = f"{NAMESPACE}:{camera_key(site_name, camera)}"
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=entity, adapter=NAMESPACE, capabilities=["measurement"],
-            name=name, device=device, device_name=self._cam_name.get(camera_key(site_name, camera)),
-            diagnostic=True, category="diagnostic", site=site_name,
-        )), log=log, name=f"announce {entity}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=entity,
+                    adapter=NAMESPACE,
+                    capabilities=["measurement"],
+                    name=name,
+                    device=device,
+                    device_name=self._cam_name.get(camera_key(site_name, camera)),
+                    diagnostic=True,
+                    category="diagnostic",
+                    site=site_name,
+                )
+            ),
+            log=log,
+            name=f"announce {entity}",
+        )
 
-    def _pub(self, entity_id: str, capability: str, value, *,
-             name: str | None = None, device: str | None = None) -> None:
+    def _pub(
+        self,
+        entity_id: str,
+        capability: str,
+        value,
+        *,
+        name: str | None = None,
+        device: str | None = None,
+    ) -> None:
         if self._bus is None:
             return
         key = (entity_id, capability)
@@ -773,10 +931,17 @@ class FrigateAdapter:
             # publish: the stale sweeper re-emits it but this dedup (already cached)
             # swallows it. Awaiting here, then caching on success, lets a later
             # sweep genuinely retry.
-            await bus.publish_state(StateUpdate(
-                entity_id=entity_id, capability=capability, value=value,
-                adapter=NAMESPACE, ts_ns=ts, name=name, device=device,
-            ))
+            await bus.publish_state(
+                StateUpdate(
+                    entity_id=entity_id,
+                    capability=capability,
+                    value=value,
+                    adapter=NAMESPACE,
+                    ts_ns=ts,
+                    name=name,
+                    device=device,
+                )
+            )
             self._last[key] = value
 
         spawn(_publish(), log=log, name=f"publish {entity_id}.{capability}")

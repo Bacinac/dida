@@ -17,6 +17,7 @@ renderer implies them: an `https://` origin gets `noTLSVerify` (these are intern
 certificates), and the `nochunk` option gets `disableChunkedEncoding` (pveproxy
 streams chunked responses that cloudflared cannot proxy over HTTP/2).
 """
+
 from __future__ import annotations
 
 import re
@@ -67,12 +68,14 @@ def parse_config(text: str, zone: str) -> tuple[dict, list[dict]]:
         host = fqdn[: -len(suffix)] if fqdn.endswith(suffix) else fqdn
         orq = entry.get("originRequest") or {}
         opts = ["nochunk"] if orq.get("disableChunkedEncoding") else []
-        rows.append({
-            "host": host,
-            "origin": origin,
-            "serve": "wan",          # a tunnel has no LAN half to serve
-            "opts": opts,
-        })
+        rows.append(
+            {
+                "host": host,
+                "origin": origin,
+                "serve": "wan",  # a tunnel has no LAN half to serve
+                "opts": opts,
+            }
+        )
     return meta, rows
 
 

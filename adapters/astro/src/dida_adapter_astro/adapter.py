@@ -36,8 +36,8 @@ class AstroAdapter:
         self._bus: Bus | None = None
         self._cfg: AdapterConfig | None = None
         self._last_elev: float | None = None  # dedupe
-        self._last_tod: int | None = None      # dedupe
-        self._last_phase: str | None = None    # dedupe — one publish per transition
+        self._last_tod: int | None = None  # dedupe
+        self._last_phase: str | None = None  # dedupe — one publish per transition
 
     async def _home(self) -> tuple[float, float] | None:
         home = next((z for z in await self.broker.call("zones") if z["is_home"]), None)
@@ -68,7 +68,11 @@ class AstroAdapter:
                     try:
                         tz = ZoneInfo(tz_name)
                     except Exception:
-                        log.warning("astro: unknown tz %r — falling back to Europe/Zagreb", tz_name, exc_info=True)
+                        log.warning(
+                            "astro: unknown tz %r — falling back to Europe/Zagreb",
+                            tz_name,
+                            exc_info=True,
+                        )
                         tz = ZoneInfo("Europe/Zagreb")
                     observer = Observer(latitude=lat, longitude=lon, elevation=elev_m)
                     now_utc = datetime.now(UTC)

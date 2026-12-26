@@ -61,7 +61,9 @@ def read_renderer(dmr) -> dict[str, object]:
     never publish a phantom value. Volume is rescaled 0..1 → 0..100; durations
     are whole seconds.
     """
-    out: dict[str, object] = {"media_transport": normalise_transport(getattr(dmr, "transport_state", None))}
+    out: dict[str, object] = {
+        "media_transport": normalise_transport(getattr(dmr, "transport_state", None))
+    }
 
     vol = getattr(dmr, "volume_level", None)
     if vol is not None:

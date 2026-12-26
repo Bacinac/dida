@@ -2,6 +2,7 @@
 Caddyfile, the tunnel and split-DNS, so a row that survives a
 round-trip wrong silently changes routing for the whole homelab.
 """
+
 import pytest
 from dida_adapter_cloudflare.adapter import format_source, parse_source, validate_row
 
@@ -16,7 +17,12 @@ development                ssh://192.168.1.210:22             wan
 def test_parses_columns_and_ignores_trailing_comments():
     rows = parse_source(SAMPLE)
     assert [r["host"] for r in rows] == ["baba", "dev-proxmox", "development"]
-    assert rows[0] == {"host": "baba", "origin": "http://192.168.10.11:5173", "serve": "both", "opts": []}
+    assert rows[0] == {
+        "host": "baba",
+        "origin": "http://192.168.10.11:5173",
+        "serve": "both",
+        "opts": [],
+    }
     assert rows[1]["opts"] == ["nochunk"]
     assert rows[2]["serve"] == "wan"
 
@@ -27,8 +33,9 @@ def test_round_trip_is_stable():
 
 
 def test_round_trip_preserves_every_field():
-    for before, after in zip(parse_source(SAMPLE),
-                             parse_source(format_source(parse_source(SAMPLE))), strict=True):
+    for before, after in zip(
+        parse_source(SAMPLE), parse_source(format_source(parse_source(SAMPLE))), strict=True
+    ):
         assert before == after
 
 
@@ -36,7 +43,9 @@ def test_rejects_a_row_the_renderer_would_refuse():
     with pytest.raises(ValueError):
         validate_row({"host": "x", "origin": "ssh://10.0.0.1:22", "serve": "both", "opts": []})
     with pytest.raises(ValueError):
-        validate_row({"host": "app.example.com", "origin": "http://10.0.0.1", "serve": "both", "opts": []})
+        validate_row(
+            {"host": "app.example.com", "origin": "http://10.0.0.1", "serve": "both", "opts": []}
+        )
     with pytest.raises(ValueError):
         validate_row({"host": "x", "origin": "10.0.0.1:8080", "serve": "both", "opts": []})
     with pytest.raises(ValueError):

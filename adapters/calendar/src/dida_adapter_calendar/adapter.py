@@ -144,8 +144,12 @@ class CalendarAdapter:
         if not self._cfg.get("away_calendar"):
             self._away_error = ""
             return False
-        settings = (self._cfg.get("ponistra_url"), self._cfg.get("ponistra_email"),
-                    self._cfg.get("ponistra_password"), self._cfg.get("away_calendar"))
+        settings = (
+            self._cfg.get("ponistra_url"),
+            self._cfg.get("ponistra_email"),
+            self._cfg.get("ponistra_password"),
+            self._cfg.get("away_calendar"),
+        )
         now = datetime.now(tz)
         if settings != self._away_with or monotonic() - self._away_tried >= AWAY_REFRESH:
             if settings != self._away_with:
@@ -169,8 +173,10 @@ class CalendarAdapter:
             calendars = await dav.collections("caldav")
             found = next((c for c in calendars if c.name == wanted), None)
             if found is None:
-                raise DavError(f"no calendar named {wanted!r}; the sign-in reaches "
-                               + ", ".join(repr(c.name) for c in calendars))
+                raise DavError(
+                    f"no calendar named {wanted!r}; the sign-in reaches "
+                    + ", ".join(repr(c.name) for c in calendars)
+                )
             day = datetime.combine(now.date(), time(), tz)
             return await dav.events(found, day - timedelta(days=1), day + timedelta(days=2))
 
@@ -184,24 +190,44 @@ class CalendarAdapter:
                 await self._astro_cfg.load()
                 name = self._astro_cfg.get("tz", "Europe/Zagreb") or "Europe/Zagreb"
             except Exception as exc:
-                log.warning("calendar: could not read astro.tz (%s); keeping %s", exc, self._tz_name, exc_info=True)
+                log.warning(
+                    "calendar: could not read astro.tz (%s); keeping %s",
+                    exc,
+                    self._tz_name,
+                    exc_info=True,
+                )
                 return self._tz
         if name != self._tz_name:
             try:
                 self._tz = ZoneInfo(name)
                 self._tz_name = name
             except Exception as exc:
-                log.warning("calendar: invalid tz %r (%s); keeping %s", name, exc, self._tz_name, exc_info=True)
+                log.warning(
+                    "calendar: invalid tz %r (%s); keeping %s",
+                    name,
+                    exc,
+                    self._tz_name,
+                    exc_info=True,
+                )
         return self._tz
 
     def _announce(self, eid: str, name: str) -> None:
         if eid in self._known or self._bus is None:
             return
         self._known.add(eid)
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=eid, adapter=NAMESPACE,
-            capabilities=["schedule_active", "next_occurrence"], name=name, device=eid,
-        )), log=log, name=f"announce {eid}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=eid,
+                    adapter=NAMESPACE,
+                    capabilities=["schedule_active", "next_occurrence"],
+                    name=name,
+                    device=eid,
+                )
+            ),
+            log=log,
+            name=f"announce {eid}",
+        )
 
     def _pub_away(self, capability: str, value) -> None:
         if self._bus is None or self._away_last.get(capability) == value:
@@ -209,29 +235,73 @@ class CalendarAdapter:
         if not self._away_last:
             self._announce_away()
         self._away_last[capability] = value
-        spawn(self._bus.publish_state(StateUpdate(
-            entity_id=AWAY, capability=capability, value=value, adapter=NAMESPACE,
-            ts_ns=time_ns(), name="Away", device=AWAY,
-        )), log=log, name=f"publish {AWAY}.{capability}")
+        spawn(
+            self._bus.publish_state(
+                StateUpdate(
+                    entity_id=AWAY,
+                    capability=capability,
+                    value=value,
+                    adapter=NAMESPACE,
+                    ts_ns=time_ns(),
+                    name="Away",
+                    device=AWAY,
+                )
+            ),
+            log=log,
+            name=f"publish {AWAY}.{capability}",
+        )
 
     def _announce_away(self) -> None:
-        spawn(self._bus.publish_entity(EntityInfo(
-            entity_id=AWAY, adapter=NAMESPACE, capabilities=["binary", "text"], name="Away",
-            device=AWAY, device_name="Away", device_type="sensor",
-        )), log=log, name=f"announce {AWAY}")
+        spawn(
+            self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=AWAY,
+                    adapter=NAMESPACE,
+                    capabilities=["binary", "text"],
+                    name="Away",
+                    device=AWAY,
+                    device_name="Away",
+                    device_type="sensor",
+                )
+            ),
+            log=log,
+            name=f"announce {AWAY}",
+        )
 
     def _pub(self, eid: str, value: bool, name: str) -> None:
         if self._bus is None:
             return
-        spawn(self._bus.publish_state(StateUpdate(
-            entity_id=eid, capability="schedule_active", value=value, adapter=NAMESPACE,
-            ts_ns=time_ns(), name=name, device=eid,
-        )), log=log, name=f"publish {eid}.schedule_active")
+        spawn(
+            self._bus.publish_state(
+                StateUpdate(
+                    entity_id=eid,
+                    capability="schedule_active",
+                    value=value,
+                    adapter=NAMESPACE,
+                    ts_ns=time_ns(),
+                    name=name,
+                    device=eid,
+                )
+            ),
+            log=log,
+            name=f"publish {eid}.schedule_active",
+        )
 
     def _pub_next(self, eid: str, iso_date: str, name: str) -> None:
         if self._bus is None:
             return
-        spawn(self._bus.publish_state(StateUpdate(
-            entity_id=eid, capability="next_occurrence", value=iso_date, adapter=NAMESPACE,
-            ts_ns=time_ns(), name=name, device=eid,
-        )), log=log, name=f"publish {eid}.next_occurrence")
+        spawn(
+            self._bus.publish_state(
+                StateUpdate(
+                    entity_id=eid,
+                    capability="next_occurrence",
+                    value=iso_date,
+                    adapter=NAMESPACE,
+                    ts_ns=time_ns(),
+                    name=name,
+                    device=eid,
+                )
+            ),
+            log=log,
+            name=f"publish {eid}.next_occurrence",
+        )

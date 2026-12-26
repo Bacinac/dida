@@ -22,7 +22,7 @@ import pytest
 from dida_adapter_broadlink import adapter as mod
 from dida_adapter_broadlink.adapter import BroadlinkAdapter, _mac_hex, _slug
 
-RAW = b"\x26\x00\x4c\x01"          # a plausible IR frame header
+RAW = b"\x26\x00\x4c\x01"  # a plausible IR frame header
 B64 = base64.b64encode(RAW).decode()
 
 
@@ -112,13 +112,16 @@ def test_the_entity_id_maps_back_to_the_device_and_command(codes_file):
     assert a._entity_cmd["broadlink:party_laser_on"] == ("Party Laser", "On")
 
 
-@pytest.mark.parametrize("name,want", [
-    ("Screen", "screen"),
-    ("Party Laser", "party_laser"),
-    ("Projector-Main", "projector_main"),
-    ("  Spaced  Out  ", "spaced_out"),
-    ("!!!", "device"),
-])
+@pytest.mark.parametrize(
+    "name,want",
+    [
+        ("Screen", "screen"),
+        ("Party Laser", "party_laser"),
+        ("Projector-Main", "projector_main"),
+        ("  Spaced  Out  ", "spaced_out"),
+        ("!!!", "device"),
+    ],
+)
 def test_names_slug_into_subject_safe_ids(name, want):
     assert _slug(name) == want
 
@@ -152,9 +155,15 @@ def test_an_unknown_device_has_no_power_command(codes_file):
 # --- the MAC ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mac", [
-    "aa:bb:cc:dd:ee:ff", "aa-bb-cc-dd-ee-ff", "aabb.ccdd.eeff", "AABBCCDDEEFF",
-])
+@pytest.mark.parametrize(
+    "mac",
+    [
+        "aa:bb:cc:dd:ee:ff",
+        "aa-bb-cc-dd-ee-ff",
+        "aabb.ccdd.eeff",
+        "AABBCCDDEEFF",
+    ],
+)
 def test_any_mac_separator_is_accepted(mac):
     """The UI stores it the standard way like every other adapter; python-broadlink
     wants raw hex. Rejecting a form the user reasonably typed would read as "the

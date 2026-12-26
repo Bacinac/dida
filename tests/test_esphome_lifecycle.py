@@ -83,15 +83,18 @@ def test_the_read_path_is_what_trims():
     assert EsphomeAdapter._parse_config(a._read_config_raw())[0]["host"] == "192.0.2.1"
 
 
-@pytest.mark.parametrize("raw", [
-    "[{host: 1}]",
-    '[{"host": "a"',
-    "not json at all",
-    '{"host": "a"}',
-    '"a string"',
-    "42",
-    "gAAAAABm-undecryptable-fernet-blob",
-])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "[{host: 1}]",
+        '[{"host": "a"',
+        "not json at all",
+        '{"host": "a"}',
+        '"a string"',
+        "42",
+        "gAAAAABm-undecryptable-fernet-blob",
+    ],
+)
 def test_a_BROKEN_config_is_distinguishable_from_an_empty_one(raw):
     """The distinction is the whole guard. `[]` means "disconnect everything",
     `None` means "something is wrong, keep what you have". A textarea typo, or an
@@ -114,19 +117,22 @@ def test_a_valid_list_survives_intact():
 # --- why a connect failed, in words the UI can localise --------------------------
 
 
-@pytest.mark.parametrize("err,expect", [
-    (RuntimeError("Noise handshake failed"), "encryption"),
-    (RuntimeError("invalid psk"), "encryption"),
-    (ValueError("encryption error"), "encryption"),
-    (OSError("Could not resolve host"), "unresolved"),
-    (TimeoutError("timed out"), "unreachable"),
-    (OSError("socket error"), "unreachable"),
-    (ConnectionRefusedError("connect call failed"), "unreachable"),
-    (OSError("host unreachable"), "unreachable"),
-    (RuntimeError("something else entirely"), "error"),
-])
+@pytest.mark.parametrize(
+    "err,expect",
+    [
+        (RuntimeError("Noise handshake failed"), "encryption"),
+        (RuntimeError("invalid psk"), "encryption"),
+        (ValueError("encryption error"), "encryption"),
+        (OSError("Could not resolve host"), "unresolved"),
+        (TimeoutError("timed out"), "unreachable"),
+        (OSError("socket error"), "unreachable"),
+        (ConnectionRefusedError("connect call failed"), "unreachable"),
+        (OSError("host unreachable"), "unreachable"),
+        (RuntimeError("something else entirely"), "error"),
+    ],
+)
 def test_a_connect_failure_is_classified(err, expect):
-    """"Offline" and "wrong key" send a person to opposite ends of the house. A
+    """ "Offline" and "wrong key" send a person to opposite ends of the house. A
     node with a mistyped noise_psk is powered on, on the network, and answering —
     telling the owner it is unreachable is telling them the wrong thing."""
     assert EsphomeAdapter._classify_error(err) == expect
@@ -135,8 +141,10 @@ def test_a_connect_failure_is_classified(err, expect):
 def test_encryption_wins_over_a_generic_connection_word():
     """A handshake failure often arrives wrapped in a connection error. The
     specific reason has to survive the generic one."""
-    assert EsphomeAdapter._classify_error(
-        ConnectionError("connect failed: noise handshake rejected")) == "encryption"
+    assert (
+        EsphomeAdapter._classify_error(ConnectionError("connect failed: noise handshake rejected"))
+        == "encryption"
+    )
 
 
 # --- the badge is derived, never remembered --------------------------------------
@@ -157,7 +165,7 @@ def test_every_node_online_reads_as_ok():
 
 
 def test_a_partial_outage_says_how_many():
-    """"ok" with a count is the difference between "the kitchen node is down" and
+    """ "ok" with a count is the difference between "the kitchen node is down" and
     "ESPHome is fine" — and only one of those sends someone to look."""
     a = _adapter()
     a._status = {"a": {"state": "online"}, "b": {"state": "offline"}, "c": {"state": "error"}}
@@ -225,10 +233,14 @@ async def test_dropping_a_node_forgets_its_cached_state_and_units():
     a = _adapter()
     conn = _Conn("kuhinja")
     a._conns = {"kuhinja": conn}
-    a._state = {("esphome:kuhinja:light", "on_off"): True,
-                ("esphome:spavaca:light", "on_off"): False}
-    a._unit = {("esphome:kuhinja:temp", "temperature"): "°C",
-               ("esphome:spavaca:temp", "temperature"): "°C"}
+    a._state = {
+        ("esphome:kuhinja:light", "on_off"): True,
+        ("esphome:spavaca:light", "on_off"): False,
+    }
+    a._unit = {
+        ("esphome:kuhinja:temp", "temperature"): "°C",
+        ("esphome:spavaca:temp", "temperature"): "°C",
+    }
     await a._drop_device("kuhinja")
     assert list(a._state) == [("esphome:spavaca:light", "on_off")]
     assert list(a._unit) == [("esphome:spavaca:temp", "temperature")]
@@ -264,8 +276,12 @@ async def test_every_press_reaches_the_bus_while_a_repeated_state_does_not():
     button = map_entity(type("EventInfo", (), {"key": 1, "object_id": "downstairs_button"})())
     relay = map_entity(type("SwitchInfo", (), {"key": 2, "object_id": "relay"})())
     conn.entities = {1: button, 2: relay}
-    for state in (SimpleNamespace(key=1, event_type="press"), SimpleNamespace(key=1, event_type="press"),
-                  SimpleNamespace(key=2, state=True), SimpleNamespace(key=2, state=True)):
+    for state in (
+        SimpleNamespace(key=1, event_type="press"),
+        SimpleNamespace(key=1, event_type="press"),
+        SimpleNamespace(key=2, state=True),
+        SimpleNamespace(key=2, state=True),
+    ):
         a._on_state(conn, state)
     await asyncio.sleep(0)
     assert a._bus.states == [("button", "press"), ("button", "press"), ("on_off", True)]
@@ -314,6 +330,7 @@ async def test_a_reconnect_that_refuses_to_stop_does_not_block_the_drop():
     class _R:
         async def stop(self):
             raise RuntimeError("stuck")
+
     conn.reconnect = _R()
     a._conns = {"kuhinja": conn}
     await a._drop_device("kuhinja")
@@ -373,10 +390,12 @@ async def test_going_offline_publishes_unreachable_with_no_detail_leak():
 
 
 async def test_a_connect_error_carries_the_reason():
-    """"offline" and "wrong key" send a person to opposite ends of the house — the
+    """ "offline" and "wrong key" send a person to opposite ends of the house — the
     reason has to ride along so the timeline says which."""
     a = _reach_adapter()
-    await a._set_status("Kuhinja", state="error", code="encryption", reason="noise handshake failed")
+    await a._set_status(
+        "Kuhinja", state="error", code="encryption", reason="noise handshake failed"
+    )
     ev = a._bus.reach[-1]
     assert ev.reachable is False
     assert "noise" in ev.detail or ev.detail == "encryption"
@@ -387,7 +406,7 @@ async def test_reachability_is_edge_triggered_not_a_heartbeat():
     publish once per CHANGE, or the device row churns and the timeline fills."""
     a = _reach_adapter()
     await a._set_status("Kuhinja", state="online", entities=8)
-    await a._set_status("Kuhinja", state="online", entities=9)   # count bump, same state
+    await a._set_status("Kuhinja", state="online", entities=9)  # count bump, same state
     await a._set_status("Kuhinja", state="online", entities=9)
     assert len(a._bus.reach) == 1, "reachable was re-published without a change"
 

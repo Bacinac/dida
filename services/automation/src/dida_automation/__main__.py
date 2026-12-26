@@ -48,13 +48,15 @@ from dida_automation.starlark_runtime import StarlarkError, compile_script
 setup_logging()
 log = logging.getLogger("dida.automation")
 
-REFRESH_INTERVAL = 3.0   # how often to reload enabled rules from Postgres
-ACTION_TIMEOUT = 5.0     # per-firing wall-clock cap (conditions + actions)
-STARLARK_WORKERS = 3     # warm sandbox worker processes
-STARLARK_TIMEOUT = 2.0   # per-evaluation wall-clock cap (real: overrun → SIGKILL)
+REFRESH_INTERVAL = 3.0  # how often to reload enabled rules from Postgres
+ACTION_TIMEOUT = 5.0  # per-firing wall-clock cap (conditions + actions)
+STARLARK_WORKERS = 3  # warm sandbox worker processes
+STARLARK_TIMEOUT = 2.0  # per-evaluation wall-clock cap (real: overrun → SIGKILL)
 RUN_SUBJECT = "dida.automation.run"  # API → engine: force-run a rule's actions now
-CHECK_SUBJECT = "dida.automation.check"  # API → engine: compile + dry-run a Starlark script (request/reply)
-BREAKER_THRESHOLD = 5    # consecutive errors before a rule is auto-disabled
+CHECK_SUBJECT = (
+    "dida.automation.check"  # API → engine: compile + dry-run a Starlark script (request/reply)
+)
+BREAKER_THRESHOLD = 5  # consecutive errors before a rule is auto-disabled
 # JetStream replays events missed while we were down (at-least-once). Replay is
 # wanted for the last-value CACHE (converge on reality) but NOT for actions: a
 # motion event from 20 minutes ago must not switch lights on now. Events the bus
@@ -164,7 +166,17 @@ class Helper:
     change to any recomputes it. It publishes ONLY its own value, never a command (the
     reason it can't loop), and may read only RAW statuses, never another computed value
     (the reason helpers can't race or cycle)."""
-    __slots__ = ("bad_ref", "branches", "capability", "default", "entity_id", "inputs", "name", "script")
+
+    __slots__ = (
+        "bad_ref",
+        "branches",
+        "capability",
+        "default",
+        "entity_id",
+        "inputs",
+        "name",
+        "script",
+    )
 
     def __init__(self, entity_id: str, name: str, capability: str, definition: dict) -> None:
         self.entity_id = entity_id
@@ -235,7 +247,9 @@ class AutomationEngine:
         self._queued: dict[int, dict[str, tuple[object, StateUpdate]]] = {}
         self._stale_bursts: dict[int, _StaleBurst] = {}
         self._fleet_fires: list[float] = []  # monotonic ts of recent fires across ALL rules
-        self._helper_seq: dict[str, int] = {}  # helper entity_id -> latest issued eval seq (latest-wins)
+        self._helper_seq: dict[
+            str, int
+        ] = {}  # helper entity_id -> latest issued eval seq (latest-wins)
         # Last logged validation error per rule id — so a permanently-invalid def
         # logs once, not every REFRESH_INTERVAL reload (F8).
         self._invalid_logged: dict[int, str] = {}
@@ -267,7 +281,11 @@ class AutomationEngine:
         moved = fresh ^ self._unreachable
         self._unreachable = fresh
         if moved:
-            log.info("reachability: %d entit%s now unreachable", len(fresh), "y" if len(fresh) == 1 else "ies")
+            log.info(
+                "reachability: %d entit%s now unreachable",
+                len(fresh),
+                "y" if len(fresh) == 1 else "ies",
+            )
             for helper in self._helpers.values():
                 if any(e in moved for e, _ in helper.inputs):
                     spawn(self._eval_helper(helper), log=log, name=f"helper {helper.name}")
@@ -293,11 +311,18 @@ class AutomationEngine:
                 await self._pool.execute(
                     "UPDATE automations SET last_error = $2 "
                     "WHERE id = $1 AND last_error IS DISTINCT FROM $2",
-                    rid, msg,
+                    rid,
+                    msg,
                 )
                 if self._invalid_logged.get(rid) != msg:
                     self._invalid_logged[rid] = msg
-                    log.warning("skipping invalid automation %s (%s): %s", rid, row["name"], exc, exc_info=True)
+                    log.warning(
+                        "skipping invalid automation %s (%s): %s",
+                        rid,
+                        row["name"],
+                        exc,
+                        exc_info=True,
+                    )
                 continue
             self._invalid_logged.pop(rid, None)
             ast = None
@@ -347,20 +372,35 @@ class AutomationEngine:
                 await self._pool.execute(
                     "UPDATE computed_helpers SET last_error = $2 "
                     "WHERE entity_id = $1 AND last_error IS DISTINCT FROM $2",
-                    eid, f"bad definition: {str(exc)[:400]}",
+                    eid,
+                    f"bad definition: {str(exc)[:400]}",
                 )
                 continue
             prev = self._helpers.get(eid)
-            changed = (prev is None or prev.script != h.script or prev.capability != h.capability
-                       or prev.branches != h.branches or prev.default != h.default)
+            changed = (
+                prev is None
+                or prev.script != h.script
+                or prev.capability != h.capability
+                or prev.branches != h.branches
+                or prev.default != h.default
+            )
             if changed:
                 to_eval.append(h)  # new or changed → (re)compute once now
             fresh[eid] = h
             # Announce (idempotent-ish; publish_entity is cheap and last-write-wins).
-            spawn(self._bus.publish_entity(EntityInfo(
-                entity_id=eid, adapter="helper", name=h.name, capabilities=[h.capability],
-                category="config",  # a derived setting, not a room device
-            )), log=log, name=f"announce {eid}")
+            spawn(
+                self._bus.publish_entity(
+                    EntityInfo(
+                        entity_id=eid,
+                        adapter="helper",
+                        name=h.name,
+                        capabilities=[h.capability],
+                        category="config",  # a derived setting, not a room device
+                    )
+                ),
+                log=log,
+                name=f"announce {eid}",
+            )
         self._helpers = fresh
         for h in to_eval:
             spawn(self._eval_helper(h), log=log, name=f"helper {h.name}")
@@ -403,8 +443,11 @@ class AutomationEngine:
         snapshot = self._snapshot()
         try:
             # Advanced Starlark expression, else the typed condition→value branches.
-            raw = await self._starlark.run_value(helper.script, snapshot) if helper.script \
+            raw = (
+                await self._starlark.run_value(helper.script, snapshot)
+                if helper.script
                 else helper.compute(snapshot)
+            )
             value = validate_state(helper.capability, raw)
         except Exception as exc:
             # Broad on purpose: a helper is the boundary, and ANY failure (script
@@ -415,7 +458,8 @@ class AutomationEngine:
             await self._pool.execute(
                 "UPDATE computed_helpers SET last_error = $2 "
                 "WHERE entity_id = $1 AND last_error IS DISTINCT FROM $2",
-                helper.entity_id, str(exc)[:500],
+                helper.entity_id,
+                str(exc)[:500],
             )
             log.warning("computed helper %s failed: %s", helper.entity_id, exc, exc_info=True)
             return
@@ -433,10 +477,16 @@ class AutomationEngine:
         # for consumers must advance only when the value round-trips back through
         # on_event, otherwise their `to=` triggers never see the change (see __init__).
         self._published[key] = value
-        await self._bus.publish_state(StateUpdate(
-            entity_id=helper.entity_id, capability=helper.capability, value=value,
-            adapter="helper", ts_ns=time.time_ns(), name=helper.name,
-        ))
+        await self._bus.publish_state(
+            StateUpdate(
+                entity_id=helper.entity_id,
+                capability=helper.capability,
+                value=value,
+                adapter="helper",
+                ts_ns=time.time_ns(),
+                name=helper.name,
+            )
+        )
 
     async def seed_last_values(self) -> None:
         """Prime the last-value cache from current_state so the first events after
@@ -480,15 +530,27 @@ class AutomationEngine:
                 if trig.from_ is not None:
                     # current_state keeps the value, not the one before it, so a boot
                     # cannot tell whether the step came out of `from`.
-                    log.warning("missed schedule trigger for %r (id=%s t=%d) not recovered: it names 'from'",
-                             rule.name, rule.id, tidx)
+                    log.warning(
+                        "missed schedule trigger for %r (id=%s t=%d) not recovered: it names 'from'",
+                        rule.name,
+                        rule.id,
+                        tidx,
+                    )
                     continue
                 update = StateUpdate(
-                    entity_id=trig.entity_id, capability=trig.capability,
-                    value=trig.to, adapter="reconstruct", ts_ns=time.time_ns(),
+                    entity_id=trig.entity_id,
+                    capability=trig.capability,
+                    value=trig.to,
+                    adapter="reconstruct",
+                    ts_ns=time.time_ns(),
                 )
-                log.info("recovering missed schedule trigger for %r (id=%s t=%d): %.0fs late",
-                         rule.name, rule.id, tidx, float(row["age"] or 0))
+                log.info(
+                    "recovering missed schedule trigger for %r (id=%s t=%d): %.0fs late",
+                    rule.name,
+                    rule.id,
+                    tidx,
+                    float(row["age"] or 0),
+                )
                 spawn(self._fire(rule, trig, update), log=log, name=f"recover {rule.name}")
 
     async def reconstruct_holds(self) -> None:
@@ -510,19 +572,34 @@ class AutomationEngine:
                 if row is None or row["value"] != trig.to or row["evaluated"]:
                     continue
                 if trig.from_ is not None:
-                    log.warning("hold for %r (id=%s t=%d) not reconstructed: it names 'from', "
-                             "and current_state does not keep the value before", rule.name, rule.id, tidx)
+                    log.warning(
+                        "hold for %r (id=%s t=%d) not reconstructed: it names 'from', "
+                        "and current_state does not keep the value before",
+                        rule.name,
+                        rule.id,
+                        tidx,
+                    )
                     continue
                 remaining = max(0.0, trig.for_seconds - float(row["age"]))
                 update = StateUpdate(
-                    entity_id=trig.entity_id, capability=trig.capability,
-                    value=trig.to, adapter="reconstruct", ts_ns=time.time_ns(),
+                    entity_id=trig.entity_id,
+                    capability=trig.capability,
+                    value=trig.to,
+                    adapter="reconstruct",
+                    ts_ns=time.time_ns(),
                 )
                 self._pending[(rule.id, tidx)] = spawn(
                     self._fire_after_hold(rule, tidx, trig, update, delay=remaining),
-                    log=log, name=f"hold {rule.name}",
+                    log=log,
+                    name=f"hold {rule.name}",
                 )
-                log.info("reconstructed hold for %r (id=%s t=%d): %.0fs remaining", rule.name, rule.id, tidx, remaining)
+                log.info(
+                    "reconstructed hold for %r (id=%s t=%d): %.0fs remaining",
+                    rule.name,
+                    rule.id,
+                    tidx,
+                    remaining,
+                )
 
     async def _trigger_at_rest(self, rule: Rule, trig):
         """The trigger entity's value, its age in that value, and whether the rule was
@@ -533,7 +610,10 @@ class AutomationEngine:
             "a.last_evaluated_at >= cs.changed_at + make_interval(secs => $4) AS evaluated "
             "FROM current_state cs, automations a "
             "WHERE cs.entity_id = $1 AND cs.capability = $2 AND a.id = $3",
-            trig.entity_id, trig.capability, rule.id, float(trig.for_seconds or 0),
+            trig.entity_id,
+            trig.capability,
+            rule.id,
+            float(trig.for_seconds or 0),
         )
 
     async def _compile(self, rid: int, script: str):
@@ -548,7 +628,8 @@ class AutomationEngine:
             self._ast_cache[rid] = (script, None)
             await self._pool.execute(
                 "UPDATE automations SET last_error = $2 WHERE id = $1",
-                rid, f"starlark parse error: {exc}",
+                rid,
+                f"starlark parse error: {exc}",
             )
             log.warning("automation %s starlark parse error: %s", rid, exc)
             return None
@@ -557,9 +638,7 @@ class AutomationEngine:
         if had_error:
             # The previous text failed to parse and wrote last_error — the fix
             # must clear it now, not at the next actual firing.
-            await self._pool.execute(
-                "UPDATE automations SET last_error = NULL WHERE id = $1", rid
-            )
+            await self._pool.execute("UPDATE automations SET last_error = NULL WHERE id = $1", rid)
         return ast
 
     async def on_event(self, update: StateUpdate) -> None:
@@ -582,7 +661,9 @@ class AutomationEngine:
         fresh = age_ns is not None and age_ns <= STALE_EVENT_NS
         if changed:
             try:
-                await self._manual.on_state(update.entity_id, update.capability, prev, update.value, fresh)
+                await self._manual.on_state(
+                    update.entity_id, update.capability, prev, update.value, fresh
+                )
             except Exception:
                 log.exception("manual hold: could not follow %s", update.entity_id)
         house = self._house.press(update)
@@ -598,7 +679,11 @@ class AutomationEngine:
                     # moves away (stale may cancel too — safe side), never fire now.
                     self._handle_hold(rule, tidx, trig, update, changed, fresh, before)
                 elif (changed or is_event) and trigger_matches(
-                    trig, update.entity_id, update.capability, update.value, before,
+                    trig,
+                    update.entity_id,
+                    update.capability,
+                    update.value,
+                    before,
                 ):
                     if not fresh:
                         self._skip_stale(rule, update, age_ns)
@@ -619,7 +704,13 @@ class AutomationEngine:
                 spawn(self._eval_helper(helper), log=log, name=f"helper {helper.name}")
 
     def _handle_hold(
-        self, rule: Rule, tidx: int, trig, update: StateUpdate, changed: bool, fresh: bool,
+        self,
+        rule: Rule,
+        tidx: int,
+        trig,
+        update: StateUpdate,
+        changed: bool,
+        fresh: bool,
         before: object = None,
     ) -> None:
         """A `for_seconds` trigger reported. Start the hold when the value
@@ -665,10 +756,13 @@ class AutomationEngine:
             pending.cancel()  # a genuine re-transition restarts the timer (HA `for:`)
         self._pending[key] = spawn(
             self._fire_after_hold(rule, tidx, trig, update),
-            log=log, name=f"hold {rule.name}",
+            log=log,
+            name=f"hold {rule.name}",
         )
 
-    async def _fire_after_hold(self, rule: Rule, tidx: int, trig, update: StateUpdate, delay: float | None = None) -> None:
+    async def _fire_after_hold(
+        self, rule: Rule, tidx: int, trig, update: StateUpdate, delay: float | None = None
+    ) -> None:
         """Wait the hold, re-confirm the value still holds, then fire. `delay`
         overrides the full duration — used to re-arm the REMAINING time when a hold
         is reconstructed after a restart (A3)."""
@@ -680,9 +774,12 @@ class AutomationEngine:
             if trig.to is not None or trig.from_ is not None:
                 cur = await self._pool.fetchval(
                     "SELECT value FROM current_state WHERE entity_id = $1 AND capability = $2",
-                    trig.entity_id, trig.capability,
+                    trig.entity_id,
+                    trig.capability,
                 )
-                if (trig.to is not None and cur != trig.to) or (trig.from_ is not None and cur == trig.from_):
+                if (trig.to is not None and cur != trig.to) or (
+                    trig.from_ is not None and cur == trig.from_
+                ):
                     return  # changed during the window (and we missed the cancel) — don't fire
             # COMMITTED to fire past here: un-register from `_pending` FIRST so a
             # move-away arriving mid-fire (which cancels the pending task) can no
@@ -710,7 +807,8 @@ class AutomationEngine:
         # Every fire that reaches the rule counts, whatever it then decides: a boot
         # re-fires only a trigger moment that no running instance saw.
         await self._pool.execute(
-            "UPDATE automations SET last_evaluated_at = now() WHERE id = $1", rule.id,
+            "UPDATE automations SET last_evaluated_at = now() WHERE id = $1",
+            rule.id,
         )
         if rule.id in self._firing:
             if rule.defn.run_mode == "queued":
@@ -720,8 +818,11 @@ class AutomationEngine:
                 return
             # single: for a hold-expiry this consumes the fire — log it so a
             # "lights stayed on" has a trace.
-            log.warning("automation %r (id=%s): fire suppressed — previous run still in flight",
-                        rule.name, rule.id)
+            log.warning(
+                "automation %r (id=%s): fire suppressed — previous run still in flight",
+                rule.name,
+                rule.id,
+            )
             return
         now = time.monotonic()
         cd = rule.defn.cooldown_seconds
@@ -773,10 +874,17 @@ class AutomationEngine:
                 # rule is recorded against the entity that TRIGGERED it, which
                 # automation_runs (per-rule, no entity) can't say.
                 await emit_journal(
-                    self._bus, "automation_fired", entity_id=update.entity_id,
-                    source="automation", severity="info", message=rule.name,
-                    data={"automation_id": rule.id,
-                          "capability": update.capability, "value": update.value},
+                    self._bus,
+                    "automation_fired",
+                    entity_id=update.entity_id,
+                    source="automation",
+                    severity="info",
+                    message=rule.name,
+                    data={
+                        "automation_id": rule.id,
+                        "capability": update.capability,
+                        "value": update.value,
+                    },
                 )
         finally:
             self._release(rule)
@@ -814,8 +922,11 @@ class AutomationEngine:
                 "SELECT entity_id, capability, value FROM current_state WHERE entity_id = ANY($1)",
                 entities,
             )
-            snapshot = {(r["entity_id"], r["capability"]): r["value"] for r in rows
-                        if r["entity_id"] not in self._unreachable}
+            snapshot = {
+                (r["entity_id"], r["capability"]): r["value"]
+                for r in rows
+                if r["entity_id"] not in self._unreachable
+            }
             for cond in rule.defn.conditions:
                 if not eval_condition(cond, snapshot):
                     return False  # a guard failed — not an error, just don't run actions
@@ -828,9 +939,18 @@ class AutomationEngine:
         for act in rule.defn.actions:
             if act.delay_ms:
                 await asyncio.sleep(act.delay_ms / 1000.0)
-            sent += await self._publish(rule, await prepare_command(
-                self._pool, act.entity_id, act.capability, act.command, act.args,
-                source=f"automation:{rule.id}:{rule.name}"), by_hand=by_hand)
+            sent += await self._publish(
+                rule,
+                await prepare_command(
+                    self._pool,
+                    act.entity_id,
+                    act.capability,
+                    act.command,
+                    act.args,
+                    source=f"automation:{rule.id}:{rule.name}",
+                ),
+                by_hand=by_hand,
+            )
         if sent:
             log.info("fired %r (id=%s)", rule.name, rule.id)
         return bool(sent)
@@ -857,9 +977,15 @@ class AutomationEngine:
         try:
             if rule.ast is not None:
                 synthetic = StateUpdate(
-                    entity_id="", capability="", value=None, adapter="manual", ts_ns=time.time_ns(),
+                    entity_id="",
+                    capability="",
+                    value=None,
+                    adapter="manual",
+                    ts_ns=time.time_ns(),
                 )
-                ran = await asyncio.wait_for(self._run_starlark(rule, None, synthetic, by_hand=True), timeout=timeout)
+                ran = await asyncio.wait_for(
+                    self._run_starlark(rule, None, synthetic, by_hand=True), timeout=timeout
+                )
             else:
                 ran = await asyncio.wait_for(self._run_actions(rule, by_hand=True), timeout=timeout)
             if ran:
@@ -872,8 +998,12 @@ class AutomationEngine:
                 )
                 await self._record_run(rule, "fired", "manual")
                 await emit_journal(
-                    self._bus, "automation_fired", source="automation", severity="info",
-                    message=rule.name, data={"automation_id": rule.id, "manual": True},
+                    self._bus,
+                    "automation_fired",
+                    source="automation",
+                    severity="info",
+                    message=rule.name,
+                    data={"automation_id": rule.id, "manual": True},
                 )
         except Exception as exc:
             log.debug("rule %s run failed", rule.id, exc_info=True)
@@ -881,7 +1011,9 @@ class AutomationEngine:
         finally:
             self._release(rule)
 
-    async def _run_starlark(self, rule: Rule, trig, update: StateUpdate, *, by_hand: bool = False) -> bool:
+    async def _run_starlark(
+        self, rule: Rule, trig, update: StateUpdate, *, by_hand: bool = False
+    ) -> bool:
         # Snapshot current state so the hermetic script can read it via state().
         # Use the in-memory last-value cache — a faithful mirror of current_state
         # (seeded from the identical SELECT at boot, updated on every event before
@@ -903,9 +1035,17 @@ class AutomationEngine:
         emitted, states = await self._starlark.run(rule.defn.script, event, snapshot)
         # Validate everything the script emitted BEFORE publishing any of it, so a
         # bad command/state trips the breaker without half-applying the rule.
-        commands = [await prepare_command(self._pool, entity_id, capability, command, args,
-                                          source=f"automation:{rule.id}:{rule.name}")
-                    for entity_id, capability, command, args in emitted]
+        commands = [
+            await prepare_command(
+                self._pool,
+                entity_id,
+                capability,
+                command,
+                args,
+                source=f"automation:{rule.id}:{rule.name}",
+            )
+            for entity_id, capability, command, args in emitted
+        ]
         for _entity_id, capability, value in states:
             # set_state is for DERIVED "template sensors" only — reject a write to any
             # other namespace so a script can't forge a real device's reading into
@@ -934,8 +1074,13 @@ class AutomationEngine:
             )
         n = sent + len(states)
         if n:
-            log.info("fired (starlark) %r (id=%s) — %d cmd(s), %d state(s)",
-                     rule.name, rule.id, sent, len(states))
+            log.info(
+                "fired (starlark) %r (id=%s) — %d cmd(s), %d state(s)",
+                rule.name,
+                rule.id,
+                sent,
+                len(states),
+            )
         return bool(n)
 
     def _skip_stale(self, rule: Rule, update: StateUpdate, age_ns: int | None) -> None:
@@ -950,15 +1095,27 @@ class AutomationEngine:
     async def _note_stale(self, rule: Rule) -> None:
         await asyncio.sleep(STALE_NOTE_DELAY_S)
         burst = self._stale_bursts.pop(rule.id)
-        log.warning("automation %r (id=%s): %d trigger(s) skipped, older than %d s (oldest %s s)",
-                    rule.name, rule.id, burst.count, STALE_EVENT_NS // 1_000_000_000,
-                    "unknown" if burst.max_age_s is None else f"{burst.max_age_s:.0f}")
+        log.warning(
+            "automation %r (id=%s): %d trigger(s) skipped, older than %d s (oldest %s s)",
+            rule.name,
+            rule.id,
+            burst.count,
+            STALE_EVENT_NS // 1_000_000_000,
+            "unknown" if burst.max_age_s is None else f"{burst.max_age_s:.0f}",
+        )
         await self._record_run(rule, "stale", str(burst.count))
         await emit_journal(
-            self._bus, "automation_stale", entity_id=burst.entity_id,
-            source="automation", severity="warning", message=rule.name,
-            data={"automation_id": rule.id, "count": burst.count,
-                  "max_age_s": None if burst.max_age_s is None else round(burst.max_age_s)},
+            self._bus,
+            "automation_stale",
+            entity_id=burst.entity_id,
+            source="automation",
+            severity="warning",
+            message=rule.name,
+            data={
+                "automation_id": rule.id,
+                "count": burst.count,
+                "max_age_s": None if burst.max_age_s is None else round(burst.max_age_s),
+            },
         )
 
     async def _record_run(self, rule: Rule, outcome: str, detail: str = "") -> None:
@@ -967,7 +1124,10 @@ class AutomationEngine:
         try:
             await self._pool.execute(
                 "INSERT INTO automation_runs (automation_id, name, outcome, detail) VALUES ($1, $2, $3, $4)",
-                rule.id, rule.name, outcome, (detail[:500] or None),
+                rule.id,
+                rule.name,
+                outcome,
+                (detail[:500] or None),
             )
             self._runs_since_prune += 1
             if self._runs_since_prune >= 500:
@@ -981,10 +1141,19 @@ class AutomationEngine:
     async def _on_error(self, rule: Rule, exc: Exception) -> None:
         rule.errors += 1
         await self._record_run(rule, "error", str(exc))
-        log.warning("automation %r (id=%s) error %d/%d: %s",
-                    rule.name, rule.id, rule.errors, BREAKER_THRESHOLD, exc)
+        log.warning(
+            "automation %r (id=%s) error %d/%d: %s",
+            rule.name,
+            rule.id,
+            rule.errors,
+            BREAKER_THRESHOLD,
+            exc,
+        )
         await emit_journal(
-            self._bus, "automation_error", source="automation", severity="warning",
+            self._bus,
+            "automation_error",
+            source="automation",
+            severity="warning",
             message=f"{rule.name}: {exc}",
             data={"automation_id": rule.id, "errors": rule.errors, "threshold": BREAKER_THRESHOLD},
         )
@@ -999,9 +1168,14 @@ class AutomationEngine:
                     rule.id,
                     f"auto-disabled after {rule.errors} consecutive errors: {exc}",
                 )
-                log.error("automation %r (id=%s) auto-disabled by circuit breaker", rule.name, rule.id)
+                log.error(
+                    "automation %r (id=%s) auto-disabled by circuit breaker", rule.name, rule.id
+                )
                 await emit_journal(
-                    self._bus, "breaker_trip", source="automation", severity="error",
+                    self._bus,
+                    "breaker_trip",
+                    source="automation",
+                    severity="error",
                     message=f"{rule.name}: auto-disabled after {rule.errors} consecutive errors",
                     data={"automation_id": rule.id, "error": str(exc)},
                 )
@@ -1010,7 +1184,9 @@ class AutomationEngine:
                     "UPDATE automations SET last_error = $2 WHERE id = $1", rule.id, str(exc)
                 )
         except Exception as db_exc:
-            log.warning("automation %r: could not record error in DB: %s", rule.name, db_exc, exc_info=True)
+            log.warning(
+                "automation %r: could not record error in DB: %s", rule.name, db_exc, exc_info=True
+            )
 
     async def _on_runaway(self, rule: Rule, *, fleet: bool = False) -> None:
         """Trip the runaway-firing guard: a rule firing far faster than any real
@@ -1019,22 +1195,35 @@ class AutomationEngine:
         the bus forever. `fleet` means the CROSS-RULE ceiling tripped — the loop
         spans several rules, and this one was simply the next to fire, so the
         message says so rather than blaming it alone."""
-        msg = (f"auto-disabled: the whole rule set fired >{FLEET_RATE_LIMIT} times in "
-               f"{FIRE_RATE_WINDOW:.0f}s — a feedback loop across rules; this one was next to fire"
-               if fleet else
-               f"auto-disabled: runaway firing (>{FIRE_RATE_LIMIT} fires in {FIRE_RATE_WINDOW:.0f}s — likely a feedback loop)")
+        msg = (
+            f"auto-disabled: the whole rule set fired >{FLEET_RATE_LIMIT} times in "
+            f"{FIRE_RATE_WINDOW:.0f}s — a feedback loop across rules; this one was next to fire"
+            if fleet
+            else f"auto-disabled: runaway firing (>{FIRE_RATE_LIMIT} fires in {FIRE_RATE_WINDOW:.0f}s — likely a feedback loop)"
+        )
         log.error("automation %r (id=%s) %s", rule.name, rule.id, msg)
         await self._record_run(rule, "error", msg)
         await emit_journal(
-            self._bus, "breaker_trip", source="automation", severity="error",
-            message=f"{rule.name}: {msg}", data={"automation_id": rule.id, "fleet": fleet},
+            self._bus,
+            "breaker_trip",
+            source="automation",
+            severity="error",
+            message=f"{rule.name}: {msg}",
+            data={"automation_id": rule.id, "fleet": fleet},
         )
         try:
             await self._pool.execute(
-                "UPDATE automations SET enabled = false, last_error = $2 WHERE id = $1", rule.id, msg
+                "UPDATE automations SET enabled = false, last_error = $2 WHERE id = $1",
+                rule.id,
+                msg,
             )
         except Exception as db_exc:
-            log.warning("automation %r: could not persist runaway disable: %s", rule.name, db_exc, exc_info=True)
+            log.warning(
+                "automation %r: could not persist runaway disable: %s",
+                rule.name,
+                db_exc,
+                exc_info=True,
+            )
 
 
 _PROBE_VALUES = (True, False, 0, 1)
@@ -1043,8 +1232,11 @@ _PROBE_VALUES = (True, False, 0, 1)
 async def _dry_run(engine: AutomationEngine, script: str, trig: dict) -> tuple[list, dict | None]:
     """Every command the script would emit across the probe values, or the error."""
     rows = await engine._pool.fetch("SELECT entity_id, capability, value FROM current_state")
-    snapshot = {(r["entity_id"], r["capability"]): r["value"] for r in rows
-                if r["entity_id"] not in engine._unreachable}
+    snapshot = {
+        (r["entity_id"], r["capability"]): r["value"]
+        for r in rows
+        if r["entity_id"] not in engine._unreachable
+    }
     # Dry-run across bool AND numeric event values, so a NUMERIC-triggered
     # script (person_count, brightness…) actually exercises its branches — a
     # bool-only probe would skip them and miss a bad command. Tolerate per-value
@@ -1088,7 +1280,7 @@ async def _invalid_commands(engine: AutomationEngine, emitted: list) -> list[str
     crows = await engine._pool.fetch("SELECT entity_id, capabilities FROM entities")
     caps_by_ent = {r["entity_id"]: set(r["capabilities"] or []) for r in crows}
     bad: list[str] = []
-    for (eid, cap, cmd, args) in emitted:
+    for eid, cap, cmd, args in emitted:
         ecaps = caps_by_ent.get(eid)
         if ecaps is None:
             bad.append(f"{eid}: unknown entity")
@@ -1115,8 +1307,12 @@ _CHECK_FAILURES = {
 
 def _failed(reason: str, details: list[str] | None = None) -> dict:
     details = details or []
-    return {"ok": False, "reason": reason, "details": details,
-            "error": "\n".join([_CHECK_FAILURES[reason], *details])}
+    return {
+        "ok": False,
+        "reason": reason,
+        "details": details,
+        "error": "\n".join([_CHECK_FAILURES[reason], *details]),
+    }
 
 
 async def _check_script(engine: AutomationEngine, data: bytes) -> dict:
@@ -1128,7 +1324,7 @@ async def _check_script(engine: AutomationEngine, data: bytes) -> dict:
     try:
         req = json.loads(data)
         script = str(req["script"])
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+    except ValueError, KeyError, TypeError, json.JSONDecodeError:
         return _failed("request")
     # 1) compile — syntax only (in-process parse is safe; it never executes).
     #    The sandboxed dry-run below recompiles + RUNS the script in a worker.
@@ -1144,7 +1340,10 @@ async def _check_script(engine: AutomationEngine, data: bytes) -> dict:
     bad = await _invalid_commands(engine, emitted)
     if bad:
         return _failed("invalid", bad)
-    return {"ok": True, "commands": list(dict.fromkeys(f"{eid} · {cmd}" for (eid, _c, cmd, _a) in emitted))}
+    return {
+        "ok": True,
+        "commands": list(dict.fromkeys(f"{eid} · {cmd}" for (eid, _c, cmd, _a) in emitted)),
+    }
 
 
 async def _on_check(engine: AutomationEngine, msg) -> None:
@@ -1156,7 +1355,7 @@ async def _on_check(engine: AutomationEngine, msg) -> None:
 async def _on_run(engine: AutomationEngine, msg) -> None:
     try:
         rid = int(json.loads(msg.data)["id"])
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+    except ValueError, KeyError, TypeError, json.JSONDecodeError:
         return
     rule = next((r for r in engine._rules if r.id == rid), None)
     if rule is None:

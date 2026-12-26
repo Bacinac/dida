@@ -26,18 +26,21 @@ class _Pool:
 
 
 def _namespaces(pool: _Pool) -> list[str]:
-    (sql, args), = pool.queries
+    ((sql, args),) = pool.queries
     n = re.search(r"split_part\(entity_id, ':', 1\) = ANY\(\$(\d+)::text\[\]\)", sql)
     assert n, sql
     return args[int(n.group(1)) - 1]
 
 
-@pytest.mark.parametrize("op, args", [
-    ("state", {"prefix": "presence:", "capabilities": ["latitude", "longitude"]}),
-    ("state", {"entity_ids": ["presence:someone"]}),
-    ("entities", {"prefix": "presence:"}),
-    ("entities", {}),
-])
+@pytest.mark.parametrize(
+    "op, args",
+    [
+        ("state", {"prefix": "presence:", "capabilities": ["latitude", "longitude"]}),
+        ("state", {"entity_ids": ["presence:someone"]}),
+        ("entities", {"prefix": "presence:"}),
+        ("entities", {}),
+    ],
+)
 async def test_an_adapter_reads_only_its_own_namespace(op, args):
     pool = _Pool()
     reply = await api.answer(api.Ctx(pool, "root"), "tuya", {"op": op, "args": args})
@@ -47,21 +50,29 @@ async def test_an_adapter_reads_only_its_own_namespace(op, args):
 
 async def test_a_reader_named_in_reads_reaches_that_namespace():
     pool = _Pool()
-    await api.answer(api.Ctx(pool, "root"), "notify",
-                     {"op": "state", "args": {"prefix": "presence:", "capabilities": ["latitude"]}})
+    await api.answer(
+        api.Ctx(pool, "root"),
+        "notify",
+        {"op": "state", "args": {"prefix": "presence:", "capabilities": ["latitude"]}},
+    )
     assert "presence" in _namespaces(pool)
 
 
 async def test_announce_reaches_the_speakers_it_commands():
     pool = _Pool()
-    await api.answer(api.Ctx(pool, "root"), "announce",
-                     {"op": "entities", "args": {"capability": "media_transport"}})
+    await api.answer(
+        api.Ctx(pool, "root"),
+        "announce",
+        {"op": "entities", "args": {"capability": "media_transport"}},
+    )
     assert set(_namespaces(pool)) == {"announce", *identity.COMMANDS["announce"]}
 
 
 async def test_another_adapters_config_is_refused_before_the_database():
     pool = _Pool()
-    reply = await api.answer(api.Ctx(pool, "root"), "tuya", {"op": "config", "args": {"of": "unifi"}})
+    reply = await api.answer(
+        api.Ctx(pool, "root"), "tuya", {"op": "config", "args": {"of": "unifi"}}
+    )
     assert "not open to tuya" in reply["error"]
     assert pool.queries == []
 

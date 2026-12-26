@@ -37,7 +37,7 @@ def takeover() -> dict | None:
         fresh = time.time() - float(verdict["at"]) <= VERDICT_STALE_S
         down = [str(s) for s in verdict["down"]]
         whole = verdict["whole"] is True
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         return {"whole": False, "down": [WATCH]}
     if not fresh:
         return {"whole": False, "down": [*down, WATCH]}

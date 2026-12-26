@@ -6,7 +6,9 @@ from dida_adapter_presence import adapter as runtime
 from dida_adapter_presence.adapter import PresenceAdapter
 
 
-async def test_stationary_valid_reports_keep_coordinate_freshness_without_repeating_location(monkeypatch):
+async def test_stationary_valid_reports_keep_coordinate_freshness_without_repeating_location(
+    monkeypatch,
+):
     adapter = PresenceAdapter()
     adapter._bus = AsyncMock()
     clock = [0]
@@ -23,10 +25,18 @@ async def test_stationary_valid_reports_keep_coordinate_freshness_without_repeat
     assert updates[-1].ts_ns - updates[0].ts_ns > 2 * 3600 * 10**9
 
 
-@pytest.mark.parametrize("values", [
-    {"lat": 91}, {"lon": 181}, {"lat": True}, {"lat": float("nan")},
-    {"acc": float("inf")}, {"acc": -1}, {"acc": 5000},
-])
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"lat": 91},
+        {"lon": 181},
+        {"lat": True},
+        {"lat": float("nan")},
+        {"acc": float("inf")},
+        {"acc": -1},
+        {"acc": 5000},
+    ],
+)
 async def test_invalid_or_coarse_report_cannot_refresh_any_presence_value(values):
     adapter = PresenceAdapter()
     adapter._bus = AsyncMock()

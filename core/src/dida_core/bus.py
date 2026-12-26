@@ -100,7 +100,7 @@ _STREAMS: tuple[tuple[str, list[str]], ...] = (
     (JOURNAL_STREAM, [f"{JOURNAL_SUBJECT}.>"]),
     (LOGS_STREAM, [f"{LOGS_SUBJECT}.>"]),
 )
-_MAX_AGE_S = 48 * 3600          # nothing in a house needs replay older than 2 days
+_MAX_AGE_S = 48 * 3600  # nothing in a house needs replay older than 2 days
 _MAX_BYTES = 512 * 1024 * 1024  # per stream; nats.conf caps the whole store at 4 GB
 
 # Redeliveries before JetStream drops a message. Handlers are idempotent, so the
@@ -167,14 +167,17 @@ def _settler(stream: str, durable: str) -> Settle:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            log.warning("%s failed on %s (%s/%s): %s", kind, subject, stream, durable, exc, exc_info=True)
+            log.warning(
+                "%s failed on %s (%s/%s): %s", kind, subject, stream, durable, exc, exc_info=True
+            )
+
     return settle
 
 
 async def _fetch(sub, batch: int, stream: str, durable: str) -> list:
     try:
         return await sub.fetch(batch, timeout=5)
-    except (TimeoutError, nats.errors.TimeoutError):
+    except TimeoutError, nats.errors.TimeoutError:
         return []  # idle — nothing pending
     except asyncio.CancelledError:
         raise
@@ -184,8 +187,9 @@ async def _fetch(sub, batch: int, stream: str, durable: str) -> list:
         return []
 
 
-async def _admit(msg, decoder: msgspec.msgpack.Decoder, claim: Callable[[Any], str] | None,
-                 settle: Settle) -> object:
+async def _admit(
+    msg, decoder: msgspec.msgpack.Decoder, claim: Callable[[Any], str] | None, settle: Settle
+) -> object:
     """The decoded frame, or _REJECTED once it has been termed."""
     try:
         obj = decoder.decode(msg.data)
@@ -243,7 +247,9 @@ class Bus:
                 password = await asyncio.to_thread(Path(pw_file).read_text)
                 auth = {"user": self._user, "password": password.strip()}
             except OSError as exc:
-                raise RuntimeError(f"bus password not readable at {pw_file} — is the keys service up?") from exc
+                raise RuntimeError(
+                    f"bus password not readable at {pw_file} — is the keys service up?"
+                ) from exc
         self._nc = await nats.connect(
             self._url,
             name=self._name,
@@ -316,7 +322,8 @@ class Bus:
                         continue
                     if isinstance(obj, StateUpdate) and obj.received_ns is None:
                         obj = msgspec.structs.replace(
-                            obj, received_ns=int(msg.metadata.timestamp.timestamp() * 1e9))
+                            obj, received_ns=int(msg.metadata.timestamp.timestamp() * 1e9)
+                        )
                     try:
                         await handler(obj)
                     except asyncio.CancelledError:
@@ -373,8 +380,14 @@ class Bus:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    log.error("batch handler failed (%s/%s, %d msgs, will redeliver): %s",
-                              stream, durable, len(good), exc, exc_info=exc)
+                    log.error(
+                        "batch handler failed (%s/%s, %d msgs, will redeliver): %s",
+                        stream,
+                        durable,
+                        len(good),
+                        exc,
+                        exc_info=exc,
+                    )
                     for msg in good:
                         await settle(lambda m=msg: m.nak(delay=nak_delay), "nak", msg.subject)
                     continue
@@ -393,7 +406,7 @@ class Bus:
         config = ConsumerConfig(
             durable_name=durable,
             ack_policy=AckPolicy.EXPLICIT,
-            ack_wait=60,          # seconds; per-message, ample for a DB txn / CH insert
+            ack_wait=60,  # seconds; per-message, ample for a DB txn / CH insert
             max_deliver=_MAX_DELIVER,
             filter_subject=filter_subject,
         )
@@ -403,11 +416,19 @@ class Bus:
             pass
         else:
             if info.config.filter_subject != filter_subject:
-                await js.add_consumer(stream, config=dataclasses.replace(
-                    info.config, filter_subject=filter_subject))
-                log.warning("jetstream consumer %s/%s refiltered %s -> %s",
-                            stream, durable, info.config.filter_subject, filter_subject)
-        return await js.pull_subscribe(filter_subject, durable=durable, stream=stream, config=config)
+                await js.add_consumer(
+                    stream, config=dataclasses.replace(info.config, filter_subject=filter_subject)
+                )
+                log.warning(
+                    "jetstream consumer %s/%s refiltered %s -> %s",
+                    stream,
+                    durable,
+                    info.config.filter_subject,
+                    filter_subject,
+                )
+        return await js.pull_subscribe(
+            filter_subject, durable=durable, stream=stream, config=config
+        )
 
     async def pending(self, stream: str, durable: str) -> int:
         """This durable's unprocessed backlog (observability; heartbeat lines)."""
@@ -433,7 +454,9 @@ class Bus:
     # --- publish helpers ---------------------------------------------------
 
     async def publish_state(self, update: StateUpdate) -> None:
-        await self.nc.publish(state_subject(update.adapter, update.entity_id), _encoder.encode(update))
+        await self.nc.publish(
+            state_subject(update.adapter, update.entity_id), _encoder.encode(update)
+        )
         self.speaks_for(update.adapter)
 
     async def publish_entity(self, info: EntityInfo) -> None:
@@ -576,9 +599,7 @@ class Bus:
 
         await self.nc.subscribe(namespace_commands(namespace), cb=_cb)
 
-    async def subscribe_events(
-        self, handler: Callable[[StateUpdate], Awaitable[None]]
-    ) -> None:
+    async def subscribe_events(self, handler: Callable[[StateUpdate], Awaitable[None]]) -> None:
         """Subscribe to the validated engine events stream (api/automation side)."""
 
         async def _cb(msg: Msg) -> None:
@@ -600,32 +621,38 @@ class Bus:
         self, handler: Callable[[StateUpdate], Awaitable[None]], *, durable: str
     ) -> asyncio.Task:
         return await self.consume_stream(
-            stream=STATE_STREAM, durable=durable,
+            stream=STATE_STREAM,
+            durable=durable,
             filter_subject=f"{STATE_SUBJECT_PREFIX}.>",
-            decoder=_state_decoder, handler=handler, claim=lambda u: u.adapter,
+            decoder=_state_decoder,
+            handler=handler,
+            claim=lambda u: u.adapter,
         )
 
     async def consume_entity_stream(
         self, handler: Callable[[EntityInfo], Awaitable[None]], *, durable: str
     ) -> asyncio.Task:
         return await self.consume_stream(
-            stream=STATE_STREAM, durable=durable,
+            stream=STATE_STREAM,
+            durable=durable,
             filter_subject=f"{ENTITY_SUBJECT_PREFIX}.>",
-            decoder=_entity_decoder, handler=handler, claim=lambda i: i.adapter,
+            decoder=_entity_decoder,
+            handler=handler,
+            claim=lambda i: i.adapter,
         )
 
     async def consume_events_stream(
         self, handler: Callable[[StateUpdate], Awaitable[None]], *, durable: str
     ) -> asyncio.Task:
         return await self.consume_stream(
-            stream=EVENTS_STREAM, durable=durable,
+            stream=EVENTS_STREAM,
+            durable=durable,
             filter_subject=ENGINE_EVENTS_SUBJECT,
-            decoder=_state_decoder, handler=handler,
+            decoder=_state_decoder,
+            handler=handler,
         )
 
-    async def subscribe_journal(
-        self, handler: Callable[[JournalEvent], Awaitable[None]]
-    ) -> None:
+    async def subscribe_journal(self, handler: Callable[[JournalEvent], Awaitable[None]]) -> None:
         """Live copy of the journal, core NATS. Separate from the durable consumer
         the sink uses: this is for surfaces that want to SEE events happen (the API
         fanning them to open browsers), where a replay after a restart would push
@@ -657,10 +684,13 @@ class Bus:
         batch and acks the batch only once it returns — the same ack-after-durable
         contract, one round trip instead of hundreds."""
         return await self.consume_stream_batched(
-            stream=LOGS_STREAM, durable=durable,
+            stream=LOGS_STREAM,
+            durable=durable,
             filter_subject=f"{LOGS_SUBJECT}.>",
-            decoder=_log_decoder, handler=handler,  # type: ignore[arg-type]
-            claim=lambda r: r.service, batch=batch,
+            decoder=_log_decoder,
+            handler=handler,  # type: ignore[arg-type]
+            claim=lambda r: r.service,
+            batch=batch,
         )
 
     async def consume_journal_stream(
@@ -672,9 +702,11 @@ class Bus:
         """Durable consumer for the device-event journal — at-least-once, acked
         after the row is durable, same discipline as the command audit."""
         return await self.consume_stream(
-            stream=JOURNAL_STREAM, durable=durable,
+            stream=JOURNAL_STREAM,
+            durable=durable,
             filter_subject=f"{JOURNAL_SUBJECT}.>",
-            decoder=_journal_decoder, handler=handler,  # type: ignore[arg-type]
+            decoder=_journal_decoder,
+            handler=handler,  # type: ignore[arg-type]
             claim=lambda e: e.source,
         )
 
@@ -685,7 +717,9 @@ class Bus:
         they stay on the live core subscription (subscribe_commands), where a
         replayed command can never re-execute on a device."""
         return await self.consume_stream(
-            stream=COMMANDS_STREAM, durable=durable,
+            stream=COMMANDS_STREAM,
+            durable=durable,
             filter_subject=f"{COMMAND_SUBJECT_PREFIX}.>",
-            decoder=_command_decoder, handler=handler,
+            decoder=_command_decoder,
+            handler=handler,
         )

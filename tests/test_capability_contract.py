@@ -7,6 +7,7 @@ Run inside any DIDA image (dida_core installed):
 Asserts the string refinements (choices / pattern / JSON), write-only rejection,
 and command-argument validation accept legitimate values and reject bad ones.
 """
+
 import pytest
 from dida_core.capabilities import (
     CapabilityError,
@@ -19,15 +20,24 @@ from dida_core.capabilities import (
 def test_validate_state_accepts_legitimate_values():
     # legitimate values (union of what the midea + esphome adapters emit) must pass
     for cap, val in [
-        ("hvac_mode", "cool"), ("hvac_mode", "heat_cool"),
-        ("fan_mode", "silent"), ("fan_mode", "medium"),
-        ("media_transport", "buffering"), ("mower", "starting"),
-        ("color_rgb", "#a1b2c3"), ("enum_options", '["a","b"]'),
+        ("hvac_mode", "cool"),
+        ("hvac_mode", "heat_cool"),
+        ("fan_mode", "silent"),
+        ("fan_mode", "medium"),
+        ("media_transport", "buffering"),
+        ("mower", "starting"),
+        ("color_rgb", "#a1b2c3"),
+        ("enum_options", '["a","b"]'),
         ("media_queue", '{"items":[],"current":0}'),
         ("media_queue", ""),  # "" = cleared (wire convention for blanking metadata)
-        ("temperature", 21.5), ("brightness", 100),
-        ("corner", "baba:gate"), ("corner", "opus:movie:7"), ("corner", ""),
-        ("corner_state", "playing"), ("corner_error", "asleep"), ("corner_sound", True),
+        ("temperature", 21.5),
+        ("brightness", 100),
+        ("corner", "baba:gate"),
+        ("corner", "opus:movie:7"),
+        ("corner", ""),
+        ("corner_state", "playing"),
+        ("corner_error", "asleep"),
+        ("corner_sound", True),
     ]:
         validate_state(cap, val)
 
@@ -35,13 +45,21 @@ def test_validate_state_accepts_legitimate_values():
 def test_validate_state_rejects_bad_values():
     # bad values must be rejected (fail loud)
     for cap, val in [
-        ("hvac_mode", "colling"), ("fan_mode", "turbo"),
-        ("media_transport", "playing_ad"), ("color_rgb", "banana"),
-        ("color_rgb", "#12"), ("enum_options", "not json{"),
-        ("media_queue", "{bad"), ("notify", "x"), ("press", "x"),
+        ("hvac_mode", "colling"),
+        ("fan_mode", "turbo"),
+        ("media_transport", "playing_ad"),
+        ("color_rgb", "banana"),
+        ("color_rgb", "#12"),
+        ("enum_options", "not json{"),
+        ("media_queue", "{bad"),
+        ("notify", "x"),
+        ("press", "x"),
         # a corner names a source; an address with a credential in it is not one
-        ("corner", "http://user:pw@192.0.2.1/api/stream.mp4"), ("corner", "baba:gate x"),
-        ("corner", "baba:" + "g" * 200), ("corner_state", "buffering"), ("corner_error", "boom"),
+        ("corner", "http://user:pw@192.0.2.1/api/stream.mp4"),
+        ("corner", "baba:gate x"),
+        ("corner", "baba:" + "g" * 200),
+        ("corner_state", "buffering"),
+        ("corner_error", "boom"),
     ]:
         with pytest.raises(CapabilityError):
             validate_state(cap, val)
@@ -140,7 +158,7 @@ def test_setter_command():
     setter_is("hvac_mode", "cool", ("set_hvac_mode", {"value": "cool"}))
     setter_is("target_temperature", 21.5, ("set_temperature", {"value": 21.5}))
     # Sensors + momentary verbs have no settable state → excluded from scenes.
-    setter_is("temperature", 20.0, None)   # the ambient READ sensor, not the setpoint
+    setter_is("temperature", 20.0, None)  # the ambient READ sensor, not the setpoint
     setter_is("occupancy", True, None)
     setter_is("illuminance", 42, None)
     setter_is("press", "x", None)
@@ -216,9 +234,20 @@ def test_every_sender_gets_the_devices_own_limits():
 
     pool = _Options('{"min": 0, "max": 40}')
     with pytest.raises(CapabilityError):
-        asyncio.run(prepare_command(pool, "mqtt:boiler", "number", "set_value",
-                                    {"value": 1e308}, source="automation:1:x"))
+        asyncio.run(
+            prepare_command(
+                pool,
+                "mqtt:boiler",
+                "number",
+                "set_value",
+                {"value": 1e308},
+                source="automation:1:x",
+            )
+        )
     assert pool.asked == [("mqtt:boiler", "number_options")]
-    cmd = asyncio.run(prepare_command(pool, "mqtt:boiler", "number", "set_value",
-                                      {"value": 21}, source="automation:1:x"))
+    cmd = asyncio.run(
+        prepare_command(
+            pool, "mqtt:boiler", "number", "set_value", {"value": 21}, source="automation:1:x"
+        )
+    )
     assert (cmd.entity_id, cmd.args, cmd.source) == ("mqtt:boiler", {"value": 21}, "automation:1:x")

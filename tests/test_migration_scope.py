@@ -35,10 +35,32 @@ MIGRATIONS = ROOT / "db" / "migrations"
 # A concrete device, named by an adapter that discovers real hardware. `esphome:`
 # alone is a namespace; `esphome:203_0_113_35` is one node on one LAN.
 _DEVICE_NAMESPACES = (
-    "esphome", "shelly", "tuya", "baba", "mqtt", "govee", "broadlink", "frigate",
-    "cast", "dlna", "denon", "heos", "harmony", "androidtv", "volumio", "landroid",
-    "roidmi", "midea", "panasonic", "smartthings", "iammeter", "unifi", "dreame",
-    "samsung", "samsungtv", "opus",
+    "esphome",
+    "shelly",
+    "tuya",
+    "baba",
+    "mqtt",
+    "govee",
+    "broadlink",
+    "frigate",
+    "cast",
+    "dlna",
+    "denon",
+    "heos",
+    "harmony",
+    "androidtv",
+    "volumio",
+    "landroid",
+    "roidmi",
+    "midea",
+    "panasonic",
+    "smartthings",
+    "iammeter",
+    "unifi",
+    "dreame",
+    "samsung",
+    "samsungtv",
+    "opus",
 )
 _ENTITY = re.compile(rf"\b({'|'.join(_DEVICE_NAMESPACES)}):[a-z0-9_]+", re.I)
 # Row identity in a table that holds an installation's own content.
@@ -57,8 +79,7 @@ _NAMED_ROW = re.compile(r"\b(automations|scenes)\b[^;]{0,400}?\bname\s*=\s*'", r
 # translated strings contain them mid-sentence ("Any HEOS device; empty =
 # auto-discovery."), so a naive match ends the statement 170 rows early and the
 # rest of the seed is scanned as if it were an UPDATE.
-_TRANSLATION_INSERT = re.compile(
-    r"INSERT\s+INTO\s+translations\b.*?;\s*$", re.I | re.S | re.M)
+_TRANSLATION_INSERT = re.compile(r"INSERT\s+INTO\s+translations\b.*?;\s*$", re.I | re.S | re.M)
 
 
 def _code(sql: str) -> str:
@@ -112,8 +133,11 @@ def test_generic_data_migrations_are_still_allowed():
     migrations do write to `entities`/`automations` — over a column, for every
     row, on any installation. Flagging those would push people to hand-run SQL
     instead, which is worse: the same edit with no record that it happened."""
-    allowed = [p for p in _migrations()
-               if re.search(r"\bUPDATE\s+(entities|automations)\b", _code(p.read_text()), re.I)]
+    allowed = [
+        p
+        for p in _migrations()
+        if re.search(r"\bUPDATE\s+(entities|automations)\b", _code(p.read_text()), re.I)
+    ]
     assert allowed, "expected the generic data migrations to still be here"
     for p in allowed:
         assert not _offences(p.read_text()), p.name

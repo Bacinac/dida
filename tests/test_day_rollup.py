@@ -23,8 +23,13 @@ async def ch():
     client = await ch_client()
     for table in ("state_history_1d_mv", "state_history_1h_mv"):
         await client.command(f"DROP VIEW IF EXISTS {table}")
-    for table in ("state_history", "state_history_1h", "state_history_1d",
-                  "state_history_1d_rebucket", "ch_schema_migrations"):
+    for table in (
+        "state_history",
+        "state_history_1h",
+        "state_history_1d",
+        "state_history_1d_rebucket",
+        "ch_schema_migrations",
+    ):
         await client.command(f"DROP TABLE IF EXISTS {table}")
     await apply_ch_migrations(client, MIGRATIONS)
     yield client
@@ -36,29 +41,40 @@ def _at(text: str) -> datetime:
 
 
 async def _write(ch, entity_id: str, rows: list[tuple[str, float]]) -> None:
-    await ch.insert("state_history",
-                    [[_at(ts), entity_id, "energy", "test", v, None] for ts, v in rows],
-                    column_names=COLUMNS)
+    await ch.insert(
+        "state_history",
+        [[_at(ts), entity_id, "energy", "test", v, None] for ts, v in rows],
+        column_names=COLUMNS,
+    )
 
 
 async def _days(ch, entity_id: str) -> dict[date, float]:
     res = await ch.query(
         "SELECT toDate(bucket, {tz:String}) AS d, argMaxMerge(last_v) FROM state_history_1d "
         "WHERE entity_id = {e:String} GROUP BY d ORDER BY d",
-        parameters={"tz": ZG, "e": entity_id})
+        parameters={"tz": ZG, "e": entity_id},
+    )
     return {d: v for d, v in res.result_rows}
 
 
 async def _comment(ch, name: str) -> str:
-    res = await ch.query("SELECT comment FROM system.tables WHERE database = currentDatabase() "
-                         "AND name = {n:String}", parameters={"n": name})
+    res = await ch.query(
+        "SELECT comment FROM system.tables WHERE database = currentDatabase() "
+        "AND name = {n:String}",
+        parameters={"n": name},
+    )
     return res.result_rows[0][0]
 
 
 # 22:00Z on the 19th is local midnight on the 20th (CEST); 22:30Z on the 20th is
 # 00:30 on the 21st.
-METER = [("2026-09-19 00:00:00", 8.0), ("2026-09-19 22:00:00", 9.0), ("2026-09-20 21:30:00", 10.0),
-         ("2026-09-20 22:30:00", 11.0), ("2026-09-21 12:00:00", 15.0)]
+METER = [
+    ("2026-09-19 00:00:00", 8.0),
+    ("2026-09-19 22:00:00", 9.0),
+    ("2026-09-20 21:30:00", 10.0),
+    ("2026-09-20 22:30:00", 11.0),
+    ("2026-09-21 12:00:00", 15.0),
+]
 LOCAL_DAYS = {date(2026, 9, 19): 8.0, date(2026, 9, 20): 10.0, date(2026, 9, 21): 15.0}
 
 
@@ -107,7 +123,12 @@ async def test_a_zone_change_re_cuts_again(ch):
     await _write(ch, "m:move", METER)
     await apply_house_day(ch, ZG)
     await apply_house_day(ch, "UTC")
-    res = await ch.query("SELECT toDate(bucket, 'UTC') AS d, argMaxMerge(last_v) FROM state_history_1d "
-                         "WHERE entity_id = 'm:move' GROUP BY d ORDER BY d")
-    assert dict(res.result_rows) == {date(2026, 9, 19): 9.0, date(2026, 9, 20): 11.0,
-                                     date(2026, 9, 21): 15.0}
+    res = await ch.query(
+        "SELECT toDate(bucket, 'UTC') AS d, argMaxMerge(last_v) FROM state_history_1d "
+        "WHERE entity_id = 'm:move' GROUP BY d ORDER BY d"
+    )
+    assert dict(res.result_rows) == {
+        date(2026, 9, 19): 9.0,
+        date(2026, 9, 20): 11.0,
+        date(2026, 9, 21): 15.0,
+    }

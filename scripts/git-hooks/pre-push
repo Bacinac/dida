@@ -11,6 +11,7 @@ if [ -n "$GATE" ]; then
 else
     case "$2" in
         *[:/][Bb]acinac/*) echo "✗ $2 is the owner's and this clone has no publicgate.command — push blocked" >&2; exit 1 ;;
+        *) ;;
     esac
 fi
 

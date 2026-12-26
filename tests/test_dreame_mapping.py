@@ -10,6 +10,7 @@ polls, fault extraction), the suction vocabulary round-trip, and the parts of th
 cloud client that decide WHERE a command lands — the per-device endpoint shard and
 the label re-attachment a property read depends on.
 """
+
 import pytest
 from dida_adapter_dreame.cloud import DreameCloud, DreameCloudError
 from dida_adapter_dreame.mapping import (
@@ -26,20 +27,37 @@ def _r(did, value, code=0):
 
 # --- status_caps ---------------------------------------------------------------
 
+
 def test_status_caps_full_poll():
-    caps, fault = status_caps([
-        _r("state", 1), _r("error_code", 0), _r("battery_level", 82),
-        _r("charging_status", 2), _r("suction_level", 1),
-    ])
+    caps, fault = status_caps(
+        [
+            _r("state", 1),
+            _r("error_code", 0),
+            _r("battery_level", 82),
+            _r("charging_status", 2),
+            _r("suction_level", 1),
+        ]
+    )
     assert caps == {"vacuum": "cleaning", "battery": 82.0, "enum": "basic"}
     assert fault is None, "no fault while the state is not 'error'"
 
 
 def test_status_caps_state_vocabulary():
-    for raw, canonical in [(1, "cleaning"), (2, "idle"), (3, "paused"), (4, "error"),
-                           (5, "returning"), (6, "charging"), (7, "cleaning"),
-                           (8, "docked"), (9, "docked"), (10, "returning"),
-                           (12, "cleaning"), (13, "docked"), (17, "returning")]:
+    for raw, canonical in [
+        (1, "cleaning"),
+        (2, "idle"),
+        (3, "paused"),
+        (4, "error"),
+        (5, "returning"),
+        (6, "charging"),
+        (7, "cleaning"),
+        (8, "docked"),
+        (9, "docked"),
+        (10, "returning"),
+        (12, "cleaning"),
+        (13, "docked"),
+        (17, "returning"),
+    ]:
         caps, _ = status_caps([_r("state", raw)])
         assert caps["vacuum"] == canonical, f"state {raw} → {canonical}"
     caps, _ = status_caps([_r("state", 999)])
@@ -86,6 +104,7 @@ def test_suction_vocabulary_round_trip():
 
 
 # --- cloud client --------------------------------------------------------------
+
 
 def test_bind_shards_the_command_endpoint():
     cloud = DreameCloud("a@b.c", "x", "eu")
@@ -149,8 +168,9 @@ def test_action_requires_a_successful_operation_result(monkeypatch, result):
         cloud.action(2, 1)
 
 
-@pytest.mark.parametrize("result", [None, [], [{}], [{"code": -704030013}],
-                                    [{"code": 0}, {"code": -1}]])
+@pytest.mark.parametrize(
+    "result", [None, [], [{}], [{"code": -704030013}], [{"code": 0}, {"code": -1}]]
+)
 def test_set_property_requires_exactly_one_successful_result(monkeypatch, result):
     cloud = DreameCloud("a@b.c", "x", "eu")
     monkeypatch.setattr(cloud, "_send", lambda *args: result)
@@ -168,37 +188,52 @@ def test_successful_operations_are_accepted(monkeypatch):
 
 # --- the extras: consumables, station, job ------------------------------------
 
+
 def test_every_extra_is_polled_and_uniquely_named():
     from dida_adapter_dreame.mapping import EXTRA_PROPS, EXTRAS
+
     assert len(EXTRA_PROPS) == len(EXTRAS)
     assert len({e.entity for e in EXTRAS}) == len(EXTRAS), "two extras would share an entity id"
     assert len({(e.siid, e.piid) for e in EXTRAS}) == len(EXTRAS), "the same property read twice"
     for extra in EXTRAS:
-        assert bool(extra.values) == (extra.capability in ("enum", "text")), \
+        assert bool(extra.values) == (extra.capability in ("enum", "text")), (
             f"{extra.entity}: a worded reading needs a vocabulary, a number must not have one"
-        assert extra.capability != "enum" or extra.writable or extra.entity in ("dust_bag",
-            "clean_water", "dirty_water", "detergent"), \
-            f"{extra.entity}: a read-only reading must not be published as a settable enum"
+        )
+        assert (
+            extra.capability != "enum"
+            or extra.writable
+            or extra.entity in ("dust_bag", "clean_water", "dirty_water", "detergent")
+        ), f"{extra.entity}: a read-only reading must not be published as a settable enum"
 
 
 def test_extra_caps_maps_wear_parts_and_station():
     from dida_adapter_dreame.mapping import extra_caps
-    out = extra_caps([
-        {"did": "main_brush_left", "code": 0, "value": 100},
-        {"did": "filter_left", "code": 0, "value": 63},
-        {"did": "dust_bag_status", "code": 0, "value": 0},
-        {"did": "clean_water_tank_status", "code": 0, "value": 2},
-        {"did": "self_wash_base_status", "code": 0, "value": 1},
-    ])
-    assert out == {"main_brush": 100.0, "filter": 63.0, "dust_bag": "ok",
-                   "clean_water": "low", "station": "washing"}
+
+    out = extra_caps(
+        [
+            {"did": "main_brush_left", "code": 0, "value": 100},
+            {"did": "filter_left", "code": 0, "value": 63},
+            {"did": "dust_bag_status", "code": 0, "value": 0},
+            {"did": "clean_water_tank_status", "code": 0, "value": 2},
+            {"did": "self_wash_base_status", "code": 0, "value": 1},
+        ]
+    )
+    assert out == {
+        "main_brush": 100.0,
+        "filter": 63.0,
+        "dust_bag": "ok",
+        "clean_water": "low",
+        "station": "washing",
+    }
 
 
 def test_extra_caps_skips_what_the_robot_did_not_answer():
     from dida_adapter_dreame.mapping import extra_caps
+
     assert extra_caps([{"did": "filter_left", "code": -4004, "value": None}]) == {}
-    assert extra_caps([{"did": "dust_bag_status", "code": 0, "value": 77}]) == {}, \
+    assert extra_caps([{"did": "dust_bag_status", "code": 0, "value": 77}]) == {}, (
         "a raw value outside the vocabulary is dropped, not published as a number"
+    )
     assert extra_caps([{"did": "not_ours", "code": 0, "value": 1}]) == {}
 
 
@@ -206,11 +241,15 @@ def test_cleaning_time_is_published_in_seconds():
     # The robot counts minutes; the `duration` capability is seconds, and a
     # 40-minute run shown as 40 seconds would make every history chart wrong.
     from dida_adapter_dreame.mapping import extra_caps
-    assert extra_caps([{"did": "cleaning_time", "code": 0, "value": 40}]) == {"cleaning_time": 2400.0}
+
+    assert extra_caps([{"did": "cleaning_time", "code": 0, "value": 40}]) == {
+        "cleaning_time": 2400.0
+    }
 
 
 def test_station_vocabulary_has_no_duplicates():
     from dida_adapter_dreame.mapping import EXTRAS, extra_options
+
     station = next(e for e in EXTRAS if e.entity == "station")
     options = extra_options(station)
     assert options == list(dict.fromkeys(options)), "the picker would list the same word twice"
@@ -219,19 +258,24 @@ def test_station_vocabulary_has_no_duplicates():
 
 def test_water_level_round_trip():
     from dida_adapter_dreame.mapping import extra_caps, water_volume_id
+
     for option in ("low", "medium", "high"):
         raw = water_volume_id(option)
         assert raw is not None
-        assert extra_caps([{"did": "water_volume", "code": 0, "value": raw}]) == {"water_volume": option}
+        assert extra_caps([{"did": "water_volume", "code": 0, "value": raw}]) == {
+            "water_volume": option
+        }
     assert water_volume_id("drenched") is None
 
 
 # --- the packed cleaning mode -------------------------------------------------
 
+
 def test_the_reported_zero_means_vacuum_and_mop_together():
     # The live robot reports 5120. Read naively that is "sweeping"; the low bits are
     # swapped on a machine whose mop pad lifts, so it is in fact both jobs at once.
     from dida_adapter_dreame.mapping import cleaning_mode_name
+
     assert cleaning_mode_name(5120) == "sweeping and mopping"
     assert cleaning_mode_name(5122) == "sweeping"
     assert cleaning_mode_name(5121) == "mopping"
@@ -243,7 +287,8 @@ def test_writing_a_mode_keeps_every_other_packed_setting():
     # The same integer carries how often the mop goes back to be washed (byte 1) and
     # the mopping route (byte 2). Changing "also mop" must not reset either.
     from dida_adapter_dreame.mapping import CLEANING_MODES, cleaning_mode_packed
-    packed = (3 << 16) | (20 << 8) | 0     # route 3, self-clean 20, both jobs
+
+    packed = (3 << 16) | (20 << 8) | 0  # route 3, self-clean 20, both jobs
     for option in CLEANING_MODES:
         out = cleaning_mode_packed(packed, option)
         assert out is not None
@@ -254,6 +299,7 @@ def test_writing_a_mode_keeps_every_other_packed_setting():
 
 def test_cleaning_mode_round_trips_through_the_packing():
     from dida_adapter_dreame.mapping import CLEANING_MODES, cleaning_mode_name, cleaning_mode_packed
+
     for option in CLEANING_MODES:
         assert cleaning_mode_name(cleaning_mode_packed(5120, option)) == option
 
@@ -262,15 +308,19 @@ def test_the_station_is_read_only_text_not_a_picker():
     """It reports what the base is doing; it takes no orders. As an `enum` the UI
     would render a picker whose choices the adapter has no way to honour."""
     from dida_adapter_dreame.mapping import EXTRAS, extra_caps
+
     station = next(e for e in EXTRAS if e.entity == "station")
     assert station.capability == "text"
-    assert extra_caps([{"did": "self_wash_base_status", "code": 0, "value": 2}]) == {"station": "drying"}
+    assert extra_caps([{"did": "self_wash_base_status", "code": 0, "value": 2}]) == {
+        "station": "drying"
+    }
 
 
 def test_the_mode_rides_on_the_robot_itself_not_a_side_entity():
     """It is a setting in the same rank as the suction level, so it belongs to the
     same entity — a separate entity would put it off the robot's card."""
     from dida_adapter_dreame.adapter import _CAPS
+
     assert "vacuum_mode" in _CAPS and "vacuum_mode_options" in _CAPS
     assert "enum" in _CAPS, "the suction level keeps its slot"
 
@@ -278,9 +328,10 @@ def test_the_mode_rides_on_the_robot_itself_not_a_side_entity():
 def test_every_mode_we_publish_is_in_the_canonical_vocabulary():
     from dida_adapter_dreame.mapping import CLEANING_MODES
     from dida_core.capabilities import CAPABILITIES, CapabilityKind
-    assert set(CLEANING_MODES) <= set(CAPABILITIES[CapabilityKind.VACUUM_MODE].choices), \
-        "a mode the core would reject at the boundary"
 
+    assert set(CLEANING_MODES) <= set(CAPABILITIES[CapabilityKind.VACUUM_MODE].choices), (
+        "a mode the core would reject at the boundary"
+    )
 
 
 def test_the_adapter_says_out_loud_whether_the_plan_is_linked():
@@ -294,9 +345,8 @@ def test_the_adapter_says_out_loud_whether_the_plan_is_linked():
     assert hasattr(DreameAdapter, "_publish_link")
 
 
-
-
 # --- the map laid over the plan -----------------------------------------------
+
 
 def _map_bytes(w=4, h=4, cells=None, extra=None):
     import base64
@@ -305,11 +355,11 @@ def _map_bytes(w=4, h=4, cells=None, extra=None):
     import zlib
 
     header = bytearray(27)
-    _struct.pack_into("<h", header, 17, 50)     # 50 mm per cell
+    _struct.pack_into("<h", header, 17, 50)  # 50 mm per cell
     _struct.pack_into("<h", header, 19, w)
     _struct.pack_into("<h", header, 21, h)
-    _struct.pack_into("<h", header, 23, 0)      # origin x
-    _struct.pack_into("<h", header, 25, 0)      # origin y
+    _struct.pack_into("<h", header, 23, 0)  # origin x
+    _struct.pack_into("<h", header, 25, 0)  # origin y
     # Default: every cell driven, so the crop is the whole canvas and a geometry
     # test measures the transform rather than the cropping.
     grid = bytearray(cells if cells is not None else bytes([1]) * (w * h))
@@ -320,9 +370,10 @@ def _map_bytes(w=4, h=4, cells=None, extra=None):
 
 def test_rooms_come_out_of_the_grid_with_their_middles():
     from dida_adapter_dreame.area import decode_map
+
     cells = bytearray(16)
     cells[0] = cells[1] = 1
-    cells[15] = 2 | 0x80                        # a wall cell belongs to no room
+    cells[15] = 2 | 0x80  # a wall cell belongs to no room
     frame = decode_map(_map_bytes(cells=cells, extra={"seg_inf": {"1": {"type": 4}}}))
     assert [r.id for r in frame.rooms] == [1]
     assert frame.room(1).name == "Kitchen" and frame.room(1).centre == (25.0, 0.0)
@@ -331,14 +382,16 @@ def test_rooms_come_out_of_the_grid_with_their_middles():
 
 def test_a_plan_point_lands_where_the_picture_was_dragged():
     from dida_adapter_dreame.area import Placement, decode_map
-    frame = decode_map(_map_bytes())             # 4x4 cells of 50 mm = 200 x 200 mm
-    laid = Placement(x=10, y=10, w=20)           # a 20 %-wide box at 10,10
+
+    frame = decode_map(_map_bytes())  # 4x4 cells of 50 mm = 200 x 200 mm
+    laid = Placement(x=10, y=10, w=20)  # a 20 %-wide box at 10,10
     assert laid.to_map((20.0, 20.0), frame) == (100.0, 100.0), "its middle is the map's middle"
     assert laid.to_map((10.0, 10.0), frame) == (0.0, 0.0), "its corner is the map's corner"
 
 
 def test_mirroring_flips_only_the_one_axis():
     from dida_adapter_dreame.area import Placement, decode_map
+
     frame = decode_map(_map_bytes())
     plain = Placement(x=0, y=0, w=20)
     flipped = Placement(x=0, y=0, w=20, mirrored=True)
@@ -348,6 +401,7 @@ def test_mirroring_flips_only_the_one_axis():
 
 def test_turning_the_picture_turns_the_translation():
     from dida_adapter_dreame.area import Placement, decode_map
+
     frame = decode_map(_map_bytes())
     turned = Placement(x=0, y=0, w=20, rotation=180)
     x, y = turned.to_map((5.0, 5.0), frame)
@@ -356,8 +410,9 @@ def test_turning_the_picture_turns_the_translation():
 
 def test_a_drawn_area_becomes_the_rectangle_the_robot_expects():
     from dida_adapter_dreame.area import Placement, decode_map, zone_for
+
     frame = decode_map(_map_bytes(w=40, h=40))  # 40 x 40 cells of 50 mm = 2 x 2 m
-    laid = Placement(x=0, y=0, w=20)            # the whole map drawn 20 % wide
+    laid = Placement(x=0, y=0, w=20)  # the whole map drawn 20 % wide
     drawn = zone_for(laid, frame, (2.0, 2.0), (18.0, 14.0))
     assert drawn == [200, 200, 1800, 1400], "both corners translated, then normalised"
 
@@ -366,16 +421,20 @@ def test_the_corners_are_normalised_after_the_map_is_turned_or_mirrored():
     """Drawing right-to-left, or over a mirrored map, must still hand the robot a
     rectangle written left-top to right-bottom in ITS frame."""
     from dida_adapter_dreame.area import Placement, decode_map, zone_for
+
     frame = decode_map(_map_bytes(w=40, h=40))
-    for laid in (Placement(x=0, y=0, w=20),
-                 Placement(x=0, y=0, w=20, mirrored=True),
-                 Placement(x=0, y=0, w=20, rotation=180)):
+    for laid in (
+        Placement(x=0, y=0, w=20),
+        Placement(x=0, y=0, w=20, mirrored=True),
+        Placement(x=0, y=0, w=20, rotation=180),
+    ):
         zone = zone_for(laid, frame, (18.0, 14.0), (2.0, 2.0))
         assert zone[0] < zone[2] and zone[1] < zone[3], f"{laid} produced an inside-out box"
 
 
 def test_a_patch_is_never_smaller_than_the_robot_accepts():
     from dida_adapter_dreame.area import MIN_ZONE_MM, Placement, decode_map, zone_for
+
     frame = decode_map(_map_bytes())
     zone = zone_for(Placement(x=0, y=0, w=20), frame, (10.0, 10.0), (10.05, 10.05))
     assert zone[2] - zone[0] >= MIN_ZONE_MM and zone[3] - zone[1] >= MIN_ZONE_MM
@@ -383,14 +442,16 @@ def test_a_patch_is_never_smaller_than_the_robot_accepts():
 
 def test_an_area_bigger_than_the_robot_takes_is_refused():
     from dida_adapter_dreame.area import MapError, Placement, decode_map, zone_for
+
     frame = decode_map(_map_bytes())
-    laid = Placement(x=0, y=0, w=0.2)          # the map drawn tiny: a small drag covers metres
+    laid = Placement(x=0, y=0, w=0.2)  # the map drawn tiny: a small drag covers metres
     with pytest.raises(MapError, match="larger"):
         zone_for(laid, frame, (0.0, 0.0), (20.0, 20.0))
 
 
 def test_an_unreadable_placement_is_loud_and_an_empty_one_is_simply_absent():
     from dida_adapter_dreame.area import MapError, Placement
+
     assert Placement.load("") is None
     with pytest.raises(MapError):
         Placement.load("{not json")
@@ -400,10 +461,11 @@ def test_an_unreadable_placement_is_loud_and_an_empty_one_is_simply_absent():
 
 def test_the_map_renders_as_a_png_with_rooms_and_walls():
     from dida_adapter_dreame.area import render
+
     cells = bytearray(16)
     cells[0] = 1
     cells[5] = 2
-    cells[10] = 0x80                             # wall
+    cells[10] = 0x80  # wall
     png, frame = render(_map_bytes(cells=cells))
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 60
     # cells at (0,0), (1,1) and (2,2) → the picture is their bounding box, not the canvas
@@ -415,7 +477,7 @@ def test_the_picture_is_cropped_to_what_the_robot_has_seen():
     edges cannot be lined up by eye — you would be sizing the padding."""
     from dida_adapter_dreame.area import decode_map
 
-    cells = bytearray(16)      # a 4x4 canvas with one cell driven, at (2, 1)
+    cells = bytearray(16)  # a 4x4 canvas with one cell driven, at (2, 1)
     cells[1 * 4 + 2] = 1
     frame = decode_map(_map_bytes(cells=cells, extra={"seg_inf": {"1": {"type": 1}}}))
     assert (frame.width, frame.height) == (1, 1), "cropped to the driven cell"
@@ -425,11 +487,13 @@ def test_the_picture_is_cropped_to_what_the_robot_has_seen():
 
 def test_a_map_with_nothing_driven_says_so():
     from dida_adapter_dreame.area import MapError, decode_map
+
     with pytest.raises(MapError, match="empty"):
         decode_map(_map_bytes(cells=bytearray(16)))
 
 
 # --- the robot while it works -------------------------------------------------
+
 
 def _frame_message(robot=(1000, -2000), heading=90, track="l1000,-2000", areas=None):
     import base64
@@ -441,18 +505,23 @@ def _frame_message(robot=(1000, -2000), heading=90, track="l1000,-2000", areas=N
     _struct.pack_into("<h", header, 5, robot[0])
     _struct.pack_into("<h", header, 7, robot[1])
     _struct.pack_into("<h", header, 9, heading)
-    _struct.pack_into("<h", header, 11, -6)      # charger x
-    _struct.pack_into("<h", header, 13, 459)     # charger y
+    _struct.pack_into("<h", header, 11, -6)  # charger x
+    _struct.pack_into("<h", header, 13, 459)  # charger y
     _struct.pack_into("<h", header, 17, 50)
-    _struct.pack_into("<h", header, 19, 0)       # a live frame carries no grid of its own
+    _struct.pack_into("<h", header, 19, 0)  # a live frame carries no grid of its own
     _struct.pack_into("<h", header, 21, 0)
     tail = {"timestamp_ms": 1700, "tr": track}
     if areas is not None:
         tail["da2"] = {"areas": areas}
     body = bytes(header) + _json.dumps(tail).encode()
     packed = base64.urlsafe_b64encode(zlib.compress(body)).decode()
-    return _json.dumps({"id": 1, "did": -1,
-                        "data": {"params": [{"did": "-1", "siid": 6, "piid": 1, "value": packed}]}}).encode()
+    return _json.dumps(
+        {
+            "id": 1,
+            "did": -1,
+            "data": {"params": [{"did": "-1", "siid": 6, "piid": 1, "value": packed}]},
+        }
+    ).encode()
 
 
 def test_a_live_frame_gives_position_heading_and_the_area_it_was_sent_to():
@@ -462,7 +531,9 @@ def test_a_live_frame_gives_position_heading_and_the_area_it_was_sent_to():
     assert apply_frame(live, _frame_message(areas=[[4429, -3866, 6402, -593, 1, 1, 3]]))
     assert live.robot == (1000, -2000) and live.heading == 90
     assert live.charger == (-6, 459)
-    assert live.areas == [[4429, -3866, 6402, -593]], "the extras after the corners are not the area"
+    assert live.areas == [[4429, -3866, 6402, -593]], (
+        "the extras after the corners are not the area"
+    )
 
 
 def test_the_track_accumulates_and_does_not_repeat_itself():
@@ -470,7 +541,7 @@ def test_the_track_accumulates_and_does_not_repeat_itself():
 
     live = Live()
     apply_frame(live, _frame_message(robot=(10, 10), track="l10,10"))
-    apply_frame(live, _frame_message(robot=(20, 20), track="l10,10"))   # same point again
+    apply_frame(live, _frame_message(robot=(20, 20), track="l10,10"))  # same point again
     apply_frame(live, _frame_message(robot=(30, 30), track="l30,30"))
     assert live.track == [(10, 10), (30, 30)]
     live.clear_track()
@@ -492,8 +563,11 @@ def test_an_ordinary_property_push_is_not_mistaken_for_a_frame():
 def test_the_broker_wants_a_client_id_of_its_own_shape():
     """Credentials alone are refused as unauthorized — the NAME is what it checks."""
     from dida_adapter_dreame.live import client_id
-    assert client_id("VN771122", "10000.mt.eu.iot.dreame.tech", "ABCDEF") \
+
+    assert (
+        client_id("VN771122", "10000.mt.eu.iot.dreame.tech", "ABCDEF")
         == "p_VN771122_ABCDEF_10000.mt.eu.iot.dreame.tech"
+    )
 
 
 def test_an_acknowledgement_on_the_same_topic_does_not_end_the_subscription():
@@ -504,15 +578,18 @@ def test_an_acknowledgement_on_the_same_topic_does_not_end_the_subscription():
     from dida_adapter_dreame.live import Live, apply_frame
 
     live = Live()
-    for payload in (_json.dumps({"data": "ok"}).encode(),
-                    _json.dumps({"data": {"params": "ok"}}).encode(),
-                    _json.dumps({"data": {"params": ["ok"]}}).encode(),
-                    _json.dumps(["not", "an", "object"]).encode()):
+    for payload in (
+        _json.dumps({"data": "ok"}).encode(),
+        _json.dumps({"data": {"params": "ok"}}).encode(),
+        _json.dumps({"data": {"params": ["ok"]}}).encode(),
+        _json.dumps(["not", "an", "object"]).encode(),
+    ):
         assert not apply_frame(live, payload)
     assert live.robot is None
 
 
 # --- a house with more than one storey -----------------------------------------
+
 
 def _two_maps(current=8):
     import base64
@@ -532,9 +609,15 @@ def _two_maps(current=8):
         body = bytes(header) + bytes([fill]) * 16 + b"{}"
         return base64.urlsafe_b64encode(zlib.compress(body)).decode()
 
-    return _json.dumps({"curr_id": current, "mapstr": [
-        {"id": 1, "name": "Downstairs", "map": one(1, (-9, 468))},
-        {"id": 0, "name": "Upstairs", "map": one(2, (452, -9))}]}).encode()
+    return _json.dumps(
+        {
+            "curr_id": current,
+            "mapstr": [
+                {"id": 1, "name": "Downstairs", "map": one(1, (-9, 468))},
+                {"id": 0, "name": "Upstairs", "map": one(2, (452, -9))},
+            ],
+        }
+    ).encode()
 
 
 def test_the_map_read_is_the_one_whose_dock_the_robot_reports():
@@ -557,8 +640,10 @@ def test_the_map_read_is_the_one_whose_dock_the_robot_reports():
 def test_each_map_keeps_its_own_arrangement():
     from dida_adapter_dreame.area import Placement
 
-    store = '{"Downstairs": {"x": 1, "y": 2, "w": 30, "floor": "ground"}, ' \
-            '"Upstairs": {"x": 5, "y": 6, "w": 40, "floor": "upstairs"}}'
+    store = (
+        '{"Downstairs": {"x": 1, "y": 2, "w": 30, "floor": "ground"}, '
+        '"Upstairs": {"x": 5, "y": 6, "w": 40, "floor": "upstairs"}}'
+    )
     assert Placement.load(store, "Downstairs").floor == "ground"
     assert Placement.load(store, "Upstairs").w == 40
     assert Placement.load(store, "Attic") is None, "a map never laid down has no arrangement"

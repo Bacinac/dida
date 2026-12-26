@@ -9,7 +9,13 @@ from dida_core import Command, CommandRejected
 
 
 def grant(name, expires=1000):
-    return json.dumps({"access_token": name, "refresh_token": f"{name}-refresh", "expires_at": time.time() + expires})
+    return json.dumps(
+        {
+            "access_token": name,
+            "refresh_token": f"{name}-refresh",
+            "expires_at": time.time() + expires,
+        }
+    )
 
 
 class Broker:
@@ -73,7 +79,9 @@ async def test_refresh_in_flight_cannot_resurrect_or_replace_the_grant(reconnect
             pass
 
         async def text(self):
-            return json.dumps({"access_token": "rolled", "refresh_token": "rolled-refresh", "expires_in": 86400})
+            return json.dumps(
+                {"access_token": "rolled", "refresh_token": "rolled-refresh", "expires_in": 86400}
+            )
 
     a._session = SimpleNamespace(post=lambda *args, **kwargs: Response())
     a._client_id, a._client_secret = "client", "secret"
@@ -94,4 +102,6 @@ async def test_a_command_cannot_use_a_disconnected_sdk():
     a._routes["smartthings:old"] = {}
     a.broker.value = None
     with pytest.raises(CommandRejected, match="not ready"):
-        await a.handle_command(Command(entity_id="smartthings:old", capability="on_off", command="turn_on", ts_ns=1))
+        await a.handle_command(
+            Command(entity_id="smartthings:old", capability="on_off", command="turn_on", ts_ns=1)
+        )

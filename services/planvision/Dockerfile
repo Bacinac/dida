@@ -38,5 +38,5 @@ RUN uv pip install --python /opt/venv/bin/python ./services/planvision
 RUN groupadd -g 1000 dida \
     && useradd -u 1000 -g 1000 -m -s /usr/sbin/nologin dida \
     && chown -R dida:dida /opt/venv /app
-USER dida
+USER 1000
 CMD ["python", "-m", "dida_planvision"]

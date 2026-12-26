@@ -80,16 +80,25 @@ class PresenceAdapter:
                         await asyncio.gather(consume_task, return_exceptions=True)
                     active_key = key
                     self._host, self._port, self._username, self._password, self._prefix = key
-                    log.info("presence: (re)connecting to %s:%d, topic %s/+/+, %d zones",
-                             self._host, self._port, self._prefix, len(self._zones))
+                    log.info(
+                        "presence: (re)connecting to %s:%d, topic %s/+/+, %d zones",
+                        self._host,
+                        self._port,
+                        self._prefix,
+                        len(self._zones),
+                    )
                     consume_task = spawn(self._consume(), log=log, name="presence consume")
             except asyncio.CancelledError:
                 if consume_task is not None:
                     consume_task.cancel()
                 raise
             except Exception as exc:
-                log.exception("presence: supervise loop error")  # full traceback, not a bare warning
-                self.status.error(str(exc) or "supervise error")  # fail loud, don't leave a stale badge
+                log.exception(
+                    "presence: supervise loop error"
+                )  # full traceback, not a bare warning
+                self.status.error(
+                    str(exc) or "supervise error"
+                )  # fail loud, don't leave a stale badge
             await asyncio.sleep(10)
 
     async def _reload_zones(self) -> None:
@@ -103,12 +112,19 @@ class PresenceAdapter:
             try:
                 self.status.connecting(f"{self._host}:{self._port}")
                 async with aiomqtt.Client(
-                    hostname=self._host, port=self._port,
-                    username=self._username, password=self._password,
+                    hostname=self._host,
+                    port=self._port,
+                    username=self._username,
+                    password=self._password,
                 ) as client:
                     await client.subscribe(f"{self._prefix}/#")
                     self.status.ok(f"{self._host}:{self._port} · {len(self._zones)} zones")
-                    log.info("presence connected %s:%d, subscribed %s/#", self._host, self._port, self._prefix)
+                    log.info(
+                        "presence connected %s:%d, subscribed %s/#",
+                        self._host,
+                        self._port,
+                        self._prefix,
+                    )
                     async for message in client.messages:
                         await self._handle(str(message.topic), message.payload)
             except asyncio.CancelledError:
@@ -126,16 +142,22 @@ class PresenceAdapter:
         user = parts[1]
         try:
             payload = json.loads(raw)  # type: ignore[arg-type]
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             log.debug("presence: undecodable frame on %s", topic)
             return
         if not isinstance(payload, dict) or payload.get("_type") != "location":
             return  # ignore transition/lwt/cmd/waypoints frames
         lat, lon = payload.get("lat"), payload.get("lon")
-        if (not isinstance(lat, (int, float)) or isinstance(lat, bool)
-                or not isinstance(lon, (int, float)) or isinstance(lon, bool)
-                or not math.isfinite(lat) or not math.isfinite(lon)
-                or not -90 <= lat <= 90 or not -180 <= lon <= 180):
+        if (
+            not isinstance(lat, (int, float))
+            or isinstance(lat, bool)
+            or not isinstance(lon, (int, float))
+            or isinstance(lon, bool)
+            or not math.isfinite(lat)
+            or not math.isfinite(lon)
+            or not -90 <= lat <= 90
+            or not -180 <= lon <= 180
+        ):
             return
         # Same accuracy discipline as the HTTP receiver: a fix coarser than the
         # zone scale can't say which zone the phone is in — drop the report and
@@ -162,7 +184,9 @@ class PresenceAdapter:
         if isinstance(batt, (int, float)):
             await self._pub(entity_id, "battery", float(batt), name)
 
-    async def _pub(self, entity_id: str, capability: str, value, name: str | None, *, force: bool = False) -> None:
+    async def _pub(
+        self, entity_id: str, capability: str, value, name: str | None, *, force: bool = False
+    ) -> None:
         if self._bus is None:
             return
         key = (entity_id, capability)
@@ -170,8 +194,12 @@ class PresenceAdapter:
             return  # dedupe unchanged values (OwnTracks re-reports on its own cadence)
         await self._bus.publish_state(
             StateUpdate(
-                entity_id=entity_id, capability=capability, value=value,
-                adapter=NAMESPACE, ts_ns=time.time_ns(), name=name,
+                entity_id=entity_id,
+                capability=capability,
+                value=value,
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name=name,
             )
         )
         self._last[key] = value

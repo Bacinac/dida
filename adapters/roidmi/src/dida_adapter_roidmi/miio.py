@@ -59,8 +59,8 @@ class MiioClient:
         self._sock: socket.socket | None = None
         self._device_id = b""
         self._stamp = 0
-        self._session_at = 0.0     # monotonic of the last successful handshake
-        self._id = 0               # JSON-RPC id, wraps like python-miio's
+        self._session_at = 0.0  # monotonic of the last successful handshake
+        self._id = 0  # JSON-RPC id, wraps like python-miio's
         self._lock = threading.RLock()
 
     # --- wire helpers ------------------------------------------------------
@@ -95,7 +95,11 @@ class MiioClient:
 
     def _build(self, payload: bytes) -> bytes:
         stamp = self._stamp + int(time.monotonic() - self._session_at)
-        head = struct.pack(">HHI", _MAGIC, 32 + len(payload), 0) + self._device_id + struct.pack(">I", stamp)
+        head = (
+            struct.pack(">HHI", _MAGIC, 32 + len(payload), 0)
+            + self._device_id
+            + struct.pack(">I", stamp)
+        )
         checksum = hashlib.md5(head + self._token + payload).digest()
         return head + checksum + payload
 
@@ -158,13 +162,18 @@ class MiioClient:
         return result
 
     def set_property(self, siid: int, piid: int, value: object) -> None:
-        result = self.request("set_properties", [{"did": f"set-{siid}-{piid}", "siid": siid, "piid": piid, "value": value}])
+        result = self.request(
+            "set_properties",
+            [{"did": f"set-{siid}-{piid}", "siid": siid, "piid": piid, "value": value}],
+        )
         if not isinstance(result, list) or len(result) != 1:
             raise MiioError("set_properties returned an invalid operation count")
         self._check_operation(result[0], "set_properties")
 
     def action(self, siid: int, aiid: int, params: list | None = None) -> None:
-        result = self.request("action", {"did": f"call-{siid}-{aiid}", "siid": siid, "aiid": aiid, "in": params or []})
+        result = self.request(
+            "action", {"did": f"call-{siid}-{aiid}", "siid": siid, "aiid": aiid, "in": params or []}
+        )
         self._check_operation(result, "action")
 
     @staticmethod

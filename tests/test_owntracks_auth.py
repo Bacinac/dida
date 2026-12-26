@@ -45,17 +45,25 @@ class _Pool:
 
 
 class _Request:
-    def __init__(self, *, creds: str | None = None, header: str | None = None,
-                 pool: _Pool | None = None, ip: str = "203.0.113.9",
-                 body=None, agent: str = "Owntracks/2.4") -> None:
+    def __init__(
+        self,
+        *,
+        creds: str | None = None,
+        header: str | None = None,
+        pool: _Pool | None = None,
+        ip: str = "203.0.113.9",
+        body=None,
+        agent: str = "Owntracks/2.4",
+    ) -> None:
         if header is None and creds is not None:
             header = "Basic " + base64.b64encode(creds.encode()).decode()
         self.headers = {"user-agent": agent}
         if header:
             self.headers["authorization"] = header
         self.client = type("C", (), {"host": ip})()
-        self.app = type("A", (), {"state": type("S", (), {
-            "pool": pool or _Pool(), "bus": None})()})()
+        self.app = type(
+            "A", (), {"state": type("S", (), {"pool": pool or _Pool(), "bus": None})()}
+        )()
         self._body = body
 
     async def json(self):
@@ -203,8 +211,9 @@ async def test_the_cache_is_bounded():
         pool.row = _user(name=f"u{i}")
         # A fresh address each time: the per-IP bucket is not what is under test
         # here, and letting it fire would prove nothing about the cache.
-        await mod.basic_user(_Request(creds=f"u{i}:tok-abc", pool=pool,
-                                       ip=f"198.51.100.{i % 250 + 1}"))
+        await mod.basic_user(
+            _Request(creds=f"u{i}:tok-abc", pool=pool, ip=f"198.51.100.{i % 250 + 1}")
+        )
     assert len(mod._auth_cache) <= mod._CACHE_MAX
 
 
@@ -225,6 +234,7 @@ def published(monkeypatch):
 
     async def _sync(pool, username):
         return []
+
     monkeypatch.setattr(mod, "publish_report", _report)
     monkeypatch.setattr(mod, "publish_transition", _transition)
     monkeypatch.setattr(mod, "_waypoint_sync", _sync)
@@ -236,8 +246,18 @@ def _authed(body, **kw):
 
 
 async def test_a_location_frame_is_published(published):
-    await mod.owntracks_report(_authed(
-        {"_type": "location", "tst": time.time(), "lat": 43.5, "lon": 16.4, "acc": 12, "batt": 80}))
+    await mod.owntracks_report(
+        _authed(
+            {
+                "_type": "location",
+                "tst": time.time(),
+                "lat": 43.5,
+                "lon": 16.4,
+                "acc": 12,
+                "batt": 80,
+            }
+        )
+    )
     assert published == [("report", "Marko", 43.5, 16.4, 12.0, 80.0)]
 
 
@@ -246,15 +266,19 @@ async def test_coordinates_outside_the_globe_are_refused(published):
     maths happily returns an answer for lat=999 and the house acts on it."""
     for lat, lon in ((91.0, 0.0), (-91.0, 0.0), (0.0, 181.0), (0.0, -181.0)):
         with pytest.raises(HTTPException) as e:
-            await mod.owntracks_report(_authed({"_type": "location", "tst": time.time(), "lat": lat, "lon": lon}))
+            await mod.owntracks_report(
+                _authed({"_type": "location", "tst": time.time(), "lat": lat, "lon": lon})
+            )
         assert e.value.status_code == 400
     assert published == []
 
 
 async def test_a_frame_without_coordinates_is_refused(published):
-    for body in ({"_type": "location"},
-                 {"_type": "location", "tst": time.time(), "lat": "here", "lon": "there"},
-                 {"_type": "location", "tst": time.time(), "lat": None, "lon": None}):
+    for body in (
+        {"_type": "location"},
+        {"_type": "location", "tst": time.time(), "lat": "here", "lon": "there"},
+        {"_type": "location", "tst": time.time(), "lat": None, "lon": None},
+    ):
         with pytest.raises(HTTPException) as e:
             await mod.owntracks_report(_authed(body))
         assert e.value.status_code == 400
@@ -262,8 +286,18 @@ async def test_a_frame_without_coordinates_is_refused(published):
 
 
 async def test_an_impossible_battery_reading_is_dropped_not_published(published):
-    await mod.owntracks_report(_authed(
-        {"_type": "location", "tst": time.time(), "lat": 43.5, "lon": 16.4, "batt": 8000, "acc": "n/a"}))
+    await mod.owntracks_report(
+        _authed(
+            {
+                "_type": "location",
+                "tst": time.time(),
+                "lat": 43.5,
+                "lon": 16.4,
+                "batt": 8000,
+                "acc": "n/a",
+            }
+        )
+    )
     assert published[0][4] is None and published[0][5] is None
 
 
@@ -289,30 +323,37 @@ async def test_the_ios_mode_suffix_is_stripped_from_the_zone_name(published):
     """iOS echoes the region name back with the mode-switch suffix DIDA encoded
     into the waypoint ("Home|1|2"). Published raw, it names a zone that does not
     exist and the arrival is silently lost."""
-    await mod.owntracks_report(_authed(
-        {"_type": "transition", "tst": time.time(), "event": "enter", "desc": "Home|1|2"}))
+    await mod.owntracks_report(
+        _authed({"_type": "transition", "tst": time.time(), "event": "enter", "desc": "Home|1|2"})
+    )
     assert published == [("transition", "Marko", "enter", "Home")]
 
 
 async def test_a_plain_zone_name_survives_the_strip(published):
-    await mod.owntracks_report(_authed(
-        {"_type": "transition", "tst": time.time(), "event": "leave", "desc": "Island House"}))
+    await mod.owntracks_report(
+        _authed(
+            {"_type": "transition", "tst": time.time(), "event": "leave", "desc": "Island House"}
+        )
+    )
     assert published == [("transition", "Marko", "leave", "Island House")]
 
 
 async def test_an_encrypted_frame_with_no_key_is_dropped_rather_than_erroring(
-        published, monkeypatch):
+    published, monkeypatch
+):
     """The phone cannot fix a 4xx — it would retry a frame that can never open."""
+
     async def _no_setting(pool, key):
         return None
+
     monkeypatch.setattr(mod, "get_setting", _no_setting)
-    assert await mod.owntracks_report(_authed(
-        {"_type": "encrypted", "data": "AAAA"})) == []
+    assert await mod.owntracks_report(_authed({"_type": "encrypted", "data": "AAAA"})) == []
     assert published == []
 
 
 async def test_an_unauthenticated_frame_never_reaches_the_publisher(published):
     with pytest.raises(HTTPException):
-        await mod.owntracks_report(_Request(
-            body={"_type": "location", "tst": time.time(), "lat": 43.5, "lon": 16.4}))
+        await mod.owntracks_report(
+            _Request(body={"_type": "location", "tst": time.time(), "lat": 43.5, "lon": 16.4})
+        )
     assert published == []

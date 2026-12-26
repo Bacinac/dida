@@ -7,6 +7,7 @@ Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import dida_api.app as appmod
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from home_core.auth import hash_password
@@ -26,7 +27,8 @@ async def test_users_crud():
     await apply_migrations(pool, "db/migrations")
     await pool.execute("DELETE FROM users WHERE username IN ('usradmin', 'newbie')")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('usradmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('usradmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
 
     appmod.app.state.pool = pool
@@ -38,24 +40,34 @@ async def test_users_crud():
         assert r.status_code == 200, "admin login"
 
         # create → 201
-        r = await c.post("/users", json={"username": "newbie", "password": "password123", "role": "user"})
+        r = await c.post(
+            "/users", json={"username": "newbie", "password": "password123", "role": "user"}
+        )
         assert r.status_code == 201, "admin creates a user"
         nid = r.json()["id"]
-        assert r.json()["username"] == "newbie" and r.json()["role"] == "user", "create echoes the new user"
+        assert r.json()["username"] == "newbie" and r.json()["role"] == "user", (
+            "create echoes the new user"
+        )
 
         # duplicate username → 409
-        r = await c.post("/users", json={"username": "newbie", "password": "password123", "role": "user"})
+        r = await c.post(
+            "/users", json={"username": "newbie", "password": "password123", "role": "user"}
+        )
         assert r.status_code == 409, "duplicate username is rejected"
 
         # list contains the new user
         r = await c.get("/users")
-        assert r.status_code == 200 and any(u["username"] == "newbie" for u in r.json()), "new user appears in the list"
+        assert r.status_code == 200 and any(u["username"] == "newbie" for u in r.json()), (
+            "new user appears in the list"
+        )
 
         # patch role → admin (204), reflected in the list
         r = await c.patch(f"/users/{nid}", json={"role": "admin"})
         assert r.status_code == 204, "role patch"
         r = await c.get("/users")
-        assert next(u for u in r.json() if u["username"] == "newbie")["role"] == "admin", "role update persisted"
+        assert next(u for u in r.json() if u["username"] == "newbie")["role"] == "admin", (
+            "role update persisted"
+        )
 
         # an admin can't delete their own account (lockout guard) → 400
         my_id = (await c.get("/auth/me")).json()["id"]
@@ -96,8 +108,12 @@ async def test_a_new_user_cannot_control_anything_until_granted():
     appmod.app.state.bus = StubBus()
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "lpadmin", "password": "adminpw12"})).status_code == 200
-        r = await c.post("/users", json={"username": "guest", "password": "password123", "role": "user"})
+        assert (
+            await c.post("/auth/login", json={"username": "lpadmin", "password": "adminpw12"})
+        ).status_code == 200
+        r = await c.post(
+            "/users", json={"username": "guest", "password": "password123", "role": "user"}
+        )
         assert r.status_code == 201, "admin creates a guest"
 
     granted = await pool.fetchval("SELECT can_control FROM users WHERE username = 'guest'")

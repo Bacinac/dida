@@ -15,6 +15,7 @@ The three engine functions are deterministic — they take the day as an argumen
   * recurrence_matches — daily / weekly / monthly(day) / monthly(Nth weekday,
     via math.ceil(day/7)) / yearly / once.
 """
+
 from datetime import date
 
 import pytest
@@ -77,8 +78,13 @@ def test_day_offset_shifts_active_day_backward():
     # "Fire the day BEFORE the pattern day" = offset -1. The engine maps an active
     # day D to the recurrence anchor D - offset = D + 1, so a monthly-day-15 pattern
     # lands its beat on the 14th.
-    cfg = dict(recurrence_type="monthly", monthly_mode="day", monthly_day=15,
-               start_date="2024-01-01", day_offset=-1)
+    cfg = dict(
+        recurrence_type="monthly",
+        monthly_mode="day",
+        monthly_day=15,
+        start_date="2024-01-01",
+        day_offset=-1,
+    )
     assert _beat(date(2024, 6, 14), **cfg) is True, "the 14th maps to the 15th -> active"
     assert _beat(date(2024, 6, 15), **cfg) is False, "the 15th itself maps to the 16th -> inactive"
     assert _beat(date(2024, 6, 13), **cfg) is False, "the 13th maps to the 14th -> inactive"
@@ -89,7 +95,9 @@ def test_day_offset_shifts_active_day_forward():
     # on the 11th, not on the 10th.
     cfg = dict(recurrence_type="once", start_date="2024-03-10", day_offset=1)
     assert _beat(date(2024, 3, 11), **cfg) is True, "the 11th maps back to the 10th -> active"
-    assert _beat(date(2024, 3, 10), **cfg) is False, "the 10th maps to the 9th (< start) -> inactive"
+    assert _beat(date(2024, 3, 10), **cfg) is False, (
+        "the 10th maps to the 9th (< start) -> inactive"
+    )
     assert _beat(date(2024, 3, 12), **cfg) is False, "the 12th maps to the 11th -> inactive"
 
 
@@ -98,8 +106,9 @@ def test_monthly_nth_weekday_second_tuesday():
     # July 2024 opens on a Monday, so Tuesdays fall on the 2nd/9th/16th/... The 2nd
     # Tuesday is Jul 9; week_occurrence counts via math.ceil(day/7) -> ceil(9/7)=2.
     sd = date(2024, 1, 1)
-    cfg = dict(recurrence_type="monthly", monthly_mode="weekday",
-               monthly_weekday=1, week_occurrence=2)  # Tuesday=1 (Mon=0), 2nd occurrence
+    cfg = dict(
+        recurrence_type="monthly", monthly_mode="weekday", monthly_weekday=1, week_occurrence=2
+    )  # Tuesday=1 (Mon=0), 2nd occurrence
     assert _matches(date(2024, 7, 9), sd, **cfg) is True, "Jul 9 is the 2nd Tuesday"
     assert _matches(date(2024, 7, 2), sd, **cfg) is False, "Jul 2 is the 1st Tuesday, not the 2nd"
     assert _matches(date(2024, 7, 16), sd, **cfg) is False, "Jul 16 is the 3rd Tuesday"
@@ -120,7 +129,9 @@ def test_weekly_recurrence():
     cfg = dict(recurrence_type="weekly", weekdays=[0, 2, 4])  # Mon/Wed/Fri (Mon=0)
     assert _matches(date(2024, 7, 8), sd, **cfg) is True, "Jul 8 2024 is a Monday (0)"
     assert _matches(date(2024, 7, 10), sd, **cfg) is True, "Jul 10 2024 is a Wednesday (2)"
-    assert _matches(date(2024, 7, 9), sd, **cfg) is False, "Jul 9 2024 is a Tuesday (1), not selected"
+    assert _matches(date(2024, 7, 9), sd, **cfg) is False, (
+        "Jul 9 2024 is a Tuesday (1), not selected"
+    )
 
 
 def test_monthly_day_of_month():
@@ -132,24 +143,29 @@ def test_monthly_day_of_month():
 
 def test_yearly_recurrence_matches_anniversary():
     sd = date(2024, 3, 10)
-    assert _matches(date(2025, 3, 10), sd, recurrence_type="yearly") is True, \
+    assert _matches(date(2025, 3, 10), sd, recurrence_type="yearly") is True, (
         "same month-day a year later -> fires"
-    assert _matches(date(2025, 3, 11), sd, recurrence_type="yearly") is False, \
+    )
+    assert _matches(date(2025, 3, 11), sd, recurrence_type="yearly") is False, (
         "one day off the anniversary -> no"
+    )
 
 
 def test_once_matches_only_start_date():
     sd = date(2024, 2, 29)  # leap day, exercises the exact-date equality
-    assert _matches(date(2024, 2, 29), sd, recurrence_type="once") is True, \
+    assert _matches(date(2024, 2, 29), sd, recurrence_type="once") is True, (
         "exactly start_date fires the one time"
-    assert _matches(date(2024, 3, 1), sd, recurrence_type="once") is False, \
+    )
+    assert _matches(date(2024, 3, 1), sd, recurrence_type="once") is False, (
         "the day after never fires again"
+    )
 
 
 def test_unknown_recurrence_type_is_inactive():
     sd = date(2024, 1, 1)
-    assert _matches(date(2024, 1, 1), sd, recurrence_type="bogus") is False, \
+    assert _matches(date(2024, 1, 1), sd, recurrence_type="bogus") is False, (
         "an unrecognised recurrence type is never active (fail closed)"
+    )
 
 
 # ── next_occurrence ──────────────────────────────────────────────────────────
@@ -165,15 +181,18 @@ def _next(today: date, **params) -> str | None:
 
 def test_next_occurrence_includes_today_when_active_today():
     sd = date(2024, 1, 1)
-    assert _next(date(2024, 6, 5), recurrence_type="daily", start_date=sd.isoformat()) \
-        == "2024-06-05", "a daily schedule's next day is today, not tomorrow"
+    assert (
+        _next(date(2024, 6, 5), recurrence_type="daily", start_date=sd.isoformat()) == "2024-06-05"
+    ), "a daily schedule's next day is today, not tomorrow"
 
 
 def test_next_occurrence_finds_the_following_weekday():
     # weekdays=[1] is Tuesday. 2024-06-05 is a Wednesday -> next Tuesday is the 11th.
     sd = date(2024, 1, 1)
-    assert _next(date(2024, 6, 5), recurrence_type="weekly", weekdays=[1],
-                 start_date=sd.isoformat()) == "2024-06-11"
+    assert (
+        _next(date(2024, 6, 5), recurrence_type="weekly", weekdays=[1], start_date=sd.isoformat())
+        == "2024-06-11"
+    )
 
 
 def test_next_occurrence_honours_the_day_offset():
@@ -181,10 +200,16 @@ def test_next_occurrence_honours_the_day_offset():
     the next active day must shift with it — this is the announce-the-night-before
     pattern the bin schedules use."""
     sd = date(2024, 1, 1)
-    plain = _next(date(2024, 6, 5), recurrence_type="weekly", weekdays=[1],
-                  start_date=sd.isoformat())
-    shifted = _next(date(2024, 6, 5), recurrence_type="weekly", weekdays=[1],
-                    start_date=sd.isoformat(), day_offset=-1)
+    plain = _next(
+        date(2024, 6, 5), recurrence_type="weekly", weekdays=[1], start_date=sd.isoformat()
+    )
+    shifted = _next(
+        date(2024, 6, 5),
+        recurrence_type="weekly",
+        weekdays=[1],
+        start_date=sd.isoformat(),
+        day_offset=-1,
+    )
     assert plain == "2024-06-11" and shifted == "2024-06-10"
 
 
@@ -208,21 +233,57 @@ def test_next_occurrence_matches_the_live_active_value():
     """The property that matters: every day the scan calls "next" must be a day
     _beat_active agrees is active."""
     sd = date(2024, 1, 1)
-    params = dict(recurrence_type="monthly", monthly_mode="weekday",
-                  monthly_weekday=3, week_occurrence=3, start_date=sd.isoformat())
+    params = dict(
+        recurrence_type="monthly",
+        monthly_mode="weekday",
+        monthly_weekday=3,
+        week_occurrence=3,
+        start_date=sd.isoformat(),
+    )
     for probe in (date(2024, 6, 5), date(2024, 12, 31), date(2025, 2, 14)):
         nxt = _next(probe, **params)
         assert nxt is not None
         assert _beat(date.fromisoformat(nxt), **params) is True
 
 
-@pytest.mark.parametrize("params, skipped, expected", [
-    ({"recurrence_type": "daily", "start_date": "2026-10-05", "interval": 2}, "2026-10-06", "2026-10-07"),
-    ({"recurrence_type": "weekly", "start_date": "2026-10-05", "weekdays": [0], "interval": 2}, "2026-10-12", "2026-10-19"),
-    ({"recurrence_type": "monthly", "start_date": "2026-11-01", "monthly_day": 31, "interval": 2}, "2026-12-31", "2027-01-31"),
-    ({"recurrence_type": "yearly", "start_date": "2025-01-01", "interval": 2}, "2026-01-01", "2027-01-01"),
-])
-def test_interval_skips_ineligible_cycles_and_next_occurrence_uses_the_same_cadence(params, skipped, expected):
+@pytest.mark.parametrize(
+    "params, skipped, expected",
+    [
+        (
+            {"recurrence_type": "daily", "start_date": "2026-10-05", "interval": 2},
+            "2026-10-06",
+            "2026-10-07",
+        ),
+        (
+            {
+                "recurrence_type": "weekly",
+                "start_date": "2026-10-05",
+                "weekdays": [0],
+                "interval": 2,
+            },
+            "2026-10-12",
+            "2026-10-19",
+        ),
+        (
+            {
+                "recurrence_type": "monthly",
+                "start_date": "2026-11-01",
+                "monthly_day": 31,
+                "interval": 2,
+            },
+            "2026-12-31",
+            "2027-01-31",
+        ),
+        (
+            {"recurrence_type": "yearly", "start_date": "2025-01-01", "interval": 2},
+            "2026-01-01",
+            "2027-01-01",
+        ),
+    ],
+)
+def test_interval_skips_ineligible_cycles_and_next_occurrence_uses_the_same_cadence(
+    params, skipped, expected
+):
     assert not schedule_active(date.fromisoformat(skipped), params)
     assert next_occurrence(date.fromisoformat(skipped), params) == expected
     assert schedule_active(date.fromisoformat(expected), params)
@@ -234,13 +295,19 @@ def test_leap_day_recurrence_searches_past_nonleap_centuries():
 
 
 def test_unreachable_month_day_does_not_scan_every_day_until_year_9999():
-    params = {"recurrence_type": "monthly", "start_date": "2026-02-01", "monthly_day": 31,
-              "interval": 12}
+    params = {
+        "recurrence_type": "monthly",
+        "start_date": "2026-02-01",
+        "monthly_day": 31,
+        "interval": 12,
+    }
     assert next_occurrence(date(2026, 2, 1), params) is None
 
 
 @pytest.mark.parametrize("interval", [0, -1, True, 1.5, "2"])
 def test_invalid_interval_is_rejected(interval):
     with pytest.raises(ValueError, match="interval"):
-        schedule_active(date(2026, 10, 5), {"recurrence_type": "daily", "interval": interval,
-                                           "start_date": "2026-10-05"})
+        schedule_active(
+            date(2026, 10, 5),
+            {"recurrence_type": "daily", "interval": interval, "start_date": "2026-10-05"},
+        )

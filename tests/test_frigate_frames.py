@@ -51,13 +51,16 @@ def test_the_card_frigate_serves_is_recognised(card):
     assert is_no_frames_card(card)
 
 
-@pytest.mark.parametrize(("frame", "what"), [
-    (_jpeg(Image.new("L", (640, 360), 0)), "a black night frame"),
-    (_noise(640, 360, 14), "a dark, noisy night frame"),
-    (_noise(640, 360, 255), "bright noise"),
-    (_scene(), "a scene with a white ring and white text"),
-    (b"\xff\xd8 not a jpeg", "bytes that are no image"),
-])
+@pytest.mark.parametrize(
+    ("frame", "what"),
+    [
+        (_jpeg(Image.new("L", (640, 360), 0)), "a black night frame"),
+        (_noise(640, 360, 14), "a dark, noisy night frame"),
+        (_noise(640, 360, 255), "bright noise"),
+        (_scene(), "a scene with a white ring and white text"),
+        (b"\xff\xd8 not a jpeg", "bytes that are no image"),
+    ],
+)
 def test_a_real_frame_is_not_the_card(frame, what):
     assert not is_no_frames_card(frame), what
 
@@ -68,7 +71,11 @@ def test_the_card_stretched_to_another_shape_is_a_real_frame():
     assert not is_no_frames_card(_jpeg(card.resize((480, 360))))
 
 
-FRIGATE = {"stream": "terrace", "snapshot": "http://nvr.local/api/terrace/latest.jpg?height=480", "auth": "frigate"}
+FRIGATE = {
+    "stream": "terrace",
+    "snapshot": "http://nvr.local/api/terrace/latest.jpg?height=480",
+    "auth": "frigate",
+}
 REQ = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=None)))
 
 
@@ -82,11 +89,14 @@ def frigate_serves(monkeypatch):
             return FRIGATE
 
         async def _fetch(desc, url, pool, *, timeout_s: float = 8.0):
-            return SimpleNamespace(status_code=200, content=body, headers={"content-type": "image/jpeg"})
+            return SimpleNamespace(
+                status_code=200, content=body, headers={"content-type": "image/jpeg"}
+            )
 
         monkeypatch.setattr(mod, "_guard", _guard)
         monkeypatch.setattr(mod, "_camera_descriptor", _descriptor)
         monkeypatch.setattr(mod, "_fetch_upstream", _fetch)
+
     return use
 
 

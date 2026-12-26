@@ -291,15 +291,27 @@ TOOLS: list[dict[str, Any]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "room": {"type": "string", "description": "Filter by room/area name (substring, case-insensitive)."},
-                "floor": {"type": "string", "description": "Filter by floor name (substring), e.g. 'ground'."},
+                "room": {
+                    "type": "string",
+                    "description": "Filter by room/area name (substring, case-insensitive).",
+                },
+                "floor": {
+                    "type": "string",
+                    "description": "Filter by floor name (substring), e.g. 'ground'.",
+                },
                 "device_type": {
                     "type": "string",
                     "enum": sorted(DEVICE_TYPES),
                     "description": "Only devices of this kind — use it for 'the lights', 'the blinds'.",
                 },
-                "adapter": {"type": "string", "description": "Filter by adapter, e.g. 'esphome' or 'ha'."},
-                "capability": {"type": "string", "description": "Only devices offering this capability."},
+                "adapter": {
+                    "type": "string",
+                    "description": "Filter by adapter, e.g. 'esphome' or 'ha'.",
+                },
+                "capability": {
+                    "type": "string",
+                    "description": "Only devices offering this capability.",
+                },
             },
         },
     },
@@ -313,11 +325,16 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "entity_id": {"type": "string"},
-                "entity_ids": {"type": "array", "items": {"type": "string"},
-                               "description": "Several entities in one call."},
+                "entity_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Several entities in one call.",
+                },
                 "room": {"type": "string", "description": "Filter by room/area name (substring)."},
-                "capability": {"type": "string",
-                               "description": "Only this reading, e.g. 'on_off' or 'temperature'."},
+                "capability": {
+                    "type": "string",
+                    "description": "Only this reading, e.g. 'on_off' or 'temperature'.",
+                },
                 "device_type": {"type": "string", "enum": sorted(DEVICE_TYPES)},
             },
         },
@@ -331,7 +348,7 @@ TOOLS: list[dict[str, Any]] = [
                 "entity_id": {"type": "string"},
                 "capability": {"type": "string"},
                 "command": {"type": "string"},
-                "args": {"type": "object", "description": "e.g. {\"value\": 50} for set_brightness."},
+                "args": {"type": "object", "description": 'e.g. {"value": 50} for set_brightness.'},
             },
             "required": ["entity_id", "capability", "command"],
         },
@@ -344,7 +361,10 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "name": {"type": "string"},
-                "description": {"type": "string", "description": "Plain-language spec: when X happens (+ conditions) do Y."},
+                "description": {
+                    "type": "string",
+                    "description": "Plain-language spec: when X happens (+ conditions) do Y.",
+                },
             },
             "required": ["name", "description"],
         },
@@ -546,9 +566,14 @@ def _trim_choices(parsed: Any) -> Any:
     return trimmed
 
 
-async def _list_entities(ctx: AssistantCtx, room: str | None = None,
-                         adapter: str | None = None, capability: str | None = None,
-                         device_type: str | None = None, floor: str | None = None) -> Any:
+async def _list_entities(
+    ctx: AssistantCtx,
+    room: str | None = None,
+    adapter: str | None = None,
+    capability: str | None = None,
+    device_type: str | None = None,
+    floor: str | None = None,
+) -> Any:
     rows = await ctx.pool.fetch(
         "SELECT e.entity_id, e.name, e.adapter, e.capabilities, e.device_type, "
         "       COALESCE(a.name, a.kind) AS room, "
@@ -580,8 +605,14 @@ async def _list_entities(ctx: AssistantCtx, room: str | None = None,
         caps = r["capabilities"] or []
         if capability and capability not in caps:
             continue
-        item = {"entity_id": r["entity_id"], "name": r["name"], "room": r["room"],
-                "floor": r["floor"], "type": r["device_type"], "capabilities": caps}
+        item = {
+            "entity_id": r["entity_id"],
+            "name": r["name"],
+            "room": r["room"],
+            "floor": r["floor"],
+            "type": r["device_type"],
+            "capabilities": caps,
+        }
         opts = options.get(r["entity_id"])
         if opts:
             item["options"] = opts  # allowed values for the matching set_<x>
@@ -606,14 +637,19 @@ async def _list_entities(ctx: AssistantCtx, room: str | None = None,
             "by_type": dict(sorted(by_type.items(), key=lambda kv: -kv[1])),
             "by_room": dict(sorted(by_room.items(), key=lambda kv: -kv[1])),
             "note": "Directory only. Call again with device_type, room, floor, "
-                    "capability or adapter to get the matching devices in full.",
+            "capability or adapter to get the matching devices in full.",
         }
     return out
 
 
-async def _get_state(ctx: AssistantCtx, entity_id: str | None = None,
-                     entity_ids: list[str] | None = None, room: str | None = None,
-                     capability: str | None = None, device_type: str | None = None) -> list[dict]:
+async def _get_state(
+    ctx: AssistantCtx,
+    entity_id: str | None = None,
+    entity_ids: list[str] | None = None,
+    room: str | None = None,
+    capability: str | None = None,
+    device_type: str | None = None,
+) -> list[dict]:
     """Current values, filtered by any combination of entity / room / capability /
     type.
 
@@ -635,7 +671,11 @@ async def _get_state(ctx: AssistantCtx, entity_id: str | None = None,
         "  AND ($4::text   IS NULL OR s.capability = $4) "
         "  AND ($5::text   IS NULL OR e.device_type = $5) "
         "ORDER BY s.entity_id, s.capability LIMIT 500",
-        entity_id, entity_ids or None, room, capability, device_type,
+        entity_id,
+        entity_ids or None,
+        room,
+        capability,
+        device_type,
     )
     if ctx._restricted:
         hidden = await hidden_entity_ids(ctx.pool, ctx.user)
@@ -643,24 +683,40 @@ async def _get_state(ctx: AssistantCtx, entity_id: str | None = None,
     return [dict(r) for r in rows]
 
 
-async def _send_command(ctx: AssistantCtx, entity_id: str, capability: str,
-                       command: str, args: dict | None = None) -> dict:
+async def _send_command(
+    ctx: AssistantCtx, entity_id: str, capability: str, command: str, args: dict | None = None
+) -> dict:
     try:
-        await dispatch_command(ctx.pool, ctx.bus, ctx.user, entity_id, capability, command, args,
-                               source=f"assistant:{ctx.user.username}" if ctx.user else "assistant")
+        await dispatch_command(
+            ctx.pool,
+            ctx.bus,
+            ctx.user,
+            entity_id,
+            capability,
+            command,
+            args,
+            source=f"assistant:{ctx.user.username}" if ctx.user else "assistant",
+        )
     except HTTPException as exc:
         # The model is the reader here and has no catalogue: a refusal's code is
         # worded for it in English, and it tells the user in theirs.
-        said = {404: "unknown device",
-                403: "this user has no permission to control this device"}.get(exc.status_code, str(exc))
+        said = {
+            404: "unknown device",
+            403: "this user has no permission to control this device",
+        }.get(exc.status_code, str(exc))
         raise CapabilityError(said) from exc
-    ctx.actions.append({"type": "command", "entity_id": entity_id, "capability": capability, "command": command})
+    ctx.actions.append(
+        {"type": "command", "entity_id": entity_id, "capability": capability, "command": command}
+    )
     return {"ok": True, "entity_id": entity_id, "command": command}
 
 
 async def synthesize_definition(
-    author: Llm, pool: asyncpg.Pool, description: str,
-    bus: Bus | None = None, mode: str = "typed",
+    author: Llm,
+    pool: asyncpg.Pool,
+    description: str,
+    bus: Bus | None = None,
+    mode: str = "typed",
 ) -> dict[str, Any]:
     """NL spec → a validated automation definition (NOT saved). mode='typed' →
     Trigger→Condition→Action; mode='starlark' → a Layer-2 script, sandbox-checked
@@ -698,12 +754,19 @@ async def synthesize_definition(
     last_err = "unknown error"
     for _ in range(3):  # first attempt + two self-corrections
         resp = await author.create(
-            think=True, effort="medium", schema=_AUTODEF_SCHEMA,
-            max_tokens=16000, system=_AUTHOR_SYSTEM, messages=msgs,
+            think=True,
+            effort="medium",
+            schema=_AUTODEF_SCHEMA,
+            max_tokens=16000,
+            system=_AUTHOR_SYSTEM,
+            messages=msgs,
         )
         text = next((b.text for b in resp.content if b.type == "text"), "")
         raw = json.loads(text)
-        trig = {"entity_id": raw["trigger"]["entity_id"], "capability": raw["trigger"]["capability"]}
+        trig = {
+            "entity_id": raw["trigger"]["entity_id"],
+            "capability": raw["trigger"]["capability"],
+        }
         if raw["trigger"].get("to") is not None:
             trig["to"] = raw["trigger"]["to"]
         if raw["trigger"].get("for_seconds"):
@@ -729,9 +792,11 @@ async def synthesize_definition(
             last_err = str(exc)
             msgs += [
                 {"role": "assistant", "content": text},
-                {"role": "user",
-                 "content": f"That definition is rejected by the boundary:\n{last_err}\n"
-                            "Fix it and return the same JSON format."},
+                {
+                    "role": "user",
+                    "content": f"That definition is rejected by the boundary:\n{last_err}\n"
+                    "Fix it and return the same JSON format.",
+                },
             ]
     raise CapabilityError(f"the rule does not pass validation: {last_err}")
 
@@ -763,13 +828,18 @@ async def _synthesize_starlark(
     last_err = "unknown error"
     for _ in range(3):  # first attempt + two self-corrections
         resp = await author.create(
-            think=True, effort="medium", schema=_STARLARK_SCHEMA,
-            max_tokens=16000, system=_STARLARK_AUTHOR_SYSTEM, messages=msgs,
+            think=True,
+            effort="medium",
+            schema=_STARLARK_SCHEMA,
+            max_tokens=16000,
+            system=_STARLARK_AUTHOR_SYSTEM,
+            messages=msgs,
         )
         text = next((b.text for b in resp.content if b.type == "text"), "")
         raw = json.loads(text)
         trig: dict[str, Any] = {
-            "entity_id": raw["trigger"]["entity_id"], "capability": raw["trigger"]["capability"],
+            "entity_id": raw["trigger"]["entity_id"],
+            "capability": raw["trigger"]["capability"],
         }
         if raw["trigger"].get("to") is not None:
             trig["to"] = raw["trigger"]["to"]
@@ -782,7 +852,10 @@ async def _synthesize_starlark(
         # Feed the failing check back and let the model fix its own script.
         msgs += [
             {"role": "assistant", "content": text},
-            {"role": "user", "content": f"The script fails the check:\n{last_err}\nFix it and return the same JSON format."},
+            {
+                "role": "user",
+                "content": f"The script fails the check:\n{last_err}\nFix it and return the same JSON format.",
+            },
         ]
     raise CapabilityError(f"the Starlark script does not pass the check: {last_err}")
 
@@ -824,7 +897,10 @@ async def explain_automation(chat: Llm, pool: asyncpg.Pool, automation_id: int) 
         defn = json.loads(defn)
     # Entities the rule observes (trigger + condition leaves) → fetch live state +
     # friendly names so the diagnosis can reason about "would it fire now".
-    eids = [defn.get("trigger", {}).get("entity_id"), *_condition_entity_ids(defn.get("conditions", []))]
+    eids = [
+        defn.get("trigger", {}).get("entity_id"),
+        *_condition_entity_ids(defn.get("conditions", [])),
+    ]
     eids = sorted({e for e in eids if e})
     rows = await pool.fetch(
         "SELECT cs.entity_id, COALESCE(e.name, cs.entity_id) AS name, cs.capability, cs.value "
@@ -832,7 +908,12 @@ async def explain_automation(chat: Llm, pool: asyncpg.Pool, automation_id: int) 
         "WHERE cs.entity_id = ANY($1) ORDER BY cs.entity_id, cs.capability",
         eids,
     )
-    state_lines = "\n".join(f"- {r['name']} ({r['entity_id']}) {r['capability']} = {r['value']}" for r in rows) or "(no readings)"
+    state_lines = (
+        "\n".join(
+            f"- {r['name']} ({r['entity_id']}) {r['capability']} = {r['value']}" for r in rows
+        )
+        or "(no readings)"
+    )
     # Local, not UTC. This sentence is read by the homeowner ("last fired at…"), and
     # the stores are UTC — two hours apart here for half the year.
     tz = await house_timezone(pool)
@@ -845,7 +926,9 @@ async def explain_automation(chat: Llm, pool: asyncpg.Pool, automation_id: int) 
     )
     # Headroom: a model that cannot turn thinking off spends from the same budget.
     resp = await chat.create(
-        think=False, max_tokens=4096, system=_EXPLAIN_SYSTEM,
+        think=False,
+        max_tokens=4096,
+        system=_EXPLAIN_SYSTEM,
         messages=[{"role": "user", "content": ctx_txt}],
     )
     return "".join(b.text for b in resp.content if b.type == "text").strip()
@@ -860,7 +943,8 @@ async def _create_automation(ctx: AssistantCtx, name: str, description: str) -> 
     row = await ctx.pool.fetchrow(
         "INSERT INTO automations (name, enabled, definition) VALUES ($1, true, $2::jsonb) "
         "RETURNING id, name, definition",
-        name, definition,
+        name,
+        definition,
     )
     ctx.actions.append({"type": "automation", "id": row["id"], "name": row["name"]})
     return {"ok": True, "id": row["id"], "name": row["name"], "definition": definition}
@@ -880,7 +964,9 @@ async def _list_automations(ctx: AssistantCtx) -> list[dict]:
     )
     return [
         {
-            "id": r["id"], "name": r["name"], "enabled": r["enabled"],
+            "id": r["id"],
+            "name": r["name"],
+            "enabled": r["enabled"],
             "last_triggered_at": local_str(r["last_triggered_at"], tz) or None,
             "last_error": r["last_error"],
         }
@@ -896,8 +982,14 @@ async def _set_automation_enabled(ctx: AssistantCtx, automation_id: int, enabled
     from dida_api.automations import set_enabled
 
     row = await set_enabled(ctx.pool, automation_id, enabled)
-    ctx.actions.append({"type": "automation_enabled", "id": row["id"],
-                        "name": row["name"], "enabled": row["enabled"]})
+    ctx.actions.append(
+        {
+            "type": "automation_enabled",
+            "id": row["id"],
+            "name": row["name"],
+            "enabled": row["enabled"],
+        }
+    )
     return {"ok": True, "id": row["id"], "name": row["name"], "enabled": row["enabled"]}
 
 
@@ -920,8 +1012,9 @@ async def _explain_rule(ctx: AssistantCtx, automation_id: int) -> dict:
     return {"explanation": await explain_automation(ctx.chat, ctx.pool, automation_id)}
 
 
-async def _automation_runs(ctx: AssistantCtx, automation_id: int | None = None,
-                           limit: int = 20) -> list[dict]:
+async def _automation_runs(
+    ctx: AssistantCtx, automation_id: int | None = None, limit: int = 20
+) -> list[dict]:
     """Did it fire, when, and did it fail — the record the Automations page shows."""
     _require_admin(ctx, "see automation history")
     tz = await house_timezone(ctx.pool)
@@ -929,20 +1022,31 @@ async def _automation_runs(ctx: AssistantCtx, automation_id: int | None = None,
     if automation_id is None:
         rows = await ctx.pool.fetch(
             "SELECT automation_id, name, outcome, detail, fired_at FROM automation_runs "
-            "ORDER BY fired_at DESC LIMIT $1", limit)
+            "ORDER BY fired_at DESC LIMIT $1",
+            limit,
+        )
     else:
         rows = await ctx.pool.fetch(
             "SELECT automation_id, name, outcome, detail, fired_at FROM automation_runs "
-            "WHERE automation_id = $1 ORDER BY fired_at DESC LIMIT $2", automation_id, limit)
+            "WHERE automation_id = $1 ORDER BY fired_at DESC LIMIT $2",
+            automation_id,
+            limit,
+        )
     return [
-        {"automation_id": r["automation_id"], "name": r["name"], "outcome": r["outcome"],
-         "detail": r["detail"], "fired_at": local_str(r["fired_at"], tz)}
+        {
+            "automation_id": r["automation_id"],
+            "name": r["name"],
+            "outcome": r["outcome"],
+            "detail": r["detail"],
+            "fired_at": local_str(r["fired_at"], tz),
+        }
         for r in rows
     ]
 
 
-async def _command_log(ctx: AssistantCtx, entity_id: str | None = None,
-                       hours: int = 24, limit: int = 40) -> Any:
+async def _command_log(
+    ctx: AssistantCtx, entity_id: str | None = None, hours: int = 24, limit: int = 40
+) -> Any:
     """WHO told a device to do what, and when.
 
     States say what happened; this says who asked — a user, an automation (by
@@ -966,8 +1070,13 @@ async def _command_log(ctx: AssistantCtx, entity_id: str | None = None,
         parameters=params,
     )
     rows = [
-        {"ts": local_str(ts, tz), "entity_id": eid, "capability": cap,
-         "command": cmd, "source": src}
+        {
+            "ts": local_str(ts, tz),
+            "entity_id": eid,
+            "capability": cap,
+            "command": cmd,
+            "source": src,
+        }
         for ts, eid, cap, cmd, src in res.result_rows
     ]
     return rows
@@ -1001,15 +1110,21 @@ async def _recall_scene(ctx: AssistantCtx, scene_id: int) -> dict:
         raise CapabilityError("scene recall needs an authenticated user")
     name = await ctx.pool.fetchval("SELECT name FROM scenes WHERE id = $1", scene_id)
     result = await apply_scene(
-        ctx.pool, ctx.bus, ctx.user, scene_id,
+        ctx.pool,
+        ctx.bus,
+        ctx.user,
+        scene_id,
         source=f"assistant:{ctx.user.username}:scene:{scene_id}",
     )
-    ctx.actions.append({"type": "scene", "id": scene_id, "name": name,
-                        "applied": result["applied"]})
+    ctx.actions.append(
+        {"type": "scene", "id": scene_id, "name": name, "applied": result["applied"]}
+    )
     return {"name": name, **result}
 
 
-async def _query_history(ctx: AssistantCtx, entity_id: str, capability: str, hours: int = 24) -> Any:
+async def _query_history(
+    ctx: AssistantCtx, entity_id: str, capability: str, hours: int = 24
+) -> Any:
     if ctx.ch is None:
         return {"error": "history store unavailable"}
     # Same view boundary as GET /history and the other tools: a restricted user
@@ -1086,13 +1201,15 @@ async def assistant_events(
     # answering. It sits in `messages`, which render AFTER the cached prefix, so it
     # costs the cache nothing; and it is attached to this turn only, so it never
     # accumulates in the history the client replays.
-    messages.append({
-        "role": "user",
-        "content": [
-            {"type": "text", "text": user_message},
-            {"type": "text", "text": _LANGUAGE_REMINDER},
-        ],
-    })
+    messages.append(
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": user_message},
+                {"type": "text", "text": _LANGUAGE_REMINDER},
+            ],
+        }
+    )
 
     final = ""
     for _ in range(MAX_TOOL_ROUNDS):
@@ -1100,7 +1217,8 @@ async def assistant_events(
         # assistant that answers "the light is on" from memory instead of calling
         # get_state is worse than a slow one. Effort low — this is lookup-and-act.
         resp = await ctx.chat.create(
-            think=True, effort="low",
+            think=True,
+            effort="low",
             # Headroom: adaptive thinking spends from the same budget as the reply.
             max_tokens=8192,
             # Cache the tools+system prefix. Render order is tools → system →
@@ -1108,8 +1226,7 @@ async def assistant_events(
             # tokens that were re-sent in full on EVERY round of every turn. It is
             # byte-identical for every user and every turn — the prompt carries no
             # locale or user name — so the whole household shares one entry.
-            system=[{"type": "text", "text": _SYSTEM,
-                     "cache_control": {"type": "ephemeral"}}],
+            system=[{"type": "text", "text": _SYSTEM, "cache_control": {"type": "ephemeral"}}],
             tools=TOOLS,
             messages=messages,
         )
@@ -1133,9 +1250,7 @@ async def assistant_events(
     yield {"type": "done", "reply": final or "(empty answer)", "actions": ctx.actions}
 
 
-async def run_assistant(
-    ctx: AssistantCtx, history: list[dict], user_message: str
-) -> dict:
+async def run_assistant(ctx: AssistantCtx, history: list[dict], user_message: str) -> dict:
     """Run one turn and return only the result — the non-streaming caller's view."""
     done: dict = {"reply": "(empty answer)", "actions": ctx.actions}
     async for event in assistant_events(ctx, history, user_message):

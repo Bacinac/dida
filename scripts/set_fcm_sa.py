@@ -10,6 +10,7 @@ have separate databases), so run this against each.
 Reads the JSON from stdin; encrypts with DIDA_SECRET_KEY; upserts the
 `fcm_service_account` setting. Idempotent — re-running replaces it (key rotation).
 """
+
 import asyncio
 import json
 import os

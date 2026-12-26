@@ -170,6 +170,7 @@ class _Dmr:
     def _rec(self, name):
         async def _f(*a):
             self.calls.append((name, a[0] if a else None))
+
         return _f
 
     def __getattr__(self, name):
@@ -191,7 +192,7 @@ class _Bus:
 
 def _with_dmr(**kw):
     a = _adapter(renderers=["dlna:tv"])
-    a._bus = _Bus()          # queue moves publish; without it `_play_index` asserts
+    a._bus = _Bus()  # queue moves publish; without it `_play_index` asserts
     r = a._by_eid["dlna:tv"]
     r.dmr = _Dmr(**kw)
     return a, r
@@ -236,8 +237,9 @@ async def test_next_prefers_DIDAs_queue_over_the_renderers_own():
     r.queue = [{"url": "a", "title": "A"}, {"url": "b", "title": "B"}]
     r.qpos = 0
     await a._dispatch(r, "media_transport", "next", {})
-    assert "async_next" not in [c for c, _ in r.dmr.calls], \
+    assert "async_next" not in [c for c, _ in r.dmr.calls], (
         "fell through to the renderer while DIDA had a next track"
+    )
 
 
 async def test_next_at_the_END_of_the_queue_falls_through_to_the_renderer():

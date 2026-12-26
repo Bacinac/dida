@@ -109,6 +109,7 @@ row_for() {
     # registered is not the one carrying the family's phones or the public demo.
     case "$want" in
         *@*|*:*) printf '%s\t%s\t%s\n' "$want" "/mnt/docker/dida" ""; return 0;;
+        *) ;;
     esac
     return 1
 }
@@ -132,7 +133,7 @@ done
 # always meant on its own. DIDA_PROD_HOST remains the fallback for a checkout
 # with no inventory — an operator's own box, where hosts.conf never existed.
 if (( ${#TARGETS[@]} == 0 )); then
-    if inventory_rows | grep -q .; then
+    if [[ -n "$(inventory_rows)" ]]; then
         TARGETS+=("$(inventory_rows | head -1 | awk '{print $1}')")
     elif [[ -n "${DIDA_PROD_HOST:-}" ]] || [[ -f "$REPO_ROOT/.env" ]]; then
         [[ -n "${DIDA_PROD_HOST:-}" ]] || \
@@ -156,7 +157,6 @@ lock_instance() {
         say "$name: another deploy is on it — waiting"
         flock "$fd"
     fi
-    LOCK_FD="$fd"
 }
 
 # --- the deploying checkout must BE origin/main --------------------------
@@ -200,16 +200,14 @@ ensure_apk() {
 }
 
 ship_apk() {
-    local ssh="$1" path="$2" m
+    local ssh="$1" path="$2"
     ensure_apk
     local files=(dida.apk apk.json dida-tv.apk tv.json)
     # The car app ships when built (build.sh --auto); no tree-gate — its cadence
     # is manual until the Play internal track takes over distribution.
-    for m in auto; do
-        if [[ -f "$REPO_ROOT/android/dist/dida-$m.apk" ]]; then
-            files+=("dida-$m.apk" "$m.json")
-        fi
-    done
+    if [[ -f "$REPO_ROOT/android/dist/dida-auto.apk" ]]; then
+        files+=(dida-auto.apk auto.json)
+    fi
     tar -C "$REPO_ROOT/android/dist" -cf - "${files[@]}" | remote "$ssh" 15 \
         "mkdir -p '$path/android/dist' && tar -C '$path/android/dist' --no-same-owner -xf -" || die "shipping APKs failed"
 }
@@ -237,7 +235,7 @@ print(read_manifest()[\"version\"])"')" \
 # --- one instance ---------------------------------------------------------
 
 deploy_one() (
-    local name="$1" row ssh path flags LOCK_FD=
+    local name="$1" row ssh path flags
     row="$(row_for "$name")" || die "unknown instance '$name' (see --list)"
     IFS=$'\t' read -r ssh path flags <<<"$row"
     [[ "$flags" == "-" ]] && flags=""   # inventory placeholder for "none"
@@ -252,8 +250,8 @@ deploy_one() (
     remote "$ssh" 15 "test -d '$path'" \
         || { printf '\033[31m✗ %s: cannot reach %s, or %s does not exist there\033[0m\n' "$name" "$ssh" "$path" >&2; return 1; }
 
-    case ",$flags," in *,apk,*) ship_apk "$ssh" "$path" ;; esac
-    case ",$flags," in *,hub,*) ship_hub_package "$ssh" "$path" ;; esac
+    case ",$flags," in *,apk,*) ship_apk "$ssh" "$path" ;; *) ;; esac
+    case ",$flags," in *,hub,*) ship_hub_package "$ssh" "$path" ;; *) ;; esac
 
     # Ship the remote half as a FILE and run it DETACHED, then watch it.
     #
@@ -295,7 +293,7 @@ EOF
         sleep 10
         line=$(remote "$ssh" 10 </dev/null \
                "tail -n1 '$log' 2>/dev/null" 2>/dev/null || true)
-        case "$line" in DIDA_DEPLOY_DONE_*) rc="${line#DIDA_DEPLOY_DONE_}"; break;; esac
+        case "$line" in DIDA_DEPLOY_DONE_*) rc="${line#DIDA_DEPLOY_DONE_}"; break;; *) ;; esac
         if [[ -n "$line" && "$line" != "$last" ]]; then
             printf '   %s\n' "$line"
             last="$line"
@@ -324,6 +322,7 @@ EOF
             echo "   demo refresh skipped (needs .demo-pass + .cf-token)"
         fi
         ;;
+      *) ;;
     esac
 
     ok "$name deployed"
@@ -342,7 +341,7 @@ fi
 
 house="$(inventory_rows | head -1 | awk '{print $1}')"
 held=0
-if (( ! DRY_RUN )) && [[ " ${foreground[*]} " == *" $house "* ]] && emergency_rows | grep -q .; then
+if (( ! DRY_RUN )) && [[ " ${foreground[*]} " == *" $house "* ]] && [[ -n "$(emergency_rows)" ]]; then
     emergency_hold $(( $(date +%s) + 5400 ))
     held=1
     trap 'emergency_hold clear' EXIT

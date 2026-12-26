@@ -87,7 +87,9 @@ def component_updates(ctype: str, st: dict) -> list[Reading]:
     return out
 
 
-def command_to_rpc(ctype: str, cid: int, capability: str, command: str, args: dict) -> tuple[str, dict]:
+def command_to_rpc(
+    ctype: str, cid: int, capability: str, command: str, args: dict
+) -> tuple[str, dict]:
     """Map a validated capability command to a Shelly RPC (method, params)."""
     if capability == CapabilityKind.ON_OFF.value:
         comp = ctype.capitalize()  # Switch / Light
@@ -99,5 +101,8 @@ def command_to_rpc(ctype: str, cid: int, capability: str, command: str, args: di
     if capability == CapabilityKind.OPEN_CLOSE.value:
         if command == "set_position":
             return ("Cover.GoToPosition", {"id": cid, "pos": int(args["value"])})
-        return ({"open": "Cover.Open", "close": "Cover.Close", "stop": "Cover.Stop"}[command], {"id": cid})
+        return (
+            {"open": "Cover.Open", "close": "Cover.Close", "stop": "Cover.Stop"}[command],
+            {"id": cid},
+        )
     raise ValueError(f"no shelly mapping for {capability}/{command}")

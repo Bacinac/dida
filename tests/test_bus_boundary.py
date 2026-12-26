@@ -47,8 +47,13 @@ async def _login(identity: str, *, password: str | None = None) -> Client:
         errors.append(str(exc))
 
     nc = await nats.connect(
-        SERVER, user=identity, password=password or _password(identity),
-        inbox_prefix=f"_INBOX.{identity}", error_cb=on_error, allow_reconnect=False)
+        SERVER,
+        user=identity,
+        password=password or _password(identity),
+        inbox_prefix=f"_INBOX.{identity}",
+        error_cb=on_error,
+        allow_reconnect=False,
+    )
     return Client(nc, errors)
 
 
@@ -131,15 +136,18 @@ async def test_a_flush_is_a_barrier_for_what_was_sent_before_it(login):
     assert ops.index(b"SUB") < last_ping and ops.index(b"PUB") < last_ping, ops
 
 
-@pytest.mark.parametrize("theirs, ours", [
-    ("dida.state.shelly.shelly:probe", "dida.state.mqtt.mqtt:probe"),
-    ("dida.entity.shelly.shelly:probe", "dida.entity.mqtt.mqtt:probe"),
-    ("dida.reachability.shelly", "dida.reachability.mqtt"),
-    ("dida.heartbeat.shelly", "dida.heartbeat.mqtt"),
-    ("dida.journal.shelly", "dida.journal.mqtt"),
-    ("dida.logs.shelly", "dida.logs.mqtt"),
-    ("dida.state.core.virtual:probe", "dida.state.mqtt.virtual:probe"),
-])
+@pytest.mark.parametrize(
+    "theirs, ours",
+    [
+        ("dida.state.shelly.shelly:probe", "dida.state.mqtt.mqtt:probe"),
+        ("dida.entity.shelly.shelly:probe", "dida.entity.mqtt.mqtt:probe"),
+        ("dida.reachability.shelly", "dida.reachability.mqtt"),
+        ("dida.heartbeat.shelly", "dida.heartbeat.mqtt"),
+        ("dida.journal.shelly", "dida.journal.mqtt"),
+        ("dida.logs.shelly", "dida.logs.mqtt"),
+        ("dida.state.core.virtual:probe", "dida.state.mqtt.virtual:probe"),
+    ],
+)
 async def test_an_adapter_speaks_only_in_its_own_name(login, theirs, ours):
     core, mqtt = await login("core"), await login("mqtt")
     forged, honest = await _heard(core, theirs), await _heard(core, ours)
@@ -151,16 +159,19 @@ async def test_an_adapter_speaks_only_in_its_own_name(login, theirs, ours):
     assert mqtt.refused("publish")
 
 
-@pytest.mark.parametrize("subject", [
-    "dida.runner.ctl",
-    "dida.runner.tunnel",
-    "dida.events",
-    "dida.automation.run",
-    "dida.engine.stats",
-    "dida.cfg.shelly",
-    "dida.command.shelly.shelly:probe",
-    "_INBOX.core.probe",
-])
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "dida.runner.ctl",
+        "dida.runner.tunnel",
+        "dida.events",
+        "dida.automation.run",
+        "dida.engine.stats",
+        "dida.cfg.shelly",
+        "dida.command.shelly.shelly:probe",
+        "_INBOX.core.probe",
+    ],
+)
 async def test_an_adapter_cannot_speak_on_the_control_plane(login, subject):
     core, mqtt = await login("core"), await login("mqtt")
     forbidden, allowed = await _heard(core, subject), await _heard(core, "dida.cfg.mqtt")
@@ -194,16 +205,19 @@ async def test_the_matter_bridge_commands_any_entity(login):
     assert not bridge.refused("publish")
 
 
-@pytest.mark.parametrize("subject", [
-    "dida.state.>",
-    "dida.command.shelly.>",
-    "dida.shelly.ctl",
-    "dida.discover.shelly",
-    "dida.status.shelly",
-    "dida.runner.>",
-    "dida.cfg.>",
-    "_INBOX.shelly.>",
-])
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "dida.state.>",
+        "dida.command.shelly.>",
+        "dida.shelly.ctl",
+        "dida.discover.shelly",
+        "dida.status.shelly",
+        "dida.runner.>",
+        "dida.cfg.>",
+        "_INBOX.shelly.>",
+    ],
+)
 async def test_an_adapter_hears_only_what_is_addressed_to_it(login, subject):
     core, mqtt = await login("core"), await login("mqtt")
     overheard = await _heard(mqtt, subject)
@@ -261,8 +275,9 @@ async def test_an_adapter_cannot_touch_jetstream(login):
     try:
         with pytest.raises((nats.errors.NoRespondersError, nats.errors.TimeoutError)):
             await mqtt.nc.request("$JS.API.STREAM.DELETE.ACL_PROBE", b"", timeout=1)
-        assert (await js.stream_info("ACL_PROBE")).config.name == "ACL_PROBE", \
+        assert (await js.stream_info("ACL_PROBE")).config.name == "ACL_PROBE", (
             "the adapter deleted a stream"
+        )
     finally:
         await js.delete_stream("ACL_PROBE")
 
@@ -272,5 +287,10 @@ async def test_a_password_opens_only_its_own_identity(identity, password_of):
     mine = await _login(password_of)
     await mine.nc.close()
     with pytest.raises(Exception, match=r"[Aa]uthorization"):
-        await nats.connect(SERVER, user=identity, password=_password(password_of),
-                           allow_reconnect=False, max_reconnect_attempts=0)
+        await nats.connect(
+            SERVER,
+            user=identity,
+            password=_password(password_of),
+            allow_reconnect=False,
+            max_reconnect_attempts=0,
+        )

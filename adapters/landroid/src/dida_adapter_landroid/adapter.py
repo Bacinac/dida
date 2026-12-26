@@ -28,11 +28,29 @@ NAMESPACE = "landroid"
 # separate reading (`mower_error`) — reading it out of the status is what had
 # ordinary mowing (id 8) alerting as a breakdown.
 MOWER_STATE: dict[int, str] = {
-    0: "idle", 1: "docked", 2: "starting", 3: "leaving", 4: "mowing",
-    5: "returning", 6: "returning", 7: "mowing", 8: "mowing",
-    9: "error", 10: "error", 11: "idle", 12: "mowing", 13: "error",
-    30: "returning", 31: "mowing", 32: "mowing", 33: "mowing", 34: "paused",
-    103: "mowing", 104: "returning", 110: "mowing", 111: "mowing",
+    0: "idle",
+    1: "docked",
+    2: "starting",
+    3: "leaving",
+    4: "mowing",
+    5: "returning",
+    6: "returning",
+    7: "mowing",
+    8: "mowing",
+    9: "error",
+    10: "error",
+    11: "idle",
+    12: "mowing",
+    13: "error",
+    30: "returning",
+    31: "mowing",
+    32: "mowing",
+    33: "mowing",
+    34: "paused",
+    103: "mowing",
+    104: "returning",
+    110: "mowing",
+    111: "mowing",
 }
 
 # Wheel-motor torque trim (`cfg.tq`), -50..50 %. Its own entity, because the
@@ -122,10 +140,10 @@ class LandroidAdapter:
         self._bus: Bus | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._cloud = None
-        self._name = "mower"      # device display name
+        self._name = "mower"  # device display name
         self._serial: str | None = None
         self._entity_id = f"{NAMESPACE}:mower"
-        self._last_data = 0.0     # monotonic ts of the last MQTT report
+        self._last_data = 0.0  # monotonic ts of the last MQTT report
         self._mqtt_down_since: float | None = None
         self._torque_announced = False
         self._session = asyncio.Lock()
@@ -161,7 +179,11 @@ class LandroidAdapter:
                     connected = await self._watch_mqtt()
                     silent = time.monotonic() - self._last_data
                     stale = self._cfg.int("stale_seconds", 1800)
-                    down = 0.0 if self._mqtt_down_since is None else time.monotonic() - self._mqtt_down_since
+                    down = (
+                        0.0
+                        if self._mqtt_down_since is None
+                        else time.monotonic() - self._mqtt_down_since
+                    )
                     if silent > stale:
                         self.status.error(f"no report for {int(silent)} s")
                         log.warning("landroid: no report for %ds (mqtt=%s)", int(silent), connected)
@@ -199,8 +221,10 @@ class LandroidAdapter:
         grace = self._cfg.int("mqtt_recover_seconds", 120) if self._cfg else 120
         if time.monotonic() - self._mqtt_down_since <= grace:
             return False
-        log.warning("landroid: Worx MQTT down %ds — rebuilding session (control unavailable)",
-                    int(time.monotonic() - self._mqtt_down_since))
+        log.warning(
+            "landroid: Worx MQTT down %ds — rebuilding session (control unavailable)",
+            int(time.monotonic() - self._mqtt_down_since),
+        )
         await self._rebuild()
         connected = bool(getattr(self._cloud, "mqtt_connected", False))
         if connected:
@@ -309,11 +333,18 @@ class LandroidAdapter:
         if err is not None:
             readings.append(("mower_error", err))
         for cap, value in readings:
-            await self._bus.publish_state(StateUpdate(
-                entity_id=self._entity_id, capability=cap, value=value,
-                adapter=NAMESPACE, ts_ns=time.time_ns(), name=name or self._name,
-                device=self._entity_id, device_name=name or self._name,
-            ))
+            await self._bus.publish_state(
+                StateUpdate(
+                    entity_id=self._entity_id,
+                    capability=cap,
+                    value=value,
+                    adapter=NAMESPACE,
+                    ts_ns=time.time_ns(),
+                    name=name or self._name,
+                    device=self._entity_id,
+                    device_name=name or self._name,
+                )
+            )
         await self._publish_torque(name, _torque_of(device))
 
     async def _publish_torque(self, name: str, torque: float | None) -> None:
@@ -322,23 +353,46 @@ class LandroidAdapter:
         card = name or self._name
         if not self._torque_announced:
             self._torque_announced = True
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=TORQUE_ENTITY, adapter=NAMESPACE, name=TORQUE_NAME,
-                capabilities=["number", "number_options"], category="config",
-                device=self._entity_id, device_name=card,
-            ))
+            await self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=TORQUE_ENTITY,
+                    adapter=NAMESPACE,
+                    name=TORQUE_NAME,
+                    capabilities=["number", "number_options"],
+                    category="config",
+                    device=self._entity_id,
+                    device_name=card,
+                )
+            )
             # Bounds are a constant, so they ride the announce instead of every
             # report — a value that cannot change has no business in history.
-            await self._bus.publish_state(StateUpdate(
-                entity_id=TORQUE_ENTITY, capability="number_options", value=TORQUE_OPTIONS,
-                adapter=NAMESPACE, ts_ns=time.time_ns(), name=TORQUE_NAME,
-                category="config", device=self._entity_id, device_name=card,
-            ))
-        await self._bus.publish_state(StateUpdate(
-            entity_id=TORQUE_ENTITY, capability="number", value=torque,
-            adapter=NAMESPACE, ts_ns=time.time_ns(), name=TORQUE_NAME, unit="%",
-            category="config", device=self._entity_id, device_name=card,
-        ))
+            await self._bus.publish_state(
+                StateUpdate(
+                    entity_id=TORQUE_ENTITY,
+                    capability="number_options",
+                    value=TORQUE_OPTIONS,
+                    adapter=NAMESPACE,
+                    ts_ns=time.time_ns(),
+                    name=TORQUE_NAME,
+                    category="config",
+                    device=self._entity_id,
+                    device_name=card,
+                )
+            )
+        await self._bus.publish_state(
+            StateUpdate(
+                entity_id=TORQUE_ENTITY,
+                capability="number",
+                value=torque,
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name=TORQUE_NAME,
+                unit="%",
+                category="config",
+                device=self._entity_id,
+                device_name=card,
+            )
+        )
 
     async def handle_command(self, command: Command) -> None:
         if command.entity_id not in (self._entity_id, TORQUE_ENTITY):
@@ -393,8 +447,11 @@ class LandroidAdapter:
         await self._rebuild()
         if self._cloud is not None and getattr(self._cloud, "mqtt_connected", False):
             return True
-        log.error("landroid: cannot send %s — Worx MQTT still down after reconnect "
-                  "(control unavailable, status still polling)", what)
+        log.error(
+            "landroid: cannot send %s — Worx MQTT still down after reconnect "
+            "(control unavailable, status still polling)",
+            what,
+        )
         self.status.error("control unavailable — Worx MQTT down")
         return False
 

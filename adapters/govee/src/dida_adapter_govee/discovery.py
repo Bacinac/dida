@@ -66,27 +66,49 @@ def _json_key(template: str | None) -> str | None:
 # HA MQTT Discovery abbreviations (Tasmota and friends publish these instead of
 # full keys). Only the subset relevant to the components we map.
 _ABBREV = {
-    "dev": "device", "ids": "identifiers", "o": "origin",
-    "p": "platform", "cmps": "components",
-    "stat_t": "state_topic", "cmd_t": "command_topic",
-    "dev_cla": "device_class", "unit_of_meas": "unit_of_measurement",
-    "val_tpl": "value_template", "stat_val_tpl": "state_value_template",
-    "pl_on": "payload_on", "pl_off": "payload_off",
+    "dev": "device",
+    "ids": "identifiers",
+    "o": "origin",
+    "p": "platform",
+    "cmps": "components",
+    "stat_t": "state_topic",
+    "cmd_t": "command_topic",
+    "dev_cla": "device_class",
+    "unit_of_meas": "unit_of_measurement",
+    "val_tpl": "value_template",
+    "stat_val_tpl": "state_value_template",
+    "pl_on": "payload_on",
+    "pl_off": "payload_off",
     "uniq_id": "unique_id",
-    "bri_stat_t": "brightness_state_topic", "bri_cmd_t": "brightness_command_topic",
-    "bri_scl": "brightness_scale", "bri_val_tpl": "brightness_value_template",
-    "clr_temp_stat_t": "color_temp_state_topic", "clr_temp_cmd_t": "color_temp_command_topic",
+    "bri_stat_t": "brightness_state_topic",
+    "bri_cmd_t": "brightness_command_topic",
+    "bri_scl": "brightness_scale",
+    "bri_val_tpl": "brightness_value_template",
+    "clr_temp_stat_t": "color_temp_state_topic",
+    "clr_temp_cmd_t": "color_temp_command_topic",
     "clr_temp_val_tpl": "color_temp_value_template",
-    "pos_t": "position_topic", "set_pos_t": "set_position_topic", "pos_tpl": "position_template",
-    "pl_open": "payload_open", "pl_cls": "payload_close", "pl_stop": "payload_stop",
-    "stat_open": "state_open", "stat_clsd": "state_closed",
-    "pl_lock": "payload_lock", "pl_unlk": "payload_unlock",
+    "pos_t": "position_topic",
+    "set_pos_t": "set_position_topic",
+    "pos_tpl": "position_template",
+    "pl_open": "payload_open",
+    "pl_cls": "payload_close",
+    "pl_stop": "payload_stop",
+    "stat_open": "state_open",
+    "stat_clsd": "state_closed",
+    "pl_lock": "payload_lock",
+    "pl_unlk": "payload_unlock",
 }
 
 # Topic-valued keys where a leading/embedded `~` expands to the config's base.
 _TOPIC_KEYS = (
-    "state_topic", "command_topic", "brightness_state_topic", "brightness_command_topic",
-    "color_temp_state_topic", "color_temp_command_topic", "position_topic", "set_position_topic",
+    "state_topic",
+    "command_topic",
+    "brightness_state_topic",
+    "brightness_command_topic",
+    "color_temp_state_topic",
+    "color_temp_command_topic",
+    "position_topic",
+    "set_position_topic",
 )
 
 
@@ -111,12 +133,12 @@ class StateBinding:
 
     capability: str
     topic: str
-    json_key: str | None      # extract value_json[key]; else use the raw payload
-    transform: str            # onoff | number | brightness | mireds | position | lock | cover
+    json_key: str | None  # extract value_json[key]; else use the raw payload
+    transform: str  # onoff | number | brightness | mireds | position | lock | cover
     unit: str | None = None
     payload_on: str = "ON"
     payload_off: str = "OFF"
-    scale: float = 255.0      # brightness scale
+    scale: float = 255.0  # brightness scale
 
 
 @dataclass(slots=True)
@@ -125,7 +147,7 @@ class CommandSpec:
 
     capability: str
     topic: str
-    kind: str                 # onoff | brightness | mireds | cover | position | lock
+    kind: str  # onoff | brightness | mireds | cover | position | lock
     payload_on: str = "ON"
     payload_off: str = "OFF"
     payload_stop: str = "STOP"
@@ -167,7 +189,9 @@ class Registry:
     def state_topics(self) -> set[str]:
         return set(self.by_topic)
 
-    def add_config(self, component: str, object_id: str, payload: dict) -> tuple[Entity | None, bool]:
+    def add_config(
+        self, component: str, object_id: str, payload: dict
+    ) -> tuple[Entity | None, bool]:
         """Ingest one discovery config. Returns (entity, changed) — `changed` is
         True only when a new entity/capability/command was actually added, so the
         caller can skip re-logging/re-saving identical re-announcements.
@@ -265,8 +289,21 @@ def _parse(component: str, p: dict) -> tuple[list[StateBinding], list[CommandSpe
 
     if component == "switch":
         st, cmd = p.get("state_topic"), p.get("command_topic")
-        states = [StateBinding(CapabilityKind.ON_OFF.value, st, _json_key(p.get("value_template")),
-                               "onoff", None, str(p.get("state_on", on)), str(p.get("state_off", off)))] if st else []
+        states = (
+            [
+                StateBinding(
+                    CapabilityKind.ON_OFF.value,
+                    st,
+                    _json_key(p.get("value_template")),
+                    "onoff",
+                    None,
+                    str(p.get("state_on", on)),
+                    str(p.get("state_off", off)),
+                )
+            ]
+            if st
+            else []
+        )
         commands = [CommandSpec(CapabilityKind.ON_OFF.value, cmd, "onoff", on, off)] if cmd else []
         return states, commands
 
@@ -274,28 +311,64 @@ def _parse(component: str, p: dict) -> tuple[list[StateBinding], list[CommandSpe
         kind = _BINARY_CLASS.get(p.get("device_class"))
         st = p.get("state_topic")
         if not kind or not st:
-            log.debug("ha discovery: skipping binary_sensor (class=%r, topic=%r)",
-                      p.get("device_class"), st)
+            log.debug(
+                "ha discovery: skipping binary_sensor (class=%r, topic=%r)",
+                p.get("device_class"),
+                st,
+            )
             return [], []
-        return [StateBinding(kind.value, st, _json_key(p.get("value_template")), "onoff", None, on, off)], []
+        return [
+            StateBinding(kind.value, st, _json_key(p.get("value_template")), "onoff", None, on, off)
+        ], []
 
     if component == "sensor":
         kind = _SENSOR_CLASS.get(p.get("device_class"))
         st = p.get("state_topic")
         if not kind or not st:
-            log.debug("ha discovery: skipping sensor (class=%r, topic=%r)",
-                      p.get("device_class"), st)
+            log.debug(
+                "ha discovery: skipping sensor (class=%r, topic=%r)", p.get("device_class"), st
+            )
             return [], []
-        return [StateBinding(kind.value, st, _json_key(p.get("value_template")), "number",
-                             p.get("unit_of_measurement"))], []
+        return [
+            StateBinding(
+                kind.value,
+                st,
+                _json_key(p.get("value_template")),
+                "number",
+                p.get("unit_of_measurement"),
+            )
+        ], []
 
     if component == "lock":
         st, cmd = p.get("state_topic"), p.get("command_topic")
-        states = [StateBinding(CapabilityKind.LOCK.value, st, _json_key(p.get("value_template")),
-                               "lock", None, str(p.get("state_locked", "LOCKED")),
-                               str(p.get("state_unlocked", "UNLOCKED")))] if st else []
-        commands = [CommandSpec(CapabilityKind.LOCK.value, cmd, "lock",
-                                str(p.get("payload_lock", "LOCK")), str(p.get("payload_unlock", "UNLOCK")))] if cmd else []
+        states = (
+            [
+                StateBinding(
+                    CapabilityKind.LOCK.value,
+                    st,
+                    _json_key(p.get("value_template")),
+                    "lock",
+                    None,
+                    str(p.get("state_locked", "LOCKED")),
+                    str(p.get("state_unlocked", "UNLOCKED")),
+                )
+            ]
+            if st
+            else []
+        )
+        commands = (
+            [
+                CommandSpec(
+                    CapabilityKind.LOCK.value,
+                    cmd,
+                    "lock",
+                    str(p.get("payload_lock", "LOCK")),
+                    str(p.get("payload_unlock", "UNLOCK")),
+                )
+            ]
+            if cmd
+            else []
+        )
         return states, commands
 
     if component == "cover":
@@ -303,16 +376,39 @@ def _parse(component: str, p: dict) -> tuple[list[StateBinding], list[CommandSpe
         commands: list[CommandSpec] = []
         pos_t, set_pos_t = p.get("position_topic"), p.get("set_position_topic")
         if pos_t:
-            states.append(StateBinding(CapabilityKind.OPEN_CLOSE.value, pos_t,
-                                       _json_key(p.get("position_template")), "position", "%"))
+            states.append(
+                StateBinding(
+                    CapabilityKind.OPEN_CLOSE.value,
+                    pos_t,
+                    _json_key(p.get("position_template")),
+                    "position",
+                    "%",
+                )
+            )
         elif p.get("state_topic"):
-            states.append(StateBinding(CapabilityKind.OPEN_CLOSE.value, p["state_topic"], None, "cover", "%",
-                                       str(p.get("state_open", "open")), str(p.get("state_closed", "closed"))))
+            states.append(
+                StateBinding(
+                    CapabilityKind.OPEN_CLOSE.value,
+                    p["state_topic"],
+                    None,
+                    "cover",
+                    "%",
+                    str(p.get("state_open", "open")),
+                    str(p.get("state_closed", "closed")),
+                )
+            )
         cmd = p.get("command_topic")
         if cmd or set_pos_t:
-            commands.append(CommandSpec(CapabilityKind.OPEN_CLOSE.value, cmd or set_pos_t, "cover",
-                                        str(p.get("payload_open", "OPEN")), str(p.get("payload_close", "CLOSE")),
-                                        str(p.get("payload_stop", "STOP"))))
+            commands.append(
+                CommandSpec(
+                    CapabilityKind.OPEN_CLOSE.value,
+                    cmd or set_pos_t,
+                    "cover",
+                    str(p.get("payload_open", "OPEN")),
+                    str(p.get("payload_close", "CLOSE")),
+                    str(p.get("payload_stop", "STOP")),
+                )
+            )
             if set_pos_t:
                 commands.append(CommandSpec("__set_position__", set_pos_t, "position"))
         return states, commands
@@ -338,32 +434,90 @@ def _parse_light(p: dict) -> tuple[list[StateBinding], list[CommandSpec]]:
     if json_schema:
         st = p.get("state_topic")
         if st:
-            states.append(StateBinding(CapabilityKind.ON_OFF.value, st, "state", "onoff", None, "ON", "OFF"))
-            states.append(StateBinding(CapabilityKind.BRIGHTNESS.value, st, "brightness", "brightness", "%", scale=bscale))
+            states.append(
+                StateBinding(CapabilityKind.ON_OFF.value, st, "state", "onoff", None, "ON", "OFF")
+            )
+            states.append(
+                StateBinding(
+                    CapabilityKind.BRIGHTNESS.value,
+                    st,
+                    "brightness",
+                    "brightness",
+                    "%",
+                    scale=bscale,
+                )
+            )
             if p.get("color_temp", True):
-                states.append(StateBinding(CapabilityKind.COLOR_TEMP.value, st, "color_temp", "mireds", "K"))
+                states.append(
+                    StateBinding(CapabilityKind.COLOR_TEMP.value, st, "color_temp", "mireds", "K")
+                )
         if cmd:
-            commands.append(CommandSpec(CapabilityKind.ON_OFF.value, cmd, "onoff", on, off, json_schema=True))
-            commands.append(CommandSpec(CapabilityKind.BRIGHTNESS.value, cmd, "brightness", scale=bscale, json_schema=True))
-            commands.append(CommandSpec(CapabilityKind.COLOR_TEMP.value, cmd, "mireds", json_schema=True))
+            commands.append(
+                CommandSpec(CapabilityKind.ON_OFF.value, cmd, "onoff", on, off, json_schema=True)
+            )
+            commands.append(
+                CommandSpec(
+                    CapabilityKind.BRIGHTNESS.value,
+                    cmd,
+                    "brightness",
+                    scale=bscale,
+                    json_schema=True,
+                )
+            )
+            commands.append(
+                CommandSpec(CapabilityKind.COLOR_TEMP.value, cmd, "mireds", json_schema=True)
+            )
         return states, commands
 
     # default schema: separate per-attribute topics
     if p.get("state_topic"):
-        states.append(StateBinding(CapabilityKind.ON_OFF.value, p["state_topic"],
-                                   _json_key(p.get("state_value_template")), "onoff", None, on, off))
+        states.append(
+            StateBinding(
+                CapabilityKind.ON_OFF.value,
+                p["state_topic"],
+                _json_key(p.get("state_value_template")),
+                "onoff",
+                None,
+                on,
+                off,
+            )
+        )
     if p.get("brightness_state_topic"):
-        states.append(StateBinding(CapabilityKind.BRIGHTNESS.value, p["brightness_state_topic"],
-                                   _json_key(p.get("brightness_value_template")), "brightness", "%", scale=bscale))
+        states.append(
+            StateBinding(
+                CapabilityKind.BRIGHTNESS.value,
+                p["brightness_state_topic"],
+                _json_key(p.get("brightness_value_template")),
+                "brightness",
+                "%",
+                scale=bscale,
+            )
+        )
     if p.get("color_temp_state_topic"):
-        states.append(StateBinding(CapabilityKind.COLOR_TEMP.value, p["color_temp_state_topic"],
-                                   _json_key(p.get("color_temp_value_template")), "mireds", "K"))
+        states.append(
+            StateBinding(
+                CapabilityKind.COLOR_TEMP.value,
+                p["color_temp_state_topic"],
+                _json_key(p.get("color_temp_value_template")),
+                "mireds",
+                "K",
+            )
+        )
     if cmd:
         commands.append(CommandSpec(CapabilityKind.ON_OFF.value, cmd, "onoff", on, off))
     if p.get("brightness_command_topic"):
-        commands.append(CommandSpec(CapabilityKind.BRIGHTNESS.value, p["brightness_command_topic"], "brightness", scale=bscale))
+        commands.append(
+            CommandSpec(
+                CapabilityKind.BRIGHTNESS.value,
+                p["brightness_command_topic"],
+                "brightness",
+                scale=bscale,
+            )
+        )
     if p.get("color_temp_command_topic"):
-        commands.append(CommandSpec(CapabilityKind.COLOR_TEMP.value, p["color_temp_command_topic"], "mireds"))
+        commands.append(
+            CommandSpec(CapabilityKind.COLOR_TEMP.value, p["color_temp_command_topic"], "mireds")
+        )
     return states, commands
 
 
@@ -393,7 +547,11 @@ _NUMERIC: dict[str, Callable[[StateBinding, float], Value | None]] = {
 }
 
 # payload_on / payload_off carry state_open / state_closed for a cover.
-_BINARY: dict[str, tuple[Value, Value]] = {"onoff": (True, False), "lock": (True, False), "cover": (100, 0)}
+_BINARY: dict[str, tuple[Value, Value]] = {
+    "onoff": (True, False),
+    "lock": (True, False),
+    "cover": (100, 0),
+}
 
 
 def decode(binding: StateBinding, raw_payload: bytes) -> Value | None:
@@ -401,7 +559,7 @@ def decode(binding: StateBinding, raw_payload: bytes) -> Value | None:
     to skip). Raises nothing — bad input is dropped by the caller's None check."""
     try:
         text = raw_payload.decode().strip()
-    except (UnicodeDecodeError, AttributeError):
+    except UnicodeDecodeError, AttributeError:
         return None
     raw: object = text
     if binding.json_key is not None:
@@ -419,7 +577,7 @@ def decode(binding: StateBinding, raw_payload: bytes) -> Value | None:
     if t in _NUMERIC:
         try:
             return _NUMERIC[t](binding, float(raw))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return None
     return None
 

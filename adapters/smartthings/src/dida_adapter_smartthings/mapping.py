@@ -27,25 +27,50 @@ from datetime import UTC, datetime
 
 # Samsung airConditionerMode → DIDA hvac_mode (closed set in the capability spec).
 _AC_MODE: dict[str, str] = {
-    "cool": "cool", "heat": "heat", "dry": "dry", "wind": "fan_only",
-    "auto": "auto", "aIComfort": "auto", "sleep": "auto", "fanOnly": "fan_only",
+    "cool": "cool",
+    "heat": "heat",
+    "dry": "dry",
+    "wind": "fan_only",
+    "auto": "auto",
+    "aIComfort": "auto",
+    "sleep": "auto",
+    "fanOnly": "fan_only",
 }
 # thermostatMode → DIDA hvac_mode.
 _TH_MODE: dict[str, str] = {
-    "off": "off", "cool": "cool", "heat": "heat", "auto": "auto",
-    "emergency heat": "heat", "dryair": "dry", "dry": "dry",
-    "fanonly": "fan_only", "fan only": "fan_only", "fanOnly": "fan_only",
+    "off": "off",
+    "cool": "cool",
+    "heat": "heat",
+    "auto": "auto",
+    "emergency heat": "heat",
+    "dryair": "dry",
+    "dry": "dry",
+    "fanonly": "fan_only",
+    "fan only": "fan_only",
+    "fanOnly": "fan_only",
 }
 # Samsung fan mode → DIDA fan_mode (closed set).
 _FAN_MODE: dict[str, str] = {
-    "auto": "auto", "low": "low", "medium": "medium", "high": "high",
-    "turbo": "max", "windFree": "silent", "windfree": "silent",
-    "quiet": "quiet", "silent": "silent", "max": "max", "middle": "middle",
+    "auto": "auto",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "turbo": "max",
+    "windFree": "silent",
+    "windfree": "silent",
+    "quiet": "quiet",
+    "silent": "silent",
+    "max": "max",
+    "middle": "middle",
 }
 # mediaPlayback.playbackStatus → DIDA media_transport (closed set).
 _PLAYBACK: dict[str, str] = {
-    "playing": "playing", "paused": "paused", "stopped": "stopped",
-    "fast forwarding": "playing", "rewinding": "playing", "buffering": "buffering",
+    "playing": "playing",
+    "paused": "paused",
+    "stopped": "stopped",
+    "fast forwarding": "playing",
+    "rewinding": "playing",
+    "buffering": "buffering",
 }
 
 
@@ -68,12 +93,13 @@ def hs_to_hex(hue: float, sat: float) -> str:
 def hex_to_hs(hexstr: str) -> dict[str, float]:
     """#RRGGBB → {"hue":0..100,"saturation":0..100} for colorControl.setColor."""
     h = hexstr.lstrip("#")
-    r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    r, g, b = (int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
     hue, sat, _ = colorsys.rgb_to_hsv(r, g, b)
     return {"hue": round(hue * 100, 1), "saturation": round(sat * 100, 1)}
 
 
 # ── mapping output ───────────────────────────────────────────────────────────
+
 
 @dataclass(slots=True)
 class Reading:
@@ -86,23 +112,23 @@ class Reading:
 class Route:
     """How to command a DIDA capability back onto a ST capability, for one entity."""
 
-    capability: str                       # the ST capability that owns this facet
-    setter: str = ""                      # the ST command for a set_<x> value command
+    capability: str  # the ST capability that owns this facet
+    setter: str = ""  # the ST command for a set_<x> value command
     modes: dict[str, str] = field(default_factory=dict)  # DIDA value → native value
-    has_level: bool = False               # open_close: windowShadeLevel present
+    has_level: bool = False  # open_close: windowShadeLevel present
 
 
 def _val(comp: dict, stcap: str, attr: str):
     try:
         return comp[stcap][attr].get("value")
-    except (KeyError, AttributeError, TypeError):
+    except KeyError, AttributeError, TypeError:
         return None
 
 
 def _unit(comp: dict, stcap: str, attr: str) -> str | None:
     try:
         return comp[stcap][attr].get("unit")
-    except (KeyError, AttributeError, TypeError):
+    except KeyError, AttributeError, TypeError:
         return None
 
 
@@ -171,7 +197,9 @@ def _emit_media(out: list[Reading], routes: dict[str, Route], comp: dict) -> Non
     for src_cap in ("mediaInputSource", "samsungvd.mediaInputSource"):
         if has(src_cap):
             cur = _val(comp, src_cap, "inputSource")
-            opts = _val(comp, src_cap, "supportedInputSources") or _val(comp, src_cap, "supportedInputSourcesMap")
+            opts = _val(comp, src_cap, "supportedInputSources") or _val(
+                comp, src_cap, "supportedInputSourcesMap"
+            )
             ids = _source_ids(opts)
             if cur is not None:
                 out.append(Reading("source", str(cur)))
@@ -184,8 +212,10 @@ def _emit_media(out: list[Reading], routes: dict[str, Route], comp: dict) -> Non
 def _emit_climate(out: list[Reading], routes: dict[str, Route], comp: dict) -> None:
     has = comp.__contains__
     if has("temperatureMeasurement"):
-        t = _to_c(_val(comp, "temperatureMeasurement", "temperature"),
-                  _unit(comp, "temperatureMeasurement", "temperature"))
+        t = _to_c(
+            _val(comp, "temperatureMeasurement", "temperature"),
+            _unit(comp, "temperatureMeasurement", "temperature"),
+        )
         if t is not None:
             out.append(Reading("temperature", t, "°C"))
     if has("relativeHumidityMeasurement"):
@@ -195,26 +225,36 @@ def _emit_climate(out: list[Reading], routes: dict[str, Route], comp: dict) -> N
     if has("airConditionerMode"):
         cur = str(_val(comp, "airConditionerMode", "airConditionerMode") or "")
         supported = [str(x) for x in (_val(comp, "airConditionerMode", "supportedAcModes") or [])]
-        _emit_mode(out, routes, "airConditionerMode", "setAirConditionerMode", _AC_MODE, cur, supported)
+        _emit_mode(
+            out, routes, "airConditionerMode", "setAirConditionerMode", _AC_MODE, cur, supported
+        )
     elif has("thermostatMode"):
         cur = str(_val(comp, "thermostatMode", "thermostatMode") or "")
-        supported = [str(x) for x in (_val(comp, "thermostatMode", "supportedThermostatModes") or [])]
+        supported = [
+            str(x) for x in (_val(comp, "thermostatMode", "supportedThermostatModes") or [])
+        ]
         _emit_mode(out, routes, "thermostatMode", "setThermostatMode", _TH_MODE, cur, supported)
     if has("thermostatCoolingSetpoint"):
-        sp = _to_c(_val(comp, "thermostatCoolingSetpoint", "coolingSetpoint"),
-                   _unit(comp, "thermostatCoolingSetpoint", "coolingSetpoint"))
+        sp = _to_c(
+            _val(comp, "thermostatCoolingSetpoint", "coolingSetpoint"),
+            _unit(comp, "thermostatCoolingSetpoint", "coolingSetpoint"),
+        )
         if sp is not None:
             out.append(Reading("target_temperature", sp, "°C"))
             routes["target_temperature"] = Route("thermostatCoolingSetpoint", "setCoolingSetpoint")
     elif has("thermostatHeatingSetpoint"):
-        sp = _to_c(_val(comp, "thermostatHeatingSetpoint", "heatingSetpoint"),
-                   _unit(comp, "thermostatHeatingSetpoint", "heatingSetpoint"))
+        sp = _to_c(
+            _val(comp, "thermostatHeatingSetpoint", "heatingSetpoint"),
+            _unit(comp, "thermostatHeatingSetpoint", "heatingSetpoint"),
+        )
         if sp is not None:
             out.append(Reading("target_temperature", sp, "°C"))
             routes["target_temperature"] = Route("thermostatHeatingSetpoint", "setHeatingSetpoint")
     if has("airConditionerFanMode"):
         cur = str(_val(comp, "airConditionerFanMode", "fanMode") or "")
-        supported = [str(x) for x in (_val(comp, "airConditionerFanMode", "supportedAcFanModes") or [])]
+        supported = [
+            str(x) for x in (_val(comp, "airConditionerFanMode", "supportedAcFanModes") or [])
+        ]
         _emit_fan(out, routes, "airConditionerFanMode", cur, supported)
 
 
@@ -351,7 +391,10 @@ def _emit_appliance(out, routes, comp):
         if stcap not in comp:
             continue
         state = _val(comp, stcap, "machineState")
-        supported = [str(x) for x in (_val(comp, stcap, "supportedMachineStates") or ["run", "pause", "stop"])]
+        supported = [
+            str(x)
+            for x in (_val(comp, stcap, "supportedMachineStates") or ["run", "pause", "stop"])
+        ]
         running = str(state or "").lower() in ("run", "running")
         if state is not None:
             out.append(Reading("enum", str(state)))
@@ -380,7 +423,9 @@ def _emit_robot(out, routes, comp):
             out.append(Reading("text", str(mv)))
     if "robotCleanerCleaningMode" in comp and "enum" not in routes:
         cur = _val(comp, "robotCleanerCleaningMode", "robotCleanerCleaningMode")
-        supported = [str(x) for x in (_val(comp, "robotCleanerCleaningMode", "supportedCleaningMode") or [])]
+        supported = [
+            str(x) for x in (_val(comp, "robotCleanerCleaningMode", "supportedCleaningMode") or [])
+        ]
         if cur is not None:
             out.append(Reading("enum", str(cur)))
             if supported:
@@ -392,12 +437,17 @@ def _emit_robot(out, routes, comp):
 
 # Named (non-value) DIDA commands → the ST command on the route's capability.
 _NAMED: dict[tuple[str, str], str] = {
-    ("on_off", "turn_on"): "on", ("on_off", "turn_off"): "off",
-    ("mute", "mute"): "mute", ("mute", "unmute"): "unmute",
-    ("volume", "volume_up"): "volumeUp", ("volume", "volume_down"): "volumeDown",
-    ("media_transport", "play"): "play", ("media_transport", "pause"): "pause",
+    ("on_off", "turn_on"): "on",
+    ("on_off", "turn_off"): "off",
+    ("mute", "mute"): "mute",
+    ("mute", "unmute"): "unmute",
+    ("volume", "volume_up"): "volumeUp",
+    ("volume", "volume_down"): "volumeDown",
+    ("media_transport", "play"): "play",
+    ("media_transport", "pause"): "pause",
     ("media_transport", "stop"): "stop",
-    ("lock", "lock"): "lock", ("lock", "unlock"): "unlock",
+    ("lock", "lock"): "lock",
+    ("lock", "unlock"): "unlock",
 }
 
 
@@ -412,7 +462,9 @@ _SETTERS: dict[str, Callable[[object, Route], object]] = {
 }
 
 
-def translate_command(cap: str, command: str, args: dict, route: Route) -> tuple[str, str, list | None]:
+def translate_command(
+    cap: str, command: str, args: dict, route: Route
+) -> tuple[str, str, list | None]:
     """(DIDA cap, command, args, route) → (ST capability, ST command, argument).
 
     Raises ValueError for a command this device can't take, so the adapter drops

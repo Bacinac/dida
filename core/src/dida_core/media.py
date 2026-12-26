@@ -23,17 +23,29 @@ STATIONS_SUBJECT = "dida.radio.stations"
 
 # ICY / Content-Type audio codec → display label.
 CODEC = {
-    "audio/mpeg": "MP3", "audio/mp3": "MP3", "audio/aac": "AAC", "audio/aacp": "AAC",
-    "audio/x-aac": "AAC", "audio/mp4": "AAC", "application/ogg": "OGG", "audio/ogg": "OGG",
-    "audio/flac": "FLAC", "audio/x-flac": "FLAC", "audio/wav": "WAV",
+    "audio/mpeg": "MP3",
+    "audio/mp3": "MP3",
+    "audio/aac": "AAC",
+    "audio/aacp": "AAC",
+    "audio/x-aac": "AAC",
+    "audio/mp4": "AAC",
+    "application/ogg": "OGG",
+    "audio/ogg": "OGG",
+    "audio/flac": "FLAC",
+    "audio/x-flac": "FLAC",
+    "audio/wav": "WAV",
 }
 
 # Content-Type → the file extension that names this codec. Both consumers need the
 # codec a station REALLY sends: dlna relays only these lossy ones, and volumio tells
 # MPD what to decode with it when the station's own filename disagrees.
 _EXT = {
-    "audio/aac": "aac", "audio/aacp": "aac", "audio/x-aac": "aac", "audio/mp4": "aac",
-    "audio/mpeg": "mp3", "audio/mp3": "mp3",
+    "audio/aac": "aac",
+    "audio/aacp": "aac",
+    "audio/x-aac": "aac",
+    "audio/mp4": "aac",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
 }
 
 
@@ -93,8 +105,8 @@ def icy_stream_title(url: str) -> str:
             metaint = resp.headers.get("icy-metaint")
             if not metaint:
                 return ""
-            resp.read(int(metaint))                       # skip one audio block
-            length = (resp.read(1) or b"\x00")[0] * 16    # metadata length byte
+            resp.read(int(metaint))  # skip one audio block
+            length = (resp.read(1) or b"\x00")[0] * 16  # metadata length byte
             if length <= 0:
                 return ""
             block = resp.read(length).rstrip(b"\x00").decode("utf-8", "replace")
@@ -102,4 +114,4 @@ def icy_stream_title(url: str) -> str:
         log.debug("stream title of %s unreadable", url, exc_info=True)
         return ""
     m = re.search(r"StreamTitle='([^']*)'", block)
-    return (m.group(1).strip() if m else "")
+    return m.group(1).strip() if m else ""

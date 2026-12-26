@@ -44,8 +44,9 @@ def test_every_client_has_its_own_key():
     keys = {adapter_key(ROOT, a) for a in identity.CLIENTS}
     assert len(keys) == len(identity.CLIENTS)
     assert not identity.ADAPTERS & identity.SERVICES
-    assert adapter_key(ROOT, "mqtt") == adapter_key(ROOT, "mqtt"), \
+    assert adapter_key(ROOT, "mqtt") == adapter_key(ROOT, "mqtt"), (
         "deterministic: rerunning the keys service on every `up` changes nothing"
+    )
     assert adapter_key(ROOT + "x", "mqtt") != adapter_key(ROOT, "mqtt")
 
 
@@ -146,23 +147,28 @@ async def test_a_request_for_no_adapter_is_dropped(served):
     assert msg.replies == []
 
 
-@pytest.mark.parametrize(("adapter", "op", "args"), [
-    ("mqtt", "push_routes", {}),                                   # notify's alone
-    ("mqtt", "setting", {"key": "opus_token"}),                    # sealed, opus's alone
-    ("mqtt", "setting", {"key": "panel_token"}),                   # owned by cast
-    ("mqtt", "set_setting", {"key": "lan_ip", "value": "x"}),      # readable is not writable
-    ("mqtt", "forget", {"entity_ids": ["tuya:plug"]}),             # another namespace
-    ("mqtt", "forget", {"prefix": "tuya:"}),
-    ("volumio", "media_output", {"entity_id": "dlna:x", "probe_url": "u"}),
-    ("mqtt", "state", {}),                                         # no filter = everything
-    ("mqtt", "voice", {}),                                         # the Matter bridge's alone
-    ("matter-bridge", "config", {}),                               # a service is no adapter
-    ("matter-bridge", "setting", {"key": "lan_ip"}),
-])
+@pytest.mark.parametrize(
+    ("adapter", "op", "args"),
+    [
+        ("mqtt", "push_routes", {}),  # notify's alone
+        ("mqtt", "setting", {"key": "opus_token"}),  # sealed, opus's alone
+        ("mqtt", "setting", {"key": "panel_token"}),  # owned by cast
+        ("mqtt", "set_setting", {"key": "lan_ip", "value": "x"}),  # readable is not writable
+        ("mqtt", "forget", {"entity_ids": ["tuya:plug"]}),  # another namespace
+        ("mqtt", "forget", {"prefix": "tuya:"}),
+        ("volumio", "media_output", {"entity_id": "dlna:x", "probe_url": "u"}),
+        ("mqtt", "state", {}),  # no filter = everything
+        ("mqtt", "voice", {}),  # the Matter bridge's alone
+        ("matter-bridge", "config", {}),  # a service is no adapter
+        ("matter-bridge", "setting", {"key": "lan_ip"}),
+    ],
+)
 async def test_what_is_not_an_adapters_is_refused_before_the_database(adapter, op, args):
     reply = await api.answer(api.Ctx(pool=None, secret=ROOT), adapter, {"op": op, "args": args})
     assert "error" in reply and "result" not in reply
-    assert "AttributeError" not in reply["error"], "refused by rule, not by tripping over the missing pool"
+    assert "AttributeError" not in reply["error"], (
+        "refused by rule, not by tripping over the missing pool"
+    )
 
 
 # --- the adapter's side --------------------------------------------------------
@@ -202,8 +208,9 @@ async def test_a_refusal_is_an_error_not_a_retry():
 async def test_an_api_restart_is_waited_out_with_a_fresh_seal():
     nc = _Nc(NoRespondersError(), {"result": 1})
     assert await _broker(nc).call("house") == 1
-    assert len(nc.bodies) == 2 and nc.bodies[0] != nc.bodies[1], \
+    assert len(nc.bodies) == 2 and nc.bodies[0] != nc.bodies[1], (
         "each retry is sealed anew, or a long wait would outlive the TTL"
+    )
 
 
 async def test_patience_runs_out_loudly():

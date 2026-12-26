@@ -96,12 +96,17 @@ async def get_heating(request: Request, user: AuthUser = Depends(current_user)) 
         config["valves"] = _keep(config.get("valves") or [])
         if config.get("sensor") in hidden:
             config["sensor"] = ""
-        rooms.append({
-            "area_id": r["id"], "name": r["name"], "kind": r["kind"],
-            "sensors": _keep(here.sensors), "valves": _keep(here.valves),
-            "presence": _keep(here.presence),
-            "config": config,
-        })
+        rooms.append(
+            {
+                "area_id": r["id"],
+                "name": r["name"],
+                "kind": r["kind"],
+                "sensors": _keep(here.sensors),
+                "valves": _keep(here.valves),
+                "presence": _keep(here.presence),
+                "config": config,
+            }
+        )
     settings = await _settings(pool)
     for key in ("boiler", "outdoor", "away_helper"):
         if settings.get(key) in hidden:
@@ -115,7 +120,9 @@ async def get_heating(request: Request, user: AuthUser = Depends(current_user)) 
 
 
 @router.put("/settings")
-async def put_settings(body: dict, request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def put_settings(
+    body: dict, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     pool = request.app.state.pool
     try:
         cfg = validate_settings(body)
@@ -130,8 +137,9 @@ async def put_settings(body: dict, request: Request, _admin: AuthUser = Depends(
 
 
 @router.put("/rooms/{area_id}")
-async def put_room(area_id: int, body: dict, request: Request,
-                   _admin: AuthUser = Depends(require_admin)) -> dict:
+async def put_room(
+    area_id: int, body: dict, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Write one room's heating config."""
     pool = request.app.state.pool
     try:
@@ -154,8 +162,9 @@ async def put_room(area_id: int, body: dict, request: Request,
 
 
 @router.delete("/rooms/{area_id}", status_code=204)
-async def delete_room(area_id: int, request: Request,
-                      _admin: AuthUser = Depends(require_admin)) -> None:
+async def delete_room(
+    area_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     """Drop this room's config back to the defaults. The room itself stays — it is
     heated because it holds a valve, and clearing an overlay cannot change that."""
     row = await request.app.state.pool.fetchrow(
@@ -167,8 +176,9 @@ async def delete_room(area_id: int, request: Request,
 
 
 @router.post("/rooms/{area_id}/boost")
-async def boost_room(area_id: int, body: BoostIn, request: Request,
-                     user: AuthUser = Depends(current_user)) -> dict:
+async def boost_room(
+    area_id: int, body: BoostIn, request: Request, user: AuthUser = Depends(current_user)
+) -> dict:
     """Hold a room at a temperature for a while, then fall back to its schedule.
     Permission is the room's own: whoever may set its valves may boost it."""
     pool = request.app.state.pool
@@ -181,7 +191,9 @@ async def boost_room(area_id: int, body: BoostIn, request: Request,
 
 
 @router.delete("/rooms/{area_id}/boost")
-async def clear_boost(area_id: int, request: Request, user: AuthUser = Depends(current_user)) -> dict:
+async def clear_boost(
+    area_id: int, request: Request, user: AuthUser = Depends(current_user)
+) -> dict:
     """Drop the override and hand the room back to its schedule."""
     pool = request.app.state.pool
     valves, stored = await _load_room(pool, area_id)
@@ -232,7 +244,9 @@ def _room_dict(room) -> dict:
         "sensor": room.sensor,
         "valves": list(room.valves),
         "offset": room.offset,
-        "schedule": [{"days": list(s.days), "at": s.at, "profile": s.profile} for s in room.schedule],
+        "schedule": [
+            {"days": list(s.days), "at": s.at, "profile": s.profile} for s in room.schedule
+        ],
         "window_pause": room.window_pause,
         "can_call_boiler": room.can_call_boiler,
         "eco_when_empty": room.eco_when_empty,

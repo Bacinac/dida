@@ -30,20 +30,20 @@ fi
 
 echo "── pre-push: gate on $GATE_HOST ──"
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30"
-$SSH -n $GATE_HOST true || { echo "✗ pre-push: $GATE_HOST is unreachable — push blocked (DIDA_SKIP_TESTS=1 skips the gate once)" >&2; exit 1; }
+$SSH -n "$GATE_HOST" true || { echo "✗ pre-push: $GATE_HOST is unreachable — push blocked (DIDA_SKIP_TESTS=1 skips the gate once)" >&2; exit 1; }
 RUNNER="docker run --rm -i -v $GATE_TREE:$GATE_TREE -v $GATE_REMOTE:$GATE_REMOTE -w $GATE_TREE dida-gate:local"
-$SSH $GATE_HOST "docker build -q -t dida-gate:local - >/dev/null" < "$ROOT/tests/gate/Dockerfile" \
+$SSH "$GATE_HOST" "docker build -q -t dida-gate:local - >/dev/null" < "$ROOT/tests/gate/Dockerfile" \
   || { echo "✗ pre-push: building the gate runner on $GATE_HOST failed" >&2; exit 1; }
 
 # The flock on the gate host serialises pushes: they share one tree and one set of
 # image tags there.
 LOCK="exec 9>/tmp/dida-gate.lock; flock 9"
 want=$(git -C "$DIDA_REMOTE" rev-parse -q --verify origin/main 2>/dev/null || true)
-have=$($SSH -n $GATE_HOST "$RUNNER git -C $GATE_REMOTE rev-parse -q --verify origin/main" 2>/dev/null || true)
+have=$($SSH -n "$GATE_HOST" "$RUNNER git -C $GATE_REMOTE rev-parse -q --verify origin/main" 2>/dev/null || true)
 if [ -n "$want" ] && [ "$want" != "$have" ]; then
   echo "  dida-remote origin/main → $GATE_HOST"
   tar -C "$DIDA_REMOTE" -cf - .git \
-    | $SSH $GATE_HOST "$LOCK; $RUNNER sh -c 'cd $GATE_REMOTE && rm -rf .git && tar -x'" \
+    | $SSH "$GATE_HOST" "$LOCK; $RUNNER sh -c 'cd $GATE_REMOTE && rm -rf .git && tar -x'" \
     || { echo "✗ pre-push: sending dida-remote to $GATE_HOST failed" >&2; exit 1; }
 fi
 
@@ -79,7 +79,7 @@ B64=$(printf '%s\n' "$REMOTE" | base64 -w0)
 printf '.git\0' >> "$TMP/files"
 
 ( if tar -C "$ROOT" --null --ignore-failed-read -T "$TMP/files" -cf - 2>/dev/null \
-    | $SSH $GATE_HOST "sh -c \"\$(echo $B64 | base64 -d)\" gate $FP"
+    | $SSH "$GATE_HOST" "sh -c \"\$(echo $B64 | base64 -d)\" gate $FP"
   then echo 0 > "$TMP/rc"; else echo $? > "$TMP/rc"; fi ) 2>&1 | sed -u "s/^/[$GATE_HOST] /" &
 
 dev=0

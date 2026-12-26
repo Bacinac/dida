@@ -27,7 +27,9 @@ from dida_api.auth import AuthUser
 # their view-hides). Only a genuinely narrow page (ulaz) scopes the entity set —
 # so a limited-trust login can't enumerate the house through /state, /entities or
 # the WS feed. Keep in sync with users.PAGE_ORDER (the narrow one is 'entry').
-_BROAD_PAGES = frozenset({"floorplan", "devices", "media", "history", "cameras", "assistant", "adapters"})
+_BROAD_PAGES = frozenset(
+    {"floorplan", "devices", "media", "history", "cameras", "assistant", "adapters"}
+)
 
 
 async def _entry_entity_ids(pool: asyncpg.Pool) -> set[str]:
@@ -39,12 +41,19 @@ async def _entry_entity_ids(pool: asyncpg.Pool) -> set[str]:
         return set()
     try:
         cfg = json.loads(raw)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return set()
     if not isinstance(cfg, dict):
         return set()
-    slots = ("car", "pedestrian", "door",
-             "state_car", "state_pedestrian", "state_door", "state_door_fallback")
+    slots = (
+        "car",
+        "pedestrian",
+        "door",
+        "state_car",
+        "state_pedestrian",
+        "state_door",
+        "state_door_fallback",
+    )
     return {cfg[s].strip() for s in slots if isinstance(cfg.get(s), str) and cfg[s].strip()}
 
 
@@ -81,7 +90,9 @@ async def _heating_entity_ids(pool: asyncpg.Pool) -> set[str]:
             allowed.add(config["sensor"])
     raw = await pool.fetchval("SELECT value FROM app_settings WHERE key = 'heating'")
     settings = json.loads(raw) if raw else {}
-    allowed.update(settings[key] for key in ("boiler", "outdoor", "away_helper") if settings.get(key))
+    allowed.update(
+        settings[key] for key in ("boiler", "outdoor", "away_helper") if settings.get(key)
+    )
     return allowed
 
 
@@ -146,6 +157,7 @@ async def is_hidden(pool: asyncpg.Pool, user: AuthUser, entity_id: str) -> bool:
                 )
             )
             """,
-            user.id, entity_id,
+            user.id,
+            entity_id,
         )
     )

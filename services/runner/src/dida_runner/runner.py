@@ -58,8 +58,11 @@ class Runner:
 
     async def _compose(self, *args: str, timeout_s: float = 600) -> str:
         proc = await asyncio.create_subprocess_exec(
-            COMPOSE, *args, cwd=str(self._dir),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            COMPOSE,
+            *args,
+            cwd=str(self._dir),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
@@ -68,7 +71,9 @@ class Runner:
             raise ComposeError(f"compose {' '.join(args)} timed out after {timeout_s}s") from None
         if proc.returncode != 0:
             tail = (err or b"").decode(errors="replace").strip().splitlines()[-4:]
-            raise ComposeError(f"compose {' '.join(args)} failed: {' / '.join(tail) or proc.returncode}")
+            raise ComposeError(
+                f"compose {' '.join(args)} failed: {' / '.join(tail) or proc.returncode}"
+            )
         return (out or b"").decode(errors="replace")
 
     async def _catalog(self) -> dict[str, list[str]]:

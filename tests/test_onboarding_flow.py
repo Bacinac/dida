@@ -12,6 +12,7 @@ What this does NOT cover (needs the phone): the on-device permission walkthrough
 (fine → background "all the time" → battery → notifications) and the App Link /
 intent handoff. Those are OS-driven and are verified on a real device.
 """
+
 import os
 
 import dida_api.app as appmod
@@ -36,7 +37,8 @@ async def _seed(pool) -> int:
     await pool.execute("DELETE FROM zones WHERE name = 'zzonboard_zone'")
     uid = await pool.fetchval(
         "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, 'user') RETURNING id",
-        NAME, await hash_password("irrelevant-never-typed"),
+        NAME,
+        await hash_password("irrelevant-never-typed"),
     )
     await pool.execute(
         "INSERT INTO zones (name, latitude, longitude, radius_m) "
@@ -66,7 +68,9 @@ async def test_setup_qr_auto_signs_in_as_the_assigned_name_and_provisions_locati
             r = await c.get("/auth/link", params={"k": token}, follow_redirects=False)
             assert r.status_code == 303
             assert r.headers["location"] == "/", "a browser flies straight into the web"
-            assert SESSION_COOKIE.name in r.cookies, "scan signs the browser in (session cookie set)"
+            assert SESSION_COOKIE.name in r.cookies, (
+                "scan signs the browser in (session cookie set)"
+            )
 
             # The session IS the assigned user — no password was ever typed.
             me = await c.get("/auth/me")
@@ -84,7 +88,8 @@ async def test_setup_qr_auto_signs_in_as_the_assigned_name_and_provisions_locati
         # location walkthrough instead of the dashboard — same token, reusable.
         async with _client() as c3:
             r3 = await c3.get(
-                "/auth/link", params={"k": token},
+                "/auth/link",
+                params={"k": token},
                 headers={"user-agent": "Mozilla/5.0 DIDA-App/v0.1.757"},
                 follow_redirects=False,
             )

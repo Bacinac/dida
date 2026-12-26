@@ -3,6 +3,7 @@ round-trip, what the boundary refuses to store, and who may nudge a room.
 
 Runs in the api image; the runner supplies the ephemeral Postgres (tests/run.sh).
 """
+
 import time
 
 import dida_api.app as appmod
@@ -37,7 +38,9 @@ async def _setup(pool):
     for username, role in (("heatadmin", "admin"), ("heatuser", "user")):
         await pool.execute(
             "INSERT INTO users (username, password_hash, role, can_control) VALUES ($1, $2, $3, true)",
-            username, await hash_password("heatpw1234"), role,
+            username,
+            await hash_password("heatpw1234"),
+            role,
         )
     area_id = await pool.fetchval("INSERT INTO areas (name) VALUES ('zztest_heat') RETURNING id")
     # The room as the registry knows it: a thermometer and two heads assigned to it,
@@ -56,7 +59,9 @@ async def _setup(pool):
         await pool.execute(
             "INSERT INTO entities (entity_id, adapter, capabilities, area_id) "
             "VALUES ($1, 'zztest', $2::jsonb, $3)",
-            eid, caps, area,
+            eid,
+            caps,
+            area,
         )
     return area_id
 
@@ -86,7 +91,9 @@ async def test_heating_config_round_trip():
         body = r.json()
         assert body["settings"]["enabled"] is False
         here = next(x for x in body["rooms"] if x["area_id"] == area_id)
-        assert here["valves"] == [DEAD_VALVE, VALVE], "both heads in the room, flat battery included"
+        assert here["valves"] == [DEAD_VALVE, VALVE], (
+            "both heads in the room, flat battery included"
+        )
         assert here["sensors"] == [SENSOR], "the relay's internal temperature is not the room's"
         assert here["presence"] == [PRESENCE]
         assert here["config"]["enabled"] is True, "a room with a radiator is heated by default"
@@ -94,9 +101,14 @@ async def test_heating_config_round_trip():
 
         # A row saved before a field existed reads with that field's default — the
         # page must show what the controller runs, not a missing key as "off".
-        await pool.execute("UPDATE areas SET heating_config = $2 WHERE id = $1",
-                           area_id, {"enabled": True, "targets": {}})
-        legacy = next(x for x in (await c.get("/heating")).json()["rooms"] if x["area_id"] == area_id)
+        await pool.execute(
+            "UPDATE areas SET heating_config = $2 WHERE id = $1",
+            area_id,
+            {"enabled": True, "targets": {}},
+        )
+        legacy = next(
+            x for x in (await c.get("/heating")).json()["rooms"] if x["area_id"] == area_id
+        )
         assert legacy["config"]["can_call_boiler"] is True
         assert "targets" not in legacy["config"], "a field the struct no longer has is not served"
         await pool.execute("UPDATE areas SET heating_config = NULL WHERE id = $1", area_id)
@@ -120,28 +132,42 @@ async def test_heating_config_round_trip():
         assert r.status_code == 200
 
         # The house's own programme lives here, once, for every room.
-        r = await c.put("/heating/settings", json={
-            "enabled": True, "boiler": BOILER, "min_on_s": 300, "min_calling": 2,
-            "targets": {"comfort": 21.5, "night": 18},
-            "schedule": [{"days": [0, 1, 2, 3, 4], "at": "06:30", "profile": "comfort"}],
-        })
+        r = await c.put(
+            "/heating/settings",
+            json={
+                "enabled": True,
+                "boiler": BOILER,
+                "min_on_s": 300,
+                "min_calling": 2,
+                "targets": {"comfort": 21.5, "night": 18},
+                "schedule": [{"days": [0, 1, 2, 3, 4], "at": "06:30", "profile": "comfort"}],
+            },
+        )
         assert r.status_code == 200
         assert r.json()["boiler"] == BOILER
         assert r.json()["targets"]["comfort"] == 21.5
         assert r.json()["schedule"][0]["at"] == "06:30", "the house schedule round-trips"
 
-        r = await c.put("/heating/settings", json={"enabled": True, "boiler": BOILER, "min_calling": 0})
+        r = await c.put(
+            "/heating/settings", json={"enabled": True, "boiler": BOILER, "min_calling": 0}
+        )
         assert r.status_code == 400, "a boiler that starts on zero rooms is not a threshold"
-        r = await c.put("/heating/settings", json={"enabled": True, "boiler": BOILER,
-                                                   "targets": {"comfort": 99}})
+        r = await c.put(
+            "/heating/settings",
+            json={"enabled": True, "boiler": BOILER, "targets": {"comfort": 99}},
+        )
         assert r.status_code == 400, "the house setpoints obey the same range as a room's"
         assert (await c.get("/heating")).json()["settings"]["enabled"] is True
 
         # --- room config
         good = {
-            "enabled": True, "sensor": SENSOR, "valves": [VALVE], "offset": -1.5,
+            "enabled": True,
+            "sensor": SENSOR,
+            "valves": [VALVE],
+            "offset": -1.5,
             "schedule": [{"days": [0, 1, 2, 3, 4], "at": "06:30", "profile": "comfort"}],
-            "window_pause": True, "can_call_boiler": False,
+            "window_pause": True,
+            "can_call_boiler": False,
         }
         r = await c.put(f"/heating/rooms/{area_id}", json=good)
         assert r.status_code == 200
@@ -169,8 +195,10 @@ async def test_heating_config_round_trip():
         assert r.status_code == 400, "unknown sensor"
         r = await c.put(f"/heating/rooms/{area_id}", json={**good, "offset": 99})
         assert r.status_code == 400, "a room is a trim on the house, not its own house"
-        r = await c.put(f"/heating/rooms/{area_id}", json={**good,
-                        "schedule": [{"days": [0], "at": "6:30", "profile": "comfort"}]})
+        r = await c.put(
+            f"/heating/rooms/{area_id}",
+            json={**good, "schedule": [{"days": [0], "at": "6:30", "profile": "comfort"}]},
+        )
         assert r.status_code == 400, "malformed schedule time"
 
         r = await c.put(f"/heating/rooms/{area_id}", json=good)
@@ -220,7 +248,9 @@ async def test_heating_config_round_trip():
         here = next(x for x in (await c.get("/heating")).json()["rooms"] if x["area_id"] == area_id)
         assert here["config"]["sensor"] == "" and here["config"]["offset"] == 0
         assert here["valves"] == [DEAD_VALVE, VALVE]
-        assert (await c.delete(f"/heating/rooms/{area_id}")).status_code == 404, "nothing left to clear"
+        assert (await c.delete(f"/heating/rooms/{area_id}")).status_code == 404, (
+            "nothing left to clear"
+        )
 
     await pool.execute("UPDATE entities SET area_id = NULL WHERE entity_id LIKE 'zztest:heat:%'")
     await pool.execute("DELETE FROM areas WHERE id = $1", area_id)
@@ -230,7 +260,9 @@ async def test_heating_config_round_trip():
 
 
 @pytest.mark.parametrize("operation", ["boost", "clear"])
-@pytest.mark.parametrize("access", ["allowed", "mixed_deny", "mixed_grant", "hidden", "empty_user", "empty_admin"])
+@pytest.mark.parametrize(
+    "access", ["allowed", "mixed_deny", "mixed_grant", "hidden", "empty_user", "empty_admin"]
+)
 async def test_room_override_requires_every_destination(operation, access):
     pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(pool, "db/migrations")
@@ -243,19 +275,28 @@ async def test_room_override_requires_every_destination(operation, access):
             await pool.execute("UPDATE users SET can_control = false WHERE id = $1", uid)
         await pool.execute(
             "INSERT INTO user_access_rules (user_id, kind, scope, ref) VALUES ($1, $2, 'entity', $3)",
-            uid, "view" if access == "hidden" else "control", DEAD_VALVE,
+            uid,
+            "view" if access == "hidden" else "control",
+            DEAD_VALVE,
         )
     if access.startswith("empty"):
         await pool.execute("UPDATE entities SET area_id = NULL WHERE area_id = $1", area_id)
     appmod.app.state.pool = pool
     appmod.app.state.secret_key = "heating-test-secret-0123456789abcdef"
     appmod.app.state.bus = StubBus()
-    async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=appmod.app), base_url="http://itest"
+    ) as client:
         await _login(client, "heatadmin" if access == "empty_admin" else "heatuser")
         path = f"/heating/rooms/{area_id}/boost"
-        response = (await client.post(path, json={"target": 24, "minutes": 30})
-                    if operation == "boost" else await client.delete(path))
-        expected = 200 if access in ("allowed", "empty_admin") else 404 if access == "hidden" else 403
+        response = (
+            await client.post(path, json={"target": 24, "minutes": 30})
+            if operation == "boost"
+            else await client.delete(path)
+        )
+        expected = (
+            200 if access in ("allowed", "empty_admin") else 404 if access == "hidden" else 403
+        )
         assert response.status_code == expected
         stored = await pool.fetchval("SELECT heating_config FROM areas WHERE id = $1", area_id)
         if expected != 200:

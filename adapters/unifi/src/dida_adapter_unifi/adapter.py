@@ -42,12 +42,14 @@ def _parse_people(raw: str) -> list[dict]:
         client, _, macs = rest.partition("|")
         user, client = user.strip(), client.strip()
         if user and client:
-            out.append({
-                "user": user,
-                "name": user[:1].upper() + user[1:],
-                "client": client,
-                "macs": {m.strip().lower() for m in macs.split(",") if m.strip()},
-            })
+            out.append(
+                {
+                    "user": user,
+                    "name": user[:1].upper() + user[1:],
+                    "client": client,
+                    "macs": {m.strip().lower() for m in macs.split(",") if m.strip()},
+                }
+            )
     return out
 
 
@@ -92,12 +94,12 @@ class UnifiAdapter:
         self._site = "Home"
         self._site_id = ""
         self._people: list[dict] = []
-        self._aps: dict[str, str] = {}   # device id -> name, refreshed with the device poll
+        self._aps: dict[str, str] = {}  # device id -> name, refreshed with the device poll
         self._last_pub: dict[tuple[str, str], tuple[object, float]] = {}
         self._recon = PresenceReconciler(grace_seconds=self._GRACE_S)
         self._source_ok: dict[str, tuple[bool, str]] = {}
         self._source_fails: dict[str, int] = {}
-        self._log_fails: dict[str, int] = {}   # what -> failures in a row, for the log only
+        self._log_fails: dict[str, int] = {}  # what -> failures in a row, for the log only
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
@@ -106,7 +108,9 @@ class UnifiAdapter:
         self._load_config()
         log.info(
             "unifi adapter up — %s, site %s, %d people, poll %ss",
-            self._url or "(unconfigured)", self._site, len(self._people),
+            self._url or "(unconfigured)",
+            self._site,
+            len(self._people),
             self._cfg.int("poll_seconds", 30),
         )
         spawn(self._cfg.poll_loop(), log=log, name="unifi config poll")
@@ -174,9 +178,13 @@ class UnifiAdapter:
         # Access points / switches — their own up/down, and the id → name map the
         # client list needs to say WHERE someone is.
         try:
-            data = await loop.run_in_executor(None, self._get, f"{_API}/sites/{site}/devices?limit=200")
+            data = await loop.run_in_executor(
+                None, self._get, f"{_API}/sites/{site}/devices?limit=200"
+            )
             devices = data.get("data") or []
-            self._aps = {str(d["id"]): str(d.get("name") or d["id"]) for d in devices if d.get("id")}
+            self._aps = {
+                str(d["id"]): str(d.get("name") or d["id"]) for d in devices if d.get("id")
+            }
             for d in devices:
                 name = str(d.get("name") or d.get("id"))
                 up = str(d.get("state", "ONLINE")).upper() not in ("OFFLINE", "DISCONNECTED")
@@ -184,14 +192,19 @@ class UnifiAdapter:
             self._set_source("devices", True, f"{len(devices)} device(s)")
             self._log_ok("device poll")
         except Exception as exc:
-            log.log(self._fail_level("device poll"), "unifi: device poll failed: %s", exc, exc_info=True)
-            self._set_source("devices", False, f"devices: {exc}" if str(exc) else "device poll failed")
+            log.log(
+                self._fail_level("device poll"), "unifi: device poll failed: %s", exc, exc_info=True
+            )
+            self._set_source(
+                "devices", False, f"devices: {exc}" if str(exc) else "device poll failed"
+            )
 
         if not self._people:
             return
         try:
             data = await loop.run_in_executor(
-                None, self._get, f"{_API}/sites/{site}/clients?limit=500")
+                None, self._get, f"{_API}/sites/{site}/clients?limit=500"
+            )
             clients = data.get("data") or []
             current = await fetch_presence_locations(self.broker)
             for person in self._people:
@@ -200,13 +213,24 @@ class UnifiAdapter:
                 if match is not None:
                     ap = self._aps.get(str(match.get("uplinkDeviceId") or ""), "")
                     if ap:
-                        await self._pub(f"{NAMESPACE}:{slug(person['user'])}", "text", ap,
-                                        f"{person['name']} — AP", diagnostic=True)
-            self._set_source("clients", True, f"{len(self._people)} tracked / {len(clients)} online")
+                        await self._pub(
+                            f"{NAMESPACE}:{slug(person['user'])}",
+                            "text",
+                            ap,
+                            f"{person['name']} — AP",
+                            diagnostic=True,
+                        )
+            self._set_source(
+                "clients", True, f"{len(self._people)} tracked / {len(clients)} online"
+            )
             self._log_ok("client poll")
         except Exception as exc:
-            log.log(self._fail_level("client poll"), "unifi: client poll failed: %s", exc, exc_info=True)
-            self._set_source("clients", False, f"clients: {exc}" if str(exc) else "client poll failed")
+            log.log(
+                self._fail_level("client poll"), "unifi: client poll failed: %s", exc, exc_info=True
+            )
+            self._set_source(
+                "clients", False, f"clients: {exc}" if str(exc) else "client poll failed"
+            )
 
     @staticmethod
     def _match(clients: list[dict], person: dict) -> dict | None:
@@ -269,22 +293,35 @@ class UnifiAdapter:
             return
         eid = f"presence:{slug(person['user'])}"
         value = self._recon.resolve(
-            eid, online, self._site, current,
+            eid,
+            online,
+            self._site,
+            current,
             refresh_seconds=self._cfg.int("refresh_seconds", 240),
         )
         if value is None:
             return
         await self._bus.publish_state(
             StateUpdate(
-                entity_id=eid, capability="location", value=value,
-                adapter=NAMESPACE, ts_ns=time.time_ns(),
-                name=person["name"], diagnostic=False,
+                entity_id=eid,
+                capability="location",
+                value=value,
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name=person["name"],
+                diagnostic=False,
             )
         )
 
     async def _pub(
-        self, entity_id: str, capability: str, value, name: str | None,
-        *, force: bool = False, diagnostic: bool = False,
+        self,
+        entity_id: str,
+        capability: str,
+        value,
+        name: str | None,
+        *,
+        force: bool = False,
+        diagnostic: bool = False,
     ) -> None:
         if self._bus is None:
             return
@@ -299,8 +336,13 @@ class UnifiAdapter:
         self._last_pub[key] = (value, now)
         await self._bus.publish_state(
             StateUpdate(
-                entity_id=entity_id, capability=capability, value=value,
-                adapter=NAMESPACE, ts_ns=time.time_ns(), name=name, diagnostic=diagnostic,
+                entity_id=entity_id,
+                capability=capability,
+                value=value,
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name=name,
+                diagnostic=diagnostic,
             )
         )
 

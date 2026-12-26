@@ -9,6 +9,7 @@ Covers map_component (the raw {stcap:{attr:{value,unit}}} status shape -> readin
 including named commands and the color/position special cases), the hue/sat <->
 hex colour conversions, and the °F -> °C normalisation.
 """
+
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -40,7 +41,9 @@ def test_map_component():
     assert routes["on_off"].capability == "switch", "on_off route -> switch capability"
 
     r, _ = rmap({"switchLevel": {"level": {"value": 75}}})
-    assert r["brightness"].value == 75 and r["brightness"].unit == "%", "switchLevel 75 -> brightness 75 %"
+    assert r["brightness"].value == 75 and r["brightness"].unit == "%", (
+        "switchLevel 75 -> brightness 75 %"
+    )
 
     r, _ = rmap({"colorTemperature": {"colorTemperature": {"value": 4000}}})
     assert r["color_temp"].value == 4000, "colorTemperature 4000 -> color_temp 4000"
@@ -64,31 +67,49 @@ def test_map_component():
 
     # one reading per capability (dedup): a device exposing both doorControl and
     # windowShade must not emit two open_close facets.
-    readings, _ = map_component({
-        "windowShade": {"windowShade": {"value": "open"}},
-        "doorControl": {"door": {"value": "closed"}},
-    })
-    assert sum(1 for x in readings if x.cap == "open_close") == 1, "duplicate open_close deduped to one"
+    readings, _ = map_component(
+        {
+            "windowShade": {"windowShade": {"value": "open"}},
+            "doorControl": {"door": {"value": "closed"}},
+        }
+    )
+    assert sum(1 for x in readings if x.cap == "open_close") == 1, (
+        "duplicate open_close deduped to one"
+    )
 
 
 # --- translate_command: canonical -> ST -------------------------------------
 def test_translate_command():
-    assert translate_command("on_off", "turn_on", {}, Route("switch")) == ("switch", "on", None), \
+    assert translate_command("on_off", "turn_on", {}, Route("switch")) == ("switch", "on", None), (
         "turn_on -> switch/on"
-    assert translate_command("lock", "lock", {}, Route("lock")) == ("lock", "lock", None), \
+    )
+    assert translate_command("lock", "lock", {}, Route("lock")) == ("lock", "lock", None), (
         "lock -> lock/lock"
-    assert translate_command("brightness", "set_brightness", {"value": 75}, Route("switchLevel", "setLevel")) \
-        == ("switchLevel", "setLevel", [75]), "set_brightness -> setLevel [75]"
-    assert translate_command("target_temperature", "set_temperature", {"value": 21.5},
-                            Route("thermostatCoolingSetpoint", "setCoolingSetpoint")) \
-        == ("thermostatCoolingSetpoint", "setCoolingSetpoint", [21.5]), "set_temperature -> setCoolingSetpoint"
-    assert translate_command("color_rgb", "set_color", {"value": "#ff0000"}, Route("colorControl", "setColor")) \
-        == ("colorControl", "setColor", [{"hue": 0.0, "saturation": 100.0}]), \
+    )
+    assert translate_command(
+        "brightness", "set_brightness", {"value": 75}, Route("switchLevel", "setLevel")
+    ) == ("switchLevel", "setLevel", [75]), "set_brightness -> setLevel [75]"
+    assert translate_command(
+        "target_temperature",
+        "set_temperature",
+        {"value": 21.5},
+        Route("thermostatCoolingSetpoint", "setCoolingSetpoint"),
+    ) == ("thermostatCoolingSetpoint", "setCoolingSetpoint", [21.5]), (
+        "set_temperature -> setCoolingSetpoint"
+    )
+    assert translate_command(
+        "color_rgb", "set_color", {"value": "#ff0000"}, Route("colorControl", "setColor")
+    ) == ("colorControl", "setColor", [{"hue": 0.0, "saturation": 100.0}]), (
         "set_color -> setColor with hue/sat"
-    assert translate_command("media_transport", "next", {}, Route("mediaPlayback")) \
-        == ("mediaTrackControl", "nextTrack", None), "media next -> mediaTrackControl/nextTrack"
-    assert translate_command("open_close", "set_position", {"value": 30}, Route("windowShade", has_level=True)) \
-        == ("windowShadeLevel", "setShadeLevel", [30]), "set_position -> setShadeLevel [30]"
+    )
+    assert translate_command("media_transport", "next", {}, Route("mediaPlayback")) == (
+        "mediaTrackControl",
+        "nextTrack",
+        None,
+    ), "media next -> mediaTrackControl/nextTrack"
+    assert translate_command(
+        "open_close", "set_position", {"value": 30}, Route("windowShade", has_level=True)
+    ) == ("windowShadeLevel", "setShadeLevel", [30]), "set_position -> setShadeLevel [30]"
 
     # untranslatable command raises ValueError (drops loud, no bogus cloud call)
     with pytest.raises(ValueError):
@@ -109,22 +130,38 @@ def test_val_missing_paths():
     # missing capability or attribute -> None, never a KeyError out of the boundary
     assert _val({}, "switch", "switch") is None, "missing capability -> None"
     assert _val({"switch": {}}, "switch", "switch") is None, "missing attribute -> None"
-    assert _val({"switch": {"switch": "on"}}, "switch", "switch") is None, \
+    assert _val({"switch": {"switch": "on"}}, "switch", "switch") is None, (
         "malformed (attr not a {value:..} dict) -> None"
-    assert _val({"switch": {"switch": {"value": "on"}}}, "switch", "switch") == "on", "well-formed -> value"
+    )
+    assert _val({"switch": {"switch": {"value": "on"}}}, "switch", "switch") == "on", (
+        "well-formed -> value"
+    )
     # _unit mirrors _val for the unit sub-key (e.g. a temperature reading's °C/°F)
     assert _unit({}, "temperatureMeasurement", "temperature") is None, "missing capability -> None"
-    assert _unit({"temperatureMeasurement": {"temperature": "bad"}},
-                 "temperatureMeasurement", "temperature") is None, "malformed attr -> None"
-    assert _unit({"temperatureMeasurement": {"temperature": {"unit": "C"}}},
-                 "temperatureMeasurement", "temperature") == "C", "well-formed -> unit"
+    assert (
+        _unit(
+            {"temperatureMeasurement": {"temperature": "bad"}},
+            "temperatureMeasurement",
+            "temperature",
+        )
+        is None
+    ), "malformed attr -> None"
+    assert (
+        _unit(
+            {"temperatureMeasurement": {"temperature": {"unit": "C"}}},
+            "temperatureMeasurement",
+            "temperature",
+        )
+        == "C"
+    ), "well-formed -> unit"
 
 
 def test_rev():
     m = {"cool": "cool", "wind": "fan_only", "fanOnly": "fan_only"}
     # DIDA value -> the FIRST supported native value mapping to it
-    assert _rev(m, ["cool", "wind", "fanOnly"]) == {"cool": "cool", "fan_only": "wind"}, \
+    assert _rev(m, ["cool", "wind", "fanOnly"]) == {"cool": "cool", "fan_only": "wind"}, (
         "first native wins per DIDA value; later duplicate dropped"
+    )
     assert _rev(m, ["totallyUnknown"]) == {}, "native with no DIDA mapping is skipped"
 
 
@@ -145,7 +182,9 @@ def test_seconds_until():
     assert _seconds_until("2999-01-01T00:00:00Z") > 0, "trailing-Z instant parses"
     # a naive (no-tz) ISO string is assumed UTC, not rejected
     naive = (datetime.now(UTC) + timedelta(seconds=90)).replace(tzinfo=None).isoformat()
-    assert _seconds_until(naive) is not None and _seconds_until(naive) > 0, "naive ISO treated as UTC"
+    assert _seconds_until(naive) is not None and _seconds_until(naive) > 0, (
+        "naive ISO treated as UTC"
+    )
 
 
 # --- map_component: colour / media / input source --------------------------
@@ -154,11 +193,13 @@ def test_map_component_colour_and_media():
     assert r["color_rgb"].value == "#ff0000", "hue0/sat100 -> red hex"
     assert routes["color_rgb"].capability == "colorControl"
 
-    r, routes = rmap({
-        "audioVolume": {"volume": {"value": 30}},
-        "audioMute": {"mute": {"value": "muted"}},
-        "mediaPlayback": {"playbackStatus": {"value": "playing"}},
-    })
+    r, routes = rmap(
+        {
+            "audioVolume": {"volume": {"value": 30}},
+            "audioMute": {"mute": {"value": "muted"}},
+            "mediaPlayback": {"playbackStatus": {"value": "playing"}},
+        }
+    )
     assert r["volume"].value == 30 and r["volume"].unit == "%"
     assert routes["volume"].setter == "setVolume"
     assert r["mute"].value is True, "muted -> mute True"
@@ -170,37 +211,49 @@ def test_map_component_colour_and_media():
 
 
 def test_map_component_input_source():
-    r, routes = rmap({"samsungvd.mediaInputSource": {
-        "inputSource": {"value": "HDMI1"},
-        "supportedInputSources": {"value": [{"id": "HDMI1", "name": "Xbox"}, {"id": "HDMI2"}]},
-    }})
+    r, routes = rmap(
+        {
+            "samsungvd.mediaInputSource": {
+                "inputSource": {"value": "HDMI1"},
+                "supportedInputSources": {
+                    "value": [{"id": "HDMI1", "name": "Xbox"}, {"id": "HDMI2"}]
+                },
+            }
+        }
+    )
     assert r["source"].value == "HDMI1"
     assert routes["source"].capability == "samsungvd.mediaInputSource"
     assert routes["source"].setter == "setInputSource"
-    assert json.loads(r["source_options"].value) == ["HDMI1", "HDMI2"], "source ids extracted from maps"
+    assert json.loads(r["source_options"].value) == ["HDMI1", "HDMI2"], (
+        "source ids extracted from maps"
+    )
 
 
 # --- map_component: climate (AC + thermostat) ------------------------------
 def test_map_component_ac_climate():
-    r, routes = rmap({
-        "temperatureMeasurement": {"temperature": {"value": 23.0, "unit": "C"}},
-        "relativeHumidityMeasurement": {"humidity": {"value": 45}},
-        "airConditionerMode": {
-            "airConditionerMode": {"value": "cool"},
-            "supportedAcModes": {"value": ["cool", "heat", "wind"]},
-        },
-        "thermostatCoolingSetpoint": {"coolingSetpoint": {"value": 21.0, "unit": "C"}},
-        "airConditionerFanMode": {
-            "fanMode": {"value": "high"},
-            "supportedAcFanModes": {"value": ["low", "high", "turbo"]},
-        },
-    })
+    r, routes = rmap(
+        {
+            "temperatureMeasurement": {"temperature": {"value": 23.0, "unit": "C"}},
+            "relativeHumidityMeasurement": {"humidity": {"value": 45}},
+            "airConditionerMode": {
+                "airConditionerMode": {"value": "cool"},
+                "supportedAcModes": {"value": ["cool", "heat", "wind"]},
+            },
+            "thermostatCoolingSetpoint": {"coolingSetpoint": {"value": 21.0, "unit": "C"}},
+            "airConditionerFanMode": {
+                "fanMode": {"value": "high"},
+                "supportedAcFanModes": {"value": ["low", "high", "turbo"]},
+            },
+        }
+    )
     assert r["temperature"].value == 23.0
     assert r["humidity"].value == 45.0 and r["humidity"].unit == "%"
     assert r["hvac_mode"].value == "cool"
     assert json.loads(r["hvac_mode_options"].value) == sorted(["cool", "heat", "fan_only"])
     assert routes["hvac_mode"].setter == "setAirConditionerMode"
-    assert routes["hvac_mode"].modes["fan_only"] == "wind", "DIDA fan_only maps back to native 'wind'"
+    assert routes["hvac_mode"].modes["fan_only"] == "wind", (
+        "DIDA fan_only maps back to native 'wind'"
+    )
     assert r["target_temperature"].value == 21.0
     assert routes["target_temperature"].setter == "setCoolingSetpoint"
     assert r["fan_mode"].value == "high"
@@ -211,13 +264,15 @@ def test_map_component_ac_climate():
 def test_map_component_thermostat():
     # thermostatMode is the elif branch (only when airConditionerMode is absent);
     # likewise the heating setpoint (only when there's no cooling setpoint).
-    r, routes = rmap({
-        "thermostatMode": {
-            "thermostatMode": {"value": "heat"},
-            "supportedThermostatModes": {"value": ["off", "heat", "cool", "auto"]},
-        },
-        "thermostatHeatingSetpoint": {"heatingSetpoint": {"value": 68, "unit": "F"}},
-    })
+    r, routes = rmap(
+        {
+            "thermostatMode": {
+                "thermostatMode": {"value": "heat"},
+                "supportedThermostatModes": {"value": ["off", "heat", "cool", "auto"]},
+            },
+            "thermostatHeatingSetpoint": {"heatingSetpoint": {"value": 68, "unit": "F"}},
+        }
+    )
     assert r["hvac_mode"].value == "heat"
     assert routes["hvac_mode"].setter == "setThermostatMode"
     assert r["target_temperature"].value == 20.0, "68 °F heating setpoint -> 20.0 °C"
@@ -229,7 +284,9 @@ def test_map_component_shade_door_presence_smoke():
     # a windowShade with no level: the open/closed string drives 100 / 0 %
     r, routes = rmap({"windowShade": {"windowShade": {"value": "open"}}})
     assert r["open_close"].value == 100
-    assert routes["open_close"].capability == "windowShade" and routes["open_close"].has_level is False
+    assert (
+        routes["open_close"].capability == "windowShade" and routes["open_close"].has_level is False
+    )
 
     r, routes = rmap({"doorControl": {"door": {"value": "closed"}}})
     assert r["open_close"].value == 0, "door closed -> 0 % open"
@@ -243,8 +300,13 @@ def test_map_component_shade_door_presence_smoke():
 
 # --- map_component: power reports --------------------------------------------
 def test_map_component_power_reports():
-    r, _ = rmap({"powerConsumptionReport": {
-        "powerConsumption": {"value": {"power": 150.0, "energy": 2500}}}})
+    r, _ = rmap(
+        {
+            "powerConsumptionReport": {
+                "powerConsumption": {"value": {"power": 150.0, "energy": 2500}}
+            }
+        }
+    )
     assert r["power"].value == 150.0
     assert r["energy"].value == 2.5, "2500 Wh -> 2.5 kWh"
 
@@ -256,12 +318,16 @@ def test_map_component_power_reports():
 # --- map_component: appliance + robot operating states ---------------------
 def test_map_component_appliance():
     done = (datetime.now(UTC) + timedelta(minutes=45)).isoformat()
-    r, routes = rmap({"washerOperatingState": {
-        "machineState": {"value": "run"},
-        "supportedMachineStates": {"value": ["run", "pause", "stop"]},
-        "washerJobState": {"value": "wash"},
-        "completionTime": {"value": done},
-    }})
+    r, routes = rmap(
+        {
+            "washerOperatingState": {
+                "machineState": {"value": "run"},
+                "supportedMachineStates": {"value": ["run", "pause", "stop"]},
+                "washerJobState": {"value": "wash"},
+                "completionTime": {"value": done},
+            }
+        }
+    )
     assert r["enum"].value == "run"
     assert json.loads(r["enum_options"].value) == ["run", "pause", "stop"]
     assert routes["enum"].capability == "washerOperatingState"
@@ -271,23 +337,29 @@ def test_map_component_appliance():
 
     # a STOPPED appliance clears the latched job phase + countdown (so the last
     # value doesn't stay pinned in current_state forever)
-    r, _ = rmap({"dryerOperatingState": {
-        "machineState": {"value": "stop"},
-        "dryerJobState": {"value": "cooling"},
-        "completionTime": {"value": done},
-    }})
+    r, _ = rmap(
+        {
+            "dryerOperatingState": {
+                "machineState": {"value": "stop"},
+                "dryerJobState": {"value": "cooling"},
+                "completionTime": {"value": done},
+            }
+        }
+    )
     assert r["text"].value == "", "stopped -> job phase cleared"
     assert r["remaining"].value == 0, "stopped -> countdown cleared to 0"
 
 
 def test_map_component_robot_vacuum():
-    r, routes = rmap({
-        "robotCleanerMovement": {"robotCleanerMovement": {"value": "cleaning"}},
-        "robotCleanerCleaningMode": {
-            "robotCleanerCleaningMode": {"value": "auto"},
-            "supportedCleaningMode": {"value": ["auto", "spot", "map"]},
-        },
-    })
+    r, routes = rmap(
+        {
+            "robotCleanerMovement": {"robotCleanerMovement": {"value": "cleaning"}},
+            "robotCleanerCleaningMode": {
+                "robotCleanerCleaningMode": {"value": "auto"},
+                "supportedCleaningMode": {"value": ["auto", "spot", "map"]},
+            },
+        }
+    )
     assert r["text"].value == "cleaning", "movement is read-only text"
     assert r["enum"].value == "auto", "cleaning mode is the settable enum"
     assert json.loads(r["enum_options"].value) == ["auto", "spot", "map"]
@@ -298,13 +370,15 @@ def test_map_component_robot_vacuum():
 def test_map_component_dedup_drops_second():
     # two capabilities that both emit the 'text' cap -> only the first survives
     # (one value per (entity, capability); a duplicate would break the keyed render)
-    readings, _ = map_component({
-        "washerOperatingState": {
-            "machineState": {"value": "run"},
-            "washerJobState": {"value": "wash"},
-        },
-        "robotCleanerMovement": {"robotCleanerMovement": {"value": "moving"}},
-    })
+    readings, _ = map_component(
+        {
+            "washerOperatingState": {
+                "machineState": {"value": "run"},
+                "washerJobState": {"value": "wash"},
+            },
+            "robotCleanerMovement": {"robotCleanerMovement": {"value": "moving"}},
+        }
+    )
     texts = [x for x in readings if x.cap == "text"]
     assert len(texts) == 1, "duplicate 'text' cap deduped to one"
     assert texts[0].value == "wash", "first occurrence (appliance job phase) kept"
@@ -312,47 +386,86 @@ def test_map_component_dedup_drops_second():
 
 # --- translate_command: value + named commands not covered above -----------
 def test_translate_command_value_setters():
-    assert translate_command("color_temp", "set_color_temp", {"value": 4000},
-                             Route("colorTemperature", "setColorTemperature")) \
-        == ("colorTemperature", "setColorTemperature", [4000])
-    assert translate_command("volume", "set_volume", {"value": 25}, Route("audioVolume", "setVolume")) \
-        == ("audioVolume", "setVolume", [25])
-    assert translate_command("source", "set_source", {"value": "HDMI1"}, Route("mediaInputSource")) \
-        == ("mediaInputSource", "setInputSource", ["HDMI1"])
-    assert translate_command("enum", "set_option", {"value": "spot"},
-                             Route("robotCleanerCleaningMode", "setRobotCleanerCleaningMode")) \
-        == ("robotCleanerCleaningMode", "setRobotCleanerCleaningMode", ["spot"])
+    assert translate_command(
+        "color_temp",
+        "set_color_temp",
+        {"value": 4000},
+        Route("colorTemperature", "setColorTemperature"),
+    ) == ("colorTemperature", "setColorTemperature", [4000])
+    assert translate_command(
+        "volume", "set_volume", {"value": 25}, Route("audioVolume", "setVolume")
+    ) == ("audioVolume", "setVolume", [25])
+    assert translate_command(
+        "source", "set_source", {"value": "HDMI1"}, Route("mediaInputSource")
+    ) == ("mediaInputSource", "setInputSource", ["HDMI1"])
+    assert translate_command(
+        "enum",
+        "set_option",
+        {"value": "spot"},
+        Route("robotCleanerCleaningMode", "setRobotCleanerCleaningMode"),
+    ) == ("robotCleanerCleaningMode", "setRobotCleanerCleaningMode", ["spot"])
 
     # hvac / fan mode: the DIDA value is mapped back to the device's native value
     r = Route("airConditionerMode", "setAirConditionerMode")
     r.modes = {"fan_only": "wind"}
-    assert translate_command("hvac_mode", "set_hvac_mode", {"value": "fan_only"}, r) \
-        == ("airConditionerMode", "setAirConditionerMode", ["wind"]), "DIDA fan_only -> native wind"
-    assert translate_command("hvac_mode", "set_hvac_mode", {"value": "cool"}, r) \
-        == ("airConditionerMode", "setAirConditionerMode", ["cool"]), "no reverse map -> pass through"
+    assert translate_command("hvac_mode", "set_hvac_mode", {"value": "fan_only"}, r) == (
+        "airConditionerMode",
+        "setAirConditionerMode",
+        ["wind"],
+    ), "DIDA fan_only -> native wind"
+    assert translate_command("hvac_mode", "set_hvac_mode", {"value": "cool"}, r) == (
+        "airConditionerMode",
+        "setAirConditionerMode",
+        ["cool"],
+    ), "no reverse map -> pass through"
     rf = Route("airConditionerFanMode", "setFanMode")
     rf.modes = {"max": "turbo"}
-    assert translate_command("fan_mode", "set_fan_mode", {"value": "max"}, rf) \
-        == ("airConditionerFanMode", "setFanMode", ["turbo"])
+    assert translate_command("fan_mode", "set_fan_mode", {"value": "max"}, rf) == (
+        "airConditionerFanMode",
+        "setFanMode",
+        ["turbo"],
+    )
 
 
 def test_translate_command_named_and_openclose():
     assert translate_command("on_off", "turn_off", {}, Route("switch")) == ("switch", "off", None)
     assert translate_command("mute", "mute", {}, Route("audioMute")) == ("audioMute", "mute", None)
-    assert translate_command("mute", "unmute", {}, Route("audioMute")) == ("audioMute", "unmute", None)
-    assert translate_command("volume", "volume_up", {}, Route("audioVolume")) \
-        == ("audioVolume", "volumeUp", None)
-    assert translate_command("media_transport", "play", {}, Route("mediaPlayback")) \
-        == ("mediaPlayback", "play", None)
-    assert translate_command("media_transport", "previous", {}, Route("mediaPlayback")) \
-        == ("mediaTrackControl", "previousTrack", None)
+    assert translate_command("mute", "unmute", {}, Route("audioMute")) == (
+        "audioMute",
+        "unmute",
+        None,
+    )
+    assert translate_command("volume", "volume_up", {}, Route("audioVolume")) == (
+        "audioVolume",
+        "volumeUp",
+        None,
+    )
+    assert translate_command("media_transport", "play", {}, Route("mediaPlayback")) == (
+        "mediaPlayback",
+        "play",
+        None,
+    )
+    assert translate_command("media_transport", "previous", {}, Route("mediaPlayback")) == (
+        "mediaTrackControl",
+        "previousTrack",
+        None,
+    )
     # open_close named directions + stop -> pause
-    assert translate_command("open_close", "open", {}, Route("windowShade")) \
-        == ("windowShade", "open", None)
-    assert translate_command("open_close", "close", {}, Route("windowShade")) \
-        == ("windowShade", "close", None)
-    assert translate_command("open_close", "stop", {}, Route("windowShade")) \
-        == ("windowShade", "pause", None)
+    assert translate_command("open_close", "open", {}, Route("windowShade")) == (
+        "windowShade",
+        "open",
+        None,
+    )
+    assert translate_command("open_close", "close", {}, Route("windowShade")) == (
+        "windowShade",
+        "close",
+        None,
+    )
+    assert translate_command("open_close", "stop", {}, Route("windowShade")) == (
+        "windowShade",
+        "pause",
+        None,
+    )
     # an open_close command that's none of the above falls through to the loud raise
     with pytest.raises(ValueError):
         translate_command("open_close", "wiggle", {}, Route("windowShade"))

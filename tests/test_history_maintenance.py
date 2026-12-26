@@ -28,10 +28,18 @@ async def storage(tmp_path):
     now = datetime.now(UTC)
 
     async def seed(entity):
-        await client.insert("state_history", [[now, entity, "temperature", "test", 10., None]],
-                            column_names=COLUMNS, settings={"insert_deduplicate": 0})
-        await client.insert("command_history", [[now, entity, "on_off", "turn_on", "test", ""]],
-                            column_names=CMD_COLUMNS, settings={"insert_deduplicate": 0})
+        await client.insert(
+            "state_history",
+            [[now, entity, "temperature", "test", 10.0, None]],
+            column_names=COLUMNS,
+            settings={"insert_deduplicate": 0},
+        )
+        await client.insert(
+            "command_history",
+            [[now, entity, "on_off", "turn_on", "test", ""]],
+            column_names=CMD_COLUMNS,
+            settings={"insert_deduplicate": 0},
+        )
 
     await seed("restored")
     files = {}
@@ -51,7 +59,9 @@ async def storage(tmp_path):
 
     yield pool, client, query, insert, files
     await pool.execute("DELETE FROM app_settings WHERE key = $1", RECOVERY_KEY)
-    tables = await client.query("SELECT name FROM system.tables WHERE database='dida' AND name LIKE 'history_restore_%'")
+    tables = await client.query(
+        "SELECT name FROM system.tables WHERE database='dida' AND name LIKE 'history_restore_%'"
+    )
     for row in tables.result_rows:
         await client.command(f"DROP TABLE {row[0]} SYNC")
     await client.close()
@@ -76,10 +86,17 @@ def writer(pool, client):
 
 async def test_restore_keeps_original_views_and_later_live_writes(storage):
     pool, client, query, insert, files = storage
-    before = await query("SELECT name, uuid FROM system.tables WHERE database='dida' AND name LIKE 'state_history%' ORDER BY name")
+    before = await query(
+        "SELECT name, uuid FROM system.tables WHERE database='dida' AND name LIKE 'state_history%' ORDER BY name"
+    )
     await restore_history(pool, query, insert, files, "dida")
     assert await entities(client) == [["restored"]] * 4
-    assert await query("SELECT name, uuid FROM system.tables WHERE database='dida' AND name LIKE 'state_history%' ORDER BY name") == before
+    assert (
+        await query(
+            "SELECT name, uuid FROM system.tables WHERE database='dida' AND name LIKE 'state_history%' ORDER BY name"
+        )
+        == before
+    )
     history = writer(pool, client)
     history.enqueue("live", "temperature", "test", 20, time.time_ns())
     assert await history.flush()
@@ -115,7 +132,9 @@ async def test_partial_cutover_rolls_back_all_tiers_and_releases_writers(storage
     assert await entities(client) == [["previous"]] * 4
     async with history_access(pool):
         pass
-    assert not (await client.query("SELECT name FROM system.tables WHERE name LIKE 'history_restore_%'")).result_rows
+    assert not (
+        await client.query("SELECT name FROM system.tables WHERE name LIKE 'history_restore_%'")
+    ).result_rows
 
 
 async def test_failed_rollback_survives_the_request_and_has_explicit_recovery(storage):
@@ -173,7 +192,12 @@ async def test_failed_cleanup_recovers_without_reverting_completed_restore(stora
 
     with pytest.raises(RuntimeError, match="cleanup failed"):
         await restore_history(pool, failing, insert, files, "dida")
-    assert json.loads(await pool.fetchval("SELECT value FROM app_settings WHERE key = $1", RECOVERY_KEY))["phase"] == "cleanup"
+    assert (
+        json.loads(
+            await pool.fetchval("SELECT value FROM app_settings WHERE key = $1", RECOVERY_KEY)
+        )["phase"]
+        == "cleanup"
+    )
     assert await entities(client) == [["restored"]] * 4
     assert await recover_history(pool, query, "dida", TABLES)
     assert await entities(client) == [["restored"]] * 4
@@ -202,10 +226,15 @@ async def test_cancellation_after_recovery_record_retains_previous_partitions(st
 
 async def test_invalid_recovery_names_are_rejected_without_clickhouse_mutations(storage):
     pool, client, query, *_ = storage
-    record = {"database": "dida", "phase": "cleanup",
-              "previous": {"state_history": "history_restore_" + "a" * 32 + "_state_history_previous"},
-              "staging": {"state_history": "state_history"}}
-    await pool.execute("INSERT INTO app_settings (key, value) VALUES ($1, $2)", RECOVERY_KEY, json.dumps(record))
+    record = {
+        "database": "dida",
+        "phase": "cleanup",
+        "previous": {"state_history": "history_restore_" + "a" * 32 + "_state_history_previous"},
+        "staging": {"state_history": "state_history"},
+    }
+    await pool.execute(
+        "INSERT INTO app_settings (key, value) VALUES ($1, $2)", RECOVERY_KEY, json.dumps(record)
+    )
     with pytest.raises(ValueError, match="staging table"):
         await recover_history(pool, query, "dida", TABLES)
     assert await entities(client) == [["previous"]] * 4
@@ -222,8 +251,12 @@ async def test_history_uses_the_locked_connection_with_a_single_connection_pool(
         else:
             history._schema_ready = False
         if operation == "command":
-            await asyncio.wait_for(history.insert_command("live", "on_off", "turn_on", "test", {}, time.time_ns()), 10)
-            result = await client.query("SELECT count() FROM command_history WHERE entity_id='live'")
+            await asyncio.wait_for(
+                history.insert_command("live", "on_off", "turn_on", "test", {}, time.time_ns()), 10
+            )
+            result = await client.query(
+                "SELECT count() FROM command_history WHERE entity_id='live'"
+            )
             assert result.first_row == (1,)
         else:
             history.enqueue("live", "temperature", "test", 20, time.time_ns())

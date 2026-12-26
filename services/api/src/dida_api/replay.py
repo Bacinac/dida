@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from dida_core import CAPABILITIES, CapabilityKind, ValueType
 
-TARGET_BUCKETS = 300           # measurement points per track across the window
+TARGET_BUCKETS = 300  # measurement points per track across the window
 MIN_BUCKET_SECONDS = 30
 MAX_BUCKET_SECONDS = 3600
 MIN_WINDOW_SECONDS = 300
@@ -49,7 +49,7 @@ MEASUREMENT_CAPS = sorted(
 def _value_type(cap: str) -> ValueType | None:
     try:
         return CAPABILITIES[CapabilityKind(cap)].value_type
-    except (KeyError, ValueError):
+    except KeyError, ValueError:
         return None
 
 
@@ -59,7 +59,7 @@ def typed(cap: str, num: float | None, text: str | None) -> bool | int | float |
     if vt is ValueType.STRING:
         return text
     if text is not None and vt is None:
-        return text        # unknown capability: trust whichever column carried it
+        return text  # unknown capability: trust whichever column carried it
     if num is None:
         return text
     if vt is ValueType.BOOL:

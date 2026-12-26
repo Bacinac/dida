@@ -104,9 +104,11 @@ def test_the_zigbee_console_link_is_built_from_what_already_exists(monkeypatch):
     environment — and copying either into the frontend would make a third place to be
     wrong. The token is deliberately NOT in the link: the console asks for it once and
     remembers it, while a secret in an address ends up in history and referrers."""
+
     def build(lan_ip: str, port_env: str | None) -> str:
         monkeypatch.setenv("DIDA_Z2M_PORT", port_env) if port_env else None
         import os
+
         return f"http://{lan_ip}:{os.environ.get('DIDA_Z2M_PORT', '8092')}" if lan_ip else ""
 
     assert build("192.0.2.10", None) == "http://192.0.2.10:8092"

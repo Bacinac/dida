@@ -88,7 +88,9 @@ async def basic_user(request: Request) -> str:
     if not username or not token:
         raise _401
     if not _LIMITER.take(client_ip(request, TRUSTED_PROXIES)):
-        log.warning("owntracks: auth attempts exhausted for %s", client_ip(request, TRUSTED_PROXIES))
+        log.warning(
+            "owntracks: auth attempts exhausted for %s", client_ip(request, TRUSTED_PROXIES)
+        )
         raise Refusal(429, "rate.limited", headers={"Retry-After": "15"})
     # Case-insensitive on purpose: phone keyboards auto-capitalize the first
     # letter ("Marko"), and every family member would trip over it. The canonical
@@ -101,9 +103,15 @@ async def basic_user(request: Request) -> str:
         # Username + a coarse reason, never the token — enough to tell a typo'd
         # user / an unprovisioned account / a stale token apart when a phone
         # won't authenticate, without leaking the secret to the log.
-        reason = "unknown user" if row is None else ("not provisioned" if not stored else "wrong token")
-        log.warning("owntracks: bad credentials for user %r (%s) from %s",
-                    username, reason, client_ip(request, TRUSTED_PROXIES))
+        reason = (
+            "unknown user" if row is None else ("not provisioned" if not stored else "wrong token")
+        )
+        log.warning(
+            "owntracks: bad credentials for user %r (%s) from %s",
+            username,
+            reason,
+            client_ip(request, TRUSTED_PROXIES),
+        )
         raise _401
     if len(_auth_cache) >= _CACHE_MAX:
         for k in [k for k, v in _auth_cache.items() if v[1] <= now] or [next(iter(_auth_cache))]:
@@ -123,7 +131,8 @@ async def _decrypt_frame(request: Request, username: str, body: dict) -> dict | 
     if not enc:
         log.warning(
             "owntracks: %s sent an encrypted frame but no OwnTracks key is "
-            "configured (Settings → Keys) — dropping", username,
+            "configured (Settings → Keys) — dropping",
+            username,
         )
         return None
     secret = decrypt_secret(
@@ -138,8 +147,12 @@ async def _decrypt_frame(request: Request, username: str, body: dict) -> dict | 
         plain = SecretBox(secret.encode()[:32].ljust(32, b"\0")).decrypt(raw)
         out = json.loads(plain)
     except Exception as exc:  # wrong key, corrupt frame — the phone can't fix a 4xx
-        log.warning("owntracks: %s encrypted frame failed to decrypt "
-                    "(key mismatch with the phone?): %s", username, exc, exc_info=True)
+        log.warning(
+            "owntracks: %s encrypted frame failed to decrypt (key mismatch with the phone?): %s",
+            username,
+            exc,
+            exc_info=True,
+        )
         return None
     return out if isinstance(out, dict) else None
 
@@ -172,10 +185,15 @@ async def owntracks_report(request: Request) -> list:
         result = await publish_transition(
             request.app.state, username, body.get("event", ""), desc, **frame_timing(body)
         )
-        log.info("owntracks: %s transition %s %r -> %s (%s) [%s]", username,
-                 body.get("event"), body.get("desc"), result.get("zone"),
-                 "accepted" if result.get("accepted") else result.get("reason"),
-                 (request.headers.get("user-agent") or "?").split(" ")[0])
+        log.info(
+            "owntracks: %s transition %s %r -> %s (%s) [%s]",
+            username,
+            body.get("event"),
+            body.get("desc"),
+            result.get("zone"),
+            "accepted" if result.get("accepted") else result.get("reason"),
+            (request.headers.get("user-agent") or "?").split(" ")[0],
+        )
         return []
     if not isinstance(body, dict) or body.get("_type") != "location":
         # Waypoints/status/etc are a normal part of the protocol — acknowledged,
@@ -186,7 +204,7 @@ async def owntracks_report(request: Request) -> list:
         return []
     try:
         lat, lon = float(body["lat"]), float(body["lon"])
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         raise Refusal(400, "location.required") from None
     if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
         raise Refusal(400, "location.out_of_range")
@@ -210,8 +228,13 @@ async def owntracks_report(request: Request) -> list:
     else:
         # Fail loud: a phone whose every fix is too coarse must be visible
         # (indoors on network location, GPS off, …), not silently "away".
-        log.info("owntracks: %s report skipped (%s, acc=%s m) [%s]",
-                 username, result.get("reason"), acc, client)
+        log.info(
+            "owntracks: %s report skipped (%s, acc=%s m) [%s]",
+            username,
+            result.get("reason"),
+            acc,
+            client,
+        )
     # Piggyback the zone→waypoint sync on this reply: if the zone set changed
     # since we last pushed to this phone, the array carries a setWaypoints command
     # the app applies with no user action (no re-scan). Otherwise it's empty.
@@ -239,7 +262,11 @@ def is_reachable(url: str) -> bool:
 
 
 def build_config(
-    *, public_url: str, username: str, token: str, secret: str | None,
+    *,
+    public_url: str,
+    username: str,
+    token: str,
+    secret: str | None,
     waypoints: list[dict] | None = None,
 ) -> dict:
     """An OwnTracks `_type: configuration` message pre-filled for DIDA. `mode: 3`
@@ -262,22 +289,22 @@ def build_config(
     tid = "".join(ch for ch in username if ch.isalnum())[:2].upper() or "ID"
     cfg = {
         "_type": "configuration",
-        "mode": 3,                          # HTTP mode (0 would be private MQTT)
+        "mode": 3,  # HTTP mode (0 would be private MQTT)
         "url": f"{public_url}/api/owntracks",
         "username": username,
         "password": token,
         "deviceId": username.lower(),
-        "tid": tid,                         # 2-char tracker id shown on maps
-        "monitoring": 1,                    # significant-change: reliable + easy on battery
-        "locatorInterval": 300,             # s between fixes in move mode (iOS away from home)
-        "locatorDisplacement": 100,         # m of movement before a fresh fix (move mode)
-        "ping": 15,                         # min heartbeat so a parked phone still checks in
-        "pubExtendedData": True,            # include battery %, etc.
-        "cmd": True,                        # accept server→device remote commands —
-                                            # the channel that pushes waypoint updates
-                                            # in the HTTP reply (no re-scan on zone edits)
-        "allowRemoteLocation": False,       # …but never on-demand location pulls
-        "ignoreInaccurateLocations": 200,   # m — drop very coarse network fixes
+        "tid": tid,  # 2-char tracker id shown on maps
+        "monitoring": 1,  # significant-change: reliable + easy on battery
+        "locatorInterval": 300,  # s between fixes in move mode (iOS away from home)
+        "locatorDisplacement": 100,  # m of movement before a fresh fix (move mode)
+        "ping": 15,  # min heartbeat so a parked phone still checks in
+        "pubExtendedData": True,  # include battery %, etc.
+        "cmd": True,  # accept server→device remote commands —
+        # the channel that pushes waypoint updates
+        # in the HTTP reply (no re-scan on zone edits)
+        "allowRemoteLocation": False,  # …but never on-demand location pulls
+        "ignoreInaccurateLocations": 200,  # m — drop very coarse network fixes
     }
     if waypoints:
         cfg["waypoints"] = waypoints
@@ -310,7 +337,14 @@ def qr_svg(data: str) -> str:
 
     buf = io.BytesIO()
     segno.make(data, error="m").save(
-        buf, kind="svg", scale=5, border=2, dark="#000000", light="#ffffff", xmldecl=False, omitsize=True
+        buf,
+        kind="svg",
+        scale=5,
+        border=2,
+        dark="#000000",
+        light="#ffffff",
+        xmldecl=False,
+        omitsize=True,
     )
     return buf.getvalue().decode()
 
@@ -320,15 +354,11 @@ async def ensure_location_token(pool: asyncpg.Pool, user_id: int) -> tuple[str, 
     idempotent thereafter). Shared by the self-service OwnTracks config
     (/me/owntracks) and the native app provisioning (/me/mobile-config) — one
     token per user, whichever client reports."""
-    row = await pool.fetchrow(
-        "SELECT username, owntracks_token FROM users WHERE id = $1", user_id
-    )
+    row = await pool.fetchrow("SELECT username, owntracks_token FROM users WHERE id = $1", user_id)
     token = row["owntracks_token"]
     if not token:
         token = secrets.token_urlsafe(24)
-        await pool.execute(
-            "UPDATE users SET owntracks_token = $2 WHERE id = $1", user_id, token
-        )
+        await pool.execute("UPDATE users SET owntracks_token = $2 WHERE id = $1", user_id, token)
     return row["username"], token
 
 
@@ -391,12 +421,16 @@ async def _waypoint_sync(pool: asyncpg.Pool, username: str) -> list[dict]:
         return []
     waypoints = await zone_waypoints(pool)
     _wp_pushed[username] = sig
-    log.info("owntracks: %s — pushed %d zone waypoints (zone set changed)", username, len(waypoints))
-    return [{
-        "_type": "cmd",
-        "action": "setWaypoints",
-        "waypoints": {"_type": "waypoints", "waypoints": waypoints},
-    }]
+    log.info(
+        "owntracks: %s — pushed %d zone waypoints (zone set changed)", username, len(waypoints)
+    )
+    return [
+        {
+            "_type": "cmd",
+            "action": "setWaypoints",
+            "waypoints": {"_type": "waypoints", "waypoints": waypoints},
+        }
+    ]
 
 
 async def provision_payload(pool: asyncpg.Pool, username: str, token: str) -> dict:
@@ -406,8 +440,11 @@ async def provision_payload(pool: asyncpg.Pool, username: str, token: str) -> di
     public = await public_base_url(pool)
     enc = await get_setting(pool, "owntracks_secret")
     secret = (
-        decrypt_secret(os.environ.get("DIDA_SECRET_KEY", ""), enc, adapter="owntracks", key="owntracks_secret")
-        if enc else None
+        decrypt_secret(
+            os.environ.get("DIDA_SECRET_KEY", ""), enc, adapter="owntracks", key="owntracks_secret"
+        )
+        if enc
+        else None
     )
     # The inline config is delivered as a QR, which has a hard byte capacity. A
     # big zone set overflows it, so shed the LOWEST-priority waypoints (home +
@@ -417,7 +454,10 @@ async def provision_payload(pool: asyncpg.Pool, username: str, token: str) -> di
     total = len(waypoints)
     while True:
         config = build_config(
-            public_url=public, username=username, token=token, secret=secret,
+            public_url=public,
+            username=username,
+            token=token,
+            secret=secret,
             waypoints=waypoints or None,
         )
         inline = config_inline_url(config)
@@ -429,8 +469,12 @@ async def provision_payload(pool: asyncpg.Pool, username: str, token: str) -> di
                 raise  # base config alone can't fit a QR — a real, loud problem
             waypoints = waypoints[:-1]
     if len(waypoints) < total:
-        log.info("owntracks: %s — %d/%d zones pushed as waypoints (trimmed to fit the QR)",
-                 username, len(waypoints), total)
+        log.info(
+            "owntracks: %s — %d/%d zones pushed as waypoints (trimmed to fit the QR)",
+            username,
+            len(waypoints),
+            total,
+        )
     return {
         "username": username,
         "token": token,

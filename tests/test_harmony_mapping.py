@@ -10,6 +10,7 @@ PowerOff-leads-the-list, ids as the options and names as their labels) and build
 fallback the hub itself applies, str(activity_id) matching, and that only plain
 device_cmd bindings count).
 """
+
 from dida_adapter_harmony.mapping import (
     POWER_OFF,
     POWER_OFF_LABEL,
@@ -37,8 +38,12 @@ def test_activity_options():
         ]
     }
     labels, options = activity_options(activities)
-    assert labels == {POWER_OFF: POWER_OFF_LABEL, "3": "Watch TV", "4": "Watch a Movie",
-                      "5": "Listen to Music"}, "id -> name"
+    assert labels == {
+        POWER_OFF: POWER_OFF_LABEL,
+        "3": "Watch TV",
+        "4": "Watch a Movie",
+        "5": "Listen to Music",
+    }, "id -> name"
     assert options == [POWER_OFF, "3", "4", "5"], (
         "the options are ids: PowerOff leads, the activities follow in Display Order"
     )
@@ -52,7 +57,9 @@ def test_activity_options():
     assert labels["9"] == "9", "id stands in for a missing name"
 
     assert activity_options(None) == ({POWER_OFF: POWER_OFF_LABEL}, [POWER_OFF]), "missing payload"
-    assert activity_options({}) == ({POWER_OFF: POWER_OFF_LABEL}, [POWER_OFF]), "no 'activities' key"
+    assert activity_options({}) == ({POWER_OFF: POWER_OFF_LABEL}, [POWER_OFF]), (
+        "no 'activities' key"
+    )
 
 
 # --- build_button_map: GET /api/rf-mapping candidate resolution --------------
@@ -76,12 +83,16 @@ def test_build_button_map():
 
     m = build_button_map(rf_activities, "3")
     assert m["up"] == ("dev-tv", "DirectionUp"), "single-candidate key resolves directly"
-    assert m["ok"] == ("dev-avr", "Select"), "REMOTE_KEYS['ok'] is ('Select',) — OK is not a candidate"
+    assert m["ok"] == ("dev-avr", "Select"), (
+        "REMOTE_KEYS['ok'] is ('Select',) — OK is not a candidate"
+    )
     assert m["vol_up"] == ("dev-avr", "VolumeUp"), "vol_up maps through"
     # back = ("Back", "Exit"): Back is absent, so the second candidate wins.
     assert m["back"] == ("dev-tv", "Exit"), "first PRESENT candidate in priority order wins"
     assert "down" not in m, "a key the activity does not bind is simply absent from the map"
-    assert "mute" not in m, "a binding only in the '-1' entry is not taken when the activity itself matched"
+    assert "mute" not in m, (
+        "a binding only in the '-1' entry is not taken when the activity itself matched"
+    )
 
     # activity_id is matched via str(), so an int id finds the string-keyed entry.
     assert build_button_map(rf_activities, 3) == m, "activity_id matched by str()"
@@ -181,13 +192,16 @@ async def test_emit_button_is_a_momentary_event_source():
 
 async def test_on_activity_state_publishes_the_activity_id_live():
     from dida_adapter_harmony.adapter import HarmonyAdapter
+
     a = HarmonyAdapter()
     a._bus = _CaptureBus()
     a._name = "Harmony Hub"
     a._rf_activities = {}
     await a._on_activity_state({"activity": 3})
     src = [s for s in a._bus.states if s.capability == "source"]
-    assert src and src[-1].value == "3", "the value is the hub's id, whatever the activity is called"
+    assert src and src[-1].value == "3", (
+        "the value is the hub's id, whatever the activity is called"
+    )
     await a._on_activity_state({"activity": "-1"})
     src = [s for s in a._bus.states if s.capability == "source"]
     assert src[-1].value == POWER_OFF, "-1 is PowerOff"
@@ -197,6 +211,7 @@ async def test_catalog_names_the_ids_before_listing_them():
     import json
 
     from dida_adapter_harmony.adapter import HarmonyAdapter
+
     a = HarmonyAdapter()
     a._bus = _CaptureBus()
     a._labels, a._options = activity_options({"activities": [{"id": "4", "name": "SHIELD TV"}]})
@@ -234,6 +249,7 @@ async def test_set_source_starts_an_activity_by_id(monkeypatch):
 
     async def no_wait(_s):
         return None
+
     monkeypatch.setattr(asyncio, "sleep", no_wait)
     a = _PostAdapter.make()
     await a._set_source("4")
@@ -248,6 +264,7 @@ async def test_a_held_key_ticks_until_its_release(monkeypatch):
     import asyncio
 
     import dida_adapter_harmony.adapter as mod
+
     monkeypatch.setattr(mod, "HOLD_DELAY_S", 0.03)
     monkeypatch.setattr(mod, "HOLD_INTERVAL_S", 0.02)
     a = mod.HarmonyAdapter()
@@ -259,13 +276,16 @@ async def test_a_held_key_ticks_until_its_release(monkeypatch):
     vals = [s.value for s in a._bus.states]
     assert vals[0] == "VolumeUp" and vals[-1] == "VolumeUp:release"
     ticks = vals[1:-1]
-    assert ticks and set(ticks) == {"VolumeUp:hold"}, "the held key repeats, and nothing after its release"
+    assert ticks and set(ticks) == {"VolumeUp:hold"}, (
+        "the held key repeats, and nothing after its release"
+    )
 
 
 async def test_a_tap_stays_one_press(monkeypatch):
     import asyncio
 
     import dida_adapter_harmony.adapter as mod
+
     monkeypatch.setattr(mod, "HOLD_DELAY_S", 0.05)
     a = mod.HarmonyAdapter()
     a._bus = _CaptureBus()
@@ -279,6 +299,7 @@ async def test_a_lost_release_stops_at_the_cap_and_hub_holds_are_dropped(monkeyp
     import asyncio
 
     import dida_adapter_harmony.adapter as mod
+
     monkeypatch.setattr(mod, "HOLD_DELAY_S", 0.0)
     monkeypatch.setattr(mod, "HOLD_INTERVAL_S", 0.01)
     monkeypatch.setattr(mod, "HOLD_MAX_S", 0.05)
@@ -297,6 +318,7 @@ async def test_a_new_press_ends_the_previous_keys_repeat(monkeypatch):
     import asyncio
 
     import dida_adapter_harmony.adapter as mod
+
     monkeypatch.setattr(mod, "HOLD_DELAY_S", 0.0)
     monkeypatch.setattr(mod, "HOLD_INTERVAL_S", 0.01)
     a = mod.HarmonyAdapter()
@@ -315,11 +337,11 @@ def test_note_cfg_version_flags_catalog_dirty():
     from dida_adapter_harmony.adapter import HarmonyAdapter
 
     a = HarmonyAdapter()
-    a._note_cfg_version(7)      # the first value only seeds the baseline
+    a._note_cfg_version(7)  # the first value only seeds the baseline
     assert a._cfg_version == 7 and a._catalog_dirty is False, "first version seen does not refresh"
-    a._note_cfg_version(7)      # unchanged
+    a._note_cfg_version(7)  # unchanged
     assert a._catalog_dirty is False, "the same version does not refresh"
-    a._note_cfg_version(8)      # a bump queues a catalog re-read
+    a._note_cfg_version(8)  # a bump queues a catalog re-read
     assert a._cfg_version == 8 and a._catalog_dirty is True, "a changed version queues a refresh"
-    a._note_cfg_version(None)   # a missing version is ignored
+    a._note_cfg_version(None)  # a missing version is ignored
     assert a._cfg_version == 8, "a None version is ignored"

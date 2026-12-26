@@ -46,8 +46,7 @@ class _Pool:
         caps = CAPS.get(entity_id)
         if caps is None:
             return None
-        return {"entity_id": entity_id, "name": entity_id, "label": None,
-                "capabilities": caps}
+        return {"entity_id": entity_id, "name": entity_id, "label": None, "capabilities": caps}
 
 
 class _Bus:
@@ -61,8 +60,7 @@ class _Bus:
 class _Request:
     def __init__(self, bus=None) -> None:
         self.bus = bus or _Bus()
-        self.app = type("A", (), {"state": type("S", (), {
-            "pool": _Pool(), "bus": self.bus})()})()
+        self.app = type("A", (), {"state": type("S", (), {"pool": _Pool(), "bus": self.bus})()})()
 
 
 @pytest.fixture
@@ -81,6 +79,7 @@ def configured(monkeypatch):
     async def _require_control(pool, user, eid, cap):
         if eid.startswith(("look:", "secret:")):
             raise HTTPException(403, "not granted")
+
     monkeypatch.setattr(mod, "get_setting", _get_setting)
     monkeypatch.setattr(mod, "is_hidden", _is_hidden)
     monkeypatch.setattr(mod, "require_control", _require_control)
@@ -90,8 +89,9 @@ def configured(monkeypatch):
 # --- which slot, and only which slot -------------------------------------------
 
 
-@pytest.mark.parametrize("slot", ["gate", "window", "notify_on_open", "state_door",
-                                  "", "..", "CAR", "car "])
+@pytest.mark.parametrize(
+    "slot", ["gate", "window", "notify_on_open", "state_door", "", "..", "CAR", "car "]
+)
 async def test_only_the_three_access_points_can_be_named(slot, configured):
     """`slot` indexes the settings blob. Unconstrained, `notify_on_open` resolves to
     `True` and `state_door` to a sensor — the caller choosing which stored value
@@ -127,6 +127,7 @@ async def test_a_device_that_cannot_open_is_refused_not_silently_ignored(configu
 async def test_a_corrupt_config_does_not_500_the_page(configured, monkeypatch):
     async def _bad(pool, key):
         return "{not json"
+
     monkeypatch.setattr(mod, "get_setting", _bad)
     with pytest.raises(HTTPException) as e:
         await mod.entry_action(mod.EntryActionIn(slot="car"), _Request(), user=ADMIN)
@@ -159,22 +160,24 @@ async def test_a_granted_user_opens_the_gate(configured):
     """The other half: a boundary that refuses the cleaner her one job is an
     outage that ends with a person locked outside."""
     req = _Request()
-    assert await mod.entry_action(
-        mod.EntryActionIn(slot="car"), req, user=CLEANER) == {"ok": True}
+    assert await mod.entry_action(mod.EntryActionIn(slot="car"), req, user=CLEANER) == {"ok": True}
     assert [c.entity_id for c in req.bus.commands] == ["gate:auto"]
 
 
 # --- how each kind of access point opens ----------------------------------------
 
 
-@pytest.mark.parametrize("caps,expect", [
-    (["lock"], ("lock", "unlock")),
-    (["open_close"], ("open_close", "open")),
-    (["press"], ("press", "press")),
-    (["on_off"], ("on_off", "turn_on")),
-    (["temperature"], None),
-    ([], None),
-])
+@pytest.mark.parametrize(
+    "caps,expect",
+    [
+        (["lock"], ("lock", "unlock")),
+        (["open_close"], ("open_close", "open")),
+        (["press"], ("press", "press")),
+        (["on_off"], ("on_off", "turn_on")),
+        (["temperature"], None),
+        ([], None),
+    ],
+)
 def test_the_opening_action_is_derived_from_the_capability(caps, expect):
     assert mod._open_action(caps) == expect
 

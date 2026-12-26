@@ -51,7 +51,7 @@ def _handle(req: dict) -> dict:
     if req.get("mode") == "value":
         try:
             return {"ok": True, "value": run_value(ast, snapshot)}
-        except (KeyboardInterrupt, SystemExit):
+        except KeyboardInterrupt, SystemExit:
             raise
         except BaseException as exc:  # noqa: BLE001 — incl. the Rust engine's PanicException (a
             # BaseException, not Exception) — e.g. `x="a"; [x := x+x for _ in range(40)]`
@@ -60,7 +60,7 @@ def _handle(req: dict) -> dict:
             return {"ok": False, "error": str(exc), "kind": "error"}
     try:
         emitted, states = run(ast, req.get("event") or {}, snapshot)
-    except (KeyboardInterrupt, SystemExit):
+    except KeyboardInterrupt, SystemExit:
         raise
     except BaseException as exc:  # noqa: BLE001 — a runtime error OR a Rust panic — report, don't crash
         return {"ok": False, "error": str(exc), "kind": "error"}
@@ -79,7 +79,7 @@ def main() -> None:
             return
         try:
             resp = _handle(json.loads(raw))
-        except (KeyboardInterrupt, SystemExit):
+        except KeyboardInterrupt, SystemExit:
             raise
         except BaseException as exc:  # noqa: BLE001 — never let one bad request (or a Rust panic) kill the worker
             resp = {"ok": False, "error": f"worker: {exc}", "kind": "error"}
@@ -88,9 +88,13 @@ def main() -> None:
         except (TypeError, ValueError) as exc:
             # A "value" script assigned a non-serialisable object (e.g. a Starlark
             # function) — report it as a script error instead of dying on the write.
-            body = json.dumps({"ok": False,
-                               "error": f"script produced a non-serialisable value: {exc}",
-                               "kind": "error"}).encode()
+            body = json.dumps(
+                {
+                    "ok": False,
+                    "error": f"script produced a non-serialisable value: {exc}",
+                    "kind": "error",
+                }
+            ).encode()
         _write_frame(stdout, body)
 
 

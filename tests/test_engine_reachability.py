@@ -60,9 +60,17 @@ async def _fresh():
 
 async def _announce(engine, dev="rch_dev"):
     """Create the device + entity rows the way a real adapter does."""
-    await engine.on_entity_info(EntityInfo(
-        entity_id=f"rch:{dev}", adapter="rch", capabilities=["on_off"], name=dev,
-        device=dev, device_name=dev, device_type="switch"))
+    await engine.on_entity_info(
+        EntityInfo(
+            entity_id=f"rch:{dev}",
+            adapter="rch",
+            capabilities=["on_off"],
+            name=dev,
+            device=dev,
+            device_name=dev,
+            device_type="switch",
+        )
+    )
 
 
 def _kinds(bus):
@@ -74,8 +82,10 @@ async def test_a_device_starts_reachable():
     engine = Engine(StubBus(), pool, StubHistory())
     try:
         await _announce(engine)
-        assert await pool.fetchval(
-            "SELECT reachable FROM devices WHERE device_key = 'rch_dev'") is True
+        assert (
+            await pool.fetchval("SELECT reachable FROM devices WHERE device_key = 'rch_dev'")
+            is True
+        )
     finally:
         await pool.close()
 
@@ -86,10 +96,15 @@ async def test_an_unreachable_verdict_is_recorded_and_journalled():
     engine = Engine(bus, pool, StubHistory())
     try:
         await _announce(engine)
-        await engine.on_reachability(ReachabilityEvent(
-            ts_ns=1, device_key="rch_dev", adapter="rch", reachable=False, detail="MQTT offline"))
-        assert await pool.fetchval(
-            "SELECT reachable FROM devices WHERE device_key = 'rch_dev'") is False
+        await engine.on_reachability(
+            ReachabilityEvent(
+                ts_ns=1, device_key="rch_dev", adapter="rch", reachable=False, detail="MQTT offline"
+            )
+        )
+        assert (
+            await pool.fetchval("SELECT reachable FROM devices WHERE device_key = 'rch_dev'")
+            is False
+        )
         assert "offline" in _kinds(bus), "the transition must be journalled"
         msg = next(e.message for e in bus.journals if e.kind == "offline")
         assert "MQTT offline" in msg, "the reason rides along to the timeline"
@@ -105,14 +120,18 @@ async def test_reachable_since_moves_only_on_a_change():
     engine = Engine(StubBus(), pool, StubHistory())
     try:
         await _announce(engine)
-        await engine.on_reachability(ReachabilityEvent(
-            ts_ns=1, device_key="rch_dev", adapter="rch", reachable=False))
+        await engine.on_reachability(
+            ReachabilityEvent(ts_ns=1, device_key="rch_dev", adapter="rch", reachable=False)
+        )
         first = await pool.fetchval(
-            "SELECT reachable_since FROM devices WHERE device_key = 'rch_dev'")
-        await engine.on_reachability(ReachabilityEvent(
-            ts_ns=2, device_key="rch_dev", adapter="rch", reachable=False))
+            "SELECT reachable_since FROM devices WHERE device_key = 'rch_dev'"
+        )
+        await engine.on_reachability(
+            ReachabilityEvent(ts_ns=2, device_key="rch_dev", adapter="rch", reachable=False)
+        )
         again = await pool.fetchval(
-            "SELECT reachable_since FROM devices WHERE device_key = 'rch_dev'")
+            "SELECT reachable_since FROM devices WHERE device_key = 'rch_dev'"
+        )
         assert first == again, "reachable_since was bumped without a change"
     finally:
         await pool.close()
@@ -127,8 +146,9 @@ async def test_a_repeated_verdict_does_not_re_journal():
     try:
         await _announce(engine)
         for _ in range(3):
-            await engine.on_reachability(ReachabilityEvent(
-                ts_ns=1, device_key="rch_dev", adapter="rch", reachable=False))
+            await engine.on_reachability(
+                ReachabilityEvent(ts_ns=1, device_key="rch_dev", adapter="rch", reachable=False)
+            )
         assert _kinds(bus).count("offline") == 1
     finally:
         await pool.close()
@@ -140,12 +160,16 @@ async def test_recovery_is_recorded_and_journalled():
     engine = Engine(bus, pool, StubHistory())
     try:
         await _announce(engine)
-        await engine.on_reachability(ReachabilityEvent(
-            ts_ns=1, device_key="rch_dev", adapter="rch", reachable=False))
-        await engine.on_reachability(ReachabilityEvent(
-            ts_ns=2, device_key="rch_dev", adapter="rch", reachable=True))
-        assert await pool.fetchval(
-            "SELECT reachable FROM devices WHERE device_key = 'rch_dev'") is True
+        await engine.on_reachability(
+            ReachabilityEvent(ts_ns=1, device_key="rch_dev", adapter="rch", reachable=False)
+        )
+        await engine.on_reachability(
+            ReachabilityEvent(ts_ns=2, device_key="rch_dev", adapter="rch", reachable=True)
+        )
+        assert (
+            await pool.fetchval("SELECT reachable FROM devices WHERE device_key = 'rch_dev'")
+            is True
+        )
         assert _kinds(bus) == ["offline", "online"]
     finally:
         await pool.close()
@@ -157,10 +181,12 @@ async def test_a_verdict_for_an_unknown_device_is_dropped():
     pool = await _fresh()
     engine = Engine(StubBus(), pool, StubHistory())
     try:
-        await engine.on_reachability(ReachabilityEvent(
-            ts_ns=1, device_key="rch_ghost", adapter="rch", reachable=False))
-        assert await pool.fetchval(
-            "SELECT count(*) FROM devices WHERE device_key = 'rch_ghost'") == 0
+        await engine.on_reachability(
+            ReachabilityEvent(ts_ns=1, device_key="rch_ghost", adapter="rch", reachable=False)
+        )
+        assert (
+            await pool.fetchval("SELECT count(*) FROM devices WHERE device_key = 'rch_ghost'") == 0
+        )
     finally:
         await pool.close()
 
@@ -171,11 +197,14 @@ async def test_a_verdict_for_a_removed_device_is_ignored():
     try:
         await _announce(engine)
         engine._removed.add("rch_dev")
-        await engine.on_reachability(ReachabilityEvent(
-            ts_ns=1, device_key="rch_dev", adapter="rch", reachable=False))
+        await engine.on_reachability(
+            ReachabilityEvent(ts_ns=1, device_key="rch_dev", adapter="rch", reachable=False)
+        )
         # Untouched: still reachable, because the verdict was dropped before the write.
-        assert await pool.fetchval(
-            "SELECT reachable FROM devices WHERE device_key = 'rch_dev'") is True
+        assert (
+            await pool.fetchval("SELECT reachable FROM devices WHERE device_key = 'rch_dev'")
+            is True
+        )
     finally:
         await pool.close()
 
@@ -234,16 +263,20 @@ async def test_bus_heartbeats_for_every_namespace_it_speaks_for():
     bus = Bus("nats://x", name="t", user="t")
     bus._nc = NC()
     await bus.publish_entity(EntityInfo(entity_id="a:1", adapter="frigate", capabilities=[]))
-    await bus.publish_entity(EntityInfo(entity_id="b:1", adapter="frigate-seaside", capabilities=[]))
-    await bus.publish_state(StateUpdate(entity_id="c:1", capability="on_off", value=True,
-                                        adapter="shelly", ts_ns=1))
-    await bus.publish_reachability(ReachabilityEvent(ts_ns=1, device_key="d", adapter="heos",
-                                                     reachable=True))
+    await bus.publish_entity(
+        EntityInfo(entity_id="b:1", adapter="frigate-seaside", capabilities=[])
+    )
+    await bus.publish_state(
+        StateUpdate(entity_id="c:1", capability="on_off", value=True, adapter="shelly", ts_ns=1)
+    )
+    await bus.publish_reachability(
+        ReachabilityEvent(ts_ns=1, device_key="d", adapter="heos", reachable=True)
+    )
     await asyncio.sleep(0)
     beats = [(s, p) for s, p in sent if s.startswith("dida.heartbeat.")]
-    assert beats == [(f"dida.heartbeat.{a}", b"")
-                     for a in ("frigate", "frigate-seaside", "heos", "shelly")], \
-        "one empty beat per namespace, the name in the subject the server grants it"
+    assert beats == [
+        (f"dida.heartbeat.{a}", b"") for a in ("frigate", "frigate-seaside", "heos", "shelly")
+    ], "one empty beat per namespace, the name in the subject the server grants it"
     bus._nc = None
     await bus.close()
 
@@ -257,14 +290,26 @@ async def test_an_adapter_cannot_write_into_another_namespace():
     engine = Engine(bus, pool, StubHistory())
     try:
         await _announce(engine)
-        await engine.on_state(StateUpdate(entity_id="rch:rch_dev", capability="on_off",
-                                          value=True, adapter="rch2", ts_ns=1))
-        await engine.on_entity_info(EntityInfo(entity_id="rch:rch_dev", adapter="rch2",
-                                               capabilities=["on_off"], name="stolen"))
-        row = await pool.fetchrow("SELECT adapter, name FROM entities WHERE entity_id = 'rch:rch_dev'")
+        await engine.on_state(
+            StateUpdate(
+                entity_id="rch:rch_dev", capability="on_off", value=True, adapter="rch2", ts_ns=1
+            )
+        )
+        await engine.on_entity_info(
+            EntityInfo(
+                entity_id="rch:rch_dev", adapter="rch2", capabilities=["on_off"], name="stolen"
+            )
+        )
+        row = await pool.fetchrow(
+            "SELECT adapter, name FROM entities WHERE entity_id = 'rch:rch_dev'"
+        )
         assert (row["adapter"], row["name"]) == ("rch", "rch_dev")
-        assert await pool.fetchval(
-            "SELECT count(*) FROM current_state WHERE entity_id = 'rch:rch_dev'") == 0
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM current_state WHERE entity_id = 'rch:rch_dev'"
+            )
+            == 0
+        )
         assert engine._rejected == 2 and "validation_rejected" in _kinds(bus)
     finally:
         await pool.close()
@@ -275,8 +320,15 @@ async def test_presence_is_written_by_gps_and_by_wifi():
     engine = Engine(StubBus(), pool, StubHistory())
     try:
         for ts, adapter in ((1, "presence"), (2, "unifi")):
-            await engine.on_state(StateUpdate(entity_id="presence:rch", capability="location",
-                                              value="home", adapter=adapter, ts_ns=ts))
+            await engine.on_state(
+                StateUpdate(
+                    entity_id="presence:rch",
+                    capability="location",
+                    value="home",
+                    adapter=adapter,
+                    ts_ns=ts,
+                )
+            )
         assert engine._rejected == 0 and engine._accepted == 2
     finally:
         await pool.close()
@@ -291,19 +343,44 @@ async def test_grouping_into_a_device_does_not_take_it_over():
     engine = Engine(bus, pool, StubHistory())
     try:
         await _announce(engine)
-        await engine.on_entity_info(EntityInfo(entity_id="rch2:player", adapter="rch2",
-                                               capabilities=["on_off"], name="player",
-                                               device="rch_dev", native_key="other"))
-        await engine.on_state(StateUpdate(entity_id="rch2:player", capability="on_off",
-                                          value=True, adapter="rch2", ts_ns=1, device="rch_dev"))
-        row = await pool.fetchrow("SELECT adapter, native_key FROM devices WHERE device_key = 'rch_dev'")
+        await engine.on_entity_info(
+            EntityInfo(
+                entity_id="rch2:player",
+                adapter="rch2",
+                capabilities=["on_off"],
+                name="player",
+                device="rch_dev",
+                native_key="other",
+            )
+        )
+        await engine.on_state(
+            StateUpdate(
+                entity_id="rch2:player",
+                capability="on_off",
+                value=True,
+                adapter="rch2",
+                ts_ns=1,
+                device="rch_dev",
+            )
+        )
+        row = await pool.fetchrow(
+            "SELECT adapter, native_key FROM devices WHERE device_key = 'rch_dev'"
+        )
         assert row["adapter"] == "rch" and row["native_key"] != "other"
 
-        await engine.on_reachability(ReachabilityEvent(
-            ts_ns=2, device_key="rch_dev", adapter="rch2", reachable=False))
-        assert await pool.fetchval("SELECT reachable FROM devices WHERE device_key = 'rch_dev'") is True
-        await engine.on_reachability(ReachabilityEvent(
-            ts_ns=3, device_key="rch_dev", adapter="rch", reachable=False))
-        assert await pool.fetchval("SELECT reachable FROM devices WHERE device_key = 'rch_dev'") is False
+        await engine.on_reachability(
+            ReachabilityEvent(ts_ns=2, device_key="rch_dev", adapter="rch2", reachable=False)
+        )
+        assert (
+            await pool.fetchval("SELECT reachable FROM devices WHERE device_key = 'rch_dev'")
+            is True
+        )
+        await engine.on_reachability(
+            ReachabilityEvent(ts_ns=3, device_key="rch_dev", adapter="rch", reachable=False)
+        )
+        assert (
+            await pool.fetchval("SELECT reachable FROM devices WHERE device_key = 'rch_dev'")
+            is False
+        )
     finally:
         await pool.close()

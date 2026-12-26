@@ -10,6 +10,7 @@ The junk-drawer guard is the second half. `core` is "everything two or more
 services must agree on"; the way a shared layer decays is a feature model that
 only ONE service uses being parked there because it had nowhere else to go.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -23,7 +24,8 @@ def _sources(pkg_glob: str) -> dict[str, str]:
     for d in ROOT.glob(pkg_glob):
         if d.is_dir():
             out[d.name] = "".join(
-                f.read_text(errors="ignore") for f in d.rglob("*.py") if "__pycache__" not in str(f))
+                f.read_text(errors="ignore") for f in d.rglob("*.py") if "__pycache__" not in str(f)
+            )
     return out
 
 
@@ -36,27 +38,34 @@ def _exported_names(mod: str) -> set[str]:
     core.automations at all — it does, through five re-exported names.
     """
     init = (ROOT / "core/src/dida_core/__init__.py").read_text()
-    m = re.search(rf'^from dida_core\.{mod} import \(([^)]*)\)', init, re.M | re.S)
+    m = re.search(rf"^from dida_core\.{mod} import \(([^)]*)\)", init, re.M | re.S)
     if not m:
-        m = re.search(rf'^from dida_core\.{mod} import (.+)$', init, re.M)
-    names = set(re.findall(r'\b([A-Za-z_]\w*)\b', m.group(1))) if m else set()
+        m = re.search(rf"^from dida_core\.{mod} import (.+)$", init, re.M)
+    names = set(re.findall(r"\b([A-Za-z_]\w*)\b", m.group(1))) if m else set()
     return {n for n in names if len(n) > 3}
 
 
 def _uses(src: str, mod: str) -> bool:
-    if re.search(rf'dida_core\.{mod}\b', src):
+    if re.search(rf"dida_core\.{mod}\b", src):
         return True
-    return any(re.search(rf'\b{re.escape(n)}\b', src) for n in _exported_names(mod))
+    return any(re.search(rf"\b{re.escape(n)}\b", src) for n in _exported_names(mod))
 
 
 def test_core_imports_nothing_above_it():
     """The load-bearing one. A single `from dida_api import …` in core would make
     the engine's image need FastAPI, and the isolation argument collapses."""
-    core = "".join(f.read_text(errors="ignore")
-                   for f in (ROOT / "core/src/dida_core").rglob("*.py"))
-    offenders = sorted(set(re.findall(
-        r'^\s*(?:from|import)\s+(dida_(?:api|engine|automation|journal|netmgr|planvision|runner|adapter_\w+))',
-        core, re.M)))
+    core = "".join(
+        f.read_text(errors="ignore") for f in (ROOT / "core/src/dida_core").rglob("*.py")
+    )
+    offenders = sorted(
+        set(
+            re.findall(
+                r"^\s*(?:from|import)\s+(dida_(?:api|engine|automation|journal|netmgr|planvision|runner|adapter_\w+))",
+                core,
+                re.M,
+            )
+        )
+    )
     assert not offenders, f"core imports from above: {offenders}"
 
 
@@ -65,7 +74,7 @@ def test_no_adapter_imports_another_adapter():
     deleted, replaced or crash without touching the others."""
     bad = {}
     for name, src in _sources("adapters/*/src/dida_adapter_*").items():
-        others = set(re.findall(r'^\s*(?:from|import)\s+(dida_adapter_\w+)', src, re.M)) - {name}
+        others = set(re.findall(r"^\s*(?:from|import)\s+(dida_adapter_\w+)", src, re.M)) - {name}
         if others:
             bad[name] = sorted(others)
     assert not bad, f"adapters coupled to each other: {bad}"
@@ -74,9 +83,15 @@ def test_no_adapter_imports_another_adapter():
 def test_no_adapter_imports_a_service():
     bad = {}
     for name, src in _sources("adapters/*/src/dida_adapter_*").items():
-        svc = sorted(set(re.findall(
-            r'^\s*(?:from|import)\s+(dida_(?:api|engine|automation|journal|netmgr|planvision|runner))',
-            src, re.M)))
+        svc = sorted(
+            set(
+                re.findall(
+                    r"^\s*(?:from|import)\s+(dida_(?:api|engine|automation|journal|netmgr|planvision|runner))",
+                    src,
+                    re.M,
+                )
+            )
+        )
         if svc:
             bad[name] = svc
     assert not bad, f"adapters reaching into services: {bad}"
@@ -87,9 +102,16 @@ def test_no_service_imports_another_service():
     separately deployable and separately killable."""
     bad = {}
     for name, src in _sources("services/*/src/dida_*").items():
-        others = sorted(set(re.findall(
-            r'^\s*(?:from|import)\s+(dida_(?:api|engine|automation|journal|netmgr|planvision|runner))',
-            src, re.M)) - {name})
+        others = sorted(
+            set(
+                re.findall(
+                    r"^\s*(?:from|import)\s+(dida_(?:api|engine|automation|journal|netmgr|planvision|runner))",
+                    src,
+                    re.M,
+                )
+            )
+            - {name}
+        )
         if others:
             bad[name] = others
     assert not bad, f"services coupled by import: {bad}"
@@ -132,7 +154,7 @@ LAYOUT_MD = ROOT / "docs" / "LAYOUT.md"
 
 def _documented(section_start: str, section_end: str) -> set[str]:
     md = LAYOUT_MD.read_text()
-    block = md[md.index(section_start):md.index(section_end)]
+    block = md[md.index(section_start) : md.index(section_end)]
     return set(re.findall(r"\b([a-z][a-z0-9_-]{2,})/", block))
 
 
@@ -149,8 +171,19 @@ def test_the_document_does_not_name_an_adapter_that_was_deleted():
     """The failure mode that matters more than a wrong count: `opnsense` outlived
     its own removal here, so every session was told to expect it."""
     # Words that are prose in that block, not directory names.
-    prose = {"adapters", "bridges", "cloud", "helpers", "process", "sensors", "devices",
-             "media", "presence", "vision", "notify"}
+    prose = {
+        "adapters",
+        "bridges",
+        "cloud",
+        "helpers",
+        "process",
+        "sensors",
+        "devices",
+        "media",
+        "presence",
+        "vision",
+        "notify",
+    }
     named = _documented("├── adapters/", "├── ui/") - prose
     gone = sorted(named - _dirs("adapters"))
     assert not gone, f"docs/LAYOUT.md names adapters that no longer exist: {gone}"

@@ -86,15 +86,15 @@ class SamsungTVAdapter:
         self._host = ""
         self._name = ""
         self._entity = ""
-        self._device: dict = {}            # learned while on: duid + mac
+        self._device: dict = {}  # learned while on: duid + mac
         self._token: str | None = None
         self._announced: tuple | None = None
-        self._on: bool | None = None       # None until the TV has answered or stayed silent long enough
+        self._on: bool | None = None  # None until the TV has answered or stayed silent long enough
         self._published: tuple | None = None
         self._reachable = False
         self._misses = 0
         self._dark_since: float | None = None
-        self._pair_tried = False           # one prompt per power-on, never a prompt loop
+        self._pair_tried = False  # one prompt per power-on, never a prompt loop
         self._refused = False
         self._wake = asyncio.Event()
 
@@ -133,7 +133,9 @@ class SamsungTVAdapter:
                 log.warning("samsungtv: poll error: %s", exc, exc_info=True)
                 self.status.error(str(exc) or "poll error")
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._wake.wait(), timeout=max(1, self._cfg.int("poll_seconds", 5)))
+                await asyncio.wait_for(
+                    self._wake.wait(), timeout=max(1, self._cfg.int("poll_seconds", 5))
+                )
             self._wake.clear()
 
     async def _poll(self) -> None:
@@ -185,11 +187,15 @@ class SamsungTVAdapter:
         if info is None and not self._device:
             self.status.connecting(f"waiting for the TV to answer on {self._host}")
         elif self._refused:
-            self.status.error("the TV refused DIDA's remote — allow it under External Device Manager → Device Connection Manager")
+            self.status.error(
+                "the TV refused DIDA's remote — allow it under External Device Manager → Device Connection Manager"
+            )
         elif self._token is None and on:
             self.status.connecting("accept DIDA on the TV to allow turning it off")
         elif self._dark_since is not None and time.monotonic() - self._dark_since > _DARK_LIMIT:
-            self.status.error(f"the TV answers but its media renderer (port {_RENDERER_PORT}) stays shut — power reads off")
+            self.status.error(
+                f"the TV answers but its media renderer (port {_RENDERER_PORT}) stays shut — power reads off"
+            )
         else:
             self.status.ok(f"{self._name} · {'on' if on else 'off'}")
 
@@ -197,7 +203,9 @@ class SamsungTVAdapter:
         from samsungtvws.async_rest import SamsungTVAsyncRest
 
         assert self._session is not None
-        rest = SamsungTVAsyncRest(self._host, session=self._session, port=8001, timeout=_REST_TIMEOUT)
+        rest = SamsungTVAsyncRest(
+            self._host, session=self._session, port=8001, timeout=_REST_TIMEOUT
+        )
         try:
             info = await rest.rest_device_info()
         except Exception as exc:
@@ -208,8 +216,9 @@ class SamsungTVAdapter:
     async def _renderer_up(self) -> bool:
         try:
             _, writer = await asyncio.wait_for(
-                asyncio.open_connection(self._host, _RENDERER_PORT), _RENDERER_TIMEOUT)
-        except (OSError, TimeoutError):
+                asyncio.open_connection(self._host, _RENDERER_PORT), _RENDERER_TIMEOUT
+            )
+        except OSError, TimeoutError:
             return False
         writer.close()
         with contextlib.suppress(OSError):
@@ -221,18 +230,27 @@ class SamsungTVAdapter:
         if learned != self._device:
             self._device = learned
             await self._save("_device", json.dumps(learned))
-            log.info("samsungtv: %s is %s (mac %s)", self._host, learned.get("duid"), learned.get("mac"))
+            log.info(
+                "samsungtv: %s is %s (mac %s)", self._host, learned.get("duid"), learned.get("mac")
+            )
 
     async def _announce(self) -> None:
         assert self._bus is not None
         sig = (self._entity, self._name, self._device.get("duid"))
         if sig == self._announced:
             return
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=self._entity, adapter=NAMESPACE, capabilities=["on_off", "source"], name=self._name,
-            device=self._entity, device_name=self._name, device_type="media",
-            native_key=self._device.get("duid"),
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=self._entity,
+                adapter=NAMESPACE,
+                capabilities=["on_off", "source"],
+                name=self._name,
+                device=self._entity,
+                device_name=self._name,
+                device_type="media",
+                native_key=self._device.get("duid"),
+            )
+        )
         self._announced = sig
 
     async def _publish_power(self, on: bool) -> None:
@@ -240,10 +258,18 @@ class SamsungTVAdapter:
         if (self._entity, on) == self._published:
             return
         self._published = (self._entity, on)
-        await self._bus.publish_state(StateUpdate(
-            entity_id=self._entity, capability="on_off", value=on, adapter=NAMESPACE,
-            ts_ns=time.time_ns(), name=self._name, device=self._entity, device_name=self._name,
-        ))
+        await self._bus.publish_state(
+            StateUpdate(
+                entity_id=self._entity,
+                capability="on_off",
+                value=on,
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name=self._name,
+                device=self._entity,
+                device_name=self._name,
+            )
+        )
 
     # --- remote control ----------------------------------------------------
 
@@ -251,8 +277,12 @@ class SamsungTVAdapter:
         from samsungtvws.async_remote import SamsungTVWSAsyncRemote
 
         return SamsungTVWSAsyncRemote(
-            self._host, token=self._token, port=8002, timeout=_REST_TIMEOUT,
-            key_press_delay=0, name=_REMOTE_NAME,
+            self._host,
+            token=self._token,
+            port=8002,
+            timeout=_REST_TIMEOUT,
+            key_press_delay=0,
+            name=_REMOTE_NAME,
         )
 
     async def _open(self, remote, timeout_s: float, *, listen: bool = False) -> None:
@@ -273,10 +303,16 @@ class SamsungTVAdapter:
             await self._open(remote, _PAIR_TIMEOUT)
         except UnauthorizedError:
             self._refused = True
-            log.warning("samsungtv: the TV refused DIDA — allow it under Settings → General → "
-                        "External Device Manager → Device Connection Manager")
+            log.warning(
+                "samsungtv: the TV refused DIDA — allow it under Settings → General → "
+                "External Device Manager → Device Connection Manager"
+            )
         except Exception as exc:
-            log.warning("samsungtv: pairing did not complete (%s) — the TV will ask again next time it is on", exc, exc_info=True)
+            log.warning(
+                "samsungtv: pairing did not complete (%s) — the TV will ask again next time it is on",
+                exc,
+                exc_info=True,
+            )
         finally:
             with contextlib.suppress(Exception):
                 await remote.close()
@@ -288,7 +324,9 @@ class SamsungTVAdapter:
         remote = self._remote()
         try:
             try:
-                await self._open(remote, _PAIR_TIMEOUT if self._token is None else _REST_TIMEOUT * 2, listen=True)
+                await self._open(
+                    remote, _PAIR_TIMEOUT if self._token is None else _REST_TIMEOUT * 2, listen=True
+                )
             except UnauthorizedError:
                 self._refused = True
                 raise
@@ -301,11 +339,15 @@ class SamsungTVAdapter:
     def _send_wake(self) -> None:
         mac = self._device.get("mac")
         if not mac:
-            raise RuntimeError("the TV's MAC is not known yet — it has to be seen on once before DIDA can wake it")
+            raise RuntimeError(
+                "the TV's MAC is not known yet — it has to be seen on once before DIDA can wake it"
+            )
         with open("/proc/net/route") as fh:
             broadcast = broadcast_for(self._host, fh.read())
         if broadcast is None:
-            raise RuntimeError(f"{self._host} is not on a directly connected network — a wake packet cannot reach it")
+            raise RuntimeError(
+                f"{self._host} is not on a directly connected network — a wake packet cannot reach it"
+            )
         packet = magic_packet(mac)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -343,7 +385,9 @@ class SamsungTVAdapter:
     async def _set_input(self, command: Command) -> None:
         value = str(command.args.get("value", ""))
         if command.command != "set_source" or value not in INPUTS:
-            raise CommandRejected(f"source takes set_source with one of {', '.join(INPUTS)}, not {command.command} {value!r}")
+            raise CommandRejected(
+                f"source takes set_source with one of {', '.join(INPUTS)}, not {command.command} {value!r}"
+            )
         if not self._on:
             raise CommandRejected(f"the TV is off: {value} not selected")
         try:

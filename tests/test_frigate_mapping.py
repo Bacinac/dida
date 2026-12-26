@@ -28,10 +28,14 @@ from PIL import Image
 
 def test_site_names_cannot_collapse_to_the_same_camera_namespace():
     with pytest.raises(ValueError, match="distinct identity keys"):
-        parse_sites(json.dumps([
-            {"name": "Home", "url": "http://first.test"},
-            {"name": "home", "url": "http://second.test"},
-        ]))
+        parse_sites(
+            json.dumps(
+                [
+                    {"name": "Home", "url": "http://first.test"},
+                    {"name": "home", "url": "http://second.test"},
+                ]
+            )
+        )
 
 
 class StubBus:
@@ -104,8 +108,9 @@ async def test_an_object_count_entity_is_announced_as_diagnostic(adapter):
     """Every Frigate object would otherwise flood the UI with tiles nobody asked
     for; they are announced hidden and curated in Settings."""
     await _feed(adapter, "frigate/driveway/car", "1")
-    announced = [e for e in adapter._bus.entities
-                 if e.entity_id == "frigate:home:driveway:count:car"]
+    announced = [
+        e for e in adapter._bus.entities if e.entity_id == "frigate:home:driveway:count:car"
+    ]
     assert announced and announced[0].diagnostic is True
 
 
@@ -120,36 +125,54 @@ async def test_every_entity_of_a_camera_names_the_location_it_stands_at(adapter)
 
 
 async def test_an_event_publishes_the_object_class(adapter):
-    states = await _feed(adapter, "frigate/events", {
-        "type": "new", "after": {"id": "e1", "camera": "driveway", "label": "person"}})
+    states = await _feed(
+        adapter,
+        "frigate/events",
+        {"type": "new", "after": {"id": "e1", "camera": "driveway", "label": "person"}},
+    )
     assert ("frigate:home:driveway", "person") in _find(states, "object_class")
 
 
 async def test_a_vehicle_label_is_folded_into_one_class(adapter):
     """The canonical model has classes, not Frigate's label vocabulary — a rule
     written for 'vehicle' must fire for a truck."""
-    states = await _feed(adapter, "frigate/events", {
-        "type": "new", "after": {"id": "e2", "camera": "gate", "label": "truck"}})
+    states = await _feed(
+        adapter,
+        "frigate/events",
+        {"type": "new", "after": {"id": "e2", "camera": "gate", "label": "truck"}},
+    )
     assert ("frigate:home:gate", "vehicle") in _find(states, "object_class")
 
 
 async def test_the_last_event_ending_clears_the_class(adapter):
     """Without this a camera keeps reporting the object that left an hour ago."""
-    await _feed(adapter, "frigate/events", {
-        "type": "new", "after": {"id": "e3", "camera": "yard", "label": "person"}})
-    states = await _feed(adapter, "frigate/events", {
-        "type": "end", "after": {"id": "e3", "camera": "yard", "label": "person"}})
+    await _feed(
+        adapter,
+        "frigate/events",
+        {"type": "new", "after": {"id": "e3", "camera": "yard", "label": "person"}},
+    )
+    states = await _feed(
+        adapter,
+        "frigate/events",
+        {"type": "end", "after": {"id": "e3", "camera": "yard", "label": "person"}},
+    )
     assert ("frigate:home:yard", "none") in _find(states, "object_class")
 
 
 async def test_one_event_ending_while_another_runs_does_NOT_clear(adapter):
     """Two people in frame, one leaves: the camera still sees a person."""
     for eid in ("a", "b"):
-        await _feed(adapter, "frigate/events", {
-            "type": "new", "after": {"id": eid, "camera": "patio", "label": "person"}})
+        await _feed(
+            adapter,
+            "frigate/events",
+            {"type": "new", "after": {"id": eid, "camera": "patio", "label": "person"}},
+        )
     adapter._bus.states.clear()
-    states = await _feed(adapter, "frigate/events", {
-        "type": "end", "after": {"id": "a", "camera": "patio", "label": "person"}})
+    states = await _feed(
+        adapter,
+        "frigate/events",
+        {"type": "end", "after": {"id": "a", "camera": "patio", "label": "person"}},
+    )
     assert ("frigate:home:patio", "none") not in _find(states, "object_class")
 
 
@@ -220,14 +243,34 @@ async def test_identical_camera_and_event_names_are_isolated_by_site(adapter):
             sent[self.site].append((topic, payload))
 
     sites = [{"name": name, "url": f"http://{name}.test"} for name in sent]
-    adapter._cfg = SimpleNamespace(get=lambda key, default=None: json.dumps(sites) if key == "sites" else default)
+    adapter._cfg = SimpleNamespace(
+        get=lambda key, default=None: json.dumps(sites) if key == "sites" else default
+    )
     adapter._clients = {site: Client(site) for site in sent}
     for site in sent:
         await adapter._handle(site, "frigate", "frigate/front/detect/state", "ON")
-        await adapter._handle(site, "frigate", "frigate/events", json.dumps({
-            "type": "new", "after": {"id": "same-event", "camera": "front", "label": "person", "current_zones": ["door"]}}))
-    await adapter._handle("home", "frigate", "frigate/events", json.dumps({
-        "type": "end", "after": {"id": "same-event", "camera": "front"}}))
+        await adapter._handle(
+            site,
+            "frigate",
+            "frigate/events",
+            json.dumps(
+                {
+                    "type": "new",
+                    "after": {
+                        "id": "same-event",
+                        "camera": "front",
+                        "label": "person",
+                        "current_zones": ["door"],
+                    },
+                }
+            ),
+        )
+    await adapter._handle(
+        "home",
+        "frigate",
+        "frigate/events",
+        json.dumps({"type": "end", "after": {"id": "same-event", "camera": "front"}}),
+    )
     for _ in range(8):
         await asyncio.sleep(0)
     latest = {(entity, cap): value for entity, cap, value in adapter._bus.states}
@@ -235,7 +278,11 @@ async def test_identical_camera_and_event_names_are_isolated_by_site(adapter):
     assert latest[("frigate:cabin:front:zone:door", "occupancy")] is True
     assert latest[("frigate:home:front", "object_class")] == "none"
     assert latest[("frigate:cabin:front", "object_class")] == "person"
-    await adapter.handle_command(Command(entity_id="frigate:home:front:detect", capability="on_off", command="turn_off", ts_ns=1))
+    await adapter.handle_command(
+        Command(
+            entity_id="frigate:home:front:detect", capability="on_off", command="turn_off", ts_ns=1
+        )
+    )
     assert sent == {"home": [("frigate/front/detect/set", "OFF")], "cabin": []}
     await adapter._forget_site("home")
     assert "cabin:front" in adapter._cam_site and "home:front" not in adapter._cam_site
@@ -244,9 +291,13 @@ async def test_identical_camera_and_event_names_are_isolated_by_site(adapter):
 async def test_same_named_cameras_keep_separate_descriptors_and_native_keys(adapter, monkeypatch):
     from types import SimpleNamespace
 
-    sites = [{"name": name, "url": f"http://{name}.test", "go2rtc": "", "user": "", "password": ""}
-             for name in ("home", "cabin")]
-    adapter._cfg = SimpleNamespace(get=lambda key, default=None: json.dumps(sites) if key == "sites" else default)
+    sites = [
+        {"name": name, "url": f"http://{name}.test", "go2rtc": "", "user": "", "password": ""}
+        for name in ("home", "cabin")
+    ]
+    adapter._cfg = SimpleNamespace(
+        get=lambda key, default=None: json.dumps(sites) if key == "sites" else default
+    )
 
     async def fetch(site):
         return {"cameras": {"front": {"zones": {"door": {}}}}}
@@ -256,14 +307,18 @@ async def test_same_named_cameras_keep_separate_descriptors_and_native_keys(adap
         await adapter._refresh_site(site)
     for _ in range(8):
         await asyncio.sleep(0)
-    descriptors = {entity: json.loads(value) for entity, cap, value in adapter._bus.states if cap == "camera"}
+    descriptors = {
+        entity: json.loads(value) for entity, cap, value in adapter._bus.states if cap == "camera"
+    }
     assert descriptors["frigate:home:front"]["snapshot"].startswith("http://home.test/")
     assert descriptors["frigate:cabin:front"]["snapshot"].startswith("http://cabin.test/")
     cameras = [entity for entity in adapter._bus.entities if "camera" in entity.capabilities]
     assert len({camera.native_key for camera in cameras}) == 2
 
 
-async def test_a_camera_frigate_answers_with_its_no_frames_card_is_unreachable(adapter, monkeypatch):
+async def test_a_camera_frigate_answers_with_its_no_frames_card_is_unreachable(
+    adapter, monkeypatch
+):
     """A stuck detect pipeline keeps Frigate's roster, stream and HTTP 200 alive and
     serves its no-frames card as the latest frame; only the picture tells."""
     card = (Path(__file__).parent / "fixtures" / "frigate_no_frames_h36.jpg").read_bytes()
@@ -271,7 +326,9 @@ async def test_a_camera_frigate_answers_with_its_no_frames_card_is_unreachable(a
     Image.linear_gradient("L").resize((64, 36)).save(buf, "JPEG")
     frame = buf.getvalue()
     site = {"name": "North", "url": "http://nvr.test", "go2rtc": "", "user": "", "password": ""}
-    adapter._cfg = SimpleNamespace(get=lambda key, default=None: json.dumps([site]) if key == "sites" else default)
+    adapter._cfg = SimpleNamespace(
+        get=lambda key, default=None: json.dumps([site]) if key == "sites" else default
+    )
     adapter._register_camera("North", "terrace", cam_name="terrace")
     served: dict[str, object] = {"status": 200, "body": card}
     asked: list[str] = []
@@ -283,7 +340,9 @@ async def test_a_camera_frigate_answers_with_its_no_frames_card_is_unreachable(a
     monkeypatch.setattr(adapter, "_get", get)
     await adapter._check_frames()
     assert asked == ["/api/terrace/latest.jpg?height=36"]
-    assert adapter._bus.reach == [("frigate:north:terrace", False, "Terrace: Frigate has no picture from the camera")]
+    assert adapter._bus.reach == [
+        ("frigate:north:terrace", False, "Terrace: Frigate has no picture from the camera")
+    ]
     await adapter._check_frames()
     assert len(adapter._bus.reach) == 1, "a verdict is said on a change, not on every check"
     served["body"] = frame

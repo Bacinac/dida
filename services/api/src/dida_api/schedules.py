@@ -55,36 +55,50 @@ async def list_schedules(request: Request, _user: AuthUser = Depends(current_use
 
 
 @router.post("/schedules", status_code=201)
-async def create_schedule(body: ScheduleIn, request: Request,
-                          _admin: AuthUser = Depends(require_admin)) -> dict:
+async def create_schedule(
+    body: ScheduleIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     _validate(body.kind, body.params)
     # Pass the dict directly — the pool's jsonb codec (jsonb_init) encodes it;
     # json.dumps() here would double-encode into a jsonb *string*.
     row = await request.app.state.pool.fetchrow(
         "INSERT INTO schedules (name, kind, params, enabled) VALUES ($1, $2, $3, $4) "
         "RETURNING id, name, kind, params, enabled, created_at",
-        body.name.strip(), body.kind, body.params, body.enabled,
+        body.name.strip(),
+        body.kind,
+        body.params,
+        body.enabled,
     )
     return dict(row)
 
 
 @router.post("/schedules/preview")
-async def preview_schedules(body: SchedulePreviewIn, request: Request,
-                            _user: AuthUser = Depends(current_user)) -> list[dict]:
-    rows = await request.app.state.pool.fetch("SELECT id, kind, params, enabled FROM schedules ORDER BY id")
+async def preview_schedules(
+    body: SchedulePreviewIn, request: Request, _user: AuthUser = Depends(current_user)
+) -> list[dict]:
+    rows = await request.app.state.pool.fetch(
+        "SELECT id, kind, params, enabled FROM schedules ORDER BY id"
+    )
     result = []
     for row in rows:
         if not row["enabled"]:
             continue
         _validate(row["kind"], row["params"])
-        result.append({"id": row["id"], "days": [day.isoformat() for day in body.days
-                                                if schedule_active(day, row["params"])]})
+        result.append(
+            {
+                "id": row["id"],
+                "days": [
+                    day.isoformat() for day in body.days if schedule_active(day, row["params"])
+                ],
+            }
+        )
     return result
 
 
 @router.patch("/schedules/{sid}")
-async def patch_schedule(sid: int, body: SchedulePatch, request: Request,
-                         _admin: AuthUser = Depends(require_admin)) -> dict:
+async def patch_schedule(
+    sid: int, body: SchedulePatch, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     pool = request.app.state.pool
     cur = await pool.fetchrow("SELECT name, kind, params FROM schedules WHERE id = $1", sid)
     if cur is None:
@@ -99,7 +113,10 @@ async def patch_schedule(sid: int, body: SchedulePatch, request: Request,
         "  enabled = COALESCE($3, enabled), "
         "  params  = COALESCE($4, params) "
         "WHERE id = $1 RETURNING id, name, kind, params, enabled, created_at",
-        sid, new_name, body.enabled, params,
+        sid,
+        new_name,
+        body.enabled,
+        params,
     )
     # No rename cleanup needed: the entity id is the stable DB id (calendar:<id>),
     # not derived from the name.
@@ -107,8 +124,9 @@ async def patch_schedule(sid: int, body: SchedulePatch, request: Request,
 
 
 @router.delete("/schedules/{sid}", status_code=204)
-async def delete_schedule(sid: int, request: Request,
-                          _admin: AuthUser = Depends(require_admin)) -> None:
+async def delete_schedule(
+    sid: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     pool = request.app.state.pool
     row = await pool.fetchrow("DELETE FROM schedules WHERE id = $1 RETURNING id", sid)
     if row is None:

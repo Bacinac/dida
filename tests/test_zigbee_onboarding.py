@@ -87,8 +87,11 @@ async def test_permit_join_opens_pairing_for_the_requested_time():
     assert topic == "zigbee2mqtt/bridge/request/permit_join"
     body = json.loads(payload)
     assert body["time"] == 120, "the pairing window is opened for the asked duration"
-    a._resolve_response(json.dumps(
-        {"transaction": body["transaction"], "status": "ok", "data": {"time": 120}}).encode())
+    a._resolve_response(
+        json.dumps(
+            {"transaction": body["transaction"], "status": "ok", "data": {"time": 120}}
+        ).encode()
+    )
     await task
     assert _reply(a)["status"] == "ok"
 
@@ -120,13 +123,29 @@ async def test_networkmap_scans_in_the_background_and_caches_a_shaped_graph():
     assert topic == "zigbee2mqtt/bridge/request/networkmap"
     body = json.loads(payload)
     assert body["type"] == "raw", "raw is what we render ourselves"
-    a._resolve_response(json.dumps({
-        "transaction": body["transaction"], "status": "ok",
-        "data": {"type": "raw", "value": {
-            "nodes": [{"ieeeAddr": "0xAA", "friendlyName": "kuhinja", "type": "Router"}],
-            "links": [{"source": {"ieeeAddr": "0xAA"}, "target": {"ieeeAddr": "0x00"}, "lqi": 200}],
-        }},
-    }).encode())
+    a._resolve_response(
+        json.dumps(
+            {
+                "transaction": body["transaction"],
+                "status": "ok",
+                "data": {
+                    "type": "raw",
+                    "value": {
+                        "nodes": [
+                            {"ieeeAddr": "0xAA", "friendlyName": "kuhinja", "type": "Router"}
+                        ],
+                        "links": [
+                            {
+                                "source": {"ieeeAddr": "0xAA"},
+                                "target": {"ieeeAddr": "0x00"},
+                                "lqi": 200,
+                            }
+                        ],
+                    },
+                },
+            }
+        ).encode()
+    )
     await a._netmap_task
     await a._on_ctl(_Msg({"action": "networkmap"}))  # plain read, no refresh
     res = _reply(a)
@@ -182,8 +201,11 @@ async def test_a_refused_availability_change_does_not_cache():
     a = _adapter()
     task = await _drive(a, _Msg({"action": "set_availability", "enabled": True}))
     body = json.loads(a._client.published[-1][1])
-    a._resolve_response(json.dumps(
-        {"transaction": body["transaction"], "status": "error", "error": "nope"}).encode())
+    a._resolve_response(
+        json.dumps(
+            {"transaction": body["transaction"], "status": "error", "error": "nope"}
+        ).encode()
+    )
     await task
     assert a._z_avail is None, "a rejected change must not look applied"
 
@@ -232,7 +254,9 @@ async def test_an_unknown_action_is_reported():
 
 async def test_a_stray_response_resolves_nothing():
     a = _adapter()
-    a._resolve_response(json.dumps({"transaction": "ghost", "status": "ok"}).encode())  # must not raise
+    a._resolve_response(
+        json.dumps({"transaction": "ghost", "status": "ok"}).encode()
+    )  # must not raise
     a._resolve_response(b"not json")
 
 
@@ -285,19 +309,48 @@ async def test_availability_with_no_device_is_dropped():
 # --- join / interview / leave events ----------------------------------------------
 
 
-@pytest.mark.parametrize("evt,kind,severity,needle", [
-    ({"type": "device_joined", "data": {"friendly_name": "0x1", "ieee_address": "0x1"}},
-     "pairing", "info", "joined"),
-    ({"type": "device_interview", "data": {"friendly_name": "Bulb", "status": "started"}},
-     "pairing", "info", "interview started"),
-    ({"type": "device_interview", "data": {"friendly_name": "Bulb", "status": "successful",
-                                           "definition": {"model": "LED1836G9"}}},
-     "pairing", "info", "LED1836G9"),
-    ({"type": "device_interview", "data": {"friendly_name": "Bulb", "status": "failed"}},
-     "pairing_failed", "warning", "interview failed"),
-    ({"type": "device_leave", "data": {"friendly_name": "Bulb", "ieee_address": "0x2"}},
-     "device_left", "warning", "left the network"),
-])
+@pytest.mark.parametrize(
+    "evt,kind,severity,needle",
+    [
+        (
+            {"type": "device_joined", "data": {"friendly_name": "0x1", "ieee_address": "0x1"}},
+            "pairing",
+            "info",
+            "joined",
+        ),
+        (
+            {"type": "device_interview", "data": {"friendly_name": "Bulb", "status": "started"}},
+            "pairing",
+            "info",
+            "interview started",
+        ),
+        (
+            {
+                "type": "device_interview",
+                "data": {
+                    "friendly_name": "Bulb",
+                    "status": "successful",
+                    "definition": {"model": "LED1836G9"},
+                },
+            },
+            "pairing",
+            "info",
+            "LED1836G9",
+        ),
+        (
+            {"type": "device_interview", "data": {"friendly_name": "Bulb", "status": "failed"}},
+            "pairing_failed",
+            "warning",
+            "interview failed",
+        ),
+        (
+            {"type": "device_leave", "data": {"friendly_name": "Bulb", "ieee_address": "0x2"}},
+            "device_left",
+            "warning",
+            "left the network",
+        ),
+    ],
+)
 async def test_a_zigbee_event_lands_on_the_device_timeline(evt, kind, severity, needle):
     a = _adapter()
     await a._ingest_event(json.dumps(evt).encode())
@@ -318,7 +371,9 @@ async def test_an_event_without_a_subject_is_dropped():
 async def test_an_unremarkable_event_is_not_journalled():
     """device_announce and interview 'in-between' states are noise on a timeline."""
     a = _adapter()
-    await a._ingest_event(json.dumps({"type": "device_announce", "data": {"friendly_name": "x"}}).encode())
+    await a._ingest_event(
+        json.dumps({"type": "device_announce", "data": {"friendly_name": "x"}}).encode()
+    )
     assert a._bus.journals == []
 
 
@@ -326,10 +381,13 @@ async def test_an_unremarkable_event_is_not_journalled():
 
 
 def test_shape_networkmap_drops_a_link_missing_an_endpoint():
-    value = {"nodes": [], "links": [
-        {"source": {"ieeeAddr": "0xAA"}, "lqi": 10},   # no target
-        {"source": {"ieeeAddr": "0xAA"}, "target": {"ieeeAddr": "0xBB"}, "lqi": 20},
-    ]}
+    value = {
+        "nodes": [],
+        "links": [
+            {"source": {"ieeeAddr": "0xAA"}, "lqi": 10},  # no target
+            {"source": {"ieeeAddr": "0xAA"}, "target": {"ieeeAddr": "0xBB"}, "lqi": 20},
+        ],
+    }
     out = shape_networkmap(value, {})
     assert len(out["links"]) == 1 and out["links"][0]["lqi"] == 20
 

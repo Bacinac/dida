@@ -34,7 +34,7 @@ log = logging.getLogger("dida.engine.history")
 COLUMNS = ["ts", "entity_id", "capability", "adapter", "value_num", "value_str"]
 CMD_COLUMNS = ["ts", "entity_id", "capability", "command", "source", "args"]
 
-BUFFER_CAP = 50_000   # hard cap: a CH outage drops oldest rows, never OOMs
+BUFFER_CAP = 50_000  # hard cap: a CH outage drops oldest rows, never OOMs
 BATCH_SIZE = 10_000
 
 # A schema failure becomes a FAULT only once it has failed this many times AND kept
@@ -57,7 +57,14 @@ DAY_TZ_CHECK_S = 300
 # Meaningful media history (transport, volume, mute, title/artist/album → a
 # "what did I listen to" log) IS kept.
 NON_HISTORIZED: frozenset[str] = frozenset(
-    {"media_position", "media_duration", "media_art", "media_quality", "source_options", "media_favorites"}
+    {
+        "media_position",
+        "media_duration",
+        "media_art",
+        "media_quality",
+        "source_options",
+        "media_favorites",
+    }
 )
 
 # Readings mirrored from a peer DIDA are LIVE here and archived THERE. Writing them
@@ -97,7 +104,8 @@ class HistoryWriter:
             "schema_failures": self._schema_failures,
             "schema_failing_for_s": (
                 round(time.monotonic() - self._schema_first_failure)
-                if self._schema_first_failure is not None else 0
+                if self._schema_first_failure is not None
+                else 0
             ),
             "schema_broken": self.schema_broken,
         }
@@ -109,7 +117,9 @@ class HistoryWriter:
                 self._client = await ch_client()
             except Exception as exc:
                 self._client = None
-                log.warning("clickhouse not ready (%s); buffering history, will retry", exc, exc_info=True)
+                log.warning(
+                    "clickhouse not ready (%s); buffering history, will retry", exc, exc_info=True
+                )
                 return False
         if not self._schema_ready:
             # The engine is the single ClickHouse writer, so it owns the schema:
@@ -141,11 +151,17 @@ class HistoryWriter:
                 # attempts absorb a server still starting up; past that it is a
                 # fault, and it says so.
                 if self.schema_broken:
-                    log.error("clickhouse schema setup has failed %d times (%s) — "
-                              "HISTORY IS NOT BEING WRITTEN; reporting unhealthy",
-                              self._schema_failures, exc, exc_info=True)
+                    log.error(
+                        "clickhouse schema setup has failed %d times (%s) — "
+                        "HISTORY IS NOT BEING WRITTEN; reporting unhealthy",
+                        self._schema_failures,
+                        exc,
+                        exc_info=True,
+                    )
                 else:
-                    log.warning("clickhouse schema setup failed (%s); will retry", exc, exc_info=True)
+                    log.warning(
+                        "clickhouse schema setup failed (%s); will retry", exc, exc_info=True
+                    )
                 return False
         return True
 
@@ -168,7 +184,9 @@ class HistoryWriter:
             with contextlib.suppress(Exception):
                 await client.close()
 
-    def enqueue(self, entity_id: str, capability: str, adapter: str, value: Value, ts_ns: int) -> None:
+    def enqueue(
+        self, entity_id: str, capability: str, adapter: str, value: Value, ts_ns: int
+    ) -> None:
         if capability in NON_HISTORIZED:
             return  # live-only cap; lives in Postgres current_state, never in the firehose
         if adapter == MIRRORED_ADAPTER:
@@ -205,8 +223,14 @@ class HistoryWriter:
         byte-identical single-row block, which the non_replicated_deduplication_window
         (ch migration 0005) drops — so redelivery is idempotent, no duplicate row."""
         ts = datetime.fromtimestamp(ts_ns / 1e9, tz=UTC)
-        row = [ts, entity_id, capability, command, source,
-               json.dumps(args, ensure_ascii=False, default=str) if args else ""]
+        row = [
+            ts,
+            entity_id,
+            capability,
+            command,
+            source,
+            json.dumps(args, ensure_ascii=False, default=str) if args else "",
+        ]
         async with self._access(self._pool) as connection:
             if not await self._ensure(connection):
                 raise RuntimeError("clickhouse unavailable — command audit will redeliver")
@@ -238,22 +262,33 @@ class HistoryWriter:
         if not await self._ensure(connection):
             return False
         if not self._pending:
-            self._pending = tuple(self._buf.popleft() for _ in range(min(len(self._buf), BATCH_SIZE)))
+            self._pending = tuple(
+                self._buf.popleft() for _ in range(min(len(self._buf), BATCH_SIZE))
+            )
             self._pending_token = uuid4().hex
         return await self._flush_pending()
 
     async def _flush_pending(self) -> bool:
         try:
-            await self._client.insert("state_history", self._pending, column_names=COLUMNS,
-                                      settings={"insert_deduplicate": 1,
-                                                "deduplicate_blocks_in_dependent_materialized_views": 1,
-                                                "insert_deduplication_token": self._pending_token})
+            await self._client.insert(
+                "state_history",
+                self._pending,
+                column_names=COLUMNS,
+                settings={
+                    "insert_deduplicate": 1,
+                    "deduplicate_blocks_in_dependent_materialized_views": 1,
+                    "insert_deduplication_token": self._pending_token,
+                },
+            )
         except asyncio.CancelledError:
             await self._close_client()
             raise
         except Exception:
             await self._close_client()
-            log.exception("clickhouse state_history insert failed; retaining %d rows for retry", len(self._pending))
+            log.exception(
+                "clickhouse state_history insert failed; retaining %d rows for retry",
+                len(self._pending),
+            )
             return False
         self._pending = ()
         self._pending_token = None

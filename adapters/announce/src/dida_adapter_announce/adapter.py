@@ -51,7 +51,7 @@ def _tts_chunks(text: str) -> list[str]:
                 chunks.append(cur)
                 cur = ""
             for i in range(0, len(word), _TTS_LIMIT):
-                chunks.append(word[i:i + _TTS_LIMIT])
+                chunks.append(word[i : i + _TTS_LIMIT])
             continue
         cand = f"{cur} {word}".strip()
         if len(cand) > _TTS_LIMIT:
@@ -89,9 +89,9 @@ class AnnounceAdapter:
     def __init__(self) -> None:
         self._bus: Bus | None = None
         self._cfg: AdapterConfig | None = None
-        self._targets: dict[str, str] = {}       # merged: auto-discovered + explicit
-        self._explicit: dict[str, str] = {}      # from the CSV config (aliases, override)
-        self._names: dict[str, str] = {}         # announce entity_id -> friendly label
+        self._targets: dict[str, str] = {}  # merged: auto-discovered + explicit
+        self._explicit: dict[str, str] = {}  # from the CSV config (aliases, override)
+        self._names: dict[str, str] = {}  # announce entity_id -> friendly label
         self._lang = "hr"  # default; DB (app_settings.announce_lang) overrides via _config_loop
         self._spoken = False  # once True, stop re-seeding "" (would clobber state)
         self._seed_task: asyncio.Task | None = None
@@ -104,8 +104,11 @@ class AnnounceAdapter:
         # Every speaker that can play a URL is auto-offered as a target (+ any
         # explicit CSV aliases from Settings → Adapters).
         await self._refresh_targets()
-        log.info("announce adapter up — %d speaker(s): %s", len(self._targets),
-                 ", ".join(f"{k}->{v}" for k, v in self._targets.items()) or "(none)")
+        log.info(
+            "announce adapter up — %d speaker(s): %s",
+            len(self._targets),
+            ", ".join(f"{k}->{v}" for k, v in self._targets.items()) or "(none)",
+        )
         self._seed_task = spawn(self._seed_loop(), log=log, name="announce seed loop")
         self._config_task = spawn(self._config_loop(), log=log, name="announce config loop")
         await asyncio.Event().wait()  # idle; announcements arrive as commands
@@ -192,8 +195,12 @@ class AnnounceAdapter:
         name = self._names.get(eid) or eid.split(":", 1)[1].replace("_", " ").title()
         await self._bus.publish_state(
             StateUpdate(
-                entity_id=eid, capability="announce", value=text,
-                adapter=NAMESPACE, ts_ns=time.time_ns(), name=name,
+                entity_id=eid,
+                capability="announce",
+                value=text,
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name=name,
             )
         )
 
@@ -206,7 +213,8 @@ class AnnounceAdapter:
             # Ours but unroutable — a typo'd automation otherwise loses the
             # notification with zero trace (worst case for an announce channel).
             raise CommandRejected(
-                f"no target configured, dropping {str(command.args.get('text') or '')[:60]!r}")
+                f"no target configured, dropping {str(command.args.get('text') or '')[:60]!r}"
+            )
         try:
             validate_command(command.capability, command.command)
         except CapabilityError as exc:
@@ -225,25 +233,41 @@ class AnnounceAdapter:
         # task so the handler returns promptly.
         chunks = _tts_chunks(text)
         if len(chunks) == 1:
-            await asyncio.gather(*(self._play(s, lang, chunks[0], command.source) for s in speakers))
+            await asyncio.gather(
+                *(self._play(s, lang, chunks[0], command.source) for s in speakers)
+            )
         else:
             for speaker in speakers:
-                spawn(self._play_sequence(speaker, lang, chunks, command.source),
-                      log=log, name=f"announce sequence -> {speaker}")
+                spawn(
+                    self._play_sequence(speaker, lang, chunks, command.source),
+                    log=log,
+                    name=f"announce sequence -> {speaker}",
+                )
         self._spoken = True
         await self._publish_state(command.entity_id, text)
-        log.info("announce -> %s [%s] (%d chunk(s)): %r", ", ".join(speakers), lang, len(chunks), text[:60])
+        log.info(
+            "announce -> %s [%s] (%d chunk(s)): %r",
+            ", ".join(speakers),
+            lang,
+            len(chunks),
+            text[:60],
+        )
 
     async def _play(self, speaker: str, lang: str, chunk: str, source: str) -> None:
         # Propagate the incoming source — the audit trail keeps the initiator, not
         # the relay. `announce` says it is a sentence over what plays rather than a
         # new programme, so a player that can gives the music back after it.
         url = _TTS_URL.format(lang=quote(lang), q=quote(chunk))
-        await self._bus.publish_command(Command(
-            entity_id=speaker, capability="media_transport", command="play_media",
-            ts_ns=time.time_ns(), args={"uri": url, "mime": "audio/mpeg", "announce": True},
-            source=source,
-        ))
+        await self._bus.publish_command(
+            Command(
+                entity_id=speaker,
+                capability="media_transport",
+                command="play_media",
+                ts_ns=time.time_ns(),
+                args={"uri": url, "mime": "audio/mpeg", "announce": True},
+                source=source,
+            )
+        )
 
     async def _play_sequence(self, speaker: str, lang: str, chunks: list[str], source: str) -> None:
         for i, chunk in enumerate(chunks):

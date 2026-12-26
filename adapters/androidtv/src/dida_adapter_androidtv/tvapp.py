@@ -60,16 +60,20 @@ def broadcast(message: str, title: str = "", image: str | None = None) -> str:
     payload = base64.urlsafe_b64encode(json.dumps(body, ensure_ascii=False).encode()).decode()
     # A package nobody opened since install or a force-stop is "stopped", and a
     # broadcast skips it unless told otherwise; this app has no screen to open.
-    return (f"am broadcast --include-stopped-packages -a {PACKAGE}.NOTIFY "
-            f"-n {PACKAGE}/.NotifyReceiver --es payload {payload}")
+    return (
+        f"am broadcast --include-stopped-packages -a {PACKAGE}.NOTIFY "
+        f"-n {PACKAGE}/.NotifyReceiver --es payload {payload}"
+    )
 
 
 def corner(order: dict[str, object]) -> str:
     """The shell line that hands the corner player one order: play, sound, close
     or status. Its answer carries the corner's state as JSON (`corner_status`)."""
     payload = base64.urlsafe_b64encode(json.dumps(order).encode()).decode()
-    return (f"am broadcast --include-stopped-packages -a {PACKAGE}.CORNER "
-            f"-n {PACKAGE}/.NotifyReceiver --es payload {payload}")
+    return (
+        f"am broadcast --include-stopped-packages -a {PACKAGE}.CORNER "
+        f"-n {PACKAGE}/.NotifyReceiver --es payload {payload}"
+    )
 
 
 # What the app's player says, as the corner_state the house reads.

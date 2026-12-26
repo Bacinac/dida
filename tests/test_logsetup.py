@@ -12,6 +12,7 @@ broken and stops reaching for it.
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "PYTHONPATH=/w/core/src python -m pytest tests/test_logsetup.py"
 """
+
 from __future__ import annotations
 
 import logging
@@ -51,8 +52,9 @@ def test_an_unrecognised_level_COMPLAINS_and_falls_back(monkeypatch, caplog):
     monkeypatch.setenv("DIDA_LOG_LEVEL", "verbose")
     with caplog.at_level(logging.ERROR, logger="dida.logsetup"):
         assert setup_logging() == logging.INFO
-    assert any("VERBOSE" in r.getMessage() for r in caplog.records), \
+    assert any("VERBOSE" in r.getMessage() for r in caplog.records), (
         "the bad value is named in the complaint, not swallowed"
+    )
 
 
 def test_an_empty_value_is_treated_as_unset(monkeypatch, caplog):
@@ -73,6 +75,7 @@ def test_no_service_hardcodes_the_level_any_more():
     """The regression this exists to prevent: one service quietly reintroducing
     `basicConfig(level=logging.INFO)` and becoming undebuggable again."""
     import pathlib
+
     root = pathlib.Path(__file__).resolve().parents[1]
     offenders = []
     for d in ("core", "services", "adapters"):
@@ -90,6 +93,7 @@ def test_no_service_hardcodes_the_level_any_more():
 @pytest.fixture
 def _restore_chatty():
     from dida_core.logsetup import CHATTY
+
     saved = {n: logging.getLogger(n).level for n in CHATTY}
     yield CHATTY
     for n, lvl in saved.items():

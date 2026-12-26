@@ -72,6 +72,7 @@ class Msg:
     """An alert's words as data: an English template (the key in `translations`)
     and the values for its `{name}` placeholders. The page and the push each say
     it in their reader's language; the log and alert_history keep the template."""
+
     text: str
     params: dict = field(default_factory=dict)
 
@@ -92,7 +93,8 @@ async def catalog(pool, lang: str, keys: list[str]) -> dict[str, str]:
     if lang == "en" or not keys:
         return {}
     rows = await pool.fetch(
-        "SELECT key, value FROM translations WHERE lang = $1 AND key = ANY($2::text[])", lang, keys)
+        "SELECT key, value FROM translations WHERE lang = $1 AND key = ANY($2::text[])", lang, keys
+    )
     return {r["key"]: r["value"] for r in rows}
 
 
@@ -134,8 +136,9 @@ def _newest_backup_age_h() -> float | None:
     try:
         with os.scandir(_BACKUP_DIR) as entries:
             for entry in entries:
-                if entry.is_file() and (entry.name.endswith(".dump")
-                                        or entry.name.endswith(".tar.gz")):
+                if entry.is_file() and (
+                    entry.name.endswith(".dump") or entry.name.endswith(".tar.gz")
+                ):
                     newest = max(newest, entry.stat().st_mtime)
     except OSError:
         return None
@@ -149,7 +152,11 @@ def _emergency_copy_age_h() -> float | None:
     deploy/emergency/serve.sh marks beside the backups; None on a house that has no
     emergency install, which has never been copied."""
     try:
-        return max(0.0, (time.time() - os.stat(os.path.join(_BACKUP_DIR, "emergency-copied")).st_mtime) / 3600.0)
+        return max(
+            0.0,
+            (time.time() - os.stat(os.path.join(_BACKUP_DIR, "emergency-copied")).st_mtime)
+            / 3600.0,
+        )
     except FileNotFoundError:
         return None
 
@@ -158,16 +165,32 @@ def _emergency_conditions(rules: dict[str, dict]) -> list[tuple[str, str, bool, 
     out: list[tuple[str, str, bool, float, Msg]] = []
     if "emergency_holding" in rules:
         holding = emergency.holding()
-        out.append(("emergency_holding", "", holding, 1.0 if holding else 0.0,
-                    Msg("The emergency install is running the house") if holding
-                    else Msg("The house runs on its own installation")))
+        out.append(
+            (
+                "emergency_holding",
+                "",
+                holding,
+                1.0 if holding else 0.0,
+                Msg("The emergency install is running the house")
+                if holding
+                else Msg("The house runs on its own installation"),
+            )
+        )
     if "emergency_copy_stale" in rules:
         hours = _emergency_copy_age_h()
         thr = rules["emergency_copy_stale"]["threshold"] or 1
-        out.append(("emergency_copy_stale", "", hours is not None and hours > thr,
-                    float(hours if hours is not None else -1),
-                    Msg("The emergency install last copied the house {hours} h ago",
-                        {"hours": round(hours or 0)})))
+        out.append(
+            (
+                "emergency_copy_stale",
+                "",
+                hours is not None and hours > thr,
+                float(hours if hours is not None else -1),
+                Msg(
+                    "The emergency install last copied the house {hours} h ago",
+                    {"hours": round(hours or 0)},
+                ),
+            )
+        )
     return out
 
 
@@ -186,7 +209,7 @@ def _own_release() -> tuple[int, str, float] | None:
             rev = json.load(fh)
         age_h = max(0.0, (time.time() - os.stat(REVISION_FILE).st_mtime) / 3600.0)
         return int(rev["count"]), str(rev["version"]), age_h
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         return None
 
 
@@ -197,7 +220,7 @@ def _emergency_release() -> tuple[int, str] | None:
         with open(os.path.join(_BACKUP_DIR, "emergency-copied"), encoding="utf-8") as fh:
             count, version = fh.read().split()
         return int(count), version
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
 
 
@@ -251,7 +274,10 @@ _BABA_FAULTS = {
     ("backup", "failed"): "{site}: the backup failed",
     ("backup", "overdue"): "{site}: the backup is overdue",
 }
-_BABA_OK = {"watchdog": "{site}: the service watchdog is fine", "backup": "{site}: the backup is fine"}
+_BABA_OK = {
+    "watchdog": "{site}: the service watchdog is fine",
+    "backup": "{site}: the backup is fine",
+}
 
 _BABA_HEALTH_SQL = (
     "SELECT cs.entity_id, cs.value #>> '{}' AS state, "
@@ -295,11 +321,17 @@ class Evaluator:
 
     def __init__(self, app) -> None:
         self.app = app
-        self._pending: dict[tuple[str, str], float] = {}   # (key, scope) -> first monotonic time seen active
-        self._active: dict[tuple[str, str], dict] = {}      # (key, scope) -> live alert record
-        self._last_dropped: int | None = None               # baseline for the buffer_drop edge
-        self._silences: dict[tuple[str, str], datetime | None] = {}  # (key, scope) -> until (None = until resolved)
-        self._peer_versions: dict[str, tuple[float, tuple[int, str] | None]] = {}  # api_url -> (asked at, release)
+        self._pending: dict[
+            tuple[str, str], float
+        ] = {}  # (key, scope) -> first monotonic time seen active
+        self._active: dict[tuple[str, str], dict] = {}  # (key, scope) -> live alert record
+        self._last_dropped: int | None = None  # baseline for the buffer_drop edge
+        self._silences: dict[
+            tuple[str, str], datetime | None
+        ] = {}  # (key, scope) -> until (None = until resolved)
+        self._peer_versions: dict[
+            str, tuple[float, tuple[int, str] | None]
+        ] = {}  # api_url -> (asked at, release)
 
     async def _rules(self) -> dict[str, dict]:
         rows = await self.app.state.pool.fetch(
@@ -325,8 +357,15 @@ class Evaluator:
             # backlog == -1 → engine silent: that is service_down's alert, and a lag
             # alert on top of it would page twice for one fault.
             active = backlog >= 0 and backlog > thr
-            out.append(("consumer_lag", "", active, float(max(backlog, 0)),
-                        Msg("JetStream backlog: {n} messages queued", {"n": max(int(backlog), 0)})))
+            out.append(
+                (
+                    "consumer_lag",
+                    "",
+                    active,
+                    float(max(backlog, 0)),
+                    Msg("JetStream backlog: {n} messages queued", {"n": max(int(backlog), 0)}),
+                )
+            )
 
         if "buffer_drop" in rules:
             hist = eng.get("history")
@@ -336,16 +375,33 @@ class Evaluator:
                 # baseline or page. Same silent-engine guard consumer_lag has (a real
                 # false-critical bug lived here without it). Report inactive, hold the
                 # baseline so the next real reading compares against the true prior count.
-                out.append(("buffer_drop", "", False, float(self._last_dropped or 0),
-                            Msg("The history buffer is fine")))
+                out.append(
+                    (
+                        "buffer_drop",
+                        "",
+                        False,
+                        float(self._last_dropped or 0),
+                        Msg("The history buffer is fine"),
+                    )
+                )
             else:
                 dropped = int(hist.get("dropped", 0))
                 # First observation just sets the baseline — never fire on startup.
                 active = False if self._last_dropped is None else dropped > self._last_dropped
                 self._last_dropped = dropped
-                out.append(("buffer_drop", "", active, float(dropped),
-                            Msg("The history buffer is dropping records ({n} in total) — ClickHouse is "
-                                "unreachable or full", {"n": dropped})))
+                out.append(
+                    (
+                        "buffer_drop",
+                        "",
+                        active,
+                        float(dropped),
+                        Msg(
+                            "The history buffer is dropping records ({n} in total) — ClickHouse is "
+                            "unreachable or full",
+                            {"n": dropped},
+                        ),
+                    )
+                )
 
         if "adapter_offline" in rules:
             # `error` counts as much as `offline`: an adapter that answers while
@@ -362,11 +418,20 @@ class Evaluator:
                 out.append(("adapter_offline", a["name"], broken, 1.0 if broken else 0.0, msg))
 
         if "breaker_open" in rules:
-            n = int(await self.app.state.pool.fetchval(
-                "SELECT count(*) FROM automations WHERE enabled = false AND last_error IS NOT NULL"
-            ))
-            out.append(("breaker_open", "", n > 0, float(n),
-                        Msg("Automations stopped by the breaker after repeated errors: {n}", {"n": n})))
+            n = int(
+                await self.app.state.pool.fetchval(
+                    "SELECT count(*) FROM automations WHERE enabled = false AND last_error IS NOT NULL"
+                )
+            )
+            out.append(
+                (
+                    "breaker_open",
+                    "",
+                    n > 0,
+                    float(n),
+                    Msg("Automations stopped by the breaker after repeated errors: {n}", {"n": n}),
+                )
+            )
 
         if "device_unreachable" in rules:
             out += await self._device_unreachable()
@@ -381,10 +446,17 @@ class Evaluator:
             hours = _newest_backup_age_h()
             thr = rules["backup_stale"]["threshold"] or 36
             active = hours is None or hours > thr
-            out.append(("backup_stale", "", active,
-                        float(hours if hours is not None else -1),
-                        Msg("There is no backup") if hours is None
-                        else Msg("The newest backup is {hours} h old", {"hours": round(hours)})))
+            out.append(
+                (
+                    "backup_stale",
+                    "",
+                    active,
+                    float(hours if hours is not None else -1),
+                    Msg("There is no backup")
+                    if hours is None
+                    else Msg("The newest backup is {hours} h old", {"hours": round(hours)}),
+                )
+            )
 
         out += await self._hub_backup_stale(rules, health.get("adapters", []))
 
@@ -394,9 +466,17 @@ class Evaluator:
             free = _disk_free_pct(STATE_PATH)
             thr = rules["disk_low"]["threshold"] or 15
             active = free is not None and free < thr
-            out.append(("disk_low", "", active, float(free if free is not None else 0.0),
-                        Msg("Low space on the state disk: {pct}% free", {"pct": round(free)})
-                        if free is not None else Msg("The state disk is unavailable")))
+            out.append(
+                (
+                    "disk_low",
+                    "",
+                    active,
+                    float(free if free is not None else 0.0),
+                    Msg("Low space on the state disk: {pct}% free", {"pct": round(free)})
+                    if free is not None
+                    else Msg("The state disk is unavailable"),
+                )
+            )
 
         if "alert_unrouted" in rules:
             out.append(await self._alert_unrouted())
@@ -413,7 +493,9 @@ class Evaluator:
 
         return out
 
-    async def _hub_backup_stale(self, rules: dict[str, dict], adapters: list[dict]) -> list[tuple[str, str, bool, float, Msg]]:
+    async def _hub_backup_stale(
+        self, rules: dict[str, dict], adapters: list[dict]
+    ) -> list[tuple[str, str, bool, float, Msg]]:
         """The Harmony hub is the only record of its setup; the harmony adapter
         hands a copy of it to the api once a day and after each change. Its age
         catches every way that stops: a hub refusing the export, a token gone, an
@@ -424,18 +506,50 @@ class Evaluator:
             return []
         on = any(a.get("name") == "harmony" and a.get("enabled", True) for a in adapters)
         pool = self.app.state.pool
-        host = await pool.fetchval(
-            "SELECT value FROM adapter_config WHERE adapter = 'harmony' AND key = 'host'") if on else None
+        host = (
+            await pool.fetchval(
+                "SELECT value FROM adapter_config WHERE adapter = 'harmony' AND key = 'host'"
+            )
+            if on
+            else None
+        )
         if not (host or "").strip():
-            return [("hub_backup_stale", "", False, 0.0, Msg("There is no copy of the Harmony hub's setup"))]
+            return [
+                (
+                    "hub_backup_stale",
+                    "",
+                    False,
+                    0.0,
+                    Msg("There is no copy of the Harmony hub's setup"),
+                )
+            ]
         hours = await pool.fetchval(
-            "SELECT EXTRACT(EPOCH FROM (now() - max(confirmed_at))) / 3600 FROM harmony_hub_backups")
+            "SELECT EXTRACT(EPOCH FROM (now() - max(confirmed_at))) / 3600 FROM harmony_hub_backups"
+        )
         thr = rule["threshold"] or 26
         if hours is None:
-            return [("hub_backup_stale", "", True, -1.0, Msg("There is no copy of the Harmony hub's setup"))]
+            return [
+                (
+                    "hub_backup_stale",
+                    "",
+                    True,
+                    -1.0,
+                    Msg("There is no copy of the Harmony hub's setup"),
+                )
+            ]
         hours = float(hours)
-        return [("hub_backup_stale", "", hours > thr, hours,
-                 Msg("The newest copy of the Harmony hub's setup is {hours} h old", {"hours": round(hours)}))]
+        return [
+            (
+                "hub_backup_stale",
+                "",
+                hours > thr,
+                hours,
+                Msg(
+                    "The newest copy of the Harmony hub's setup is {hours} h old",
+                    {"hours": round(hours)},
+                ),
+            )
+        ]
 
     async def _device_unreachable(self) -> list[tuple[str, str, bool, float, Msg]]:
         """One alert per device the adapter has declared unreachable. Scoped by
@@ -443,11 +557,19 @@ class Evaluator:
         own recovery. The verdict comes from the adapter (esphome connection, z2m
         availability, …), never from a stale timestamp — a switch quiet for hours is
         not unreachable, and this must not say so."""
-        return [("device_unreachable", d["device_key"], True, 1.0,
-                 Msg("Device “{name}” is unreachable", {"name": d["nm"]}))
-                for d in await self.app.state.pool.fetch(
-                    "SELECT device_key, COALESCE(label, name, device_key) AS nm "
-                    "FROM devices WHERE reachable = false ORDER BY device_key")]
+        return [
+            (
+                "device_unreachable",
+                d["device_key"],
+                True,
+                1.0,
+                Msg("Device “{name}” is unreachable", {"name": d["nm"]}),
+            )
+            for d in await self.app.state.pool.fetch(
+                "SELECT device_key, COALESCE(label, name, device_key) AS nm "
+                "FROM devices WHERE reachable = false ORDER BY device_key"
+            )
+        ]
 
     async def _alert_unrouted(self) -> tuple[str, str, bool, float, Msg]:
         wanted = await alert_recipients(self.app.state.pool)
@@ -461,15 +583,28 @@ class Evaluator:
             msg = Msg("Critical alerts reach their recipients")
         else:
             names = ", ".join(w.split(":", 1)[-1] for w in wanted)
-            msg = Msg("No recipient of critical alerts has a device for notifications ({names})",
-                      {"names": names})
+            msg = Msg(
+                "No recipient of critical alerts has a device for notifications ({names})",
+                {"names": names},
+            )
         return ("alert_unrouted", "", not reached, float(len(reached)), msg)
 
     async def _lens_obstructed(self) -> list[tuple[str, str, bool, float, Msg]]:
-        return [("lens_obstructed", r["entity_id"], r["on"], 1.0 if r["on"] else 0.0,
-                 Msg("Something is hanging on the lens of camera “{name}” — it needs cleaning"
-                     if r["on"] else "The lens of camera “{name}” is clean", {"name": r["nm"]}))
-                for r in await self.app.state.pool.fetch(_LENS_SQL)]
+        return [
+            (
+                "lens_obstructed",
+                r["entity_id"],
+                r["on"],
+                1.0 if r["on"] else 0.0,
+                Msg(
+                    "Something is hanging on the lens of camera “{name}” — it needs cleaning"
+                    if r["on"]
+                    else "The lens of camera “{name}” is clean",
+                    {"name": r["nm"]},
+                ),
+            )
+            for r in await self.app.state.pool.fetch(_LENS_SQL)
+        ]
 
     async def _service_down(self) -> list[tuple[str, str, bool, float, Msg]]:
         """One condition per core service: down when it does not answer, or answers
@@ -490,18 +625,51 @@ class Evaluator:
         out = []
         for svc, age in zip(LIVENESS_SERVICES, ages, strict=True):
             if age is None:
-                out.append(("service_down", svc, True, -1.0,
-                            Msg("Service “{name}” is not answering", {"name": svc})))
+                out.append(
+                    (
+                        "service_down",
+                        svc,
+                        True,
+                        -1.0,
+                        Msg("Service “{name}” is not answering", {"name": svc}),
+                    )
+                )
             elif age == float("inf"):
-                out.append(("service_down", svc, True, -1.0,
-                            Msg("Service “{name}” is not working — its main loop never reported running",
-                                {"name": svc})))
+                out.append(
+                    (
+                        "service_down",
+                        svc,
+                        True,
+                        -1.0,
+                        Msg(
+                            "Service “{name}” is not working — its main loop never reported running",
+                            {"name": svc},
+                        ),
+                    )
+                )
             elif age > STALE_AFTER_S:
-                out.append(("service_down", svc, True, age,
-                            Msg("Service “{name}” is not working — its main loop has stood still for {s} s",
-                                {"name": svc, "s": round(age)})))
+                out.append(
+                    (
+                        "service_down",
+                        svc,
+                        True,
+                        age,
+                        Msg(
+                            "Service “{name}” is not working — its main loop has stood still for {s} s",
+                            {"name": svc, "s": round(age)},
+                        ),
+                    )
+                )
             else:
-                out.append(("service_down", svc, False, age, Msg("Service “{name}” is running", {"name": svc})))
+                out.append(
+                    (
+                        "service_down",
+                        svc,
+                        False,
+                        age,
+                        Msg("Service “{name}” is running", {"name": svc}),
+                    )
+                )
         return out
 
     async def _heating_fault(self) -> list[tuple[str, str, bool, float, Msg]]:
@@ -520,21 +688,48 @@ class Evaluator:
             settings, broken = None, True
         # The controller idles on a config it cannot decode, so a broken one is a
         # house without heating — the fault, not a reason to judge nothing.
-        out.append(("heating_fault", "settings", broken, 1.0 if broken else 0.0,
-                    Msg("Heating: the stored settings are invalid, the controller is not heating"
-                        if broken else "Heating: the settings are fine")))
+        out.append(
+            (
+                "heating_fault",
+                "settings",
+                broken,
+                1.0 if broken else 0.0,
+                Msg(
+                    "Heating: the stored settings are invalid, the controller is not heating"
+                    if broken
+                    else "Heating: the settings are fine"
+                ),
+            )
+        )
         enabled = settings is not None and settings.enabled
         for r in await pool.fetch(_HEATING_ROOMS_SQL):
             status = r["status"]
             why = _HEATING_FAULTS.get(status) if enabled else None
-            out.append(("heating_fault", r["entity_id"], why is not None, 1.0 if why else 0.0,
-                        Msg(why or "Heating, {room}: fine", {"room": r["nm"]})))
+            out.append(
+                (
+                    "heating_fault",
+                    r["entity_id"],
+                    why is not None,
+                    1.0 if why else 0.0,
+                    Msg(why or "Heating, {room}: fine", {"room": r["nm"]}),
+                )
+            )
         if settings is not None and settings.boiler:
             row = await pool.fetchrow(_BOILER_SQL, settings.boiler)
             known = row is not None and row["reported"] and row["reachable"] is not False
-            out.append(("heating_fault", "boiler", enabled and not known, 0.0 if known else 1.0,
-                        Msg("Heating: the boiler does not report its state — no decision on firing it"
-                            if not known else "Heating: the boiler reports its state")))
+            out.append(
+                (
+                    "heating_fault",
+                    "boiler",
+                    enabled and not known,
+                    0.0 if known else 1.0,
+                    Msg(
+                        "Heating: the boiler does not report its state — no decision on firing it"
+                        if not known
+                        else "Heating: the boiler reports its state"
+                    ),
+                )
+            )
         return out
 
     async def _peer_releases(self) -> dict[str, tuple[int, str]]:
@@ -570,7 +765,9 @@ class Evaluator:
                 out[name] = release
         return out
 
-    async def _installation_behind(self, rules: dict[str, dict]) -> list[tuple[str, str, bool, float, Msg]]:
+    async def _installation_behind(
+        self, rules: dict[str, dict]
+    ) -> list[tuple[str, str, bool, float, Msg]]:
         """Each other installation this house knows (its emergency install, its peer
         locations) that runs an older release than this house, once this house's own
         has run longer than a release of all of them takes. An installation ahead of
@@ -587,11 +784,28 @@ class Evaluator:
         out = []
         for name, (their_count, their_version) in sorted(others.items()):
             behind = their_count < count
-            out.append(("installation_behind", name, behind and age_h > hours, float(max(0, count - their_count)),
-                        Msg("{name} still runs {theirs} while this house has run {ours} for {hours} h",
-                            {"name": name, "theirs": their_version, "ours": version, "hours": round(age_h)})
-                        if behind else Msg("{name} runs this house's release {ours}",
-                                           {"name": name, "ours": their_version})))
+            out.append(
+                (
+                    "installation_behind",
+                    name,
+                    behind and age_h > hours,
+                    float(max(0, count - their_count)),
+                    Msg(
+                        "{name} still runs {theirs} while this house has run {ours} for {hours} h",
+                        {
+                            "name": name,
+                            "theirs": their_version,
+                            "ours": version,
+                            "hours": round(age_h),
+                        },
+                    )
+                    if behind
+                    else Msg(
+                        "{name} runs this house's release {ours}",
+                        {"name": name, "ours": their_version},
+                    ),
+                )
+            )
         return out
 
     async def _baba_health(self) -> list[tuple[str, str, bool, float, Msg]]:
@@ -604,19 +818,33 @@ class Evaluator:
                 why = "{site}: BABA does not report its state — its api is down or the link does not get through"
             else:
                 why = _BABA_FAULTS.get((part, state))
-            out.append(("baba_health", r["entity_id"], why is not None, 1.0 if why else 0.0,
-                        Msg(why or _BABA_OK[part], {"site": site})))
+            out.append(
+                (
+                    "baba_health",
+                    r["entity_id"],
+                    why is not None,
+                    1.0 if why else 0.0,
+                    Msg(why or _BABA_OK[part], {"site": site}),
+                )
+            )
         return out
 
     async def _load_silences(self) -> None:
         pool = self.app.state.pool
         rows = await pool.fetch("SELECT key, scope, until FROM alert_silences")
         now = datetime.now(UTC)
-        expired = {(r["key"], r["scope"]) for r in rows if r["until"] is not None and r["until"] <= now}
+        expired = {
+            (r["key"], r["scope"]) for r in rows if r["until"] is not None and r["until"] <= now
+        }
         if expired:
-            await pool.execute("DELETE FROM alert_silences WHERE until IS NOT NULL AND until <= now()")
-        self._silences = {(r["key"], r["scope"]): r["until"] for r in rows
-                          if (r["key"], r["scope"]) not in expired}
+            await pool.execute(
+                "DELETE FROM alert_silences WHERE until IS NOT NULL AND until <= now()"
+            )
+        self._silences = {
+            (r["key"], r["scope"]): r["until"]
+            for r in rows
+            if (r["key"], r["scope"]) not in expired
+        }
         for k in expired:
             rec = self._active.get(k)
             if rec is not None and rec["severity"] == "critical":
@@ -664,10 +892,16 @@ class Evaluator:
 
     async def _fire(self, key: str, scope: str, severity: str, value: float, msg: Msg) -> None:
         self._active[(key, scope)] = {
-            "key": key, "scope": scope, "severity": severity,
-            "msg": msg, "value": value, "since": time.time(),
+            "key": key,
+            "scope": scope,
+            "severity": severity,
+            "msg": msg,
+            "value": value,
+            "since": time.time(),
         }
-        log.warning("ALERT fired %s%s [%s]: %s", key, f"/{scope}" if scope else "", severity, msg.render())
+        log.warning(
+            "ALERT fired %s%s [%s]: %s", key, f"/{scope}" if scope else "", severity, msg.render()
+        )
         await self._record(key, scope, severity, "fired", msg, value)
         if severity == "critical" and (key, scope) not in self._silences:
             await self._notify("⚠️ ", msg)
@@ -688,15 +922,27 @@ class Evaluator:
         elif rec["severity"] == "critical":
             await self._notify("✅ ", msg, "Resolved: {message}")
 
-    async def _record(self, key: str, scope: str, severity: str, event: str, msg: Msg, value: float) -> None:
+    async def _record(
+        self, key: str, scope: str, severity: str, event: str, msg: Msg, value: float
+    ) -> None:
         ch = getattr(self.app.state, "ch", None)
         if ch is None:
             return  # best-effort audit; a down ClickHouse is itself the buffer_drop alert
         try:
             await ch.insert(
                 "alert_history",
-                [[datetime.now(UTC), key, scope, severity, event, msg.text,
-                  json.dumps(msg.params, ensure_ascii=False)[:2000], float(value)]],
+                [
+                    [
+                        datetime.now(UTC),
+                        key,
+                        scope,
+                        severity,
+                        event,
+                        msg.text,
+                        json.dumps(msg.params, ensure_ascii=False)[:2000],
+                        float(value),
+                    ]
+                ],
                 column_names=_ROW,
             )
         except Exception:
@@ -716,9 +962,16 @@ class Evaluator:
                     if frame is not None:
                         [text] = await say(pool, lang, Msg(frame, {"message": text}))
                     said[lang] = mark + text
-                await self.app.state.bus.publish_command(await prepare_command(
-                    pool, target, "notify", "notify",
-                    {"title": "DIDA", "message": said[lang]}, source="system:alerts"))
+                await self.app.state.bus.publish_command(
+                    await prepare_command(
+                        pool,
+                        target,
+                        "notify",
+                        "notify",
+                        {"title": "DIDA", "message": said[lang]},
+                        source="system:alerts",
+                    )
+                )
         except Exception:
             log.warning("alert notify failed", exc_info=True)
 
@@ -729,8 +982,15 @@ class Evaluator:
             until = self._silences.get(k)
             rec = {**rec}
             msg = rec.pop("msg")
-            out.append({**rec, "message": msg.text, "params": msg.params, "silenced": silenced,
-                        "silenced_until": until.isoformat() if until is not None else None})
+            out.append(
+                {
+                    **rec,
+                    "message": msg.text,
+                    "params": msg.params,
+                    "silenced": silenced,
+                    "silenced_until": until.isoformat() if until is not None else None,
+                }
+            )
         return sorted(out, key=lambda a: (a["severity"] != "critical", a["since"]))
 
 
@@ -747,6 +1007,7 @@ async def alert_loop(app) -> None:
 
 
 # ── HTTP surface ─────────────────────────────────────────────────────────────
+
 
 def _params(raw) -> dict:
     try:
@@ -781,7 +1042,10 @@ async def list_alerts(request: Request, _user: AuthUser = Depends(current_user))
             )
             cols = res.column_names
             history = [
-                {c: (_utc_iso(v) if hasattr(v, "isoformat") else v) for c, v in zip(cols, row, strict=True)}
+                {
+                    c: (_utc_iso(v) if hasattr(v, "isoformat") else v)
+                    for c, v in zip(cols, row, strict=True)
+                }
                 for row in res.result_rows
             ]
             for h in history:
@@ -792,7 +1056,9 @@ async def list_alerts(request: Request, _user: AuthUser = Depends(current_user))
 
 
 @router.get("/system/alert-rules")
-async def list_alert_rules(request: Request, _admin: AuthUser = Depends(require_admin)) -> list[dict]:
+async def list_alert_rules(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> list[dict]:
     """Every alert rule + its current tuning (admin — these gate the ops watchdog)."""
     rows = await request.app.state.pool.fetch(
         "SELECT key, severity, threshold, hold_s, enabled FROM alert_rules ORDER BY key"
@@ -837,7 +1103,9 @@ class SilenceIn(BaseModel):
 
 
 @router.post("/system/alerts/silence", status_code=204)
-async def silence_alert(body: SilenceIn, request: Request, admin: AuthUser = Depends(require_admin)) -> None:
+async def silence_alert(
+    body: SilenceIn, request: Request, admin: AuthUser = Depends(require_admin)
+) -> None:
     """Stop one alert (rule + scope) from notifying for `hours`, or until it resolves
     when `hours` is omitted. The alert itself stays visible and recorded."""
     until = datetime.now(UTC) + timedelta(hours=body.hours) if body.hours is not None else None
@@ -846,7 +1114,10 @@ async def silence_alert(body: SilenceIn, request: Request, admin: AuthUser = Dep
             "INSERT INTO alert_silences (key, scope, until, created_by) VALUES ($1, $2, $3, $4) "
             "ON CONFLICT (key, scope) DO UPDATE SET until = EXCLUDED.until, "
             "created_by = EXCLUDED.created_by, created_at = now()",
-            body.key, body.scope, until, admin.username,
+            body.key,
+            body.scope,
+            until,
+            admin.username,
         )
     except asyncpg.ForeignKeyViolationError:
         raise Refusal(404, "alert_rule.unknown", key=body.key) from None
@@ -892,9 +1163,12 @@ async def put_alert_recipients(
     body: RecipientsIn, request: Request, _admin: AuthUser = Depends(require_admin)
 ) -> None:
     pool = request.app.state.pool
-    known = {r["entity_id"] for r in await pool.fetch(
-        "SELECT entity_id FROM entities WHERE adapter = 'notify' AND entity_id <> 'notify:all'"
-    )}
+    known = {
+        r["entity_id"]
+        for r in await pool.fetch(
+            "SELECT entity_id FROM entities WHERE adapter = 'notify' AND entity_id <> 'notify:all'"
+        )
+    }
     unknown = sorted(set(body.recipients) - known)
     if unknown:
         raise Refusal(400, "notify.unknown_targets", targets=", ".join(unknown))

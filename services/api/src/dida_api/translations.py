@@ -32,7 +32,9 @@ router = APIRouter(tags=["translations"])
 # or a lowercase dotted DNS name. LOWERCASE is the discriminator that keeps human
 # labels which happen to contain a dot — `44.1kHz`, `Temp. outside` — translatable,
 # since DNS names in this catalog are always lowercase.
-_LINK_NAME_RE = r"^([a-z][a-z0-9+.-]*://|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$)"
+_LINK_NAME_RE = (
+    r"^([a-z][a-z0-9+.-]*://|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$)"
+)
 
 # The translatable universe: every display string currently exposed (entity
 # descriptors + device headers), every seeded/edited string, and the user's own
@@ -58,18 +60,22 @@ _KEYS_CTE = f"""
 
 
 @router.get("/translations")
-async def get_translations(lang: str, request: Request,
-                           _user: AuthUser = Depends(current_user)) -> dict[str, str]:
+async def get_translations(
+    lang: str, request: Request, _user: AuthUser = Depends(current_user)
+) -> dict[str, str]:
     """The {key -> localised value} map for one language — the UI applies it to
     every display name (falling back to the English key when absent)."""
     rows = await request.app.state.pool.fetch(
-        "SELECT key, value FROM translations WHERE lang = $1", lang,
+        "SELECT key, value FROM translations WHERE lang = $1",
+        lang,
     )
     return {r["key"]: r["value"] for r in rows}
 
 
 @router.get("/translations/keys")
-async def list_translatable(request: Request, _admin: AuthUser = Depends(require_admin)) -> list[dict]:
+async def list_translatable(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> list[dict]:
     """Every distinct display string currently exposed (entity descriptors + device
     headers) plus every seeded string (adapter config labels/help, status details,
     remote-button labels, API error messages) with its translations — the Settings →
@@ -77,14 +83,15 @@ async def list_translatable(request: Request, _admin: AuthUser = Depends(require
     non-English values exist. Link names are excluded — see _LINK_NAME_RE."""
     pool = request.app.state.pool
     rows = await pool.fetch(
-        _KEYS_CTE + """
+        _KEYS_CTE  # noqa: S608
+        + """
         SELECT k.key,
                COALESCE(jsonb_object_agg(t.lang, t.value) FILTER (WHERE t.lang IS NOT NULL), '{}'::jsonb) AS langs
         FROM translatable k
         LEFT JOIN translations t ON t.key = k.key
         GROUP BY k.key
         ORDER BY k.key
-        """  # noqa: S608
+        """
     )
     return [{"key": r["key"], "langs": r["langs"]} for r in rows]
 
@@ -96,8 +103,9 @@ class TranslationIn(BaseModel):
 
 
 @router.put("/translations")
-async def put_translation(body: TranslationIn, request: Request,
-                          _admin: AuthUser = Depends(require_admin)) -> dict:
+async def put_translation(
+    body: TranslationIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Set (or clear) one translation. An empty value deletes the row — so the
     display falls back to the English key again."""
     pool = request.app.state.pool
@@ -105,10 +113,14 @@ async def put_translation(body: TranslationIn, request: Request,
         await pool.execute(
             "INSERT INTO translations (key, lang, value) VALUES ($1, $2, $3) "
             "ON CONFLICT (key, lang) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
-            body.key, body.lang, body.value.strip(),
+            body.key,
+            body.lang,
+            body.value.strip(),
         )
     else:
-        await pool.execute("DELETE FROM translations WHERE key = $1 AND lang = $2", body.key, body.lang)
+        await pool.execute(
+            "DELETE FROM translations WHERE key = $1 AND lang = $2", body.key, body.lang
+        )
     return {"ok": True}
 
 
@@ -120,8 +132,8 @@ async def put_translation(body: TranslationIn, request: Request,
 # so a wrong fill can only mistranslate a label — never break an entity_id reference.
 
 _LANG_NAMES = {"hr": "Croatian", "en": "English"}
-_CHUNK = 25          # strings per LLM call (some help texts are long)
-_CONCURRENCY = 5     # bound in-flight calls so a big backlog can't trip rate limits
+_CHUNK = 25  # strings per LLM call (some help texts are long)
+_CONCURRENCY = 5  # bound in-flight calls so a big backlog can't trip rate limits
 
 # System prompt is templated on the target language. The preserve-verbatim block is
 # the real quality guard — these strings are dense with identifiers/units/protocol
@@ -168,8 +180,9 @@ _AUTOFILL_SCHEMA = {
 
 
 @router.post("/translations/autofill")
-async def autofill_translations(lang: str, request: Request,
-                                _admin: AuthUser = Depends(require_admin)) -> dict:
+async def autofill_translations(
+    lang: str, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Machine-translate every still-missing descriptor into `lang` with the
     assistant LLM, then upsert the results. Only fills EMPTY entries — never
     overwrites a curated row — so the admin reviews/edits the fills afterwards.
@@ -180,12 +193,13 @@ async def autofill_translations(lang: str, request: Request,
     # Same universe as the management list (/translations/keys), narrowed to the
     # keys that have no value for this language yet.
     rows = await pool.fetch(
-        _KEYS_CTE + """
+        _KEYS_CTE  # noqa: S608
+        + """
         SELECT k.key FROM translatable k
         LEFT JOIN translations t ON t.key = k.key AND t.lang = $1
         WHERE t.value IS NULL OR t.value = ''
         ORDER BY k.key
-        """,  # noqa: S608
+        """,
         lang,
     )
     missing = [r["key"] for r in rows]
@@ -201,12 +215,17 @@ async def autofill_translations(lang: str, request: Request,
             # and translation is deterministic. A model that cannot turn it off
             # still thinks a little, hence the headroom.
             resp = await chat.create(
-                think=False, schema=_AUTOFILL_SCHEMA,
+                think=False,
+                schema=_AUTOFILL_SCHEMA,
                 max_tokens=16000,
                 system=system,
-                messages=[{"role": "user",
-                           "content": "Translate these UI strings:\n"
-                           + json.dumps(chunk, ensure_ascii=False)}],
+                messages=[
+                    {
+                        "role": "user",
+                        "content": "Translate these UI strings:\n"
+                        + json.dumps(chunk, ensure_ascii=False),
+                    }
+                ],
             )
         text = next((b.text for b in resp.content if b.type == "text"), "")
         wanted = set(chunk)
@@ -217,7 +236,7 @@ async def autofill_translations(lang: str, request: Request,
                 out[key] = value
         return out
 
-    chunks = [missing[i:i + _CHUNK] for i in range(0, len(missing), _CHUNK)]
+    chunks = [missing[i : i + _CHUNK] for i in range(0, len(missing), _CHUNK)]
     results = await asyncio.gather(*(translate(c) for c in chunks), return_exceptions=True)
 
     filled: dict[str, str] = {}

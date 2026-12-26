@@ -8,7 +8,9 @@ from dida_runner.runner import TUNNEL_CONNECTORS, Runner
 
 
 @pytest.mark.parametrize("rollback_fails", [False, True])
-async def test_partial_roll_restores_effective_connector_configuration(tmp_path, monkeypatch, rollback_fails):
+async def test_partial_roll_restores_effective_connector_configuration(
+    tmp_path, monkeypatch, rollback_fails
+):
     config = tmp_path / "config.yml"
     config.write_text("OLD")
     states = dict.fromkeys(TUNNEL_CONNECTORS, "OLD")

@@ -1,4 +1,5 @@
 # Samsung TV adapter: thin layer on dida/base (samsungtvws for the TV's local API).
+# hadolint ignore=DL3007
 FROM dida/base:latest AS base
 
 WORKDIR /app

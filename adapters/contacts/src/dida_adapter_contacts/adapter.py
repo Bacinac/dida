@@ -53,8 +53,8 @@ class ContactsAdapter:
         self._bus: Bus | None = None
         self._cfg: AdapterConfig | None = None
         self._announced = False
-        self._last: dict[str, object] = {}   # capability -> last published value (dedupe)
-        self._synced_on: str = ""            # local date of the last successful sync
+        self._last: dict[str, object] = {}  # capability -> last published value (dedupe)
+        self._synced_on: str = ""  # local date of the last successful sync
         self._syncing = False
 
     async def start(self, bus: Bus) -> None:
@@ -104,14 +104,19 @@ class ContactsAdapter:
         wait until tomorrow's 04:00 to notice a birth date added yesterday."""
         if self._syncing:
             return False
-        return self._synced_on != now.date().isoformat() and now.hour >= self._cfg.int("sync_hour", 4)
+        return self._synced_on != now.date().isoformat() and now.hour >= self._cfg.int(
+            "sync_hour", 4
+        )
 
     def _ponistra(self) -> bool:
         return self._cfg.get("source", "google") == "ponistra"
 
     def _ponistra_sign_in(self) -> tuple[str, str, str]:
-        return (self._cfg.get("ponistra_url"), self._cfg.get("ponistra_email"),
-                self._cfg.get("ponistra_password"))
+        return (
+            self._cfg.get("ponistra_url"),
+            self._cfg.get("ponistra_email"),
+            self._cfg.get("ponistra_password"),
+        )
 
     async def _connected(self) -> bool:
         if self._ponistra():
@@ -187,31 +192,48 @@ class ContactsAdapter:
         # missing from it is a contact deleted in the book. Ponistra replaces Google:
         # what Google left behind and Ponistra did not take over goes with it.
         report = await self.broker.call(
-            "store_book", book=book, source=source, prune=True,
-            retire="google" if source == "ponistra" else "")
+            "store_book",
+            book=book,
+            source=source,
+            prune=True,
+            retire="google" if source == "ponistra" else "",
+        )
         self._synced_on = now.date().isoformat()
         report["at"] = now.isoformat(timespec="seconds")
         report["source"] = source
-        await self.broker.call("set_setting", key="contacts_last_sync",
-                               value=json.dumps(report, default=str))
+        await self.broker.call(
+            "set_setting", key="contacts_last_sync", value=json.dumps(report, default=str)
+        )
         if report["no_year"]:
             # Reported, never invented — the year is the whole reason a birth
             # date is kept, and these have none.
-            log.warning("contacts: %d birthday(s) with no year: %s",
-                        len(report["no_year"]),
-                        ", ".join(p["name"] for p in report["no_year"][:10]))
+            log.warning(
+                "contacts: %d birthday(s) with no year: %s",
+                len(report["no_year"]),
+                ", ".join(p["name"] for p in report["no_year"][:10]),
+            )
         if report.get("kept"):
-            log.warning("contacts: %d announced person(s) are only in the old Google book "
-                        "— add them to Ponistra: %s", len(report["kept"]), ", ".join(report["kept"]))
-        log.info("contacts: synced from %s%s — %s", source, " (asked for)" if forced else "",
-                 {k: v for k, v in report.items() if k not in ("no_year", "kept")})
+            log.warning(
+                "contacts: %d announced person(s) are only in the old Google book "
+                "— add them to Ponistra: %s",
+                len(report["kept"]),
+                ", ".join(report["kept"]),
+            )
+        log.info(
+            "contacts: synced from %s%s — %s",
+            source,
+            " (asked for)" if forced else "",
+            {k: v for k, v in report.items() if k not in ("no_year", "kept")},
+        )
 
     # ── what the house needs today ────────────────────────────────────────────
 
     async def _publish_birthdays(self, now: datetime) -> int:
         within = max(self._cfg.int("announce_days", 1), 0)
         rows = (await self.broker.call("people"))["announced"]
-        value = digest([(r["name"], date.fromisoformat(r["born_on"])) for r in rows], now.date(), within)
+        value = digest(
+            [(r["name"], date.fromisoformat(r["born_on"])) for r in rows], now.date(), within
+        )
         await self._publish("text", value)
         await self._publish("binary", bool(value))
         return len(value.split(";")) if value else 0
@@ -223,10 +245,16 @@ class ContactsAdapter:
         if self._last.get(capability) == value:
             return
         self._last[capability] = value
-        await self._bus.publish_state(StateUpdate(
-            entity_id=BIRTHDAYS, capability=capability, value=value,
-            adapter=NAMESPACE, ts_ns=time.time_ns(), name="Birthdays",
-        ))
+        await self._bus.publish_state(
+            StateUpdate(
+                entity_id=BIRTHDAYS,
+                capability=capability,
+                value=value,
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name="Birthdays",
+            )
+        )
 
     async def _announce_catalog(self) -> None:
         """The catalog entry exists before any value does — an installation with
@@ -235,8 +263,14 @@ class ContactsAdapter:
         if self._announced or self._bus is None:
             return
         self._announced = True
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=BIRTHDAYS, adapter=NAMESPACE, capabilities=["text", "binary"],
-            name="Birthdays", device=BIRTHDAYS, device_name="Birthdays",
-            device_type="sensor",
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=BIRTHDAYS,
+                adapter=NAMESPACE,
+                capabilities=["text", "binary"],
+                name="Birthdays",
+                device=BIRTHDAYS,
+                device_name="Birthdays",
+                device_type="sensor",
+            )
+        )

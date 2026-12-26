@@ -9,7 +9,7 @@ FROM node:26-slim
 # node_modules into one more layer, which took 35 minutes on a slow disk.
 WORKDIR /app
 RUN chown node:node /app
-USER node
+USER 1000
 # npm ci against a COMMITTED lockfile: `npm install` with no lockfile re-resolved
 # matter.js and every transitive dep on each rebuild, so two builds of the same
 # commit could ship different bridge code to the controllers.

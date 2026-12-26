@@ -44,7 +44,8 @@ async def client_config(request: Request, adapter: str) -> tuple[dict, dict]:
     d = {r["key"]: r["value"] for r in rows}
     client_secret = (
         decrypt_secret(secret_key(), d["client_secret"], adapter=adapter, key="client_secret")
-        if d.get("client_secret") else ""
+        if d.get("client_secret")
+        else ""
     )
     # Defaults to the installation's public address (Settings → Network), so the
     # address is registered once at the provider and never typed twice here.
@@ -65,16 +66,26 @@ def client_ready(cfg: dict) -> bool:
 
 
 async def consent_url(
-    request: Request, user: AuthUser, adapter: str, *,
-    authorize: str, scope: str, not_ready: Refusal, extra: dict[str, str] | None = None,
+    request: Request,
+    user: AuthUser,
+    adapter: str,
+    *,
+    authorize: str,
+    scope: str,
+    not_ready: Refusal,
+    extra: dict[str, str] | None = None,
 ) -> dict:
     _, cfg = await client_config(request, adapter)
     if not client_ready(cfg):
         raise not_ready
     state = await issue_state(request, user, adapter)
     params = {
-        "client_id": cfg["client_id"], "response_type": "code",
-        "redirect_uri": cfg["redirect_uri"], "scope": scope, "state": state, **(extra or {}),
+        "client_id": cfg["client_id"],
+        "response_type": "code",
+        "redirect_uri": cfg["redirect_uri"],
+        "scope": scope,
+        "state": state,
+        **(extra or {}),
     }
     return {"url": f"{authorize}?{urllib.parse.urlencode(params)}"}
 
@@ -89,10 +100,17 @@ async def _app_origin(pool, redirect_uri: str) -> str:
 
 
 async def finish_consent(
-    request: Request, adapter: str, *,
-    code: str | None, state: str | None, error: str | None,
-    token_url: str, client_auth: Literal["body", "basic"],
-    required: Sequence[str], missing: str, keep: Callable[[dict], dict],
+    request: Request,
+    adapter: str,
+    *,
+    code: str | None,
+    state: str | None,
+    error: str | None,
+    token_url: str,
+    client_auth: Literal["body", "basic"],
+    required: Sequence[str],
+    missing: str,
+    keep: Callable[[dict], dict],
 ) -> RedirectResponse:
     """Exchanges the code and stores `keep(token response)` as the `_oauth` row,
     refusing a response that lacks any of `required` with the reason `missing`."""
@@ -110,8 +128,12 @@ async def finish_consent(
     if not await consume_state(request, adapter, state):
         return back("error", "state")
 
-    data = {"grant_type": "authorization_code", "code": code,
-            "redirect_uri": cfg["redirect_uri"], "client_id": cfg["client_id"]}
+    data = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": cfg["redirect_uri"],
+        "client_id": cfg["client_id"],
+    }
     auth = None
     if client_auth == "basic":
         auth = (cfg["client_id"], cfg["client_secret"])
@@ -129,7 +151,8 @@ async def finish_consent(
     await request.app.state.pool.execute(
         "INSERT INTO adapter_config (adapter, key, value) VALUES ($1, '_oauth', $2) "
         "ON CONFLICT (adapter, key) DO UPDATE SET value = EXCLUDED.value",
-        adapter, encrypt_secret(secret_key(), json.dumps(keep(tok))),
+        adapter,
+        encrypt_secret(secret_key(), json.dumps(keep(tok))),
     )
     log.info("%s: connected — token stored", adapter)
     return back("connected")

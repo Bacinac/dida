@@ -77,18 +77,19 @@ def test_round_trip(tmp_path):
 
 
 def _env(tmp_path, extra=""):
-    (tmp_path / ".env").write_text(
-        "COMPOSE_PROFILES=zigbee\nDIDA_STATE_HOST=/x\n" + extra)
+    (tmp_path / ".env").write_text("COMPOSE_PROFILES=zigbee\nDIDA_STATE_HOST=/x\n" + extra)
     return Runner(tmp_path)
 
 
 def test_writing_several_vars_touches_only_those_lines(tmp_path):
     r = _env(tmp_path, "DIDA_A=one\nOTHER=keep\n")
-    r._write_env_vars({
-        "DIDA_A": "",
-        "DIDA_B": "",
-        "DIDA_C": "",
-    })
+    r._write_env_vars(
+        {
+            "DIDA_A": "",
+            "DIDA_B": "",
+            "DIDA_C": "",
+        }
+    )
     text = (tmp_path / ".env").read_text()
     assert "OTHER=keep" in text and "COMPOSE_PROFILES=zigbee" in text
     assert "DIDA_A=\n" in text

@@ -46,7 +46,7 @@ class PresenceReconciler:
 
     def __init__(self, *, grace_seconds: float) -> None:
         self._grace = grace_seconds
-        self._last_pub: dict[str, tuple[str, float]] = {}   # eid -> (value, ts) we last published
+        self._last_pub: dict[str, tuple[str, float]] = {}  # eid -> (value, ts) we last published
 
     def resolve(
         self,
@@ -79,7 +79,12 @@ class PresenceReconciler:
         # A disagreeing stored value bypasses the dedupe: "unchanged since we last
         # published" is the wrong reason to stay quiet when another source
         # overwrote the state.
-        if not disagree and prev is not None and prev[0] == value and (now - prev[1]) < refresh_seconds:
+        if (
+            not disagree
+            and prev is not None
+            and prev[0] == value
+            and (now - prev[1]) < refresh_seconds
+        ):
             return None  # unchanged and still fresh — don't spam the bus
         self._last_pub[eid] = (value, now)
         return value

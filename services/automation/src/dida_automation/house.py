@@ -59,9 +59,13 @@ class HouseButtons:
         entity_id, command = target
         source = f"harmony-home:{slot}:{key}"
         try:
-            cmd: Command = await prepare_command(self._pool, entity_id, "on_off", command, source=source)
+            cmd: Command = await prepare_command(
+                self._pool, entity_id, "on_off", command, source=source
+            )
         except CapabilityError as exc:
-            log.warning("Home item %s on remote %d: %s %s refused: %s", key, slot, command, entity_id, exc)
+            log.warning(
+                "Home item %s on remote %d: %s %s refused: %s", key, slot, command, entity_id, exc
+            )
             return
         self._note_command(cmd, by_hand=True)
         await self._bus.publish_command(cmd)
@@ -72,7 +76,9 @@ class HouseButtons:
         out: dict[int, dict[str, str]] = {}
         for (slot, key), (entity_id, _command) in self._items.items():
             value = snapshot.get((entity_id, "on_off"))
-            out.setdefault(slot, {})[key] = "unknown" if not isinstance(value, bool) else "on" if value else "off"
+            out.setdefault(slot, {})[key] = (
+                "unknown" if not isinstance(value, bool) else "on" if value else "off"
+            )
         return out
 
     async def report(self, snapshot: dict[tuple[str, str], object]) -> None:
@@ -83,7 +89,13 @@ class HouseButtons:
             if last is not None and last[0] == states and now - last[1] < REPORT_EVERY_NS:
                 continue
             self._reported[slot] = (states, now)
-            await self._bus.publish_command(Command(
-                entity_id=f"harmony:hub_remote{slot}", capability="house_state", command="house_state",
-                ts_ns=now, args=dict(states), source="harmony-home",
-            ))
+            await self._bus.publish_command(
+                Command(
+                    entity_id=f"harmony:hub_remote{slot}",
+                    capability="house_state",
+                    command="house_state",
+                    ts_ns=now,
+                    args=dict(states),
+                    source="harmony-home",
+                )
+            )

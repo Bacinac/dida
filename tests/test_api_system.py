@@ -16,6 +16,7 @@ ephemeral one the runner supplies (see tests/run.sh); ClickHouse is absent
 Runs in the api image (dida_api + httpx). Bypasses the app lifespan by wiring
 app.state directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import json
 
 import dida_api.app as appmod
@@ -26,7 +27,11 @@ from httpx import ASGITransport, AsyncClient
 # A representative engine-stats reply — the shape `_prom` reads (throughput
 # counters + JetStream backlog + history-buffer health).
 ENGINE_STATS = {
-    "accepted": 1234, "rejected": 5, "stale": 2, "backlog": 0, "uptime_s": 3600,
+    "accepted": 1234,
+    "rejected": 5,
+    "stale": 2,
+    "backlog": 0,
+    "uptime_s": 3600,
     "history": {"buffered": 7, "dropped": 0, "connected": True},
 }
 
@@ -67,7 +72,8 @@ async def test_system_stats():
     await apply_migrations(pool, "db/migrations")
     await pool.execute("DELETE FROM users WHERE username = 'sysadmin'")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('sysadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('sysadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
 
     appmod.app.state.pool = pool
@@ -87,7 +93,9 @@ async def test_system_stats():
         r = await c.get("/system/stats")
         assert r.status_code == 200
         body = r.json()
-        assert set(body) == {"engine", "adapters", "adapter_counts", "db"}, "the documented top-level shape"
+        assert set(body) == {"engine", "adapters", "adapter_counts", "db"}, (
+            "the documented top-level shape"
+        )
         assert body["engine"] == ENGINE_STATS, "the engine reply is passed through verbatim"
 
         # every adapter is probed; none answer here → all 'offline', and the
@@ -133,8 +141,12 @@ async def test_metrics_endpoint(monkeypatch):
 
         # enabled: the wrong token / no token is 401
         monkeypatch.setenv("DIDA_METRICS_TOKEN", "s3cret-metrics-token")
-        assert (await c.get("/metrics")).status_code == 401, "no token, but scraping is enabled → 401"
-        assert (await c.get("/metrics", params={"token": "nope"})).status_code == 401, "wrong token → 401"
+        assert (await c.get("/metrics")).status_code == 401, (
+            "no token, but scraping is enabled → 401"
+        )
+        assert (await c.get("/metrics", params={"token": "nope"})).status_code == 401, (
+            "wrong token → 401"
+        )
 
         # correct token via ?token= → Prometheus exposition with the engine metrics
         r = await c.get("/metrics", params={"token": "s3cret-metrics-token"})
@@ -145,7 +157,9 @@ async def test_metrics_endpoint(monkeypatch):
         assert "dida_engine_up 1" in text, "engine answered → up=1"
         assert "dida_engine_accepted_total 1234" in text, "the engine counter passes through"
         assert 'dida_datastore_up{db="postgres"} 1' in text, "Postgres reachability is exported"
-        assert 'dida_datastore_up{db="clickhouse"} 0' in text, "absent ClickHouse is exported as down"
+        assert 'dida_datastore_up{db="clickhouse"} 0' in text, (
+            "absent ClickHouse is exported as down"
+        )
         assert "s3cret-metrics-token" not in text, "the token never appears in the body"
 
         # the Authorization: Bearer form is accepted too
@@ -170,6 +184,7 @@ class _Runner:
 
 def _app_with(nc):
     from types import SimpleNamespace
+
     return SimpleNamespace(state=SimpleNamespace(bus=SimpleNamespace(nc=nc)))
 
 

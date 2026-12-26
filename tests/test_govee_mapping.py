@@ -54,8 +54,9 @@ def test_nested_device_blocks_are_expanded_too():
 
 
 def _b(transform, **kw):
-    return StateBinding(capability="x", topic="t", json_key=kw.pop("json_key", None),
-                        transform=transform, **kw)
+    return StateBinding(
+        capability="x", topic="t", json_key=kw.pop("json_key", None), transform=transform, **kw
+    )
 
 
 def test_on_and_off_become_a_boolean():
@@ -89,7 +90,7 @@ def test_brightness_is_clamped_into_range():
 def test_mireds_are_converted_to_kelvin():
     """HA speaks mireds, the canonical model speaks kelvin — and the relationship is
     INVERSE, so getting it wrong gives warm light when cold was asked for."""
-    assert decode(_b("mireds"), b"370") == 2703      # ~2700 K warm
+    assert decode(_b("mireds"), b"370") == 2703  # ~2700 K warm
     assert decode(_b("mireds"), b"153") == 6536 - 1  # ~6500 K cold, clamped to 6535
 
 
@@ -128,9 +129,16 @@ def _entity_from(component, payload):
 
 
 def test_a_switch_config_yields_both_directions():
-    entity = _entity_from("switch", {
-        "~": "govee/sw1", "stat_t": "~/state", "cmd_t": "~/set",
-        "name": "Plug", "dev": {"ids": ["sw1"], "name": "Plug"}})
+    entity = _entity_from(
+        "switch",
+        {
+            "~": "govee/sw1",
+            "stat_t": "~/state",
+            "cmd_t": "~/set",
+            "name": "Plug",
+            "dev": {"ids": ["sw1"], "name": "Plug"},
+        },
+    )
     assert entity is not None
     assert any(s.capability == "on_off" for s in entity.states)
     assert "on_off" in entity.commands
@@ -142,10 +150,19 @@ def test_a_switch_config_yields_both_directions():
 
 def test_brightness_is_rescaled_on_the_way_OUT_too():
     """A one-way conversion is the classic bug: the UI reads 50 % and sets 50 raw."""
-    entity = _entity_from("light", {
-        "~": "govee/l1", "stat_t": "~/state", "cmd_t": "~/set",
-        "bri_stat_t": "~/bri", "bri_cmd_t": "~/bri/set", "bri_scl": 255,
-        "name": "Lamp", "dev": {"ids": ["l1"], "name": "Lamp"}})
+    entity = _entity_from(
+        "light",
+        {
+            "~": "govee/l1",
+            "stat_t": "~/state",
+            "cmd_t": "~/set",
+            "bri_stat_t": "~/bri",
+            "bri_cmd_t": "~/bri/set",
+            "bri_scl": 255,
+            "name": "Lamp",
+            "dev": {"ids": ["l1"], "name": "Lamp"},
+        },
+    )
     assert entity is not None and "brightness" in entity.commands
     topic, payload = encode(entity.commands["brightness"], "set_brightness", {"value": 50})
     assert topic == "govee/l1/bri/set"
@@ -153,9 +170,16 @@ def test_brightness_is_rescaled_on_the_way_OUT_too():
 
 
 def test_an_unexpressible_command_returns_None_rather_than_a_wrong_topic():
-    entity = _entity_from("switch", {
-        "~": "govee/sw2", "stat_t": "~/state", "cmd_t": "~/set",
-        "name": "Plug", "dev": {"ids": ["sw2"], "name": "Plug"}})
+    entity = _entity_from(
+        "switch",
+        {
+            "~": "govee/sw2",
+            "stat_t": "~/state",
+            "cmd_t": "~/set",
+            "name": "Plug",
+            "dev": {"ids": ["sw2"], "name": "Plug"},
+        },
+    )
     assert encode(entity.commands["on_off"], "set_brightness", {"value": 10}) is None
 
 
@@ -165,8 +189,13 @@ def test_an_unexpressible_command_returns_None_rather_than_a_wrong_topic():
 def test_the_registry_reports_a_config_as_new_only_once():
     """Re-announcing on every bridge restart must not re-announce every entity."""
     reg = Registry()
-    cfg = {"~": "govee/s3", "stat_t": "~/state", "cmd_t": "~/set",
-           "name": "Plug", "dev": {"ids": ["s3"], "name": "Plug"}}
+    cfg = {
+        "~": "govee/s3",
+        "stat_t": "~/state",
+        "cmd_t": "~/set",
+        "name": "Plug",
+        "dev": {"ids": ["s3"], "name": "Plug"},
+    }
     _e1, new1 = reg.add_config("switch", "obj", cfg)
     _e2, new2 = reg.add_config("switch", "obj", cfg)
     assert new1 is True and new2 is False
@@ -174,9 +203,17 @@ def test_the_registry_reports_a_config_as_new_only_once():
 
 def test_state_topics_are_what_the_adapter_must_subscribe_to():
     reg = Registry()
-    reg.add_config("switch", "obj", {
-        "~": "govee/s4", "stat_t": "~/state", "cmd_t": "~/set",
-        "name": "Plug", "dev": {"ids": ["s4"], "name": "Plug"}})
+    reg.add_config(
+        "switch",
+        "obj",
+        {
+            "~": "govee/s4",
+            "stat_t": "~/state",
+            "cmd_t": "~/set",
+            "name": "Plug",
+            "dev": {"ids": ["s4"], "name": "Plug"},
+        },
+    )
     assert "govee/s4/state" in reg.state_topics()
 
 
@@ -184,9 +221,17 @@ def test_a_snapshot_round_trips_through_load():
     """The registry is persisted so a restart does not lose every entity until the
     bridge happens to re-announce."""
     reg = Registry()
-    reg.add_config("switch", "obj", {
-        "~": "govee/s5", "stat_t": "~/state", "cmd_t": "~/set",
-        "name": "Plug", "dev": {"ids": ["s5"], "name": "Plug"}})
+    reg.add_config(
+        "switch",
+        "obj",
+        {
+            "~": "govee/s5",
+            "stat_t": "~/state",
+            "cmd_t": "~/set",
+            "name": "Plug",
+            "dev": {"ids": ["s5"], "name": "Plug"},
+        },
+    )
     snap = reg.snapshot()
 
     restored = Registry()

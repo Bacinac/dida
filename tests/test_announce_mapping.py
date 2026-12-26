@@ -9,6 +9,7 @@ The chunking is the part with history. translate_tts rejects a query longer than
 refused, and SILENTLY never spoken — the one length of message you most want
 spoken aloud (a full alarm sentence) was the one that could not be.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -19,8 +20,14 @@ from dida_core import Command, CommandRejected
 
 
 def cmd(entity_id, command="say", capability="announce", source="user:marko", **args):
-    return Command(entity_id=entity_id, capability=capability, command=command,
-                   ts_ns=1, args=args, source=source)
+    return Command(
+        entity_id=entity_id,
+        capability=capability,
+        command=command,
+        ts_ns=1,
+        args=args,
+        source=source,
+    )
 
 
 def _adapter(targets=None):
@@ -47,12 +54,13 @@ def _adapter(targets=None):
 
 # --- chunking: the bug this logic exists for ---------------------------------
 
+
 def test_a_short_announcement_is_one_clip():
     assert _tts_chunks("Vrata su otvorena") == ["Vrata su otvorena"]
 
 
 def test_a_long_announcement_is_split_instead_of_silently_refused():
-    text = " ".join(["riječ"] * 80)          # ~480 chars
+    text = " ".join(["riječ"] * 80)  # ~480 chars
     chunks = _tts_chunks(text)
     assert len(chunks) > 1
     assert all(len(c) <= _TTS_LIMIT for c in chunks), "every clip fits the endpoint's limit"
@@ -83,17 +91,23 @@ def test_chunking_never_returns_an_empty_list():
 
 # --- targets ------------------------------------------------------------------
 
+
 def test_targets_use_EQUALS_because_speaker_ids_contain_a_colon():
     assert _parse_targets("kitchen=cast:kitchen_speaker,bed=dlna:zen") == {
-        "announce:kitchen": "cast:kitchen_speaker", "announce:bed": "dlna:zen"}
+        "announce:kitchen": "cast:kitchen_speaker",
+        "announce:bed": "dlna:zen",
+    }
 
 
 def test_a_malformed_target_is_skipped_not_crashed():
     assert _parse_targets("a=cast:x,,junk,=y,z=,b=cast:w") == {
-        "announce:a": "cast:x", "announce:b": "cast:w"}
+        "announce:a": "cast:x",
+        "announce:b": "cast:w",
+    }
 
 
 # --- routing ------------------------------------------------------------------
+
 
 @pytest.mark.asyncio
 async def test_a_say_reaches_its_speaker_with_the_configured_language():
@@ -126,6 +140,7 @@ async def test_the_INITIATOR_is_propagated_not_the_relay():
     is worse than none: it reports coverage of a claim it never checks. The audit
     trail must keep WHO asked, not the relay that carried it.
     """
+
     class StubBus:
         def __init__(self):
             self.commands = []
@@ -149,16 +164,23 @@ async def test_the_INITIATOR_is_propagated_not_the_relay():
 async def test_a_speaker_that_would_take_what_plays_is_not_offered():
     class StubBroker:
         async def call(self, op, **kw):
-            return [{"entity_id": e, "friendly": n} for e, n in (
-                ("cast:kitchen", "Kitchen"), ("heos:marantz", "Marantz"),
-                ("opus:dac", "iFi"), ("opus:tv", "OPUS TV"))]
+            return [
+                {"entity_id": e, "friendly": n}
+                for e, n in (
+                    ("cast:kitchen", "Kitchen"),
+                    ("heos:marantz", "Marantz"),
+                    ("opus:dac", "iFi"),
+                    ("opus:tv", "OPUS TV"),
+                )
+            ]
 
     a = AnnounceAdapter()
     a.broker = StubBroker()
     a._explicit = {}
     found = {speaker: aid for aid, speaker, _f in await a._discover_speakers()}
-    assert found == {"cast:kitchen": "announce:kitchen", "opus:dac": "announce:ifi"}, \
+    assert found == {"cast:kitchen": "announce:kitchen", "opus:dac": "announce:ifi"}, (
         "HEOS switches the amplifier off what feeds it; OPUS's television would lose its programme"
+    )
 
 
 @pytest.mark.asyncio
@@ -177,15 +199,22 @@ async def test_a_long_announcement_plays_its_clips_IN_ORDER():
 
 @pytest.mark.asyncio
 async def test_all_speaks_on_every_speaker_once():
-    a = _adapter({"announce:kitchen": "cast:kitchen", "announce:bedroom": "cast:bedroom",
-                  "announce:alias": "cast:kitchen"})
+    a = _adapter(
+        {
+            "announce:kitchen": "cast:kitchen",
+            "announce:bedroom": "cast:bedroom",
+            "announce:alias": "cast:kitchen",
+        }
+    )
     await a.handle_command(cmd("announce:all", text="Dim u kuhinji"))
-    assert sorted(s for s, _l, _c, _src in a.played) == ["cast:bedroom", "cast:kitchen"], \
+    assert sorted(s for s, _l, _c, _src in a.played) == ["cast:bedroom", "cast:kitchen"], (
         "every distinct speaker hears it, a speaker behind two names only once"
+    )
     assert a.states == [("announce:all", "Dim u kuhinji")]
 
 
 # --- the failures that must stay LOUD or harmless ------------------------------
+
 
 @pytest.mark.asyncio
 async def test_an_unroutable_announcement_is_rejected_not_swallowed():

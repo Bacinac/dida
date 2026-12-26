@@ -19,6 +19,7 @@ Result lands in `app_settings.lan_status = {address, hostname, interfaces: [{ifa
 address (CIDR), mac, lan, default_route}]}`; the API serves it and Settings → Network
 shows it read-only.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -99,13 +100,15 @@ def _probe(address: str) -> dict:
         if not ip:
             continue
         mask = _ioctl_ipv4(name, _SIOCGIFNETMASK) or "0.0.0.0"
-        interfaces.append({
-            "iface": name,
-            "address": str(ipaddress.ip_interface(f"{ip}/{mask}")),
-            "mac": _mac(name),
-            "lan": bool(address) and ip == address,
-            "default_route": name in default,
-        })
+        interfaces.append(
+            {
+                "iface": name,
+                "address": str(ipaddress.ip_interface(f"{ip}/{mask}")),
+                "mac": _mac(name),
+                "lan": bool(address) and ip == address,
+                "default_route": name in default,
+            }
+        )
     interfaces.sort(key=lambda i: not i["lan"])
     return {"address": address, "hostname": _hostname(), "interfaces": interfaces}
 
@@ -127,11 +130,15 @@ async def main() -> None:
             if any(i["lan"] for i in status["interfaces"]):
                 log.info("lan_status: %s", status)
             elif status["address"]:
-                log.error("no interface holds lan_ip %s — set it in Settings → Network", status["address"])
+                log.error(
+                    "no interface holds lan_ip %s — set it in Settings → Network", status["address"]
+                )
             else:
                 log.error("lan_ip is not set — set it in Settings → Network")
             last = status
-        with contextlib.suppress(TimeoutError):  # wake early on SIGTERM instead of sleeping through it
+        with contextlib.suppress(
+            TimeoutError
+        ):  # wake early on SIGTERM instead of sleeping through it
             await asyncio.wait_for(stop.wait(), timeout=POLL)
     await pool.close()
     log.info("lanprobe shutting down")

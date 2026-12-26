@@ -35,8 +35,15 @@ from dida_adapter_cast.mapping import NAMESPACE, entity_id, read_media
 # Every cast device carries the same canonical media surface; screens add the
 # media_display marker the wall-panel picker filters on.
 _BASE_CAPS = [
-    "media_transport", "media_title", "media_artist", "media_album", "media_art",
-    "media_duration", "media_position", "volume", "mute",
+    "media_transport",
+    "media_title",
+    "media_artist",
+    "media_album",
+    "media_art",
+    "media_duration",
+    "media_position",
+    "volume",
+    "mute",
 ]
 
 log = logging.getLogger("dida.adapter.cast")
@@ -106,7 +113,9 @@ class CastAdapter:
         self._zconf = None
         self.broker = None  # set by the runner
         self._cfg: AdapterConfig | None = None
-        self._panel_unreachable = False  # edge-logged so a wedged panel isn't a traceback every cycle
+        self._panel_unreachable = (
+            False  # edge-logged so a wedged panel isn't a traceback every cycle
+        )
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
@@ -167,14 +176,27 @@ class CastAdapter:
         # the Google Home app MIGRATES the device instead of minting a duplicate,
         # and the device row is what reachability + the card group hang off.
         caps = list(_BASE_CAPS) + (["media_display"] if dev.is_display else [])
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=eid, adapter=NAMESPACE, name=name, capabilities=caps,
-            device=dev.dev_key, device_name=name, native_key=str(uuid),
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=eid,
+                adapter=NAMESPACE,
+                name=name,
+                capabilities=caps,
+                device=dev.dev_key,
+                device_name=name,
+                native_key=str(uuid),
+            )
+        )
         threading.Thread(target=self._connect, args=(dev,), daemon=True).start()
         self._update_badge()
-        log.info("discovered cast %r → %s (%s, cast_type=%s, display=%s)",
-                 name, eid, model_name, cast_type, dev.is_display)
+        log.info(
+            "discovered cast %r → %s (%s, cast_type=%s, display=%s)",
+            name,
+            eid,
+            model_name,
+            cast_type,
+            dev.is_display,
+        )
 
     def _connect(self, dev: CastDevice) -> None:  # worker thread
         # Badge counts CONNECTED sockets, not merely-discovered devices: a
@@ -199,8 +221,9 @@ class CastAdapter:
         if self._bus is None or self._reach.get(dev.uuid) == ok:
             return
         self._reach[dev.uuid] = ok
-        await set_reachable(self._bus, dev.dev_key, NAMESPACE, ok,
-                            detail="" if ok else "cast socket not connected")
+        await set_reachable(
+            self._bus, dev.dev_key, NAMESPACE, ok, detail="" if ok else "cast socket not connected"
+        )
 
     def _update_badge(self) -> None:
         total = len(self._devices)
@@ -248,7 +271,7 @@ class CastAdapter:
                 if self._cfg is not None:
                     await self._cfg.load()
                 await self._reconcile_connected()
-                eid = (self._cfg.get("panel_device").strip() if self._cfg else "")
+                eid = self._cfg.get("panel_device").strip() if self._cfg else ""
                 if eid:
                     await self._ensure_panel(eid)
             except asyncio.CancelledError:
@@ -289,7 +312,8 @@ class CastAdapter:
             if await self._panel_is_dead(dev):
                 log.warning(
                     "cast: wall panel %s has not checked in for >%ds — dropping DashCast to re-cast",
-                    eid, _PANEL_STALE_S,
+                    eid,
+                    _PANEL_STALE_S,
                 )
                 # DashCast can't reload a page it loaded top-level (the receiver
                 # message has no listener left), so recovery means quitting to the
@@ -310,6 +334,7 @@ class CastAdapter:
         # every cycle. pychromecast's own reconnect loop picks the device back
         # up once its receiver returns (e.g. after a power-cycle).
         from pychromecast.error import NotConnected
+
         try:
             await asyncio.to_thread(self._cast_panel, dev, url)
         except NotConnected as exc:
@@ -347,7 +372,9 @@ class CastAdapter:
     async def _stamp_panel_seen(self) -> None:
         if self.broker is None:
             return
-        await self.broker.call("set_setting", key="panel_seen_at", value=datetime.now(UTC).isoformat())
+        await self.broker.call(
+            "set_setting", key="panel_seen_at", value=datetime.now(UTC).isoformat()
+        )
 
     async def _panel_url(self) -> str | None:
         # The kiosk pulls its page, its camera MJPEG and its whole photo slideshow
@@ -412,9 +439,8 @@ class CastAdapter:
             base_pos, base_mono = dev.pos_base
             expected = base_pos + (mono - base_mono)
         publish = (
-            (expected is None and (dev.last.get("media_position") != pos or transport == "playing"))
-            or (expected is not None and abs(pos - expected) > 3)
-        )
+            expected is None and (dev.last.get("media_position") != pos or transport == "playing")
+        ) or (expected is not None and abs(pos - expected) > 3)
         if publish:
             dev.last["media_position"] = pos
             dev.pos_base = (pos, mono)
@@ -444,8 +470,9 @@ class CastAdapter:
                 dev.last["mute"] = m
                 await self._publish(dev, "mute", m)
 
-    async def _publish(self, dev: CastDevice, capability: str, value: object,
-                       *, category: str = "control") -> None:
+    async def _publish(
+        self, dev: CastDevice, capability: str, value: object, *, category: str = "control"
+    ) -> None:
         assert self._bus is not None
         await self._bus.publish_state(
             StateUpdate(
@@ -496,8 +523,13 @@ class CastAdapter:
         mc = dev.cc.media_controller
         if cmd == "play_pause":
             cmd = "pause" if dev.last.get("media_transport") == "playing" else "play"
-        simple = {"play": mc.play, "pause": mc.pause, "stop": mc.stop,
-                  "next": mc.queue_next, "previous": mc.queue_prev}
+        simple = {
+            "play": mc.play,
+            "pause": mc.pause,
+            "stop": mc.stop,
+            "next": mc.queue_next,
+            "previous": mc.queue_prev,
+        }
         if cmd in simple:
             simple[cmd]()
         elif cmd == "play_media":

@@ -52,8 +52,10 @@ DESC = {"snapshot": "http://cam.local/snap.jpg"}
 def configured(monkeypatch):
     """The camera's location admits its host; confinement itself is pinned in
     test_api_camera_auth."""
+
     async def _bases(pool, entity_id, desc, *, refresh=False):
         return ("http://cam.local",)
+
     monkeypatch.setattr(mod, "_allowed_bases", _bases)
 
 
@@ -66,8 +68,10 @@ def snapdir(monkeypatch, tmp_path):
 @pytest.fixture
 def upstream(monkeypatch):
     """A camera that answers with one frame."""
+
     async def _fetch(desc, url, pool, timeout_s=8.0):
         return type("R", (), {"status_code": 200, "content": b"\xff\xd8jpegbytes"})()
+
     monkeypatch.setattr(mod, "_fetch_upstream", _fetch)
 
 
@@ -77,8 +81,14 @@ def upstream(monkeypatch):
 def test_the_name_cannot_reach_outside_the_snapshot_directory():
     """`_SNAP_DIR / name` is a path join. Anything that escapes it turns an
     unauthenticated route into a file reader for the api container."""
-    for name in ("../../etc/passwd", "../secrets.jpg", "/etc/passwd",
-                 "a/../../b.jpg", "..jpg", "....jpg"):
+    for name in (
+        "../../etc/passwd",
+        "../secrets.jpg",
+        "/etc/passwd",
+        "a/../../b.jpg",
+        "..jpg",
+        "....jpg",
+    ):
         assert not mod._SNAP_NAME_RE.match(name), f"{name!r} would be joined onto /state"
 
 
@@ -95,6 +105,7 @@ def test_a_name_that_is_too_short_to_be_random_is_refused():
 def test_the_minted_name_matches_what_the_reader_accepts():
     """Writer and reader have to agree, or the frames exist and 404."""
     import secrets as pysecrets
+
     for _ in range(20):
         assert mod._SNAP_NAME_RE.match(f"{pysecrets.token_urlsafe(24)}.jpg")
 
@@ -103,8 +114,9 @@ def test_the_name_is_minted_from_a_cryptographic_source():
     """The URL is the only thing protecting the frame. A counter or a timestamp
     would make yesterday's doorbell picture enumerable."""
     import pathlib
+
     src = pathlib.Path(mod.__file__).read_text()
-    mint = src[src.index("async def mint_snapshot"):src.index("SNAP_CTL")]
+    mint = src[src.index("async def mint_snapshot") : src.index("SNAP_CTL")]
     assert "secrets.token_urlsafe" in mint
     assert re.search(r"token_urlsafe\((\d+)\)", mint)
     assert int(re.search(r"token_urlsafe\((\d+)\)", mint).group(1)) >= 16
@@ -146,6 +158,7 @@ async def test_expiry_is_enforced_on_READ_not_only_by_the_sweeper(snapdir):
     link that should have died at 24 hours keeps working — "valid for a day"
     silently becomes "valid until someone takes a picture"."""
     import os
+
     f = snapdir / "abcdefghijklmnopqrst.jpg"
     f.write_bytes(b"jpeg")
     old = time.time() - mod._SNAP_TTL_S - 60
@@ -159,6 +172,7 @@ async def test_an_expired_frame_is_deleted_when_it_is_asked_for(snapdir):
     """Refusing to serve it while leaving it on disk keeps a picture of the house
     in /state indefinitely."""
     import os
+
     f = snapdir / "abcdefghijklmnopqrst.jpg"
     f.write_bytes(b"jpeg")
     old = time.time() - mod._SNAP_TTL_S - 60
@@ -172,6 +186,7 @@ async def test_a_frame_inside_its_window_survives(snapdir):
     """The guard must not be so eager that a notification opened an hour later
     shows a broken image."""
     import os
+
     f = snapdir / "abcdefghijklmnopqrst.jpg"
     f.write_bytes(b"jpeg")
     recent = time.time() - 3600
@@ -184,6 +199,7 @@ async def test_a_frame_inside_its_window_survives(snapdir):
 
 def test_the_sweeper_removes_only_what_has_expired(snapdir):
     import os
+
     keep = snapdir / "keep0123456789abcdef.jpg"
     drop = snapdir / "drop0123456789abcdef.jpg"
     for f in (keep, drop):
@@ -197,6 +213,7 @@ def test_the_sweeper_removes_only_what_has_expired(snapdir):
 def test_the_sweeper_touches_nothing_that_is_not_a_frame(snapdir):
     """`/state` is a mount an operator can repoint."""
     import os
+
     other = snapdir / "notes.txt"
     other.write_bytes(b"x")
     old = time.time() - mod._SNAP_TTL_S - 60
@@ -249,8 +266,10 @@ async def test_a_descriptor_that_is_not_json_mints_nothing(snapdir, upstream):
 async def test_an_unreachable_camera_does_not_stop_the_notification(snapdir, monkeypatch):
     """The whole reason every path here returns None: a doorbell notification
     without its picture still has to go out."""
+
     async def _boom(desc, url, pool, timeout_s=8.0):
         raise HTTPException(502, "camera unreachable")
+
     monkeypatch.setattr(mod, "_fetch_upstream", _boom)
     pool = _Pool({"baba:gate": json.dumps(DESC)})
     assert await mod.mint_snapshot(_App(pool), "baba:gate") is None
@@ -259,8 +278,10 @@ async def test_an_unreachable_camera_does_not_stop_the_notification(snapdir, mon
 async def test_an_empty_response_body_mints_nothing(snapdir, monkeypatch):
     """A zero-byte frame written to disk becomes a notification with a broken
     image, which reads as a broken camera rather than a slow one."""
+
     async def _empty(desc, url, pool, timeout_s=8.0):
         return type("R", (), {"status_code": 200, "content": b""})()
+
     monkeypatch.setattr(mod, "_fetch_upstream", _empty)
     pool = _Pool({"baba:gate": json.dumps(DESC)})
     assert await mod.mint_snapshot(_App(pool), "baba:gate") is None
@@ -269,6 +290,7 @@ async def test_an_empty_response_body_mints_nothing(snapdir, monkeypatch):
 async def test_an_error_status_mints_nothing(snapdir, monkeypatch):
     async def _err(desc, url, pool, timeout_s=8.0):
         return type("R", (), {"status_code": 401, "content": b"nope"})()
+
     monkeypatch.setattr(mod, "_fetch_upstream", _err)
     pool = _Pool({"baba:gate": json.dumps(DESC)})
     assert await mod.mint_snapshot(_App(pool), "baba:gate") is None

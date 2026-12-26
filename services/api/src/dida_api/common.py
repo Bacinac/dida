@@ -36,7 +36,7 @@ def as_list(v: object) -> list:
     if isinstance(v, (str, bytes, bytearray)):
         try:
             return json.loads(v) or []
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return []
     return []
 
@@ -58,7 +58,9 @@ async def stored_api_key(pool, name: str) -> str | None:
     try:
         return decrypt_secret(os.environ.get("DIDA_SECRET_KEY", ""), enc, raise_on_error=True)
     except ConfigDecryptError:
-        log.error("%s is undecryptable (key rotated or value corrupt) — re-enter it in Settings", name)
+        log.error(
+            "%s is undecryptable (key rotated or value corrupt) — re-enter it in Settings", name
+        )
         return None
 
 
@@ -75,6 +77,6 @@ async def vlan_networks(pool):
             addr = s.get("address") or ""
             if "/" in addr:
                 out.append((str(vid), ipaddress.ip_interface(addr).network))
-    except (AttributeError, ValueError):
+    except AttributeError, ValueError:
         pass
     return out

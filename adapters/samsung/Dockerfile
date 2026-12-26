@@ -1,4 +1,5 @@
 # Samsung appliances adapter: thin layer on dida/base (smartthings-local for CoAP over DTLS).
+# hadolint ignore=DL3007
 FROM dida/base:latest AS base
 
 WORKDIR /app

@@ -3,6 +3,7 @@
 No DB/NATS: a fake pool answers the entity query and records the writes to
 manual_overrides; a fake bus records commands and journal events.
 """
+
 import asyncio
 import time
 
@@ -41,12 +42,27 @@ class Pool:
             return [{"entity_id": e, "since": s} for e, s in self.held.items()]
         if "FROM entities" in sql:
             return [
-                {"entity_id": LIGHT, "area_id": 1, "device_type": "light",
-                 "capabilities": ["on_off", "brightness"], "hidden_caps": []},
-                {"entity_id": FP2, "area_id": 1, "device_type": "sensor",
-                 "capabilities": ["occupancy"], "hidden_caps": []},
-                {"entity_id": DARK, "area_id": 2, "device_type": "light",
-                 "capabilities": ["on_off"], "hidden_caps": []},
+                {
+                    "entity_id": LIGHT,
+                    "area_id": 1,
+                    "device_type": "light",
+                    "capabilities": ["on_off", "brightness"],
+                    "hidden_caps": [],
+                },
+                {
+                    "entity_id": FP2,
+                    "area_id": 1,
+                    "device_type": "sensor",
+                    "capabilities": ["occupancy"],
+                    "hidden_caps": [],
+                },
+                {
+                    "entity_id": DARK,
+                    "area_id": 2,
+                    "device_type": "light",
+                    "capabilities": ["on_off"],
+                    "hidden_caps": [],
+                },
             ]
         return []
 
@@ -110,9 +126,15 @@ async def test_the_hold_blocks_only_turning_off():
     await mo.on_state(LIGHT, "on_off", False, True, True)
     on = {(LIGHT, "on_off"): True}
     assert mo.holds(Command(entity_id=LIGHT, capability="on_off", command="toggle", ts_ns=0), on)
-    assert not mo.holds(Command(entity_id=LIGHT, capability="on_off", command="turn_on", ts_ns=0), on)
-    assert not mo.holds(Command(entity_id=LIGHT, capability="brightness", command="set",
-                                args={"value": 20}, ts_ns=0), on)
+    assert not mo.holds(
+        Command(entity_id=LIGHT, capability="on_off", command="turn_on", ts_ns=0), on
+    )
+    assert not mo.holds(
+        Command(
+            entity_id=LIGHT, capability="brightness", command="set", args={"value": 20}, ts_ns=0
+        ),
+        on,
+    )
 
 
 async def test_turning_the_light_off_ends_the_hold():
@@ -208,7 +230,9 @@ async def _engine():
 
 def upd(eid, cap, val):
     now = time.time_ns()
-    return StateUpdate(entity_id=eid, capability=cap, value=val, adapter="test", ts_ns=now, received_ns=now)
+    return StateUpdate(
+        entity_id=eid, capability=cap, value=val, adapter="test", ts_ns=now, received_ns=now
+    )
 
 
 async def test_a_rule_does_not_turn_off_a_light_held_by_hand():
@@ -222,7 +246,9 @@ async def test_a_rule_does_not_turn_off_a_light_held_by_hand():
 
 async def test_the_same_rule_turns_it_off_once_a_rule_switched_it_on():
     eng, _ = await _engine()
-    eng._manual.note_command(Command(entity_id=LIGHT, capability="on_off", command="turn_on", ts_ns=0))
+    eng._manual.note_command(
+        Command(entity_id=LIGHT, capability="on_off", command="turn_on", ts_ns=0)
+    )
     await eng.on_event(upd(LIGHT, "on_off", True))
     await eng.on_event(upd(FP2, "occupancy", False))
     await asyncio.sleep(0.02)

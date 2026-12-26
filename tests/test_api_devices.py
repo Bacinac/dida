@@ -15,6 +15,7 @@ Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import asyncio
 
 import asyncpg
@@ -47,7 +48,9 @@ class StubBus:
 
 
 async def _cleanup(pool):
-    await pool.execute("DELETE FROM entities WHERE entity_id LIKE 'zztest:%' OR device_key = 'zztest:device'")
+    await pool.execute(
+        "DELETE FROM entities WHERE entity_id LIKE 'zztest:%' OR device_key = 'zztest:device'"
+    )
     await pool.execute("DELETE FROM devices WHERE device_key = 'zztest:device'")
     await pool.execute("DELETE FROM removed_devices WHERE key = 'zztest:device'")
     await pool.execute("DELETE FROM areas WHERE name = 'zztest_room'")
@@ -59,12 +62,17 @@ async def test_devices_crud():
     await apply_migrations(pool, "db/migrations")
     await _cleanup(pool)
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('devsadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('devsadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
-    area_id = await pool.fetchval("INSERT INTO areas (name, kind) VALUES ('zztest_room', 'other') RETURNING id")
+    area_id = await pool.fetchval(
+        "INSERT INTO areas (name, kind) VALUES ('zztest_room', 'other') RETURNING id"
+    )
     # A grouped device: a `devices` row (as the engine would create it) plus one
     # entity carrying its device_key, so the adapter/area/type lookups resolve.
-    await pool.execute("INSERT INTO devices (device_key, adapter, name) VALUES ('zztest:device', 'mqtt', 'Auto Lamp')")
+    await pool.execute(
+        "INSERT INTO devices (device_key, adapter, name) VALUES ('zztest:device', 'mqtt', 'Auto Lamp')"
+    )
     await pool.execute(
         "INSERT INTO entities (entity_id, adapter, device_key) VALUES ('zztest:device:sw', 'mqtt', 'zztest:device')"
     )
@@ -94,13 +102,17 @@ async def test_devices_crud():
         # room edit → writes through to every entity sharing the device_key
         r = await c.patch("/devices/zztest:device", json={"area_id": area_id})
         assert r.status_code == 200
-        got = await pool.fetchval("SELECT area_id FROM entities WHERE entity_id = 'zztest:device:sw'")
+        got = await pool.fetchval(
+            "SELECT area_id FROM entities WHERE entity_id = 'zztest:device:sw'"
+        )
         assert got == area_id, "room persisted on the device's entity"
 
         # device_type edit → same fan-out, validated against the canonical vocabulary
         r = await c.patch("/devices/zztest:device", json={"device_type": "light"})
         assert r.status_code == 200
-        got = await pool.fetchval("SELECT device_type FROM entities WHERE entity_id = 'zztest:device:sw'")
+        got = await pool.fetchval(
+            "SELECT device_type FROM entities WHERE entity_id = 'zztest:device:sw'"
+        )
         assert got == "light", "device_type persisted"
 
         r = await c.patch("/devices/zztest:device", json={"device_type": "not-a-real-type"})
@@ -118,12 +130,18 @@ async def test_devices_crud():
         # remove: blocks the key, tells the engine to forget it, deletes entities + devices
         r = await c.delete("/devices/zztest:device")
         assert r.status_code == 204
-        blocked = await pool.fetchval("SELECT adapter FROM removed_devices WHERE key = 'zztest:device'")
+        blocked = await pool.fetchval(
+            "SELECT adapter FROM removed_devices WHERE key = 'zztest:device'"
+        )
         assert blocked == "mqtt", "the key is blocked on the engine with its adapter"
-        remaining = await pool.fetchval("SELECT count(*) FROM entities WHERE device_key = 'zztest:device'")
+        remaining = await pool.fetchval(
+            "SELECT count(*) FROM entities WHERE device_key = 'zztest:device'"
+        )
         assert remaining == 0, "its entities are gone"
         r = await c.get("/devices")
-        assert not any(d["device_key"] == "zztest:device" for d in r.json()), "removed device is gone from the list"
+        assert not any(d["device_key"] == "zztest:device" for d in r.json()), (
+            "removed device is gone from the list"
+        )
 
         # restore: the block list is the only place a removed device is still
         # visible, and lifting it must both drop the row and tell the engine —
@@ -137,19 +155,24 @@ async def test_devices_crud():
         r = await c.delete("/devices/removed/zztest:device")
         assert r.status_code == 204
         assert appmod.app.state.bus.nc.published[-1] == (
-            "dida.engine.restore", msgspec.msgpack.encode(DeviceRestored("zztest:device", "mqtt"))
+            "dida.engine.restore",
+            msgspec.msgpack.encode(DeviceRestored("zztest:device", "mqtt")),
         ), "the engine is told, with the adapter it must ask to announce the device again"
-        assert await pool.fetchval(
-            "SELECT count(*) FROM removed_devices WHERE key = 'zztest:device'"
-        ) == 0, "the tombstone is gone"
-        assert not any(d["key"] == "zztest:device" for d in (await c.get("/devices/removed")).json())
+        assert (
+            await pool.fetchval("SELECT count(*) FROM removed_devices WHERE key = 'zztest:device'")
+            == 0
+        ), "the tombstone is gone"
+        assert not any(
+            d["key"] == "zztest:device" for d in (await c.get("/devices/removed")).json()
+        )
 
         # Nothing is re-created here: the device comes back only when its adapter
         # announces it again. Asserting that keeps a future "helpful" resurrect
         # from sneaking in — it would fabricate a device the adapter may not have.
-        assert await pool.fetchval(
-            "SELECT count(*) FROM entities WHERE device_key = 'zztest:device'"
-        ) == 0, "restore lifts the block, it does not invent the device"
+        assert (
+            await pool.fetchval("SELECT count(*) FROM entities WHERE device_key = 'zztest:device'")
+            == 0
+        ), "restore lifts the block, it does not invent the device"
 
         r = await c.delete("/devices/removed/zztest:device")
         assert r.status_code == 404, "restoring something that isn't blocked is 404"
@@ -171,19 +194,31 @@ _STATE_FIRST = (
 async def _seed_race(pool):
     await pool.execute("DELETE FROM entities WHERE device_key = $1", RACE)
     await pool.execute("DELETE FROM devices WHERE device_key = $1", RACE)
-    await pool.execute("INSERT INTO devices (device_key, adapter, name) VALUES ($1, 'cast', 'Race')", RACE)
+    await pool.execute(
+        "INSERT INTO devices (device_key, adapter, name) VALUES ($1, 'cast', 'Race')", RACE
+    )
     for eid in (f"{RACE}:a", f"{RACE}:b"):
-        await pool.execute("INSERT INTO entities (entity_id, adapter, device_key) VALUES ($1, 'cast', $2)", eid, RACE)
         await pool.execute(
-            "INSERT INTO current_state (entity_id, capability, value) VALUES ($1, 'on_off', 'true')", eid)
+            "INSERT INTO entities (entity_id, adapter, device_key) VALUES ($1, 'cast', $2)",
+            eid,
+            RACE,
+        )
+        await pool.execute(
+            "INSERT INTO current_state (entity_id, capability, value) VALUES ($1, 'on_off', 'true')",
+            eid,
+        )
 
 
 async def _wait_until_blocked(pool, pid):
     for _ in range(300):
-        if await pool.fetchval("SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = $1", pid):
+        if await pool.fetchval(
+            "SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = $1", pid
+        ):
             return
         await asyncio.sleep(0.01)
-    raise AssertionError("the engine's delete never blocked, so the interleaving was not reproduced")
+    raise AssertionError(
+        "the engine's delete never blocked, so the interleaving was not reproduced"
+    )
 
 
 async def _race(pool, api_steps, engine_sql):
@@ -225,7 +260,9 @@ async def test_the_old_remove_order_deadlocks_against_forget():
     pool = await _race_pool()
     try:
         errors = await _race(pool, [_STATE_FIRST, _PLAIN_ENTITIES], _PLAIN_ENTITIES)
-        assert len(errors) == 1, "state-first locking must deadlock against the engine's entity delete"
+        assert len(errors) == 1, (
+            "state-first locking must deadlock against the engine's entity delete"
+        )
     finally:
         await pool.execute("DELETE FROM entities WHERE device_key = $1", RACE)
         await pool.execute("DELETE FROM devices WHERE device_key = $1", RACE)
@@ -238,9 +275,12 @@ async def test_remove_and_forget_together_cannot_deadlock():
         errors = await _race(pool, [DELETE_DEVICE_ENTITIES], DELETE_DEVICE_ENTITIES)
         assert errors == []
         assert await pool.fetchval("SELECT count(*) FROM entities WHERE device_key = $1", RACE) == 0
-        assert await pool.fetchval(
-            "SELECT count(*) FROM current_state WHERE entity_id LIKE $1", f"{RACE}:%") == 0, \
-            "current_state goes with its entity through the cascade"
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM current_state WHERE entity_id LIKE $1", f"{RACE}:%"
+            )
+            == 0
+        ), "current_state goes with its entity through the cascade"
     finally:
         await pool.execute("DELETE FROM entities WHERE device_key = $1", RACE)
         await pool.execute("DELETE FROM devices WHERE device_key = $1", RACE)

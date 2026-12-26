@@ -49,10 +49,15 @@ def test_entities_inside_an_OR_group_are_found():
 
 
 def test_entities_nested_TWO_groups_deep_are_found():
-    tree = [Condition(kind="and", conditions=[
-        Condition(kind="or", conditions=[_leaf("mqtt:a"), _leaf("mqtt:b")]),
-        Condition(kind="not", conditions=[_leaf("mqtt:c")]),
-    ])]
+    tree = [
+        Condition(
+            kind="and",
+            conditions=[
+                Condition(kind="or", conditions=[_leaf("mqtt:a"), _leaf("mqtt:b")]),
+                Condition(kind="not", conditions=[_leaf("mqtt:c")]),
+            ],
+        )
+    ]
     assert set(_condition_entities(tree)) == {"mqtt:a", "mqtt:b", "mqtt:c"}
 
 
@@ -75,47 +80,73 @@ def test_a_group_with_no_entity_contributes_nothing():
 # which made every branch silently unmet — the tests failed immediately, which is
 # the difference between a wrong fixture and a wrong fixture that still passes.
 def _helper(branches, default=None, entity_id="helper:test"):
-    return Helper(entity_id, "Test", "boolean",
-                  {"branches": branches, "default": default})
+    return Helper(entity_id, "Test", "boolean", {"branches": branches, "default": default})
 
 
 def test_the_FIRST_matching_branch_wins():
     """Order is the author's intent — evaluating them all and taking the last would
     invert every helper written as most-specific-first."""
-    h = _helper([
-        {"conditions": [{"entity_id": "mqtt:a", "capability": "on_off",
-                         "op": "==", "value": True}], "value": "first"},
-        {"conditions": [], "value": "catch-all"},
-    ], default="fallback")
+    h = _helper(
+        [
+            {
+                "conditions": [
+                    {"entity_id": "mqtt:a", "capability": "on_off", "op": "==", "value": True}
+                ],
+                "value": "first",
+            },
+            {"conditions": [], "value": "catch-all"},
+        ],
+        default="fallback",
+    )
     assert h.compute({("mqtt:a", "on_off"): True}) == "first"
 
 
 def test_a_branch_whose_conditions_fail_is_skipped():
-    h = _helper([
-        {"conditions": [{"entity_id": "mqtt:a", "capability": "on_off",
-                         "op": "==", "value": True}], "value": "on"},
-        {"conditions": [], "value": "catch-all"},
-    ], default="fallback")
+    h = _helper(
+        [
+            {
+                "conditions": [
+                    {"entity_id": "mqtt:a", "capability": "on_off", "op": "==", "value": True}
+                ],
+                "value": "on",
+            },
+            {"conditions": [], "value": "catch-all"},
+        ],
+        default="fallback",
+    )
     assert h.compute({("mqtt:a", "on_off"): False}) == "catch-all"
 
 
 def test_with_no_branch_matching_the_DEFAULT_is_used():
     """Not None: a helper that goes null mid-evaluation takes every rule reading it
     down with it."""
-    h = _helper([
-        {"conditions": [{"entity_id": "mqtt:a", "capability": "on_off",
-                         "op": "==", "value": True}], "value": "on"},
-    ], default="fallback")
+    h = _helper(
+        [
+            {
+                "conditions": [
+                    {"entity_id": "mqtt:a", "capability": "on_off", "op": "==", "value": True}
+                ],
+                "value": "on",
+            },
+        ],
+        default="fallback",
+    )
     assert h.compute({("mqtt:a", "on_off"): False}) == "fallback"
 
 
 def test_a_branch_needs_ALL_its_conditions(rig=None):
-    h = _helper([
-        {"conditions": [
-            {"entity_id": "mqtt:a", "capability": "on_off", "op": "==", "value": True},
-            {"entity_id": "mqtt:b", "capability": "on_off", "op": "==", "value": True},
-        ], "value": "both"},
-    ], default="no")
+    h = _helper(
+        [
+            {
+                "conditions": [
+                    {"entity_id": "mqtt:a", "capability": "on_off", "op": "==", "value": True},
+                    {"entity_id": "mqtt:b", "capability": "on_off", "op": "==", "value": True},
+                ],
+                "value": "both",
+            },
+        ],
+        default="no",
+    )
     assert h.compute({("mqtt:a", "on_off"): True, ("mqtt:b", "on_off"): False}) == "no"
     assert h.compute({("mqtt:a", "on_off"): True, ("mqtt:b", "on_off"): True}) == "both"
 
@@ -124,14 +155,32 @@ def test_the_helpers_INPUTS_cover_every_status_it_reads():
     """Inputs decide what the engine subscribes to. A status missing from this set
     means the helper never recomputes when it changes — it holds a stale value
     forever, and nothing reports a fault."""
-    h = _helper([
-        {"conditions": [
-            {"kind": "or", "conditions": [
-                {"entity_id": "mqtt:a", "capability": "on_off", "op": "==", "value": True},
-                {"entity_id": "mqtt:b", "capability": "occupancy", "op": "==", "value": True},
-            ]},
-        ], "value": "yes"},
-    ])
+    h = _helper(
+        [
+            {
+                "conditions": [
+                    {
+                        "kind": "or",
+                        "conditions": [
+                            {
+                                "entity_id": "mqtt:a",
+                                "capability": "on_off",
+                                "op": "==",
+                                "value": True,
+                            },
+                            {
+                                "entity_id": "mqtt:b",
+                                "capability": "occupancy",
+                                "op": "==",
+                                "value": True,
+                            },
+                        ],
+                    },
+                ],
+                "value": "yes",
+            },
+        ]
+    )
     assert ("mqtt:a", "on_off") in h.inputs
     assert ("mqtt:b", "occupancy") in h.inputs
 
@@ -139,14 +188,12 @@ def test_the_helpers_INPUTS_cover_every_status_it_reads():
 def test_a_helper_that_reads_ANOTHER_computed_value_is_flagged():
     """Defense in depth: the API refuses this on write, but a definition inserted
     straight into the database would otherwise build a computation loop."""
-    h = Helper("helper:loop", "Loop", "boolean",
-               {"script": 'state("helper:other", "boolean")'})
+    h = Helper("helper:loop", "Loop", "boolean", {"script": 'state("helper:other", "boolean")'})
     assert h.bad_ref == "helper:other"
 
 
 def test_an_ordinary_reference_is_not_flagged():
-    h = Helper("helper:ok", "Ok", "boolean",
-               {"script": 'state("mqtt:kitchen", "occupancy")'})
+    h = Helper("helper:ok", "Ok", "boolean", {"script": 'state("mqtt:kitchen", "occupancy")'})
     assert h.bad_ref is None
 
 

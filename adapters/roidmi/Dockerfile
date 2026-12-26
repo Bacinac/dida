@@ -1,4 +1,5 @@
 # Roidmi adapter: thin layer on dida/base (which already has dida-core + cryptography).
+# hadolint ignore=DL3007
 FROM dida/base:latest AS base
 
 WORKDIR /app

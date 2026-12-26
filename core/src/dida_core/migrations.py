@@ -62,6 +62,7 @@ log = logging.getLogger("dida.migrations")
 class MigrationIntegrityError(RuntimeError):
     """An applied migration's content no longer matches what was applied."""
 
+
 # Arbitrary fixed key for pg_advisory_lock — shared by every service so they
 # serialise on the same lock. (Any constant works; this one is "DIDA" digits.)
 _LOCK_KEY = 3432_0001
@@ -119,7 +120,8 @@ async def apply_migrations(pool, migrations_dir: str | os.PathLike | None = None
                         # there is no way to learn what it said when it ran.
                         await conn.execute(
                             "UPDATE schema_migrations SET checksum = $2 WHERE version = $1",
-                            version, digest,
+                            version,
+                            digest,
                         )
                     elif recorded != digest:
                         raise MigrationIntegrityError(
@@ -139,7 +141,8 @@ async def apply_migrations(pool, migrations_dir: str | os.PathLike | None = None
                     await conn.execute(sql)
                     await conn.execute(
                         "INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)",
-                        version, digest,
+                        version,
+                        digest,
                     )
                 log.info("applied migration %s", version)
             await grant(conn)

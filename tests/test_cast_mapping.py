@@ -9,6 +9,7 @@ fallback for any state the vocabulary doesn't know), the _clean truthiness
 filter, and read_media's now-playing snapshot off a duck-typed MediaStatus
 stand-in (title/artist/album/art/duration, and what happens when they're absent).
 """
+
 from types import SimpleNamespace
 
 from dida_adapter_cast.mapping import _clean, entity_id, normalise_transport, read_media
@@ -16,7 +17,9 @@ from dida_adapter_cast.mapping import _clean, entity_id, normalise_transport, re
 
 # --- entity_id -----------------------------------------------------------
 def test_entity_id():
-    assert entity_id("Living Room Speaker") == "cast:living_room_speaker", "spaces -> underscores, lower-cased"
+    assert entity_id("Living Room Speaker") == "cast:living_room_speaker", (
+        "spaces -> underscores, lower-cased"
+    )
     assert entity_id("") == "cast:cast", "empty name falls back to the 'cast' default slug"
     assert entity_id(None) == "cast:cast", "None name falls back the same way as empty"
 
@@ -24,12 +27,15 @@ def test_entity_id():
 # --- normalise_transport ---------------------------------------------------
 def test_normalise_transport():
     assert normalise_transport("PLAYING") == "playing", "already-uppercase state maps directly"
-    assert normalise_transport("playing") == "playing", "lower-case input is upper-cased before lookup"
+    assert normalise_transport("playing") == "playing", (
+        "lower-case input is upper-cased before lookup"
+    )
     assert normalise_transport("BUFFERING") == "buffering", "buffering maps through"
     assert normalise_transport("UNKNOWN") == "idle", "explicit UNKNOWN state maps to idle"
     assert normalise_transport(None) == "idle", "no state at all -> idle"
-    assert normalise_transport("SOME_FUTURE_STATE") == "idle", \
+    assert normalise_transport("SOME_FUTURE_STATE") == "idle", (
         "an unrecognised state defaults to idle rather than raising or passing through"
+    )
 
 
 # --- _clean: display-string truthiness filter -------------------------------
@@ -70,8 +76,9 @@ def test_read_media_missing_fields():
         duration=None,
     )
     out = read_media(status)
-    assert out == {"media_transport": "idle", "media_duration": 0}, \
+    assert out == {"media_transport": "idle", "media_duration": 0}, (
         "absent/empty fields never publish a phantom capability; duration falls back to 0"
+    )
 
 
 def test_read_media_zero_duration_and_missing_art_url():

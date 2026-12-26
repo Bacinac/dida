@@ -11,6 +11,7 @@ is a test failure rather than a silent blind spot.
 The DB-backed half (tool dispatch, permissions, option catalogue) is
 tests/test_api_assistant.py.
 """
+
 import pytest
 from dida_core import CAPABILITIES, Access, command_vocabulary, readable_capabilities
 from fastapi import HTTPException
@@ -167,13 +168,16 @@ async def test_a_role_call_is_shaped_for_its_model_and_marks_the_key_used():
             touched.append(provider)
 
     await Llm(_Client(), "claude-sonnet-5-5", _Ai()).create(think=False, max_tokens=10, messages=[])
-    await Llm(_Client(), "claude-opus-5-5").create(think=True, effort="medium",
-                                                     schema={"type": "object"}, max_tokens=10, messages=[])
+    await Llm(_Client(), "claude-opus-5-5").create(
+        think=True, effort="medium", schema={"type": "object"}, max_tokens=10, messages=[]
+    )
     assert sent[0]["model"] == "claude-sonnet-5-5"
     assert sent[0]["thinking"] == {"type": "between_tools"}
     assert sent[1]["thinking"] == {"type": "adaptive"}
-    assert sent[1]["output_config"] == {"effort": "medium",
-                                        "format": {"type": "json_schema", "schema": {"type": "object"}}}
+    assert sent[1]["output_config"] == {
+        "effort": "medium",
+        "format": {"type": "json_schema", "schema": {"type": "object"}},
+    }
     assert touched == ["anthropic"]
 
 

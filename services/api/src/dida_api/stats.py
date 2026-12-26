@@ -19,8 +19,8 @@ from datetime import UTC, datetime
 
 log = logging.getLogger("dida.api.stats")
 
-MAX_DAYS = 400          # a year plus change, so year-over-year comparisons work
-MAX_POINTS = 200_000    # bound the transfer for a chatty entity
+MAX_DAYS = 400  # a year plus change, so year-over-year comparisons work
+MAX_POINTS = 200_000  # bound the transfer for a chatty entity
 
 #: Capabilities that are monotonic counters — their VALUE is a running total, so
 #: the number worth reporting is how much it grew, never the reading itself.
@@ -98,8 +98,12 @@ async def _runtime(ch, entity_id: str, capability: str, hours: int) -> dict | No
     raw = res.result_rows
     truncated = len(raw) >= MAX_POINTS
     if truncated:
-        log.warning("stats: %s/%s hit the %d-row cap — reporting the recent window only",
-                    entity_id, capability, MAX_POINTS)
+        log.warning(
+            "stats: %s/%s hit the %d-row cap — reporting the recent window only",
+            entity_id,
+            capability,
+            MAX_POINTS,
+        )
     rows: list[tuple[int, float]] = []
     for s, v in reversed(raw):
         v = float(v)

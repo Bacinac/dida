@@ -15,17 +15,20 @@ Run inside the api image (dida_core installed):
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_media_util.py"
 """
+
 from dida_core.media import icy_stream_title
 
 
 def test_icy_stream_title_malformed_url_is_fail_closed():
-    assert icy_stream_title("not-a-url") == "", \
+    assert icy_stream_title("not-a-url") == "", (
         "a URL with no recognizable scheme raises inside urlopen -> caught -> ''"
+    )
     assert icy_stream_title("") == "", "empty URL -> caught -> ''"
 
 
 def test_icy_stream_title_connection_refused_is_fail_closed():
     # Loopback + a privileged port nothing listens on: refused instantly, no
     # dependency on outbound internet access being available in the test env.
-    assert icy_stream_title("http://127.0.0.1:1/no-such-stream") == "", \
+    assert icy_stream_title("http://127.0.0.1:1/no-such-stream") == "", (
         "connection refused is swallowed -> '', never raises"
+    )

@@ -14,6 +14,7 @@ directly. The receiver's own auth rate limiter (module-level in
 dida_api.owntracks, capacity 5, separate from rate_limit.LOGIN and never reset
 between tests) is why this test only makes a handful of Basic-auth attempts.
 """
+
 import base64
 import time
 
@@ -62,14 +63,16 @@ async def test_owntracks_location_report():
     token = "zzot-test-token-0123456789abcdef"
     await pool.execute(
         "INSERT INTO users (username, password_hash, role, owntracks_token) VALUES ('zzotuser', $1, 'user', $2)",
-        "not-a-real-hash", token,
+        "not-a-real-hash",
+        token,
     )
     # A geofence sized around the reported fix, so the resolved zone is
     # deterministic regardless of any other zones already in the database.
     lat, lon = 45.327, 14.442
     await pool.execute(
         "INSERT INTO zones (name, latitude, longitude, radius_m) VALUES ('zztest_owntrack_zone', $1, $2, 50)",
-        lat, lon,
+        lat,
+        lon,
     )
 
     bus = StubBus()
@@ -79,12 +82,15 @@ async def test_owntracks_location_report():
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
         # no Authorization header at all -> 401, no limiter/DB hit
-        r = await c.post("/owntracks", json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon})
+        r = await c.post(
+            "/owntracks", json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon}
+        )
         assert r.status_code == 401, "a missing Authorization header is rejected"
 
         # well-formed Basic creds, wrong token -> 401, nothing published
         r = await c.post(
-            "/owntracks", json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon},
+            "/owntracks",
+            json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon},
             headers=_basic("zzotuser", "wrong-token"),
         )
         assert r.status_code == 401, "a bad location token is rejected"
@@ -93,7 +99,14 @@ async def test_owntracks_location_report():
         # valid Basic creds + a minimal OwnTracks location frame -> accepted
         r = await c.post(
             "/owntracks",
-            json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon, "acc": 10, "batt": 87},
+            json={
+                "_type": "location",
+                "tst": time.time(),
+                "lat": lat,
+                "lon": lon,
+                "acc": 10,
+                "batt": 87,
+            },
             headers=_basic("zzotuser", token),
         )
         assert r.status_code == 200, "a valid location report is accepted"
@@ -101,7 +114,9 @@ async def test_owntracks_location_report():
 
         published = {u.capability: u for u in bus.calls}
         assert published["location"].entity_id == "presence:zzotuser"
-        assert published["location"].value == "zztest_owntrack_zone", "the fix resolved to our geofence"
+        assert published["location"].value == "zztest_owntrack_zone", (
+            "the fix resolved to our geofence"
+        )
         assert published["latitude"].value == round(lat, 6)
         assert published["longitude"].value == round(lon, 6)
         assert published["battery"].value == 87.0
@@ -109,16 +124,21 @@ async def test_owntracks_location_report():
         # username matching is case-insensitive (phone keyboards auto-capitalize)
         bus.calls.clear()
         r = await c.post(
-            "/owntracks", json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon},
+            "/owntracks",
+            json={"_type": "location", "tst": time.time(), "lat": lat, "lon": lon},
             headers=_basic("ZZOtUser", token),
         )
         assert r.status_code == 200, "username match is case-insensitive"
-        assert bus.calls[0].entity_id == "presence:zzotuser", "resolves to the canonical stored username"
+        assert bus.calls[0].entity_id == "presence:zzotuser", (
+            "resolves to the canonical stored username"
+        )
 
         # a non-location frame (e.g. a phone's periodic 'waypoints' dump) is
         # acknowledged, not published
         bus.calls.clear()
-        r = await c.post("/owntracks", json={"_type": "waypoints"}, headers=_basic("zzotuser", token))
+        r = await c.post(
+            "/owntracks", json={"_type": "waypoints"}, headers=_basic("zzotuser", token)
+        )
         assert r.status_code == 200
         assert bus.calls == [], "a non-location frame is acknowledged, never published"
 

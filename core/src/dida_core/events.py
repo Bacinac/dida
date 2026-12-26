@@ -181,7 +181,7 @@ class EntityInfo(msgspec.Struct, frozen=True, omit_defaults=True):
     adapter: str
     capabilities: list[str] = []
     name: str | None = None
-    device: str | None = None       # grouping key (device_key), same as StateUpdate.device
+    device: str | None = None  # grouping key (device_key), same as StateUpdate.device
     device_name: str | None = None  # friendly name of the physical device (UI card header)
     device_type: str | None = None  # adapter-native type, for display of unmapped fields
     diagnostic: bool = False
@@ -239,9 +239,9 @@ class JournalEvent(msgspec.Struct, frozen=True, omit_defaults=True):
     device_key: str = ""
     # Who observed it: engine | automation | adapter:<name> | netmgr | api.
     source: str = ""
-    severity: str = "info"   # debug | info | notice | warning | error
+    severity: str = "info"  # debug | info | notice | warning | error
     message: str = ""
-    data: str = ""           # JSON detail; "" when the kind says it all
+    data: str = ""  # JSON detail; "" when the kind says it all
 
 
 class ReachabilityEvent(msgspec.Struct, frozen=True, omit_defaults=True):
@@ -258,7 +258,7 @@ class ReachabilityEvent(msgspec.Struct, frozen=True, omit_defaults=True):
     device_key: str
     adapter: str
     reachable: bool
-    detail: str = ""   # a short human reason when unreachable ("noise handshake", "MQTT offline")
+    detail: str = ""  # a short human reason when unreachable ("noise handshake", "MQTT offline")
 
 
 class LogRecord(msgspec.Struct, frozen=True, omit_defaults=True):
@@ -276,5 +276,5 @@ class LogRecord(msgspec.Struct, frozen=True, omit_defaults=True):
     level: str
     logger: str
     message: str
-    entity_id: str = ""   # only when the line is about a specific device
-    exc: str = ""         # formatted traceback, when there is one
+    entity_id: str = ""  # only when the line is about a specific device
+    exc: str = ""  # formatted traceback, when there is one

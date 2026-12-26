@@ -6,6 +6,7 @@ records the commands. A release, a held key's repeats, a stale replay, another
 remote's key and an ordinary key send nothing; a light switched on from Home is held
 against rules like one switched by hand.
 """
+
 import asyncio
 import time
 
@@ -39,16 +40,30 @@ class Pool:
 
     async def fetch(self, sql, *a):
         if "harmony_house" in sql:
-            return [{"slot": 1, "item": "car_gate", "entity_id": GATE, "command": "turn_on"},
-                    {"slot": 1, "item": "lamp", "entity_id": LAMP, "command": "toggle"},
-                    {"slot": 2, "item": "lamp", "entity_id": GATE, "command": "turn_on"}]
+            return [
+                {"slot": 1, "item": "car_gate", "entity_id": GATE, "command": "turn_on"},
+                {"slot": 1, "item": "lamp", "entity_id": LAMP, "command": "toggle"},
+                {"slot": 2, "item": "lamp", "entity_id": GATE, "command": "turn_on"},
+            ]
         if "manual_overrides" in sql:
             return []
         if "FROM entities" in sql:
-            return [{"entity_id": LAMP, "area_id": 1, "device_type": "light",
-                     "capabilities": ["on_off"], "hidden_caps": []},
-                    {"entity_id": FP2, "area_id": 1, "device_type": "sensor",
-                     "capabilities": ["occupancy"], "hidden_caps": []}]
+            return [
+                {
+                    "entity_id": LAMP,
+                    "area_id": 1,
+                    "device_type": "light",
+                    "capabilities": ["on_off"],
+                    "hidden_caps": [],
+                },
+                {
+                    "entity_id": FP2,
+                    "area_id": 1,
+                    "device_type": "sensor",
+                    "capabilities": ["occupancy"],
+                    "hidden_caps": [],
+                },
+            ]
         return []
 
     async def execute(self, sql, *a):
@@ -66,8 +81,14 @@ class Pool:
 
 def upd(eid, cap, val, age_s=0.0):
     now = time.time_ns()
-    return StateUpdate(entity_id=eid, capability=cap, value=val, adapter="test", ts_ns=now,
-                       received_ns=now - int(age_s * 1e9))
+    return StateUpdate(
+        entity_id=eid,
+        capability=cap,
+        value=val,
+        adapter="test",
+        ts_ns=now,
+        received_ns=now - int(age_s * 1e9),
+    )
 
 
 async def _engine():
@@ -85,8 +106,10 @@ async def test_a_home_press_sends_the_items_command():
     await eng.on_event(upd(REMOTE, "button", "house:lamp"))
     await asyncio.sleep(0.02)
     sent = [(c.entity_id, c.capability, c.command, c.source) for c in eng._bus.commands]
-    assert sent == [(GATE, "on_off", "turn_on", "harmony-home:1:car_gate"),
-                    (LAMP, "on_off", "toggle", "harmony-home:1:lamp")]
+    assert sent == [
+        (GATE, "on_off", "turn_on", "harmony-home:1:car_gate"),
+        (LAMP, "on_off", "toggle", "harmony-home:1:lamp"),
+    ]
 
 
 async def test_a_press_twice_is_sent_twice():
@@ -99,7 +122,14 @@ async def test_a_press_twice_is_sent_twice():
 
 async def test_only_a_fresh_press_of_a_known_item_does_anything():
     eng, _ = await _engine()
-    for value in ("house:lamp:hold", "house:lamp:release", "house:unknown", "house:", "VolumeUp", "house:toolongkey"):
+    for value in (
+        "house:lamp:hold",
+        "house:lamp:release",
+        "house:unknown",
+        "house:",
+        "VolumeUp",
+        "house:toolongkey",
+    ):
         await eng.on_event(upd(REMOTE, "button", value))
     await eng.on_event(upd(REMOTE, "button", "house:lamp", age_s=120))
     await eng.on_event(upd("harmony:hub_remote7", "button", "house:lamp"))
@@ -117,9 +147,16 @@ async def test_each_remote_has_its_own_items():
 
 async def test_a_light_switched_on_from_home_is_held_against_rules():
     eng, pool = await _engine()
-    eng._rules = [Rule(5, "living-off", AutomationDef(
-        triggers=[Trigger(entity_id=FP2, capability="occupancy", to=False)],
-        actions=[Action(entity_id=LAMP, capability="on_off", command="turn_off")]))]
+    eng._rules = [
+        Rule(
+            5,
+            "living-off",
+            AutomationDef(
+                triggers=[Trigger(entity_id=FP2, capability="occupancy", to=False)],
+                actions=[Action(entity_id=LAMP, capability="on_off", command="turn_off")],
+            ),
+        )
+    ]
     eng._last = {(FP2, "occupancy"): True, (LAMP, "on_off"): False}
     await eng.on_event(upd(REMOTE, "button", "house:lamp"))
     await asyncio.sleep(0.02)
@@ -144,11 +181,14 @@ async def test_each_remote_learns_its_items_states_on_a_change():
     eng._last[(GATE, "on_off")] = True
     await eng._house.report(eng._snapshot())
     assert [(c.entity_id, c.args) for c in eng._bus.commands] == [
-        (REMOTE, {"car_gate": "on", "lamp": "on"}), ("harmony:hub_remote2", {"lamp": "on"})]
+        (REMOTE, {"car_gate": "on", "lamp": "on"}),
+        ("harmony:hub_remote2", {"lamp": "on"}),
+    ]
 
 
 async def test_the_states_are_reported_again_after_a_minute(monkeypatch):
     from dida_automation import house
+
     eng, _ = await _engine()
     await eng._house.report(eng._snapshot())
     eng._bus.commands.clear()

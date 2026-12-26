@@ -21,13 +21,17 @@ def test_large_canvas_retains_percent_geometry_at_bounded_resolution():
     borders = [*FRAME, [50, 10, 1, 80]]
     left = [[10, 10], [50, 10], [50, 90], [10, 90]]
     right = [[50, 10], [90, 10], [90, 90], [50, 90]]
-    assert erase_border_between(borders, left, right, 8192, 8192) == erase_border_between(borders, left, right, 1024, 1024)
+    assert erase_border_between(borders, left, right, 8192, 8192) == erase_border_between(
+        borders, left, right, 1024, 1024
+    )
 
 
 def test_oversized_decode_is_rejected_before_opencv(monkeypatch):
     stream = BytesIO()
     Image.new("1", (8192, 8192)).save(stream, format="PNG")
-    monkeypatch.setattr(cv2, "imdecode", lambda *_: pytest.fail("oversized image reached the decoder"))
+    monkeypatch.setattr(
+        cv2, "imdecode", lambda *_: pytest.fail("oversized image reached the decoder")
+    )
     with pytest.raises(ValueError, match=str(MAX_IMAGE_PIXELS)):
         _load_gray(stream.getvalue())
 

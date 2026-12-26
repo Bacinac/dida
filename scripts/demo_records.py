@@ -6,6 +6,7 @@ therefore keeps none of them: `stand_in_records` rebuilds every records field of
 `/adapters` from the already anonymised devices, and `record_leaks` lets through
 only what that rebuild writes.
 """
+
 from __future__ import annotations
 
 import json
@@ -37,20 +38,33 @@ def _record(field: dict, key: str, name: str, adapter: str, n: int) -> dict:
         k = item["key"]
         if item.get("secret"):
             continue
-        values[k] = (name if k == "name" else _address(k, adapter, n) if _ADDRESS.search(k)
-                     else DEMO_USER if _USER.search(k) else "")
-    return {"key": key, "values": values,
-            "set": [i["key"] for i in field.get("items") or [] if i.get("secret")]}
+        values[k] = (
+            name
+            if k == "name"
+            else _address(k, adapter, n)
+            if _ADDRESS.search(k)
+            else DEMO_USER
+            if _USER.search(k)
+            else ""
+        )
+    return {
+        "key": key,
+        "values": values,
+        "set": [i["key"] for i in field.get("items") or [] if i.get("secret")],
+    }
 
 
 def _camera_sites(fixtures: dict, adapter: str) -> list[str]:
     sites: set[str] = set()
     for row in fixtures.get("/state") or []:
-        if not str(row.get("entity_id", "")).startswith(f"{adapter}:") or row.get("capability") != "camera":
+        if (
+            not str(row.get("entity_id", "")).startswith(f"{adapter}:")
+            or row.get("capability") != "camera"
+        ):
             continue
         try:
             site = json.loads(row.get("value") or "{}").get("site")
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         if site:
             sites.add(site)
@@ -58,8 +72,13 @@ def _camera_sites(fixtures: dict, adapter: str) -> list[str]:
 
 
 def _nodes(fixtures: dict, adapter: str) -> list[str]:
-    return sorted({e.get("device_key") or e["entity_id"] for e in fixtures.get("/entities") or []
-                   if e.get("adapter") == adapter})
+    return sorted(
+        {
+            e.get("device_key") or e["entity_id"]
+            for e in fixtures.get("/entities") or []
+            if e.get("adapter") == adapter
+        }
+    )
 
 
 def stand_in_records(fixtures: dict) -> int:
@@ -73,11 +92,14 @@ def stand_in_records(fixtures: dict) -> int:
                 continue
             if any(i.get("key") == "host" for i in field.get("items") or []):
                 keys = _nodes(fixtures, adapter) or ["node"]
-                field["records"] = [_record(field, k, "", adapter, n) for n, k in enumerate(keys, 1)]
+                field["records"] = [
+                    _record(field, k, "", adapter, n) for n, k in enumerate(keys, 1)
+                ]
             else:
                 names = _camera_sites(fixtures, adapter) or ["Home"]
-                field["records"] = [_record(field, site_key(s), s, adapter, n)
-                                    for n, s in enumerate(names, 1)]
+                field["records"] = [
+                    _record(field, site_key(s), s, adapter, n) for n, s in enumerate(names, 1)
+                ]
             made += len(field["records"])
     return made
 

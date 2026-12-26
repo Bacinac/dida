@@ -26,6 +26,7 @@ Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import dida_api.app as appmod
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from dida_core.retention import _TIERS
@@ -62,7 +63,8 @@ async def test_retention_get_put_roundtrip():
     await apply_migrations(pool, "db/migrations")
     await _cleanup(pool)
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('retadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('retadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
 
     appmod.app.state.pool = pool
@@ -78,15 +80,23 @@ async def test_retention_get_put_roundtrip():
         r = await c.get("/retention")
         assert r.status_code == 200
         original = r.json()
-        assert isinstance(original["known_capabilities"], list), "known_capabilities is always a list"
+        assert isinstance(original["known_capabilities"], list), (
+            "known_capabilities is always a list"
+        )
         names = {cls["name"] for cls in original["classes"]}
         assert "default" in names, "the seeded 'default' class is present"
-        assert {"solar", "utility", "climate", "presence", "discrete"} <= names, "all seeded classes are present"
-        default_cls = next(cls for cls in original["classes"] if cls["name"] == "default")
-        assert default_cls["days_raw"] == 90 and default_cls["days_1h"] == 365 and default_cls["days_1d"] == 365, (
-            "default class matches the migration seed"
+        assert {"solar", "utility", "climate", "presence", "discrete"} <= names, (
+            "all seeded classes are present"
         )
-        assert original["capabilities"].get("temperature") == "climate", "seeded capability->class mapping"
+        default_cls = next(cls for cls in original["classes"] if cls["name"] == "default")
+        assert (
+            default_cls["days_raw"] == 90
+            and default_cls["days_1h"] == 365
+            and default_cls["days_1d"] == 365
+        ), "default class matches the migration seed"
+        assert original["capabilities"].get("temperature") == "climate", (
+            "seeded capability->class mapping"
+        )
         assert original["overrides"] == [], "no overrides seeded by default"
 
         # --- PUT validation: rejected BEFORE any write ---
@@ -95,14 +105,22 @@ async def test_retention_get_put_roundtrip():
         classes_no_default = [cls for cls in original["classes"] if cls["name"] != "default"]
         r = await c.put(
             "/retention",
-            json={"classes": classes_no_default, "capabilities": original["capabilities"], "overrides": []},
+            json={
+                "classes": classes_no_default,
+                "capabilities": original["capabilities"],
+                "overrides": [],
+            },
         )
         assert r.status_code == 400, "a class list without 'default' is rejected"
 
         # capability mapped to an unknown class
         r = await c.put(
             "/retention",
-            json={"classes": original["classes"], "capabilities": {"temperature": "no_such_class"}, "overrides": []},
+            json={
+                "classes": original["classes"],
+                "capabilities": {"temperature": "no_such_class"},
+                "overrides": [],
+            },
         )
         assert r.status_code == 400, "a capability mapped to an unknown class is rejected"
 
@@ -112,28 +130,45 @@ async def test_retention_get_put_roundtrip():
             json={
                 "classes": original["classes"],
                 "capabilities": original["capabilities"],
-                "overrides": [{"entity_id": "zztest:sensor", "capability": "temperature", "class_name": "no_such_class"}],
+                "overrides": [
+                    {
+                        "entity_id": "zztest:sensor",
+                        "capability": "temperature",
+                        "class_name": "no_such_class",
+                    }
+                ],
             },
         )
         assert r.status_code == 400, "an override mapped to an unknown class is rejected"
 
         # confirm none of the rejected PUTs touched the data
         r = await c.get("/retention")
-        assert r.json()["classes"] == original["classes"], "rejected PUTs never wrote (validated before the transaction)"
+        assert r.json()["classes"] == original["classes"], (
+            "rejected PUTs never wrote (validated before the transaction)"
+        )
 
         # --- PUT round-trip: change default's days_raw, add a capability mapping
         # and an override, ch unset -> best-effort skip, still 200 ---
         modified_classes = [
-            {**cls, "days_raw": 123} if cls["name"] == "default" else cls for cls in original["classes"]
+            {**cls, "days_raw": 123} if cls["name"] == "default" else cls
+            for cls in original["classes"]
         ]
         modified_caps = {**original["capabilities"], "zztest_cap": "climate"}
-        modified_overrides = [{"entity_id": "zztest:sensor", "capability": "temperature", "class_name": "climate"}]
+        modified_overrides = [
+            {"entity_id": "zztest:sensor", "capability": "temperature", "class_name": "climate"}
+        ]
 
         r = await c.put(
             "/retention",
-            json={"classes": modified_classes, "capabilities": modified_caps, "overrides": modified_overrides},
+            json={
+                "classes": modified_classes,
+                "capabilities": modified_caps,
+                "overrides": modified_overrides,
+            },
         )
-        assert r.status_code == 200 and r.json() == {"ok": True}, "PUT with ch=None still saves and 200s"
+        assert r.status_code == 200 and r.json() == {"ok": True}, (
+            "PUT with ch=None still saves and 200s"
+        )
 
         r = await c.get("/retention")
         assert r.status_code == 200
@@ -141,10 +176,14 @@ async def test_retention_get_put_roundtrip():
         got_default = next(cls for cls in got["classes"] if cls["name"] == "default")
         assert got_default["days_raw"] == 123, "default class days_raw persisted"
         assert got["capabilities"]["zztest_cap"] == "climate", "new capability mapping persisted"
-        assert {"entity_id": "zztest:sensor", "capability": "temperature", "class_name": "climate"} in got["overrides"], (
-            "new override persisted"
+        assert {
+            "entity_id": "zztest:sensor",
+            "capability": "temperature",
+            "class_name": "climate",
+        } in got["overrides"], "new override persisted"
+        assert {c["name"] for c in got["classes"]} == names, (
+            "no seeded class was dropped by the round-trip"
         )
-        assert {c["name"] for c in got["classes"]} == names, "no seeded class was dropped by the round-trip"
 
         # --- same PUT again, this time with a stub ClickHouse client wired: the
         # route must actually call apply_retention(), one ch.command per tier ---
@@ -152,7 +191,11 @@ async def test_retention_get_put_roundtrip():
         appmod.app.state.ch = ch
         r = await c.put(
             "/retention",
-            json={"classes": modified_classes, "capabilities": modified_caps, "overrides": modified_overrides},
+            json={
+                "classes": modified_classes,
+                "capabilities": modified_caps,
+                "overrides": modified_overrides,
+            },
         )
         assert r.status_code == 200 and r.json() == {"ok": True}, "PUT with a working ch still 200s"
         assert len(ch.calls) == len(_TIERS), "apply_retention issues one MODIFY TTL per tier"
@@ -163,7 +206,11 @@ async def test_retention_get_put_roundtrip():
         appmod.app.state.ch = None
         r = await c.put(
             "/retention",
-            json={"classes": original["classes"], "capabilities": original["capabilities"], "overrides": []},
+            json={
+                "classes": original["classes"],
+                "capabilities": original["capabilities"],
+                "overrides": [],
+            },
         )
         assert r.status_code == 200 and r.json() == {"ok": True}, "restore PUT"
         r = await c.get("/retention")

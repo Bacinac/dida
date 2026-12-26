@@ -9,6 +9,7 @@ The invariant that matters is the round trip: whatever is read has to render bac
 to the same ingress, because this file IS the routing — a lossy rewrite silently
 drops a hostname, and nobody finds out until that hostname stops answering.
 """
+
 import asyncio
 from unittest.mock import AsyncMock
 
@@ -75,6 +76,7 @@ async def test_dns_failures_remain_visible_until_the_latest_revision_succeeds(mo
     assert batches == [["a"], ["a", "b"]]
     assert adapter._dns_error is None
 
+
 LIVE = """tunnel: 239a26fc-cc17-4151-b212-4d7f1b616de6
 credentials-file: /etc/cloudflared/credentials.json
 ingress:
@@ -105,8 +107,11 @@ ingress:
 
 
 def _hosts(text):
-    return [ln.split(":", 1)[1].strip() for ln in text.splitlines()
-            if ln.strip().startswith("- hostname:")]
+    return [
+        ln.split(":", 1)[1].strip()
+        for ln in text.splitlines()
+        if ln.strip().startswith("- hostname:")
+    ]
 
 
 def test_every_route_survives_a_read():
@@ -114,7 +119,12 @@ def test_every_route_survives_a_read():
     assert meta["tunnel"] == "239a26fc-cc17-4151-b212-4d7f1b616de6"
     assert meta["credentials-file"] == "/etc/cloudflared/credentials.json"
     assert {r["host"] for r in rows} == {
-        "cabin-proxmox", "px-cabin", "cabin-dida", "cabin-baba-nats", "cabin-baba"}
+        "cabin-proxmox",
+        "px-cabin",
+        "cabin-dida",
+        "cabin-baba-nats",
+        "cabin-baba",
+    }
 
 
 def test_the_catch_all_is_not_a_route():
@@ -143,7 +153,7 @@ def test_origin_traits_are_implied_the_same_way_twice():
     meta, rows = parse_config(LIVE, ZONE)
     out = render_config(meta, rows, ZONE)
     block = out.split("- hostname: cabin-proxmox.example.com")[1].split("- hostname:")[0]
-    assert "noTLSVerify: true" in block            # implied by the https:// origin
+    assert "noTLSVerify: true" in block  # implied by the https:// origin
     assert "disableChunkedEncoding: true" in block  # carried by the nochunk option
 
 
@@ -156,8 +166,9 @@ def test_a_plain_http_route_gets_no_origin_request():
 
 def test_adding_a_route_adds_exactly_one():
     meta, rows = parse_config(LIVE, ZONE)
-    rows.append({"host": "cabin-new", "origin": "http://192.168.2.50:8080",
-                 "serve": "wan", "opts": []})
+    rows.append(
+        {"host": "cabin-new", "origin": "http://192.168.2.50:8080", "serve": "wan", "opts": []}
+    )
     out = render_config(meta, rows, ZONE)
     assert len(_hosts(out)) == len(_hosts(LIVE)) + 1
     assert "cabin-new.example.com" in _hosts(out)
@@ -241,7 +252,9 @@ async def test_create_refuses_over_an_existing_ingress(tmp_path):
 
     a = CloudflareAdapter()
     cfg = tmp_path / "config.yml"
-    cfg.write_text("tunnel: t1\ncredentials-file: /x.json\ningress:\n  - service: http_status:404\n")
+    cfg.write_text(
+        "tunnel: t1\ncredentials-file: /x.json\ningress:\n  - service: http_status:404\n"
+    )
     a._config = str(cfg)
     a._source = str(tmp_path / "absent.conf")
     a._token = "tok"

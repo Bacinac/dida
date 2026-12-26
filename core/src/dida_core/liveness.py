@@ -54,8 +54,11 @@ async def serve_liveness(bus: Bus, service: str, marker: HealthMarker) -> None:
 
     async def _answer(msg) -> None:
         age = marker_age(marker)
-        body = {"service": service, "pid": os.getpid(),
-                "loop_age_s": round(age, 1) if age is not None else None}
+        body = {
+            "service": service,
+            "pid": os.getpid(),
+            "loop_age_s": round(age, 1) if age is not None else None,
+        }
         try:
             await msg.respond(json.dumps(body).encode())
         except Exception:

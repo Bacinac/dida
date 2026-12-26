@@ -8,6 +8,7 @@ hard cap, and 'a failed insert loses nothing' are all in-memory).
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/engine:latest \
       -c "python -m pytest tests/test_history_writer.py"
 """
+
 import asyncio
 from contextlib import nullcontext
 
@@ -60,10 +61,14 @@ def test_drop_oldest_at_cap_never_ooms():
     hw = make()
     for i in range(BUFFER_CAP + 3):
         hw.enqueue("s:1", "temperature", "test", float(i), 1_000_000_000)
-    assert len(hw._buf) == BUFFER_CAP, "buffer is hard-capped — never grows past BUFFER_CAP (never OOM)"
+    assert len(hw._buf) == BUFFER_CAP, (
+        "buffer is hard-capped — never grows past BUFFER_CAP (never OOM)"
+    )
     assert hw._dropped == 3, "the 3 overflow rows were dropped"
     assert next(iter(hw._buf))[4] == 3.0, "drop-OLDEST: values 0,1,2 evicted, front is now 3"
-    assert hw.stats()["dropped"] == 3 and hw.stats()["buffered"] == BUFFER_CAP, "stats() reflects the buffer"
+    assert hw.stats()["dropped"] == 3 and hw.stats()["buffered"] == BUFFER_CAP, (
+        "stats() reflects the buffer"
+    )
 
 
 class StubClient:
@@ -94,7 +99,9 @@ async def test_flush_preserves_retry_on_insert_failure():
     await hw.flush()
     assert hw.stats()["buffered"] == 2
     assert [r[4] for r in hw._pending] == [1.0, 2.0]
-    assert hw._client is None and client.closed, "the client is dropped+closed so the next flush reconnects"
+    assert hw._client is None and client.closed, (
+        "the client is dropped+closed so the next flush reconnects"
+    )
 
 
 class BlockedClient(StubClient):
@@ -128,6 +135,7 @@ async def test_rollup_reconfiguration_waits_for_the_pending_retry(monkeypatch):
 
     async def timezone(pool):
         from zoneinfo import ZoneInfo
+
         checks.append(pool)
         return ZoneInfo("UTC")
 

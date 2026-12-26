@@ -28,15 +28,29 @@ _VERSIONS = (3.3, 3.4, 3.5)  # try in turn; heater was 3.3, newer gear 3.4/3.5
 # sensor instruction set; codes we don't know are surfaced (unmapped) so the
 # device still onboards with whatever DIDA can actually drive.
 _CODE_CAP: dict[str, str] = {
-    "switch": "on_off", "switch_1": "on_off", "switch_led": "on_off",
-    "switch_led_1": "on_off", "led_switch": "on_off",
-    "bright_value": "brightness", "bright_value_v2": "brightness", "bright_value_1": "brightness",
-    "temp_value": "color_temp", "temp_value_v2": "color_temp",
-    "colour_data": "color_rgb", "colour_data_v2": "color_rgb",
-    "cur_power": "power", "cur_voltage": "voltage", "cur_current": "current", "add_ele": "energy",
-    "va_temperature": "temperature", "temp_current": "temperature",
-    "va_humidity": "humidity", "humidity_value": "humidity",
-    "bright_sensor_value": "illuminance", "battery_percentage": "battery", "residual_electricity": "battery",
+    "switch": "on_off",
+    "switch_1": "on_off",
+    "switch_led": "on_off",
+    "switch_led_1": "on_off",
+    "led_switch": "on_off",
+    "bright_value": "brightness",
+    "bright_value_v2": "brightness",
+    "bright_value_1": "brightness",
+    "temp_value": "color_temp",
+    "temp_value_v2": "color_temp",
+    "colour_data": "color_rgb",
+    "colour_data_v2": "color_rgb",
+    "cur_power": "power",
+    "cur_voltage": "voltage",
+    "cur_current": "current",
+    "add_ele": "energy",
+    "va_temperature": "temperature",
+    "temp_current": "temperature",
+    "va_humidity": "humidity",
+    "humidity_value": "humidity",
+    "bright_sensor_value": "illuminance",
+    "battery_percentage": "battery",
+    "residual_electricity": "battery",
 }
 _ENUM_CODES = {"work_mode", "mode", "level", "fan_speed_enum", "windspeed"}
 
@@ -45,9 +59,12 @@ _ENUM_CODES = {"work_mode", "mode", "level", "fan_speed_enum", "windspeed"}
 # arrives as {code: value} (getstatus), so we map by CODE here (not dp id).
 _CLOUD_CODE_CAP: dict[str, str] = {
     "lock_motor_state": "lock",
-    "residual_electricity": "battery", "battery_percentage": "battery", "battery_state": "battery",
+    "residual_electricity": "battery",
+    "battery_percentage": "battery",
+    "battery_state": "battery",
     "closed_opened": "contact",  # door sensor → Open/Closed (not a bare Yes/No)
-    "temper_alarm": "binary", "tamper": "binary",
+    "temper_alarm": "binary",
+    "tamper": "binary",
     # (alarm_lock intentionally NOT mapped — battery% + an automation covers "low battery";
     #  the device latches the alarm even at 100%, so it's redundant + misleading.)
 }
@@ -78,7 +95,7 @@ def _values(info: dict) -> dict:
     if isinstance(v, str):
         try:
             return json.loads(v)
-        except (json.JSONDecodeError, TypeError):
+        except json.JSONDecodeError, TypeError:
             return {}
     return v if isinstance(v, dict) else {}
 
@@ -100,7 +117,11 @@ def auto_dps(mapping: dict | None) -> tuple[dict, list[str]]:
             cap = _CODE_CAP[code]
             if cap in NUMERIC_CAPS:
                 values = _values(info)
-                dps[str(dp_id)] = {"cap": cap, "scale": values.get("scale", 0), "unit": values.get("unit")}
+                dps[str(dp_id)] = {
+                    "cap": cap,
+                    "scale": values.get("scale", 0),
+                    "unit": values.get("unit"),
+                }
             else:
                 dps[str(dp_id)] = cap
         elif code in _ENUM_CODES or typ == "enum":
@@ -124,12 +145,14 @@ async def scan_open(subnets: list[str], timeout_s: float = 1.5) -> list[str]:
 
     async def probe(ip: str) -> str | None:
         try:
-            _r, w = await asyncio.wait_for(asyncio.open_connection(ip, TUYA_PORT), timeout=timeout_s)
+            _r, w = await asyncio.wait_for(
+                asyncio.open_connection(ip, TUYA_PORT), timeout=timeout_s
+            )
             w.close()
             with contextlib.suppress(Exception):
                 await w.wait_closed()  # release the transport now, not at GC
             return ip
-        except (OSError, TimeoutError):
+        except OSError, TimeoutError:
             return None
 
     return await probe_hosts(subnet_hosts(subnets), probe, 128)
@@ -155,7 +178,10 @@ def _probe_local(dev_id: str, key: str, ip: str) -> float | None:
 
 
 async def fetch_devices(
-    api_id: str, api_secret: str, region: str, subnets: list[str],
+    api_id: str,
+    api_secret: str,
+    region: str,
+    subnets: list[str],
     existing: dict[str, dict] | None = None,
 ) -> list[dict]:
     """Query the Tuya cloud for this account's devices (with local keys + DP
@@ -178,7 +204,9 @@ async def fetch_devices(
     raw = await loop.run_in_executor(None, lambda: client.getdevices(include_map=True))
     if isinstance(raw, dict) and (raw.get("Error") or raw.get("success") is False):
         raise RuntimeError(str(raw.get("Error") or raw.get("msg") or "cloud error"))
-    devices = raw if isinstance(raw, list) else raw.get("result", []) if isinstance(raw, dict) else []
+    devices = (
+        raw if isinstance(raw, list) else raw.get("result", []) if isinstance(raw, dict) else []
+    )
     if not devices:
         # tinytuya swallows the error envelope and returns [] on failure (expired
         # IoT Core subscription, no linked app account, …). Surface the real reason
@@ -188,7 +216,9 @@ async def fetch_devices(
             raise RuntimeError(str(env.get("msg") or f"Tuya cloud code {env.get('code')}"))
 
     open_ips = await scan_open(subnets)
-    log.info("tuya cloud: %d devices from cloud, %d local Tuya IPs on LAN", len(devices), len(open_ips))
+    log.info(
+        "tuya cloud: %d devices from cloud, %d local Tuya IPs on LAN", len(devices), len(open_ips)
+    )
 
     # Build the device records first. A Zigbee sub-device (behind a gateway) can't
     # be reached locally, so it's a CLOUD device — read via getstatus, keyed by code.
@@ -205,7 +235,9 @@ async def fetch_devices(
         if dev.get("gateway_id") or dev.get("node_id"):  # Zigbee sub-device → cloud
             st = await loop.run_in_executor(None, lambda i=dev_id: client.getstatus(i))
             res = st.get("result") if isinstance(st, dict) else None
-            codes = [x.get("code") for x in res if isinstance(x, dict)] if isinstance(res, list) else []
+            codes = (
+                [x.get("code") for x in res if isinstance(x, dict)] if isinstance(res, list) else []
+            )
             dps, unmapped = cloud_status_map(codes)
             rec.update(dps=dps, unmapped=unmapped, cloud=True)
         else:

@@ -9,7 +9,9 @@ def test_only_reviewed_image_bytes_can_be_published(tmp_path):
     asset = tmp_path / "camera.jpg"
     asset.write_bytes(b"reviewed camera image")
     manifest = tmp_path / "visual-assets.json"
-    manifest.write_text(json.dumps({"approved_sha256": [hashlib.sha256(asset.read_bytes()).hexdigest()]}))
+    manifest.write_text(
+        json.dumps({"approved_sha256": [hashlib.sha256(asset.read_bytes()).hexdigest()]})
+    )
     check_visual_assets(manifest, [asset])
     asset.write_bytes(b"a new frame with a person")
     with pytest.raises(ValueError, match="visual privacy review"):

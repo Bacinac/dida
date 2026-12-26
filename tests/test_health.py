@@ -6,11 +6,13 @@ Run inside the api image (dida_core installed):
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_health.py"
 """
+
 import json
 
 from dida_core.health import STATUS_SUBJECT_PREFIX, StatusReporter, status_subject
 
 # --- status_subject ---------------------------------------------------------
+
 
 def test_status_subject_composes_prefix():
     assert status_subject("mqtt") == "dida.status.mqtt", "adapter name appended to the prefix"
@@ -18,6 +20,7 @@ def test_status_subject_composes_prefix():
 
 
 # --- StatusReporter ---------------------------------------------------------
+
 
 def test_status_reporter_starts_idle():
     snap = StatusReporter("mqtt").snapshot()
@@ -30,14 +33,17 @@ def test_status_reporter_lifecycle_transitions():
     reporter = StatusReporter("mqtt")
     reporter.connecting("dialing broker")
     snap = reporter.snapshot()
-    assert snap["state"] == "connecting" and snap["detail"] == "dialing broker", \
+    assert snap["state"] == "connecting" and snap["detail"] == "dialing broker", (
         "connecting() sets state+detail"
+    )
     reporter.ok("connected")
     snap = reporter.snapshot()
     assert snap["state"] == "ok" and snap["detail"] == "connected", "ok() sets state+detail"
     reporter.error("auth rejected")
     snap = reporter.snapshot()
-    assert snap["state"] == "error" and snap["detail"] == "auth rejected", "error() sets state+detail"
+    assert snap["state"] == "error" and snap["detail"] == "auth rejected", (
+        "error() sets state+detail"
+    )
 
 
 def test_status_reporter_since_only_moves_on_actual_change():
@@ -93,6 +99,7 @@ async def test_status_reporter_serve_replies_with_snapshot():
 
 # --- liveness (dida_core.liveness) -------------------------------------------
 
+
 async def test_liveness_answers_with_the_age_of_the_services_own_marker(tmp_path):
     import os
     import time
@@ -119,8 +126,9 @@ async def test_liveness_answers_with_the_age_of_the_services_own_marker(tmp_path
 
     msg = Msg()
     await cb(msg)
-    assert msg.body["service"] == "automation" and msg.body["loop_age_s"] is None, \
+    assert msg.body["service"] == "automation" and msg.body["loop_age_s"] is None, (
         "a marker never touched is a service that never said it works"
+    )
 
     marker.touch()
     old = time.time() - 120

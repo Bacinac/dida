@@ -15,6 +15,7 @@ Run inside the api image (dida_api installed):
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_replay.py"
 """
+
 import pytest
 from dida_api.replay import (
     MAX_WINDOW_SECONDS,
@@ -60,8 +61,19 @@ def test_measurement_classification_follows_the_model():
     for cap in ("temperature", "humidity", "illuminance", "power", "pressure", "battery"):
         assert cap in MEASUREMENT_CAPS, f"{cap} drifts → must be sampled per bucket"
     # … states are not, or their transitions would be averaged away
-    for cap in ("on_off", "occupancy", "motion", "contact", "lock", "brightness",
-                "person_count", "mower", "enum", "hvac_mode", "media_transport"):
+    for cap in (
+        "on_off",
+        "occupancy",
+        "motion",
+        "contact",
+        "lock",
+        "brightness",
+        "person_count",
+        "mower",
+        "enum",
+        "hvac_mode",
+        "media_transport",
+    ):
         assert cap not in MEASUREMENT_CAPS, f"{cap} is a state → must keep every change"
 
 
@@ -80,7 +92,9 @@ def test_window_is_ordered_and_bounded():
     assert (to - frm) // 1000 == MIN_WINDOW_SECONDS, "a zero-width window widens to the minimum"
     frm, to = clamp_window(0, MAX_WINDOW_SECONDS * 2000)
     assert (to - frm) // 1000 == MAX_WINDOW_SECONDS, "an over-wide window is trimmed from the start"
-    assert to == MAX_WINDOW_SECONDS * 2000, "trimming keeps the requested END (replay runs up to now)"
+    assert to == MAX_WINDOW_SECONDS * 2000, (
+        "trimming keeps the requested END (replay runs up to now)"
+    )
 
 
 class FakeCH:
@@ -155,6 +169,7 @@ async def test_truncation_is_reported():
     # A capped window must SAY it was capped: a silent cut reads as "nothing
     # happened after this point", which is the one lie a replay must not tell.
     from dida_api import replay as mod
+
     frm, to = 0, 24 * HOUR
     steps = [("e", "on_off", i, float(i % 2), None) for i in range(mod.STEP_LIMIT + 1)]
     ch = FakeCH(steps=steps)

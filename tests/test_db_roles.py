@@ -24,13 +24,25 @@ SECRET = os.environ["DIDA_SECRET_KEY"]
 DB = os.environ["POSTGRES_DB"]
 MIGRATIONS = Path("db/migrations")
 NEW = "0089_host_service_rows.sql"
-SEEDED = {"managed_vlans": "20", "vlan_config": "{}", "net_parent": "eth0", "vlan_status": "{}",
-          "lan_status": "{}", "lan_ip": "192.0.2.10", "opus_token": "sealed"}
+SEEDED = {
+    "managed_vlans": "20",
+    "vlan_config": "{}",
+    "net_parent": "eth0",
+    "vlan_status": "{}",
+    "lan_status": "{}",
+    "lan_ip": "192.0.2.10",
+    "opus_token": "sealed",
+}
 
 
 def _login(role: str) -> dict:
-    return {"host": os.environ["POSTGRES_HOST"], "port": int(os.environ.get("POSTGRES_PORT", "5432")),
-            "user": role, "password": db_password(SECRET, role), "database": DB}
+    return {
+        "host": os.environ["POSTGRES_HOST"],
+        "port": int(os.environ.get("POSTGRES_PORT", "5432")),
+        "user": role,
+        "password": db_password(SECRET, role),
+        "database": DB,
+    }
 
 
 @pytest.fixture
@@ -73,28 +85,39 @@ async def lanprobe(app):
 
 
 async def test_the_upgrade_hands_the_house_to_the_app_role(su, app):
-    assert await su.fetchval("SELECT datdba::regrole::text FROM pg_database WHERE datname = $1", DB) == APP
+    assert (
+        await su.fetchval("SELECT datdba::regrole::text FROM pg_database WHERE datname = $1", DB)
+        == APP
+    )
     foreign = await su.fetch(
         "SELECT c.relname, c.relowner::regrole::text AS owner FROM pg_class c "
         "JOIN pg_namespace n ON n.oid = c.relnamespace "
-        "WHERE n.nspname = 'public' AND c.relowner::regrole::text <> $1", APP)
+        "WHERE n.nspname = 'public' AND c.relowner::regrole::text <> $1",
+        APP,
+    )
     assert [dict(r) for r in foreign] == []
-    assert await su.fetchval("SELECT count(*) FROM schema_migrations WHERE version = $1", NEW) == 1, \
-        "the app role applied the migration after the hand-over"
+    assert (
+        await su.fetchval("SELECT count(*) FROM schema_migrations WHERE version = $1", NEW) == 1
+    ), "the app role applied the migration after the hand-over"
     plain = await su.fetch(
         "SELECT rolname FROM pg_roles WHERE rolname = ANY($1::text[]) AND rolcanlogin AND NOT "
-        "(rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)", list(ROLES))
+        "(rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)",
+        list(ROLES),
+    )
     assert {r["rolname"] for r in plain} == set(ROLES)
     async with su.acquire() as conn:
         await provision(conn, SECRET, DB)
 
 
-@pytest.mark.parametrize("sql", [
-    "CREATE ROLE zzb_escalate SUPERUSER",
-    "COPY (SELECT 1) TO PROGRAM 'true'",
-    "SELECT pg_read_file('/etc/passwd')",
-    "ALTER SYSTEM SET work_mem = '8MB'",
-])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "CREATE ROLE zzb_escalate SUPERUSER",
+        "COPY (SELECT 1) TO PROGRAM 'true'",
+        "SELECT pg_read_file('/etc/passwd')",
+        "ALTER SYSTEM SET work_mem = '8MB'",
+    ],
+)
 async def test_the_app_role_is_no_superuser(app, sql):
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
         await app.execute(sql)

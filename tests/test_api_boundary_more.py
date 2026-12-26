@@ -16,6 +16,7 @@ found leaky, end to end against a real Postgres:
 Wires app.state directly (bypassing the lifespan) like the sibling suites;
 rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import dida_api.app as appmod
 from dida_api import radio_tuner
 from dida_core import apply_migrations, jsonb_init, pg_pool
@@ -61,7 +62,10 @@ async def _mk_user(pool, username, password, role, can_control=True):
     await pool.execute("DELETE FROM users WHERE username = $1", username)
     return await pool.fetchval(
         "INSERT INTO users (username, password_hash, role, can_control) VALUES ($1, $2, $3, $4) RETURNING id",
-        username, await hash_password(password), role, can_control,
+        username,
+        await hash_password(password),
+        role,
+        can_control,
     )
 
 
@@ -88,32 +92,51 @@ async def test_metadata_list_endpoints_are_admin_only():
     )
     await pool.execute(
         "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) "
-        "VALUES ($1, 'https://push.example.test/zzbnd', 'p', 'a')", uid,
+        "VALUES ($1, 'https://push.example.test/zzbnd', 'p', 'a')",
+        uid,
     )
     try:
         # --- non-admin: every metadata list is 403
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as nc:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as nc:
             await _login(nc, "zzbnduser", "password123")
-            assert (await nc.get("/automations")).status_code == 403, "non-admin can't list automation rules"
-            assert (await nc.get("/automations/runs")).status_code == 403, "non-admin can't list automation runs"
-            assert (await nc.get("/notify/targets")).status_code == 403, "non-admin can't list notify targets"
+            assert (await nc.get("/automations")).status_code == 403, (
+                "non-admin can't list automation rules"
+            )
+            assert (await nc.get("/automations/runs")).status_code == 403, (
+                "non-admin can't list automation runs"
+            )
+            assert (await nc.get("/notify/targets")).status_code == 403, (
+                "non-admin can't list notify targets"
+            )
 
         # --- admin: still sees the full lists (behaviour preserved)
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as ac:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as ac:
             await _login(ac, "zzbndadm", "password123")
             r = await ac.get("/automations")
-            assert r.status_code == 200 and any(a["name"] == "zzbnd_rule" for a in r.json()), "admin lists rules"
+            assert r.status_code == 200 and any(a["name"] == "zzbnd_rule" for a in r.json()), (
+                "admin lists rules"
+            )
             assert (await ac.get("/automations/runs")).status_code == 200, "admin lists runs"
             r = await ac.get("/notify/targets")
             assert r.status_code == 200, "admin lists notify targets"
-            assert any(t["entity_id"] == "notify:zzbnduser" for t in r.json()), "the subscribed user is a target"
+            assert any(t["entity_id"] == "notify:zzbnduser" for t in r.json()), (
+                "the subscribed user is a target"
+            )
 
         # --- unauthenticated: 401
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as anon:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as anon:
             assert (await anon.get("/automations")).status_code == 401, "anon is refused"
             assert (await anon.get("/notify/targets")).status_code == 401, "anon is refused"
     finally:
-        await pool.execute("DELETE FROM push_subscriptions WHERE endpoint = 'https://push.example.test/zzbnd'")
+        await pool.execute(
+            "DELETE FROM push_subscriptions WHERE endpoint = 'https://push.example.test/zzbnd'"
+        )
         await pool.execute("DELETE FROM automations WHERE name = 'zzbnd_rule'")
         await pool.execute("DELETE FROM users WHERE username = ANY($1)", list(names))
         await pool.close()
@@ -136,35 +159,46 @@ async def test_radio_tuner_relay_respects_target_control_boundary(monkeypatch):
     await pool.execute("INSERT INTO entities (entity_id, adapter) VALUES ($1, 'heos')", target)
     await pool.execute(
         "INSERT INTO app_settings (key, value) VALUES ('radio_player', $1) "
-        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", target,
+        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        target,
     )
     # Deny this user control of the REAL player (baseline can_control=true, a
     # matching flip rule denies it) — but leave radio:tuner ungoverned.
     await pool.execute(
         "INSERT INTO user_access_rules (user_id, kind, scope, ref) VALUES ($1, 'control', 'entity', $2)",
-        uid, target,
+        uid,
+        target,
     )
     cmd = {"entity_id": "radio:tuner", "capability": "media_transport", "command": "next"}
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as nc:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as nc:
             await _login(nc, "zzraduser", "password123")
             # denied on the target → the relay is refused (was: allowed, escalation)
             r = await nc.post("/command", json=cmd)
-            assert r.status_code == 403, "control-denied on the target can't relay through radio:tuner"
+            assert r.status_code == 403, (
+                "control-denied on the target can't relay through radio:tuner"
+            )
 
             # lift the deny → the same user may now drive the tuner (targeted fix,
             # not a blanket block on radio:tuner)
             await pool.execute(
                 "DELETE FROM user_access_rules WHERE user_id = $1 AND kind = 'control' AND ref = $2",
-                uid, target,
+                uid,
+                target,
             )
             r = await nc.post("/command", json=cmd)
             assert r.status_code == 200, "with control of the target, the tuner works"
 
         # admin always bypasses the boundary
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as ac:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as ac:
             await _login(ac, "zzradadm", "password123")
-            assert (await ac.post("/command", json=cmd)).status_code == 200, "admin drives the tuner"
+            assert (await ac.post("/command", json=cmd)).status_code == 200, (
+                "admin drives the tuner"
+            )
     finally:
         await pool.execute("DELETE FROM entities WHERE entity_id = $1", target)
         await pool.execute("DELETE FROM app_settings WHERE key = 'radio_player'")
@@ -178,10 +212,18 @@ async def test_radio_tuner_without_a_player_is_refused():
     await pool.execute("DELETE FROM app_settings WHERE key = 'radio_player'")
     await _mk_user(pool, "zzradnone", "password123", "admin")
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             await _login(c, "zzradnone", "password123")
-            r = await c.post("/command", json={"entity_id": "radio:tuner",
-                                               "capability": "media_transport", "command": "play"})
+            r = await c.post(
+                "/command",
+                json={
+                    "entity_id": "radio:tuner",
+                    "capability": "media_transport",
+                    "command": "play",
+                },
+            )
             assert r.status_code == 409, "a tuner with nowhere to play says so instead of accepting"
     finally:
         await pool.execute("DELETE FROM users WHERE username = 'zzradnone'")

@@ -25,6 +25,7 @@ Runs in the api image; the runner supplies the ephemeral Postgres (see
 tests/run.sh). Bypasses the app lifespan by wiring app.state directly. The
 login rate-limiter is reset per-test by tests/conftest.py.
 """
+
 import io
 import json
 import os
@@ -89,16 +90,25 @@ def _make_targz(members: dict[str, bytes]) -> bytes:
 
 # ── require_admin boundary on every route ────────────────────────────────────
 
+
 async def test_backup_admin_boundary():
     pool = await _setup()
     try:
         valid_sched = {
             "config": {"enabled": False, "freq": "daily", "time": "03:00", "weekday": 0, "keep": 7},
-            "history": {"enabled": False, "freq": "daily", "time": "03:00", "weekday": 0, "keep": 7},
+            "history": {
+                "enabled": False,
+                "freq": "daily",
+                "time": "03:00",
+                "weekday": 0,
+                "keep": 7,
+            },
         }
         fname = "dida-config-20260101-0300.dump"
         # A non-admin is refused on every endpoint (403).
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             await _login(c, "bkpuser", "userpw12")
             checks = [
                 ("get", "/system/backup", None),
@@ -118,12 +128,16 @@ async def test_backup_admin_boundary():
                     r = await c.request(method.upper(), path, content=content)
                 else:
                     r = await c.request(method.upper(), path)
-                assert r.status_code == 403, f"non-admin {method} {path} → 403 (got {r.status_code})"
+                assert r.status_code == 403, (
+                    f"non-admin {method} {path} → 403 (got {r.status_code})"
+                )
             r = await c.put("/system/backup/schedule", json=valid_sched)
             assert r.status_code == 403, "non-admin PUT schedule → 403"
 
         # No cookie at all → 401.
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             r = await c.get("/system/backup/list")
             assert r.status_code == 401, "anonymous → 401"
             r = await c.post("/system/restore", content=b"x")
@@ -135,11 +149,14 @@ async def test_backup_admin_boundary():
 
 # ── schedule store: GET defaults, PUT round-trip, validation, last_run keep ──
 
+
 async def test_backup_schedule_get_put_roundtrip():
     pool = await _setup()
     await pool.execute("DELETE FROM app_settings WHERE key = 'backup_schedule'")
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             await _login(c, "bkpadmin", "adminpw12")
 
             # GET with no stored schedule → per-kind defaults, next_run None while disabled.
@@ -152,8 +169,20 @@ async def test_backup_schedule_get_put_roundtrip():
 
             # PUT a valid schedule (config enabled) round-trips through GET.
             payload = {
-                "config": {"enabled": True, "freq": "daily", "time": "03:30", "weekday": 0, "keep": 10},
-                "history": {"enabled": False, "freq": "weekly", "time": "04:00", "weekday": 2, "keep": 5},
+                "config": {
+                    "enabled": True,
+                    "freq": "daily",
+                    "time": "03:30",
+                    "weekday": 0,
+                    "keep": 10,
+                },
+                "history": {
+                    "enabled": False,
+                    "freq": "weekly",
+                    "time": "04:00",
+                    "weekday": 2,
+                    "keep": 5,
+                },
             }
             r = await c.put("/system/backup/schedule", json=payload)
             assert r.status_code == 200, "valid schedule accepted"
@@ -162,12 +191,21 @@ async def test_backup_schedule_get_put_roundtrip():
             body = r.json()
             assert body["config"]["enabled"] is True and body["config"]["time"] == "03:30"
             assert body["config"]["keep"] == 10
-            assert isinstance(body["config"]["next_run"], str), "enabled job exposes a next_run instant"
+            assert isinstance(body["config"]["next_run"], str), (
+                "enabled job exposes a next_run instant"
+            )
             assert body["history"]["keep"] == 5
 
             # Invalid JobIn fields are rejected loud (422), stored value untouched.
             for bad in ({"time": "25:00"}, {"keep": 0}, {"freq": "hourly"}, {"weekday": 9}):
-                job = {"enabled": True, "freq": "daily", "time": "03:00", "weekday": 0, "keep": 7, **bad}
+                job = {
+                    "enabled": True,
+                    "freq": "daily",
+                    "time": "03:00",
+                    "weekday": 0,
+                    "keep": 7,
+                    **bad,
+                }
                 r = await c.put(
                     "/system/backup/schedule",
                     json={"config": job, "history": payload["history"]},
@@ -184,7 +222,9 @@ async def test_backup_schedule_get_put_roundtrip():
             r = await c.put("/system/backup/schedule", json=payload)
             assert r.status_code == 200
             after = json.loads(await get_setting(pool, "backup_schedule"))
-            assert after["config"]["last_run"] == "2026-01-01T00:00:00+00:00", "last_run preserved across edit"
+            assert after["config"]["last_run"] == "2026-01-01T00:00:00+00:00", (
+                "last_run preserved across edit"
+            )
     finally:
         await pool.execute("DELETE FROM app_settings WHERE key = 'backup_schedule'")
         await _drop_users(pool)
@@ -193,12 +233,15 @@ async def test_backup_schedule_get_put_roundtrip():
 
 # ── on-disk backup file API (list / download / delete) ───────────────────────
 
+
 async def test_backup_file_list_download_delete():
     pool = await _setup()
     orig_dir = backup._BACKUP_DIR
     tmpdir = tempfile.mkdtemp(prefix="bkp-files-")
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             await _login(c, "bkpadmin", "adminpw12")
 
             # A missing backup dir lists as empty (OSError swallowed), not a 500.
@@ -227,7 +270,9 @@ async def test_backup_file_list_download_delete():
             assert by_name[cfg_name]["kind"] == "config"
             assert by_name[hist_name]["kind"] == "history"
             assert by_name[cfg_name]["bytes"] == len(cfg_bytes), "reported size matches on disk"
-            assert [e["name"] for e in listing] == sorted(names, reverse=True), "newest-name-first order"
+            assert [e["name"] for e in listing] == sorted(names, reverse=True), (
+                "newest-name-first order"
+            )
 
             # Download: a name that fails the anchored regex → 404 (no traversal).
             for bad in ("evil.dump", "dida-config-bad.dump", "dida-config-20260101-0300.exe"):
@@ -263,11 +308,14 @@ async def test_backup_file_list_download_delete():
 
 # ── config backup: REAL pg_dump download + restore round-trip ────────────────
 
+
 async def test_config_backup_download_and_restore_roundtrip():
     pool = await _setup()
     await pool.execute("DELETE FROM app_settings WHERE key = 'announce_lang'")
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             await _login(c, "bkpadmin", "adminpw12")
 
             # Seed a marker so it lands INSIDE the dump, then export.
@@ -276,7 +324,9 @@ async def test_config_backup_download_and_restore_roundtrip():
             assert r.status_code == 200, "admin downloads a backup"
             archive = r.content
             assert archive[:5] == b"PGDMP", "a genuine pg_dump custom-format archive"
-            assert "attachment" in r.headers.get("content-disposition", ""), "served as a file download"
+            assert "attachment" in r.headers.get("content-disposition", ""), (
+                "served as a file download"
+            )
             assert r.headers["content-type"] == "application/octet-stream"
 
             # Tamper the live value, then restore the archive over the DB.
@@ -292,7 +342,9 @@ async def test_config_backup_download_and_restore_roundtrip():
     # Restore terminated the pool's sessions; verify + clean up on a fresh pool.
     vpool = await pg_pool(min_size=1, max_size=2, init=jsonb_init)
     try:
-        assert await get_setting(vpool, "announce_lang") == "original-value", "restore put the marker back"
+        assert await get_setting(vpool, "announce_lang") == "original-value", (
+            "restore put the marker back"
+        )
     finally:
         await vpool.execute("DELETE FROM app_settings WHERE key = 'announce_lang'")
         await vpool.execute("DELETE FROM users WHERE username IN ('bkpadmin', 'bkpuser')")
@@ -301,14 +353,19 @@ async def test_config_backup_download_and_restore_roundtrip():
 
 # ── config restore validation (fail loud, DB untouched) ──────────────────────
 
+
 async def test_config_restore_validation():
     pool = await _setup()
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             await _login(c, "bkpadmin", "adminpw12")
 
             r = await c.post("/system/restore", content=b"")
-            assert r.status_code == 400 and r.json()["detail"] == "file.empty", "empty upload rejected"
+            assert r.status_code == 400 and r.json()["detail"] == "file.empty", (
+                "empty upload rejected"
+            )
 
             r = await c.post("/system/restore", content=b"this is definitely not a pg_dump archive")
             assert r.status_code == 400, "a non-archive upload is rejected before touching the DB"
@@ -320,10 +377,13 @@ async def test_config_restore_validation():
 
 # ── history restore validation (all reject before any ClickHouse call) ───────
 
+
 async def test_history_restore_validation():
     pool = await _setup()
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             await _login(c, "bkpadmin", "adminpw12")
 
             # empty upload
@@ -332,7 +392,9 @@ async def test_history_restore_validation():
 
             # not a gzip tar at all
             r = await c.post("/system/restore/history", content=b"not a tar.gz at all, just bytes")
-            assert r.status_code == 400 and r.json()["detail"] == "backup.history_not_archive", "unparseable archive rejected"
+            assert r.status_code == 400 and r.json()["detail"] == "backup.history_not_archive", (
+                "unparseable archive rejected"
+            )
 
             # valid tar.gz but no manifest
             r = await c.post("/system/restore/history", content=_make_targz({"foo.native": b"x"}))
@@ -359,13 +421,17 @@ async def test_history_restore_validation():
                     {"manifest.json": json.dumps({"tables": ["state_history"]}).encode()}
                 ),
             )
-            assert r.status_code == 400 and r.json() == {"detail": "backup.table_missing", "params": {"table": "state_history"}}
+            assert r.status_code == 400 and r.json() == {
+                "detail": "backup.table_missing",
+                "params": {"table": "state_history"},
+            }
     finally:
         await _drop_users(pool)
         await pool.close()
 
 
 # ── scheduler execution helpers (real config pg_dump) ────────────────────────
+
 
 async def test_scheduler_maybe_run_and_run_kind():
     pool = await _setup()
@@ -398,12 +464,17 @@ async def test_scheduler_maybe_run_and_run_kind():
             assert f.read(5) == b"PGDMP", "the scheduled file is a genuine pg_dump archive"
         persisted = json.loads(await get_setting(pool, "backup_schedule"))
         assert persisted["config"].get("last_run"), "config last_run persisted after the run"
-        assert not persisted["history"].get("last_run"), "the failed history kind did not record a run"
+        assert not persisted["history"].get("last_run"), (
+            "the failed history kind did not record a run"
+        )
 
         # A second immediate tick is a no-op: last_run is now >= the due slot.
         first_last_run = persisted["config"]["last_run"]
         await backup._maybe_run(app)
-        assert json.loads(await get_setting(pool, "backup_schedule"))["config"]["last_run"] == first_last_run
+        assert (
+            json.loads(await get_setting(pool, "backup_schedule"))["config"]["last_run"]
+            == first_last_run
+        )
 
         # _run_kind + _prune_kind: seed two stale config files, keep=1 keeps only the newest.
         for stamp in ("20200101-0000", "20200102-0000"):
@@ -427,10 +498,24 @@ async def test_scheduler_maybe_run_and_run_kind():
         await set_app_setting(
             pool,
             "backup_schedule",
-            json.dumps({
-                "config": {"enabled": False, "freq": "daily", "time": "03:00", "weekday": 0, "keep": 14},
-                "history": {"enabled": False, "freq": "daily", "time": "03:00", "weekday": 0, "keep": 3},
-            }),
+            json.dumps(
+                {
+                    "config": {
+                        "enabled": False,
+                        "freq": "daily",
+                        "time": "03:00",
+                        "weekday": 0,
+                        "keep": 14,
+                    },
+                    "history": {
+                        "enabled": False,
+                        "freq": "daily",
+                        "time": "03:00",
+                        "weekday": 0,
+                        "keep": 3,
+                    },
+                }
+            ),
         )
 
         class _SleepShim:
@@ -467,14 +552,21 @@ async def test_scheduler_maybe_run_and_run_kind():
 
 # ── pure schedule helpers (_load_schedule migration, _due_slot, _job) ────────
 
+
 async def test_schedule_pure_helpers():
     pool = await _setup()
     await pool.execute("DELETE FROM app_settings WHERE key = 'backup_schedule'")
     try:
         # _load_schedule migrates the OLD flat single-schedule format into two jobs.
         flat = {
-            "enabled": True, "freq": "weekly", "time": "04:30", "weekday": 3,
-            "keep_config": 5, "keep_history": 2, "config": True, "history": False,
+            "enabled": True,
+            "freq": "weekly",
+            "time": "04:30",
+            "weekday": 3,
+            "keep_config": 5,
+            "keep_history": 2,
+            "config": True,
+            "history": False,
         }
         await set_app_setting(pool, "backup_schedule", json.dumps(flat))
         loaded = await backup._load_schedule(pool)
@@ -490,7 +582,9 @@ async def test_schedule_pure_helpers():
         # _job: a non-dict raw yields the kind's defaults; a partial dict overlays.
         assert backup._job(None, "config")["keep"] == 14
         overlaid = backup._job({"enabled": True, "keep": 9, "freq": "weekly", "junk": 1}, "history")
-        assert overlaid["enabled"] is True and overlaid["keep"] == 9 and overlaid["freq"] == "weekly"
+        assert (
+            overlaid["enabled"] is True and overlaid["keep"] == 9 and overlaid["freq"] == "weekly"
+        )
         assert "junk" not in overlaid
 
         # _due_slot: daily (past + future time), weekly, and a malformed time fallback.
@@ -504,7 +598,9 @@ async def test_schedule_pure_helpers():
         # A weekly slot that lands later today than `now` rolls back a whole week.
         early = datetime(2026, 7, 11, 2, 0, tzinfo=UTC)
         s = backup._due_slot({"freq": "weekly", "time": "03:00", "weekday": early.weekday()}, early)
-        assert s.weekday() == early.weekday() and s.hour == 3 and s < early, "future weekly slot → last week"
+        assert s.weekday() == early.weekday() and s.hour == 3 and s < early, (
+            "future weekly slot → last week"
+        )
         s = backup._due_slot({"freq": "daily", "time": "not-a-time"}, now)
         assert s.hour == 3 and s.minute == 0, "an unparseable time falls back to 03:00"
     finally:

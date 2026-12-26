@@ -9,13 +9,14 @@ every transition happens once a day, and dawn can never be dusk.
 
 Pure — no astral, no bus, no clock. Runs in the api image via the working-tree path.
 """
+
 from dida_adapter_astro.mapping import sun_phase
 from dida_core import CAPABILITIES, CapabilityKind
 
 
 def test_the_four_phases():
     assert sun_phase(12.0, rising=True) == "day"
-    assert sun_phase(12.0, rising=False) == "day"      # noon is noon either way
+    assert sun_phase(12.0, rising=False) == "day"  # noon is noon either way
     assert sun_phase(-30.0, rising=True) == "night"
     assert sun_phase(-3.0, rising=True) == "dawn"
     assert sun_phase(-3.0, rising=False) == "dusk"
@@ -42,8 +43,8 @@ def test_boundaries():
 def test_a_whole_day_visits_each_phase_exactly_once_in_order():
     """Walk elevation up and back down the way a real day does and collect the
     transitions. Four, in order — that is the guarantee `to: "dawn"` relies on."""
-    rising = [round(-20 + i * 0.1, 1) for i in range(0, 401)]      # -20 -> +20
-    falling = [round(20 - i * 0.1, 1) for i in range(0, 401)]      # +20 -> -20
+    rising = [round(-20 + i * 0.1, 1) for i in range(0, 401)]  # -20 -> +20
+    falling = [round(20 - i * 0.1, 1) for i in range(0, 401)]  # +20 -> -20
     seen: list[str] = []
     for elev in rising:
         phase = sun_phase(elev, rising=True)

@@ -61,7 +61,7 @@ DIDA_HOST="$(grep -E '^didaHost=' keystore/keystore.properties | cut -d= -f2- ||
 BASE="$(tr -d ' \t\n\r' < ../VERSION)"
 COUNT="$(git -C .. rev-list --count HEAD)"
 [[ "$BASE" =~ ^([0-9]+)\.([0-9]+)$ ]] || { echo "VERSION must be MAJOR.MINOR, got '$BASE'"; exit 1; }
-(( ${BASH_REMATCH[2]} < 100 && COUNT < 100000 )) || { echo "v${BASE}.${COUNT} does not fit the versionCode layout"; exit 1; }
+(( BASH_REMATCH[2] < 100 && COUNT < 100000 )) || { echo "v${BASE}.${COUNT} does not fit the versionCode layout"; exit 1; }
 CODE=$(( BASH_REMATCH[1] * 10000000 + BASH_REMATCH[2] * 100000 + COUNT ))
 TREE="$(git -C .. rev-parse --verify --quiet "HEAD:android" 2>/dev/null || echo unknown)"
 
@@ -73,12 +73,12 @@ if [[ "${1:-}" == "--auto" ]]; then
     -PversionCode="$CODE" -PversionName="v${BASE}.${COUNT}" -PdidaHost="$DIDA_HOST" \
     :auto:assembleRelease :auto:bundleRelease
   mkdir -p dist
-  for m in auto; do
-    cp "$m/build/outputs/apk/release/$m-release.apk" "dist/dida-$m.apk"
-    cp "$m/build/outputs/bundle/release/$m-release.aab" "dist/dida-$m.aab"
-    SHA=$(sha256sum "dist/dida-$m.apk" | cut -d' ' -f1)
-    SIZE=$(stat -c%s "dist/dida-$m.apk")
-    cat > "dist/$m.json" <<EOF
+  m=auto
+  cp "$m/build/outputs/apk/release/$m-release.apk" "dist/dida-$m.apk"
+  cp "$m/build/outputs/bundle/release/$m-release.aab" "dist/dida-$m.aab"
+  SHA=$(sha256sum "dist/dida-$m.apk" | cut -d' ' -f1)
+  SIZE=$(stat -c%s "dist/dida-$m.apk")
+  cat > "dist/$m.json" <<EOF
 {
   "versionCode": $CODE,
   "versionName": "v${BASE}.${COUNT}",
@@ -87,8 +87,7 @@ if [[ "${1:-}" == "--auto" ]]; then
   "tree": "$TREE"
 }
 EOF
-    echo "OK dist/dida-$m.apk + dist/dida-$m.aab v${BASE}.${COUNT} ($SIZE bytes)"
-  done
+  echo "OK dist/dida-$m.apk + dist/dida-$m.aab v${BASE}.${COUNT} ($SIZE bytes)"
   # --publish: push the fresh AABs to the Play internal testing track via the
   # play-publisher service account (publish.py). Phones then update from Play.
   if [[ "${2:-}" == "--publish" ]]; then

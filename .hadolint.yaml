@@ -1,0 +1,10 @@
+# The gate (tests/run.sh) runs hadolint over every tracked Dockerfile with this
+# file; any finding fails the push.
+failure-threshold: info
+ignored:
+  # A Debian or Ubuntu suite keeps only the newest build of a package, so a pinned
+  # apt version stops resolving at the next security update and breaks the build.
+  - DL3008
+# `FROM dida/base:latest` carries `# hadolint ignore=DL3007` in each Dockerfile: the
+# base is built from docker/base.Dockerfile by the same bake that builds the
+# service, so its tag names no moving image of someone else's.

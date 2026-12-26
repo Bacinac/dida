@@ -60,8 +60,11 @@ class ManualOverrides:
                     presence.setdefault(r["area_id"], []).append((r["entity_id"], cap))
             if r["device_type"] == "light" and "on_off" in caps:
                 lights[r["entity_id"]] = r["area_id"]
-        self._empty_since = {area: since for area, since in self._empty_since.items()
-                             if presence.get(area) == self._presence.get(area)}
+        self._empty_since = {
+            area: since
+            for area, since in self._empty_since.items()
+            if presence.get(area) == self._presence.get(area)
+        }
         self._presence = presence
         self._light_area = {e: a for e, a in lights.items() if a in presence}
 
@@ -86,10 +89,12 @@ class ManualOverrides:
         if cmd.capability != "on_off" or cmd.entity_id not in self._held:
             return False
         return cmd.command == "turn_off" or (
-            cmd.command == "toggle" and snapshot.get((cmd.entity_id, "on_off")) is True)
+            cmd.command == "toggle" and snapshot.get((cmd.entity_id, "on_off")) is True
+        )
 
-    async def on_state(self, entity_id: str, capability: str, prev: object, value: object,
-                       fresh: bool) -> None:
+    async def on_state(
+        self, entity_id: str, capability: str, prev: object, value: object, fresh: bool
+    ) -> None:
         now = time.monotonic()
         if capability in PRESENCE_CAPS and value is True:
             for area, keys in self._presence.items():
@@ -99,8 +104,13 @@ class ManualOverrides:
             return
         if value is False and entity_id in self._held:
             await self._release(entity_id, "turned off")
-        elif (value is True and prev is False and fresh and entity_id not in self._held
-              and now - self._commanded.get(entity_id, float("-inf")) > AUTOMATION_WINDOW_S):
+        elif (
+            value is True
+            and prev is False
+            and fresh
+            and entity_id not in self._held
+            and now - self._commanded.get(entity_id, float("-inf")) > AUTOMATION_WINDOW_S
+        ):
             await self._hold(entity_id)
 
     async def sweep(self, snapshot: dict) -> None:
@@ -124,17 +134,28 @@ class ManualOverrides:
         since = datetime.now(UTC)
         await self._pool.execute(
             "INSERT INTO manual_overrides (entity_id, since) VALUES ($1, $2) "
-            "ON CONFLICT (entity_id) DO NOTHING", entity_id, since)
+            "ON CONFLICT (entity_id) DO NOTHING",
+            entity_id,
+            since,
+        )
         self._held[entity_id] = since
         self._empty_since.pop(self._light_area[entity_id], None)
-        log.info("manual: %s switched on by hand — rules may not turn it off while its room is occupied",
-                 entity_id)
-        await emit_journal(self._bus, "manual_override", entity_id=entity_id, source="automation",
-                           message="switched on by hand — held on while the room is occupied")
+        log.info(
+            "manual: %s switched on by hand — rules may not turn it off while its room is occupied",
+            entity_id,
+        )
+        await emit_journal(
+            self._bus,
+            "manual_override",
+            entity_id=entity_id,
+            source="automation",
+            message="switched on by hand — held on while the room is occupied",
+        )
 
     async def _release(self, entity_id: str, why: str) -> None:
         await self._pool.execute("DELETE FROM manual_overrides WHERE entity_id = $1", entity_id)
         self._held.pop(entity_id, None)
         log.info("manual: %s released (%s)", entity_id, why)
-        await emit_journal(self._bus, "manual_released", entity_id=entity_id, source="automation",
-                           message=why)
+        await emit_journal(
+            self._bus, "manual_released", entity_id=entity_id, source="automation", message=why
+        )

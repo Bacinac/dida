@@ -12,6 +12,7 @@ Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly — the routes read app.state.pool/.secret_key/.bus.
 """
+
 import time
 
 import dida_api.app as appmod
@@ -37,10 +38,12 @@ async def test_settings_get_put_roundtrip():
     )
     await pool.execute("DELETE FROM users WHERE username IN ('stgadmin', 'stguser')")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('stgadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('stgadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('stguser', $1, 'user')", await hash_password("userpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('stguser', $1, 'user')",
+        await hash_password("userpw12"),
     )
 
     appmod.app.state.pool = pool
@@ -83,7 +86,9 @@ async def test_settings_get_put_roundtrip():
         r = await c.put("/settings", json={"discovery_subnets": "not-a-cidr"})
         assert r.status_code == 400, "a malformed subnet is rejected"
         r = await c.get("/settings")
-        assert r.json()["discovery_subnets"] == "192.0.2.0/24", "the rejected write left the prior value intact"
+        assert r.json()["discovery_subnets"] == "192.0.2.0/24", (
+            "the rejected write left the prior value intact"
+        )
 
         # a secret: write succeeds, GET never echoes it back — only that it is set
         r = await c.put("/settings", json={"owntracks_secret": "ot-test-abcd1234"})
@@ -142,14 +147,13 @@ class _StubUpstream:
 async def test_settings_test_uniform_surface(monkeypatch):
     pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(pool, "db/migrations")
-    await pool.execute(
-        "DELETE FROM app_settings WHERE key IN ('opus_url', 'opus_token')"
-    )
+    await pool.execute("DELETE FROM app_settings WHERE key IN ('opus_url', 'opus_token')")
     await pool.execute("DELETE FROM current_state WHERE entity_id LIKE 'presence:zztest%'")
     await pool.execute("DELETE FROM entities WHERE entity_id LIKE 'presence:zztest%'")
     await pool.execute("DELETE FROM users WHERE username = 'stgadmin2'")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('stgadmin2', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('stgadmin2', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
     appmod.app.state.pool = pool
     appmod.app.state.secret_key = "settings-test-secret-0123456789abcdef"
@@ -167,21 +171,34 @@ async def test_settings_test_uniform_surface(monkeypatch):
 
         # opus without any url/token → says the address is missing
         r = await c.post("/settings/test", json={"provider": "opus"})
-        assert r.status_code == 200 and r.json() == {"ok": False, "detail": "no OPUS address entered"}
+        assert r.status_code == 200 and r.json() == {
+            "ok": False,
+            "detail": "no OPUS address entered",
+        }
 
         # typed values validate WITHOUT storing; the upstream sees them verbatim
         _StubUpstream.opus_status = 200
-        r = await c.post("/settings/test", json={"provider": "opus", "url": "http://opus.test/", "api_key": "optoken"})
+        r = await c.post(
+            "/settings/test",
+            json={"provider": "opus", "url": "http://opus.test/", "api_key": "optoken"},
+        )
         assert r.json() == {"ok": True, "detail": "OPUS answers"}
         _, url, kw = _StubUpstream.last
-        assert url == "http://opus.test/api/radio/stations" and kw["headers"]["X-OPUS-Token"] == "optoken"
+        assert (
+            url == "http://opus.test/api/radio/stations"
+            and kw["headers"]["X-OPUS-Token"] == "optoken"
+        )
         _StubUpstream.opus_status = 401
-        r = await c.post("/settings/test", json={"provider": "opus", "url": "http://opus.test", "api_key": "bad"})
+        r = await c.post(
+            "/settings/test", json={"provider": "opus", "url": "http://opus.test", "api_key": "bad"}
+        )
         assert r.json() == {"ok": False, "detail": "OPUS rejected the token"}
 
         # stored url+token resolve when nothing is typed (the post-save re-test path)
         _StubUpstream.opus_status = 200
-        r = await c.put("/settings", json={"opus_url": "http://opus.test", "opus_token": "storedtoken"})
+        r = await c.put(
+            "/settings", json={"opus_url": "http://opus.test", "opus_token": "storedtoken"}
+        )
         assert r.status_code == 204
         r = await c.post("/settings/test", json={"provider": "opus"})
         assert r.json() == {"ok": True, "detail": "OPUS answers"}
@@ -192,7 +209,9 @@ async def test_settings_test_uniform_surface(monkeypatch):
         # owntracks: no presence data → fail loud; a fresh fix → ok with its age.
         # (The ephemeral pg is shared across the apiint group, so only assert the
         # empty branch when the table really is empty of presence rows.)
-        have = await pool.fetchval("SELECT count(*) FROM current_state WHERE entity_id LIKE 'presence:%'")
+        have = await pool.fetchval(
+            "SELECT count(*) FROM current_state WHERE entity_id LIKE 'presence:%'"
+        )
         r = await c.post("/settings/test", json={"provider": "owntracks"})
         if not have:
             assert r.json()["ok"] is False
@@ -206,9 +225,7 @@ async def test_settings_test_uniform_surface(monkeypatch):
         r = await c.post("/settings/test", json={"provider": "owntracks"})
         assert r.json() == {"ok": True, "detail": "last location received", "age_min": 0}
 
-    await pool.execute(
-        "DELETE FROM app_settings WHERE key IN ('opus_url', 'opus_token')"
-    )
+    await pool.execute("DELETE FROM app_settings WHERE key IN ('opus_url', 'opus_token')")
     await pool.execute("DELETE FROM current_state WHERE entity_id LIKE 'presence:zztest%'")
     await pool.execute("DELETE FROM entities WHERE entity_id LIKE 'presence:zztest%'")
     await pool.execute("DELETE FROM users WHERE username = 'stgadmin2'")
@@ -244,31 +261,43 @@ async def test_radio_player_is_chosen_in_settings():
     await pool.execute("DELETE FROM entities WHERE entity_id = ANY($1)", [player, lamp])
     await pool.execute("DELETE FROM users WHERE username = 'stgradio'")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('stgradio', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('stgradio', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
     for eid, cap, value in ((player, "media_transport", "stopped"), (lamp, "on_off", True)):
         await pool.execute("INSERT INTO entities (entity_id, adapter) VALUES ($1, 'zzradio')", eid)
         await pool.execute(
-            "INSERT INTO current_state (entity_id, capability, value) VALUES ($1, $2, $3)", eid, cap, value
+            "INSERT INTO current_state (entity_id, capability, value) VALUES ($1, $2, $3)",
+            eid,
+            cap,
+            value,
         )
     appmod.app.state.pool = pool
     appmod.app.state.secret_key = "settings-test-secret-0123456789abcdef"
     appmod.app.state.bus = StubBus()
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-            assert (await c.post("/auth/login", json={"username": "stgradio", "password": "adminpw12"})).status_code == 200
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
+            assert (
+                await c.post("/auth/login", json={"username": "stgradio", "password": "adminpw12"})
+            ).status_code == 200
             assert (await c.get("/settings")).json()["radio_player"] == ""
 
             assert (await c.put("/settings", json={"radio_player": player})).status_code == 204
             assert (await c.get("/settings")).json()["radio_player"] == player
-            assert await pool.fetchval("SELECT value FROM app_settings WHERE key = 'radio_player'") == player, \
-                "stored as the bare entity id the tuner and the rename rewrite read"
+            assert (
+                await pool.fetchval("SELECT value FROM app_settings WHERE key = 'radio_player'")
+                == player
+            ), "stored as the bare entity id the tuner and the rename rewrite read"
 
             r = await c.put("/settings", json={"radio_player": lamp})
             assert r.status_code == 400, "a lamp cannot play the radio"
             r = await c.put("/settings", json={"radio_player": "zzradio:nothing"})
             assert r.status_code == 400, "an entity that does not exist cannot either"
-            assert (await c.get("/settings")).json()["radio_player"] == player, "a refused choice keeps the old one"
+            assert (await c.get("/settings")).json()["radio_player"] == player, (
+                "a refused choice keeps the old one"
+            )
 
             assert (await c.put("/settings", json={"radio_player": ""})).status_code == 204
             assert (await c.get("/settings")).json()["radio_player"] == ""

@@ -7,6 +7,7 @@ a day in the book and a year from anywhere else is a date nobody has ever held,
 and 29 February matched exactly is a person nobody congratulates in three years
 out of four.
 """
+
 import datetime
 
 from dida_core.people import (
@@ -88,8 +89,10 @@ def test_a_name_cannot_break_the_digest_apart():
     # The separators are the format; a name carrying one would split a field and
     # the rule reading it would speak a fragment.
     today = datetime.date(2026, 6, 15)
-    assert digest([("Ana; Horvat:x=1", datetime.date(1992, 6, 15))], today, within=0) \
+    assert (
+        digest([("Ana; Horvat:x=1", datetime.date(1992, 6, 15))], today, within=0)
         == "0=Ana  Horvat x 1:34"
+    )
 
 
 def test_a_ponistra_card_reads_as_written():
@@ -104,8 +107,12 @@ def test_a_ponistra_card_reads_as_written():
     )
     book = read_export(stream)
     assert book == [
-        {"name": "Horvat, Ana Marija", "born": datetime.date(1990, 4, 5),
-         "raw": "1990-04-05", "id": "a-1"},
+        {
+            "name": "Horvat, Ana Marija",
+            "born": datetime.date(1990, 4, 5),
+            "raw": "1990-04-05",
+            "id": "a-1",
+        },
         {"name": "Marko Marić", "born": None, "raw": "--06-15", "id": "m-2"},
     ]
 

@@ -34,18 +34,21 @@ ZAGREB = ZoneInfo("Europe/Zagreb")
 # --- the name is the whole defence --------------------------------------------
 
 
-@pytest.mark.parametrize("name", [
-    "../../../etc/passwd",
-    "../.env",
-    "/etc/shadow",
-    "dida-config-20260808-0300.dump/../../../etc/shadow",
-    "dida-config-20260808-0300.dump\n",
-    "dida-config-20260808-0300.dump.bak",
-    "dida-secrets-20260808-0300.dump",
-    "dida-config-2026-08-08-0300.dump",
-    "",
-    ".",
-])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../../../etc/passwd",
+        "../.env",
+        "/etc/shadow",
+        "dida-config-20260808-0300.dump/../../../etc/shadow",
+        "dida-config-20260808-0300.dump\n",
+        "dida-config-20260808-0300.dump.bak",
+        "dida-secrets-20260808-0300.dump",
+        "dida-config-2026-08-08-0300.dump",
+        "",
+        ".",
+    ],
+)
 def test_a_name_that_is_not_exactly_a_backup_is_refused(name):
     assert not mod._NAME_RE.match(name), f"{name!r} would be joined onto the backup dir"
 
@@ -64,6 +67,7 @@ async def test_what_is_written_is_what_can_be_fetched(monkeypatch, tmp_path):
     async def _write(path):
         with open(path, "wb") as f:
             f.write(b"x")
+
     monkeypatch.setattr(mod, "_pg_dump_to", _write)
     monkeypatch.setattr(mod, "_ch_tar_to", _write)
     for kind in mod._KINDS:
@@ -89,7 +93,9 @@ def test_pruning_keeps_the_newest_and_removes_the_rest(store):
     _fill(store, "config", ["20260801-0300", "20260802-0300", "20260803-0300"])
     mod._prune_kind("config", keep=2)
     assert sorted(p.name for p in store.iterdir()) == [
-        "dida-config-20260802-0300.dump", "dida-config-20260803-0300.dump"]
+        "dida-config-20260802-0300.dump",
+        "dida-config-20260803-0300.dump",
+    ]
 
 
 def test_pruning_one_kind_leaves_the_other_alone(store):
@@ -166,30 +172,37 @@ def test_a_daily_slot_after_the_hour_points_at_today():
 def test_a_weekly_slot_is_the_most_recent_matching_day_never_a_future_one():
     # 2026-08-08 is a Saturday (weekday 5).
     now = _at(2026, 8, 8, 4, 0)
-    assert mod._due_slot({"freq": "weekly", "weekday": 5, "time": "03:00"}, now) \
-        == _at(2026, 8, 8, 3, 0)
-    assert mod._due_slot({"freq": "weekly", "weekday": 0, "time": "03:00"}, now) \
-        == _at(2026, 8, 3, 3, 0)
-    assert mod._due_slot({"freq": "weekly", "weekday": 6, "time": "03:00"}, now) \
-        == _at(2026, 8, 2, 3, 0)
+    assert mod._due_slot({"freq": "weekly", "weekday": 5, "time": "03:00"}, now) == _at(
+        2026, 8, 8, 3, 0
+    )
+    assert mod._due_slot({"freq": "weekly", "weekday": 0, "time": "03:00"}, now) == _at(
+        2026, 8, 3, 3, 0
+    )
+    assert mod._due_slot({"freq": "weekly", "weekday": 6, "time": "03:00"}, now) == _at(
+        2026, 8, 2, 3, 0
+    )
 
 
 def test_a_weekly_slot_later_today_falls_back_a_full_week():
     """Same weekday, but the hour hasn't come round yet."""
     now = _at(2026, 8, 8, 1, 0)
-    assert mod._due_slot({"freq": "weekly", "weekday": 5, "time": "03:00"}, now) \
-        == _at(2026, 8, 1, 3, 0)
+    assert mod._due_slot({"freq": "weekly", "weekday": 5, "time": "03:00"}, now) == _at(
+        2026, 8, 1, 3, 0
+    )
 
 
-@pytest.mark.parametrize("job", [
-    {"time": "not-a-time"},
-    {"time": None},
-    {"time": "25:00"},
-    {"time": "03:99"},
-    {"time": "-1:00"},
-    {"freq": "weekly", "weekday": "friday"},
-    {"freq": "weekly", "weekday": None},
-])
+@pytest.mark.parametrize(
+    "job",
+    [
+        {"time": "not-a-time"},
+        {"time": None},
+        {"time": "25:00"},
+        {"time": "03:99"},
+        {"time": "-1:00"},
+        {"freq": "weekly", "weekday": "friday"},
+        {"freq": "weekly", "weekday": None},
+    ],
+)
 def test_a_malformed_schedule_falls_back_instead_of_stopping_every_backup(job):
     """This runs before anything is written, for BOTH kinds, on every tick. An
     exception here doesn't degrade backups — it ends them, and the only evidence is
@@ -205,8 +218,12 @@ def test_the_fallback_is_the_documented_default_hour():
 
 def test_a_slot_in_the_house_zone_is_that_zone_s_wall_clock():
     """03:00 in Zagreb in December is 02:00 UTC, and in August 01:00 UTC."""
-    winter = mod._due_slot({"freq": "daily", "time": "03:00"}, datetime(2026, 12, 22, 3, 5, tzinfo=ZAGREB))
-    summer = mod._due_slot({"freq": "daily", "time": "03:00"}, datetime(2026, 8, 8, 3, 5, tzinfo=ZAGREB))
+    winter = mod._due_slot(
+        {"freq": "daily", "time": "03:00"}, datetime(2026, 12, 22, 3, 5, tzinfo=ZAGREB)
+    )
+    summer = mod._due_slot(
+        {"freq": "daily", "time": "03:00"}, datetime(2026, 8, 8, 3, 5, tzinfo=ZAGREB)
+    )
     assert winter.timestamp() == datetime(2026, 12, 22, 2, 0, tzinfo=UTC).timestamp()
     assert summer.timestamp() == datetime(2026, 8, 8, 1, 0, tzinfo=UTC).timestamp()
 
@@ -244,9 +261,17 @@ async def test_the_scheduler_runs_on_the_house_clock(monkeypatch, store):
     04:10 local the day before, and the house clock reads 03:05: the local slot
     (03:00 today) is due, the UTC one (03:00 UTC yesterday) is not, and the file
     carries the local time."""
-    sched = {"config": {"enabled": True, "freq": "daily", "time": "03:00", "weekday": 0, "keep": 14,
-                        "last_run": "2026-12-21T03:10:00+00:00"},
-             "history": {"enabled": False}}
+    sched = {
+        "config": {
+            "enabled": True,
+            "freq": "daily",
+            "time": "03:00",
+            "weekday": 0,
+            "keep": 14,
+            "last_run": "2026-12-21T03:10:00+00:00",
+        },
+        "history": {"enabled": False},
+    }
     saved: list[str] = []
 
     async def _load(_pool):
@@ -271,10 +296,13 @@ async def test_the_scheduler_runs_on_the_house_clock(monkeypatch, store):
     assert len(saved) == 1 and sched["config"]["last_run"] == "2026-12-22T03:05:00+01:00"
 
 
-@pytest.mark.parametrize(("endpoint", "dump", "name"), [
-    ("download_backup", "_pg_dump_to", "dida-backup-20261222-0305.dump"),
-    ("download_history_backup", "_ch_tar_to", "dida-history-20261222-0305.tar.gz"),
-])
+@pytest.mark.parametrize(
+    ("endpoint", "dump", "name"),
+    [
+        ("download_backup", "_pg_dump_to", "dida-backup-20261222-0305.dump"),
+        ("download_history_backup", "_ch_tar_to", "dida-history-20261222-0305.tar.gz"),
+    ],
+)
 async def test_a_downloaded_backup_is_named_by_the_house_clock(monkeypatch, endpoint, dump, name):
     async def _now(_pool):
         return datetime(2026, 12, 22, 3, 5, tzinfo=ZAGREB)

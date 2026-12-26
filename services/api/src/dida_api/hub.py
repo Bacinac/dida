@@ -29,7 +29,9 @@ class _Client:
 
     __slots__ = ("allowed", "hidden", "queue", "task", "token", "user_id", "ws")
 
-    def __init__(self, ws: WebSocket, hidden: set[str], allowed: set[str] | None, user_id: int, token: str) -> None:
+    def __init__(
+        self, ws: WebSocket, hidden: set[str], allowed: set[str] | None, user_id: int, token: str
+    ) -> None:
         self.ws = ws
         self.hidden = hidden
         self.allowed = allowed
@@ -56,7 +58,9 @@ class Hub:
         self._clients: dict[WebSocket, _Client] = {}
         self.revision = 0
 
-    def add(self, ws: WebSocket, hidden: set[str], allowed: set[str] | None, user_id: int, token: str) -> None:
+    def add(
+        self, ws: WebSocket, hidden: set[str], allowed: set[str] | None, user_id: int, token: str
+    ) -> None:
         client = _Client(ws, hidden, allowed, user_id, token)
         client.task = asyncio.create_task(self._writer(client))
         self._clients[ws] = client
@@ -81,7 +85,7 @@ class Hub:
             await asyncio.gather(client.task, return_exceptions=True)
         try:
             await client.ws.close(code=code)
-        except (RuntimeError, OSError):
+        except RuntimeError, OSError:
             log.debug("ws already closed", exc_info=True)
 
     async def disconnect_user(self, user_id: int, code: int) -> None:
@@ -115,7 +119,7 @@ class Hub:
             while True:
                 payload = await client.queue.get()
                 await client.ws.send_text(payload)
-        except (asyncio.CancelledError, Exception):
+        except asyncio.CancelledError, Exception:
             log.debug("ws client dropped", exc_info=True)
             self.remove(client.ws)
 
@@ -133,7 +137,9 @@ class Hub:
             }
         )
         for ws, client in list(self._clients.items()):
-            if update.entity_id in client.hidden or (client.allowed is not None and update.entity_id not in client.allowed):
+            if update.entity_id in client.hidden or (
+                client.allowed is not None and update.entity_id not in client.allowed
+            ):
                 continue  # this connection's user may not see this entity
             try:
                 client.queue.put_nowait(payload)  # never blocks the fan-out
@@ -151,16 +157,18 @@ class Hub:
         why it went quiet either."""
         if not self._clients:
             return
-        payload = json.dumps({
-            "type": "event",
-            "ms": event.ts_ns // 1_000_000,
-            "entity_id": event.entity_id,
-            "device_key": event.device_key,
-            "source": event.source,
-            "kind": event.kind,
-            "severity": event.severity,
-            "message": event.message,
-        })
+        payload = json.dumps(
+            {
+                "type": "event",
+                "ms": event.ts_ns // 1_000_000,
+                "entity_id": event.entity_id,
+                "device_key": event.device_key,
+                "source": event.source,
+                "kind": event.kind,
+                "severity": event.severity,
+                "message": event.message,
+            }
+        )
         for ws, client in list(self._clients.items()):
             if event.entity_id and event.entity_id in client.hidden:
                 continue

@@ -32,7 +32,9 @@ def _query_bridge(query):
 async def _record(conn, record: dict) -> None:
     await conn.execute(
         "INSERT INTO app_settings (key, value) VALUES ($1, $2) "
-        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", RECOVERY_KEY, json.dumps(record)
+        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        RECOVERY_KEY,
+        json.dumps(record),
     )
 
 
@@ -44,7 +46,9 @@ async def _cleanup(conn, query, record: dict) -> None:
 
 async def restore_history(pool, query, insert, files: dict[str, str], database: str) -> None:
     if await pool.fetchval("SELECT value FROM app_settings WHERE key = $1", RECOVERY_KEY):
-        raise HistoryRecoveryRequiredError("Recover the previous history restore before starting another")
+        raise HistoryRecoveryRequiredError(
+            "Recover the previous history restore before starting another"
+        )
     suffix = uuid4().hex
     record = {
         "database": database,
@@ -65,7 +69,7 @@ async def restore_history(pool, query, insert, files: dict[str, str], database: 
             await _record(conn, record)
             try:
                 await _work(cutover, sync_query, record["staging"], record["previous"], database)
-            except (HistoryRollbackError, asyncio.CancelledError):
+            except HistoryRollbackError, asyncio.CancelledError:
                 raise
             except Exception:
                 record["phase"] = "cleanup"
@@ -89,10 +93,16 @@ async def recover_history(pool, query, database: str, tables: tuple[str, ...]) -
         record = json.loads(raw)
         if record["database"] != database or record["phase"] not in ("cutover", "cleanup"):
             raise ValueError("History recovery does not match the configured database")
-        if not record["previous"] or not set(record["previous"]) <= set(tables) or set(record["staging"]) != set(record["previous"]):
+        if (
+            not record["previous"]
+            or not set(record["previous"]) <= set(tables)
+            or set(record["staging"]) != set(record["previous"])
+        ):
             raise ValueError("Invalid history recovery table set")
         for table, temporary in record["previous"].items():
-            if not re.fullmatch(rf"history_restore_[0-9a-f]{{32}}_{re.escape(table)}_previous", temporary):
+            if not re.fullmatch(
+                rf"history_restore_[0-9a-f]{{32}}_{re.escape(table)}_previous", temporary
+            ):
                 raise ValueError("Invalid history recovery table name")
             if record["staging"][table] != temporary.removesuffix("_previous"):
                 raise ValueError("Invalid history recovery staging table")

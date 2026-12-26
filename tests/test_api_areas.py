@@ -10,6 +10,7 @@ Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import dida_api.app as appmod
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from home_core.auth import hash_password
@@ -30,7 +31,8 @@ async def test_areas_crud():
     await pool.execute("DELETE FROM areas WHERE name LIKE 'zztest_area%'")
     await pool.execute("DELETE FROM users WHERE username = 'areaadmin'")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('areaadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('areaadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
 
     appmod.app.state.pool = pool
@@ -54,7 +56,17 @@ async def test_areas_crud():
         assert r.status_code == 200
         row = next(a for a in r.json() if a["id"] == aid1)
         assert row["name"] == "zztest_area1"
-        assert set(row) == {"id", "name", "kind", "fp_floor", "fp_x", "fp_y", "fp_poly", "sensor_config", "media_config"}
+        assert set(row) == {
+            "id",
+            "name",
+            "kind",
+            "fp_floor",
+            "fp_x",
+            "fp_y",
+            "fp_poly",
+            "sensor_config",
+            "media_config",
+        }
 
         # patch: rename, retype, place on the floorplan, trace a polygon, set the
         # sensor/media config → 200, echoing every updated field
@@ -72,7 +84,9 @@ async def test_areas_crud():
         assert r.status_code == 200
         patched = r.json()
         assert patched["name"] == "zztest_area1_renamed" and patched["kind"] == "utility"
-        assert patched["fp_floor"] == "ground" and patched["fp_x"] == 12.5 and patched["fp_y"] == 34.25
+        assert (
+            patched["fp_floor"] == "ground" and patched["fp_x"] == 12.5 and patched["fp_y"] == 34.25
+        )
         assert patched["fp_poly"] == [[0, 0], [10, 0], [10, 10], [0, 10]]
         assert patched["sensor_config"] == {"hidden": ["pressure"]}
         assert patched["media_config"] == {"sources": []}
@@ -106,7 +120,9 @@ async def test_areas_crud():
 
         # deleting an already-gone area is a no-op 204 (the route has no existence check)
         r = await c.delete(f"/areas/{aid1}")
-        assert r.status_code == 204, "deleting a non-existent area is still 204 (unconditional DELETE)"
+        assert r.status_code == 204, (
+            "deleting a non-existent area is still 204 (unconditional DELETE)"
+        )
 
         r = await c.delete(f"/areas/{aid2}")
         assert r.status_code == 204, "delete area2"

@@ -59,7 +59,7 @@ def parse_birthday(year, month, day) -> datetime.date | None:
         if not year:
             return None
         return datetime.date(int(year), int(month), int(day))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -108,17 +108,29 @@ def from_vcard(text: str) -> list[dict]:
         elif name == "BDAY" and "raw" not in card:
             card["born"], card["raw"] = _vcard_birthday(value, params)
         elif name == "END" and card.get("name") and "raw" in card:
-            out.append({"name": card["name"], "born": card["born"], "raw": card["raw"],
-                        "id": card.get("id", "")})
+            out.append(
+                {
+                    "name": card["name"],
+                    "born": card["born"],
+                    "raw": card["raw"],
+                    "id": card.get("id", ""),
+                }
+            )
     return out
 
 
 def from_csv(text: str) -> list[dict]:
     out = []
     for row in csv.DictReader(io.StringIO(text)):
-        name = (row.get("Name") or " ".join(
-            x for x in (row.get("First Name"), row.get("Middle Name"),
-                        row.get("Last Name")) if x) or "").strip()
+        name = (
+            row.get("Name")
+            or " ".join(
+                x
+                for x in (row.get("First Name"), row.get("Middle Name"), row.get("Last Name"))
+                if x
+            )
+            or ""
+        ).strip()
         raw = (row.get("Birthday") or "").strip()
         if not name or not raw:
             continue
@@ -145,8 +157,11 @@ def birthday_offset(born: datetime.date, today: datetime.date, within: int) -> i
         day = today + datetime.timedelta(days=offset)
         if (born.month, born.day) == (day.month, day.day):
             return offset
-        if (born.month, born.day) == (2, 29) and (day.month, day.day) == (2, 28) \
-                and not _is_leap(day.year):
+        if (
+            (born.month, born.day) == (2, 29)
+            and (day.month, day.day) == (2, 28)
+            and not _is_leap(day.year)
+        ):
             return offset
     return None
 
@@ -179,8 +194,9 @@ def digest(people: list[tuple[str, datetime.date]], today: datetime.date, within
     )
 
 
-async def store_book(pool, book: list[dict], *, source: str, prune: bool = False,
-                     retire: str = "") -> dict:
+async def store_book(
+    pool, book: list[dict], *, source: str, prune: bool = False, retire: str = ""
+) -> dict:
     """Fold a contacts book into `people`, and report what it did.
 
     Matched on the contact it came from where that is known, and on the name
@@ -197,9 +213,7 @@ async def store_book(pool, book: list[dict], *, source: str, prune: bool = False
     over by name are dropped, except those somebody chose to announce: those stay
     and are reported in `kept`, so the person can be added to the new book.
     """
-    rows = await pool.fetch(
-        "SELECT id, name, plain_name, born_on, contact_id, source FROM people"
-    )
+    rows = await pool.fetch("SELECT id, name, plain_name, born_on, contact_id, source FROM people")
     by_contact = {r["contact_id"]: r for r in rows if r["contact_id"]}
     by_plain: dict[str, list] = {}
     for r in rows:
@@ -225,17 +239,30 @@ async def store_book(pool, book: list[dict], *, source: str, prune: bool = False
             await pool.execute(
                 "INSERT INTO people (name, plain_name, born_on, contact_id, source) "
                 "VALUES ($1,$2,$3,$4,$5)",
-                name, key, entry["born"], contact_id, source,
+                name,
+                key,
+                entry["born"],
+                contact_id,
+                source,
             )
             added += 1
-        elif (found["name"], found["plain_name"], found["born_on"], found["contact_id"]) == \
-                (name, key, entry["born"], contact_id):
+        elif (found["name"], found["plain_name"], found["born_on"], found["contact_id"]) == (
+            name,
+            key,
+            entry["born"],
+            contact_id,
+        ):
             unchanged += 1
         else:
             await pool.execute(
                 "UPDATE people SET name=$2, plain_name=$3, born_on=$4, contact_id=$5, "
                 "source=$6, updated_at=now() WHERE id=$1",
-                found["id"], name, key, entry["born"], contact_id, source,
+                found["id"],
+                name,
+                key,
+                entry["born"],
+                contact_id,
+                source,
             )
             updated += 1
         if contact_id:
@@ -249,16 +276,29 @@ async def store_book(pool, book: list[dict], *, source: str, prune: bool = False
         gone = await pool.fetch(
             "DELETE FROM people WHERE source = $1 AND contact_id <> '' "
             "AND NOT (contact_id = ANY($2)) RETURNING id",
-            source, list(seen),
+            source,
+            list(seen),
         )
         removed = len(gone)
     retired, kept = 0, []
     if retire and retire != source and book:
         gone = await pool.fetch(
-            "DELETE FROM people WHERE source = $1 AND NOT announce RETURNING id", retire)
+            "DELETE FROM people WHERE source = $1 AND NOT announce RETURNING id", retire
+        )
         retired = len(gone)
-        kept = [r["name"] for r in await pool.fetch(
-            "SELECT name FROM people WHERE source = $1 ORDER BY name", retire)]
-    return {"read": len(book), "added": added, "updated": updated,
-            "unchanged": unchanged, "removed": removed, "retired": retired,
-            "kept": kept, "no_year": dateless}
+        kept = [
+            r["name"]
+            for r in await pool.fetch(
+                "SELECT name FROM people WHERE source = $1 ORDER BY name", retire
+            )
+        ]
+    return {
+        "read": len(book),
+        "added": added,
+        "updated": updated,
+        "unchanged": unchanged,
+        "removed": removed,
+        "retired": retired,
+        "kept": kept,
+        "no_year": dateless,
+    }

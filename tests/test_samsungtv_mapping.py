@@ -39,10 +39,14 @@ eth1	0001A8C0	00000000	0001	0	0	0	00FFFFFF	0	0	0
 eth0	0014A8C0	00000000	0001	0	0	0	00FFFFFF	0	0	0
 """
 
-TV_2018 = {"device": {
-    "duid": "uuid:71c6a766-0747-4bb3-83a8-50963b964cfa", "modelName": "UE75NU7172",
-    "name": "[TV] Living Room", "wifiMac": "64:1C:AE:00:53:44",
-}}
+TV_2018 = {
+    "device": {
+        "duid": "uuid:71c6a766-0747-4bb3-83a8-50963b964cfa",
+        "modelName": "UE75NU7172",
+        "name": "[TV] Living Room",
+        "wifiMac": "64:1C:AE:00:53:44",
+    }
+}
 
 
 # --- mapping ---------------------------------------------------------------------
@@ -59,7 +63,10 @@ def test_power_state_decides_on_models_that_answer_in_standby():
 
 
 def test_identity_keeps_the_device_id_and_a_valid_mac():
-    assert identity(TV_2018) == {"duid": "71c6a766-0747-4bb3-83a8-50963b964cfa", "mac": "64:1c:ae:00:53:44"}
+    assert identity(TV_2018) == {
+        "duid": "71c6a766-0747-4bb3-83a8-50963b964cfa",
+        "mac": "64:1c:ae:00:53:44",
+    }
     assert identity({"device": {"wifiMac": "not-a-mac"}}) == {}
 
 
@@ -219,7 +226,10 @@ async def test_the_tv_is_announced_with_its_device_id_as_native_key():
     a = _rig([TV_2018])
     await a._poll()
     assert [(e.entity_id, e.native_key, e.capabilities) for e in a._bus.entities][-1] == (
-        "samsungtv:living_room_tv", "71c6a766-0747-4bb3-83a8-50963b964cfa", ["on_off", "source"])
+        "samsungtv:living_room_tv",
+        "71c6a766-0747-4bb3-83a8-50963b964cfa",
+        ["on_off", "source"],
+    )
 
 
 async def test_switching_off_never_reads_as_unreachable():
@@ -234,7 +244,10 @@ async def test_a_rename_republishes_power_under_the_new_entity():
     a._cfg.values["name"] = "Dnevni TV"
     await a._poll()
     assert a._bus.power == [True, True]
-    assert [e.device_key for e in a._bus.reach] == ["samsungtv:living_room_tv", "samsungtv:dnevni_tv"]
+    assert [e.device_key for e in a._bus.reach] == [
+        "samsungtv:living_room_tv",
+        "samsungtv:dnevni_tv",
+    ]
 
 
 async def test_the_first_time_it_is_on_without_a_token_the_tv_is_asked_once():
@@ -251,7 +264,9 @@ async def test_the_first_time_it_is_on_without_a_token_the_tv_is_asked_once():
 
 
 def _command(cmd: str, capability: str = "on_off", **args) -> Command:
-    return Command(entity_id="samsungtv:living_room_tv", capability=capability, command=cmd, ts_ns=1, args=args)
+    return Command(
+        entity_id="samsungtv:living_room_tv", capability=capability, command=cmd, ts_ns=1, args=args
+    )
 
 
 async def _commanded(on: bool, cmd: str, capability: str = "on_off", **args) -> list[str]:
@@ -292,8 +307,15 @@ async def test_an_hdmi_input_is_its_remote_key():
     assert await _commanded(True, "set_source", "source", value="HDMI2") == ["KEY_HDMI2"]
 
 
-@pytest.mark.parametrize(("cmd", "value"), [("set_source", "HDMI5"), ("set_source", ""), ("set_source", "KEY_POWER"),
-                                            ("turn_on", "HDMI2")])
+@pytest.mark.parametrize(
+    ("cmd", "value"),
+    [
+        ("set_source", "HDMI5"),
+        ("set_source", ""),
+        ("set_source", "KEY_POWER"),
+        ("turn_on", "HDMI2"),
+    ],
+)
 async def test_an_input_the_tv_does_not_have_is_refused_and_nothing_is_pressed(cmd, value):
     with pytest.raises(CommandRejected, match="set_source with one of"):
         await _commanded(True, cmd, "source", value=value)

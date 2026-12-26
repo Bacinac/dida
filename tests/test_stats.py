@@ -12,6 +12,7 @@ Run inside the api image:
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "PYTHONPATH=/w/core/src:/w/services/api/src python -m pytest tests/test_stats.py"
 """
+
 from __future__ import annotations
 
 import time
@@ -47,6 +48,7 @@ async def counter(rows, days=30):
 
 
 # --- runtime ------------------------------------------------------------------
+
 
 @pytest.mark.asyncio
 async def test_repeat_reports_of_the_same_state_are_not_cycles():
@@ -101,6 +103,7 @@ async def test_an_entity_with_no_history_reports_nothing_rather_than_zero():
 
 # --- counters -----------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_a_counter_reports_its_GROWTH_not_its_reading():
     (c,) = await counter([(NOW - 5 * H, 1000.0), (NOW - H, 1012.5)])
@@ -110,8 +113,9 @@ async def test_a_counter_reports_its_GROWTH_not_its_reading():
 @pytest.mark.asyncio
 async def test_a_counter_reset_is_skipped_not_counted_as_a_huge_negative():
     # A meter rebooting to zero mid-period. Same rule the house energy page uses.
-    (c,) = await counter([(NOW - 5 * H, 1000.0), (NOW - 4 * H, 1010.0),
-                          (NOW - 3 * H, 0.0), (NOW - 2 * H, 4.0)])
+    (c,) = await counter(
+        [(NOW - 5 * H, 1000.0), (NOW - 4 * H, 1010.0), (NOW - 3 * H, 0.0), (NOW - 2 * H, 4.0)]
+    )
     assert c["total"] == 14.0, "10 before the reset + 4 after; the reset itself adds nothing"
 
 
@@ -121,6 +125,7 @@ async def test_a_single_reading_yields_no_growth():
 
 
 # --- selection ----------------------------------------------------------------
+
 
 @pytest.mark.asyncio
 async def test_a_capability_with_no_cumulative_is_silently_absent():
@@ -138,8 +143,7 @@ async def test_one_failing_capability_does_not_take_the_others_down():
                 raise RuntimeError("clickhouse said no")
             return await super().query(sql, parameters, **_k)
 
-    out = await entity_stats(HalfBroken([(NOW - 2 * H, 1.0)]), "mqtt:x",
-                             ["energy", "on_off"], 30)
+    out = await entity_stats(HalfBroken([(NOW - 2 * H, 1.0)]), "mqtt:x", ["energy", "on_off"], 30)
     assert out["counters"] == []
     assert out["runtime"], "the numbers that ARE knowable are still reported"
 
@@ -150,6 +154,7 @@ def test_the_two_capability_sets_do_not_overlap():
 
 
 # --- the cap ------------------------------------------------------------------
+
 
 @pytest.mark.asyncio
 async def test_a_counter_is_aggregated_hourly_and_can_never_be_truncated():
@@ -164,8 +169,9 @@ async def test_a_counter_is_aggregated_hourly_and_can_never_be_truncated():
     ch = FakeCH([(NOW - i * H, float(i)) for i in range(3)])
     await entity_stats(ch, "mqtt:m", ["energy"], 30)
     sql = ch.queries[0]
-    assert "toStartOfHour" in sql and "GROUP BY" in sql, \
+    assert "toStartOfHour" in sql and "GROUP BY" in sql, (
         "the counter must be aggregated by ClickHouse, not paged through here"
+    )
     assert "LIMIT" not in sql, "a bounded bucket count needs no row cap, and a cap could lie"
 
 

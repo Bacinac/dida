@@ -52,7 +52,9 @@ def _for_panel(data: bytes) -> bytes:
 
 @router.get("/photos/random")
 async def photos_random(
-    request: Request, response: Response, count: int = Query(30, ge=1, le=100),
+    request: Request,
+    response: Response,
+    count: int = Query(30, ge=1, le=100),
     user: AuthUser = Depends(photo_user),
 ) -> dict:
     """A batch of random household photographs (id, when, place and country
@@ -67,12 +69,18 @@ async def photos_random(
     except opus.OpusUnavailable as exc:
         log.warning("photos: %s", exc)
         raise Refusal(502, "photos.source_unavailable") from None
-    return {"photos": [
-        {"id": p["id"], "taken_at": p.get("taken_at"),
-         "place": p.get("place") or None, "country": p.get("country") or None}
-        for p in drawn.get("photos") or []
-        if isinstance(p.get("id"), str) and _CHECKSUM_RE.match(p["id"])
-    ]}
+    return {
+        "photos": [
+            {
+                "id": p["id"],
+                "taken_at": p.get("taken_at"),
+                "place": p.get("place") or None,
+                "country": p.get("country") or None,
+            }
+            for p in drawn.get("photos") or []
+            if isinstance(p.get("id"), str) and _CHECKSUM_RE.match(p["id"])
+        ]
+    }
 
 
 @router.get("/photos/{checksum}/preview")

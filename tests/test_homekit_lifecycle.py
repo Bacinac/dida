@@ -57,7 +57,11 @@ async def test_a_new_port_is_written_into_the_pairing_and_saved():
     data = _pairing()
     a._pairings["pislivingroom"] = data
     await a._follow_endpoint("pislivingroom", data)
-    assert (data["AccessoryIP"], data["AccessoryIPs"], data["AccessoryPort"]) == ("192.168.20.31", ["192.168.20.31"], 62592)
+    assert (data["AccessoryIP"], data["AccessoryIPs"], data["AccessoryPort"]) == (
+        "192.168.20.31",
+        ["192.168.20.31"],
+        62592,
+    )
     assert a._pairings["pislivingroom"]["AccessoryPort"] == 62592
     assert a.saved == 1
 
@@ -123,7 +127,12 @@ def _zoned():
     a = HomekitAdapter()
     a._bus = _Bus()
     a._readings[("pislivingroom", 1, 10)] = hk._Reading(
-        "homekit:pislivingroom:seating", "Seating", "occupancy", lambda v: bool(v) if v is not None else None, False)
+        "homekit:pislivingroom:seating",
+        "Seating",
+        "occupancy",
+        lambda v: bool(v) if v is not None else None,
+        False,
+    )
     a._pairings["pislivingroom"] = {"name": "PISLivingRoom"}
     return a
 

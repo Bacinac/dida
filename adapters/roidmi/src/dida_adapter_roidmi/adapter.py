@@ -54,14 +54,14 @@ class RoidmiAdapter:
         self._cfg: AdapterConfig | None = None
         self._bus: Bus | None = None
         self._client: MiioClient | None = None
-        self._key: tuple | None = None      # (host, token) the client was built for
+        self._key: tuple | None = None  # (host, token) the client was built for
         self._entity_id = f"{NAMESPACE}:vacuum"
         self._name = "Roidmi"
         self._last: dict[str, object] = {}  # cap -> last published (dedupe)
         self._fails = 0
         self._announced = False
-        self._fault: str | None = None      # last reported device fault (log on transitions)
-        self._reach: bool | None = None     # last reachability we published (edge-trigger)
+        self._fault: str | None = None  # last reported device fault (log on transitions)
+        self._reach: bool | None = None  # last reachability we published (edge-trigger)
         self._io = asyncio.Lock()
 
     def _conn_key(self) -> tuple | None:
@@ -158,10 +158,16 @@ class RoidmiAdapter:
     async def _announce(self) -> None:
         assert self._bus is not None and self._client is not None
         host = self._key[0] if self._key else None
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=self._entity_id, adapter=NAMESPACE, name=self._name,
-            device=host, device_name=self._name, capabilities=_CAPS,
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=self._entity_id,
+                adapter=NAMESPACE,
+                name=self._name,
+                device=host,
+                device_name=self._name,
+                capabilities=_CAPS,
+            )
+        )
         await self._set("enum_options", json.dumps(FAN_OPTIONS))
         self._announced = True
         log.info("roidmi vacuum %r → %s at %s", self._name, self._entity_id, host)
@@ -172,12 +178,19 @@ class RoidmiAdapter:
         self._last[capability] = value
         assert self._bus is not None
         host = self._key[0] if self._key else None
-        await self._bus.publish_state(StateUpdate(
-            entity_id=self._entity_id, capability=capability, value=value,  # type: ignore[arg-type]
-            adapter=NAMESPACE, ts_ns=time.time_ns(), name=self._name,
-            device=host, device_name=self._name,
-            unit="%" if capability == "battery" else None,
-        ))
+        await self._bus.publish_state(
+            StateUpdate(
+                entity_id=self._entity_id,
+                capability=capability,
+                value=value,  # type: ignore[arg-type]
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name=self._name,
+                device=host,
+                device_name=self._name,
+                unit="%" if capability == "battery" else None,
+            )
+        )
 
     async def handle_command(self, command: Command) -> None:
         async with self._io:
@@ -197,19 +210,26 @@ class RoidmiAdapter:
             raise CommandRejected(f"bad command: {exc}") from exc
         try:
             if command.capability == "vacuum":
-                siid, aiid = {"start": ACTION_START, "pause": ACTION_STOP, "dock": ACTION_HOME}[command.command]
+                siid, aiid = {"start": ACTION_START, "pause": ACTION_STOP, "dock": ACTION_HOME}[
+                    command.command
+                ]
                 await asyncio.to_thread(self._client.action, siid, aiid)
             elif command.capability == "enum" and command.command == "set_option":
                 option = str(command.args.get("value", ""))
                 level = fan_id(option)
                 if level is None:
-                    raise CommandRejected(f"unknown suction option {option!r} (one of {FAN_OPTIONS})")
+                    raise CommandRejected(
+                        f"unknown suction option {option!r} (one of {FAN_OPTIONS})"
+                    )
                 await asyncio.to_thread(self._client.set_property, *PROP_FANSPEED, level)
             else:
-                raise CommandRejected(f"{command.capability}/{command.command} is not a vacuum command")
+                raise CommandRejected(
+                    f"{command.capability}/{command.command} is not a vacuum command"
+                )
         except MiioError as exc:
             self.status.error(f"{command.command} failed: {exc}")
             raise CommandRejected(f"device refused: {exc}") from exc
+
     async def stop(self) -> None:
         async with self._io:
             if self._client is not None:

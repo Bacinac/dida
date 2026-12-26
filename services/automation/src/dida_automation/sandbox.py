@@ -68,19 +68,24 @@ class StarlarkPool:
         # would delay the first rule by the sum rather than the slowest.
         for proc in await asyncio.gather(*(self._spawn() for _ in range(self._size))):
             self._idle.put_nowait(proc)
-        log.info("starlark sandbox pool up — %d warm workers, %.1fs wall-clock cap",
-                 self._size, self._timeout)
+        log.info(
+            "starlark sandbox pool up — %d warm workers, %.1fs wall-clock cap",
+            self._size,
+            self._timeout,
+        )
 
     async def _spawn(self) -> asyncio.subprocess.Process:
         proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", _WORKER_MODULE,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            sys.executable,
+            "-m",
+            _WORKER_MODULE,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
             preexec_fn=_cap_worker_memory,  # bound the worker's memory (see above)
         )
         self._workers.add(proc)
         try:
-            await asyncio.wait_for(self._exchange(proc, _WARMUP_REQUEST),
-                                   timeout=_WARMUP_TIMEOUT)
+            await asyncio.wait_for(self._exchange(proc, _WARMUP_REQUEST), timeout=_WARMUP_TIMEOUT)
         except BaseException:  # incl. CancelledError — never leave a half-born worker
             await self._kill(proc)
             raise
@@ -91,11 +96,13 @@ class StarlarkPool:
 
         Raises `StarlarkError` (syntax or runtime error in the script) or
         `StarlarkTimeout` (the script blew the wall-clock cap and was killed)."""
-        resp = await self._dispatch({
-            "script": script,
-            "event": event,
-            "snapshot": [[e, c, v] for (e, c), v in snapshot.items()],
-        })
+        resp = await self._dispatch(
+            {
+                "script": script,
+                "event": event,
+                "snapshot": [[e, c, v] for (e, c), v in snapshot.items()],
+            }
+        )
         emitted = [(e, c, cmd, args) for e, c, cmd, args in resp["emitted"]]
         states = [(e, c, v) for e, c, v in resp["states"]]
         return emitted, states
@@ -105,10 +112,13 @@ class StarlarkPool:
         it reads `state()` and assigns `value` — and this returns that value. No
         commands, no state writes: a helper cannot act, so it cannot loop. Same
         worker pool + wall-clock kill as `run` (a bad helper script can't hang us)."""
-        resp = await self._dispatch({
-            "script": script, "mode": "value",
-            "snapshot": [[e, c, v] for (e, c), v in snapshot.items()],
-        })
+        resp = await self._dispatch(
+            {
+                "script": script,
+                "mode": "value",
+                "snapshot": [[e, c, v] for (e, c), v in snapshot.items()],
+            }
+        )
         return resp["value"]
 
     async def _dispatch(self, req_dict: dict) -> dict:
@@ -119,10 +129,10 @@ class StarlarkPool:
         try:
             resp = await asyncio.wait_for(self._exchange(proc, req), timeout=self._timeout)
         except TimeoutError:
-            await self._kill(proc)          # the runaway is gone — the GIL can't save it
+            await self._kill(proc)  # the runaway is gone — the GIL can't save it
             await self._replenish()
             raise StarlarkTimeout(f"script exceeded {self._timeout:.1f}s wall-clock cap") from None
-        except asyncio.CancelledError:       # BaseException — the two handlers around this
+        except asyncio.CancelledError:  # BaseException — the two handlers around this
             # would NOT catch it, stranding the borrowed worker (never returned, never
             # killed, so _replenish won't top up → the pool bleeds a warm worker per
             # cancel until Layer 2 wedges). Cancels reach here via the outer ACTION_TIMEOUT
@@ -130,7 +140,7 @@ class StarlarkPool:
             await self._kill(proc)
             await self._replenish()
             raise
-        except Exception as exc:             # worker died / protocol desync → replace it
+        except Exception as exc:  # worker died / protocol desync → replace it
             await self._kill(proc)
             await self._replenish()
             # Normalize to StarlarkError so EVERY caller (run/run_value, and the helper
@@ -139,7 +149,7 @@ class StarlarkPool:
             # tuple, leaving no last_error and churning the pool on each input tick.
             raise StarlarkError(f"sandbox worker failed: {exc}") from exc
         else:
-            self._idle.put_nowait(proc)      # healthy → back into the warm pool
+            self._idle.put_nowait(proc)  # healthy → back into the warm pool
         if not resp.get("ok"):
             raise StarlarkError(resp.get("error", "unknown starlark error"))
         return resp

@@ -32,7 +32,9 @@ def pg_password() -> str:
         try:
             pw = Path(path).read_text().strip()
         except OSError as exc:
-            raise RuntimeError(f"database password not readable at {path} — is the keys service up?") from exc
+            raise RuntimeError(
+                f"database password not readable at {path} — is the keys service up?"
+            ) from exc
     else:
         pw = os.environ.get("POSTGRES_PASSWORD", "")
     if not pw:
@@ -127,7 +129,8 @@ async def seed_app_setting(db, key: str, value: str) -> None:
         return
     await db.execute(
         "INSERT INTO app_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING",
-        key, value,
+        key,
+        value,
     )
     _setting_cache.pop(key, None)
 
@@ -147,7 +150,8 @@ async def set_app_setting(db: asyncpg.Pool | asyncpg.Connection, key: str, value
     await db.execute(
         "INSERT INTO app_settings (key, value) VALUES ($1, $2) "
         "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
-        key, value,
+        key,
+        value,
     )
     # Drop this process's cached read at once: without it a save looks like it did
     # nothing for up to the TTL, on the very page that just wrote it. Other
@@ -161,9 +165,9 @@ async def ensure_app_setting(db: asyncpg.Pool | asyncpg.Connection, key: str, va
     keep the existing value."""
     _declared(key)
     await db.execute(
-        "INSERT INTO app_settings (key, value) VALUES ($1, $2) "
-        "ON CONFLICT (key) DO NOTHING",
-        key, value,
+        "INSERT INTO app_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING",
+        key,
+        value,
     )
 
 
@@ -171,9 +175,7 @@ async def jsonb_init(conn: asyncpg.Connection) -> None:
     """asyncpg pool ``init``: decode jsonb columns to native Python types. Without
     it asyncpg hands back the raw JSON *text* ("100", "true", "[]"), so a REST
     snapshot would disagree with the typed values streamed over the WebSocket."""
-    await conn.set_type_codec(
-        "jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog"
-    )
+    await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
 
 
 # Removing a device runs twice at once: the api deletes it while the engine, told to

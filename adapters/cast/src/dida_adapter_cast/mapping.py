@@ -36,7 +36,9 @@ def _clean(text: object) -> str | None:
 
 def read_media(status) -> dict[str, object]:
     """Cast MediaStatus → {capability: value} (transport + now-playing)."""
-    out: dict[str, object] = {"media_transport": normalise_transport(getattr(status, "player_state", None))}
+    out: dict[str, object] = {
+        "media_transport": normalise_transport(getattr(status, "player_state", None))
+    }
     title = _clean(getattr(status, "title", None))
     if title:
         out["media_title"] = title

@@ -22,8 +22,8 @@ log = logging.getLogger("dida.adapter.notify")
 NAMESPACE = "notify"
 
 # notify:all fans a notification out to every target on every channel.
-SNAP_SUBJECT = "dida.camera.snap"   # api mints one frame for a notification
-CTL_SUBJECT = "dida.notify.ctl"     # api asks which targets can actually be reached
+SNAP_SUBJECT = "dida.camera.snap"  # api mints one frame for a notification
+CTL_SUBJECT = "dida.notify.ctl"  # api asks which targets can actually be reached
 ALL_ENTITY = f"{NAMESPACE}:all"
 
 # RFC 8292 `sub` claim — a contact for push-service operators. Overridable via
@@ -130,8 +130,10 @@ class NotifyAdapter:
                         "notify adapter — server=%s, ntfy: %s, web push: %s, fcm: %s, screens: %s",
                         self._server,
                         ", ".join(sorted(self._topics)) or "(none)",
-                        ", ".join(f"{k} ({len(v)})" for k, v in sorted(self._webpush.items())) or "(none)",
-                        ", ".join(f"{k} ({len(v)})" for k, v in sorted(self._fcm.items())) or "(none)",
+                        ", ".join(f"{k} ({len(v)})" for k, v in sorted(self._webpush.items()))
+                        or "(none)",
+                        ", ".join(f"{k} ({len(v)})" for k, v in sorted(self._fcm.items()))
+                        or "(none)",
                         ", ".join(sorted(self._screens)) or "(none)",
                     )
                     prev = summary
@@ -147,8 +149,10 @@ class NotifyAdapter:
                     # no usable service-account key means every FCM send is dropped.
                     self.status.error(f"{n_fcm} fcm tokens but service-account key missing")
                 elif self._topics or n_push or n_fcm or self._screens:
-                    detail = (f"{len(self._topics)} ntfy · {n_push} web push · {n_fcm} fcm"
-                              f" · {len(self._screens)} screen")
+                    detail = (
+                        f"{len(self._topics)} ntfy · {n_push} web push · {n_fcm} fcm"
+                        f" · {len(self._screens)} screen"
+                    )
                     if self._last_error:
                         detail += f" · last send: {self._last_error}"
                     for name, error in self._screen_failures():
@@ -190,8 +194,9 @@ class NotifyAdapter:
         if screens:
             devices = [d for d, _ in screens.values()]
             state: dict[str, dict[str, object]] = {}
-            for r in await self.broker.call("state", entity_ids=devices,
-                                            capabilities=["notify_state", "notify_error"]):
+            for r in await self.broker.call(
+                "state", entity_ids=devices, capabilities=["notify_state", "notify_error"]
+            ):
                 state.setdefault(r["entity_id"], {})[r["capability"]] = r["value"]
             for device, caps in state.items():
                 # A screen asleep is where it usually is, not a failure to report.
@@ -201,16 +206,22 @@ class NotifyAdapter:
 
     def _screen_failures(self) -> list[tuple[str, str]]:
         """(screen name, reason) for each screen whose last notification failed."""
-        return [(name, self._screen_errors[device])
-                for device, name in sorted(self._screens.values())
-                if device in self._screen_errors]
+        return [
+            (name, self._screen_errors[device])
+            for device, name in sorted(self._screens.values())
+            if device in self._screen_errors
+        ]
 
     async def _on_ctl(self, msg) -> None:
         try:
             action = json.loads(msg.data or b"{}").get("action")
         except ValueError:
             action = None
-        reply = {"routes": self.routes()} if action == "routes" else {"error": f"unknown action {action!r}"}
+        reply = (
+            {"routes": self.routes()}
+            if action == "routes"
+            else {"error": f"unknown action {action!r}"}
+        )
         if msg.reply and self._bus is not None:
             await self._bus.nc.publish(msg.reply, json.dumps(reply).encode())
 
@@ -238,7 +249,9 @@ class NotifyAdapter:
         # waking their phone would be a ping about a thing nobody watches.
         tracked = {r["entity_id"] for r in await self.broker.call("entities", prefix="presence:")}
         silent_for: dict[str, float] = {}
-        for r in await self.broker.call("state", prefix="presence:", capabilities=["latitude", "longitude"]):
+        for r in await self.broker.call(
+            "state", prefix="presence:", capabilities=["latitude", "longitude"]
+        ):
             eid = r["entity_id"]
             silent_for[eid] = min(silent_for.get(eid, r["age"]), r["age"])
         mono = time.monotonic()
@@ -260,7 +273,9 @@ class NotifyAdapter:
                 log.info(
                     "notify: %s has no GPS for %s but its app (build %s) predates the "
                     "wake handler — it must be updated before it can be armed remotely",
-                    user, silent, build or "unknown",
+                    user,
+                    silent,
+                    build or "unknown",
                 )
                 continue
             await self._wake_phone(user, row["token"], silent)
@@ -298,9 +313,14 @@ class NotifyAdapter:
                 name = self._screens[eid][1]
             else:
                 name = "Svi" if eid == ALL_ENTITY else who.replace("_", " ").title()
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=eid, adapter=NAMESPACE, capabilities=["notify"], name=name,
-            ))
+            await self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=eid,
+                    adapter=NAMESPACE,
+                    capabilities=["notify"],
+                    name=name,
+                )
+            )
 
     async def _load_routes(self) -> None:
         """Refresh push routing: per-user web-push subscriptions and app tokens
@@ -321,6 +341,7 @@ class NotifyAdapter:
             self._fcm_sender = None
             if key:
                 from . import fcm
+
                 try:
                     self._fcm_sender = fcm.FcmSender(json.loads(key))
                 except Exception as exc:  # bad/rotated key — loud, not fatal
@@ -342,6 +363,7 @@ class NotifyAdapter:
         # generic single-value action form collects (same fallback as announce).
         message = str(command.args.get("message") or command.args.get("value") or "")
         title = command.args.get("title")
+
         def webpush_subs(eid: str) -> list[dict]:
             # A phone with the app installed gets the native notification; the
             # same alert to that user's browser would just buzz them twice. Web
@@ -387,8 +409,9 @@ class NotifyAdapter:
         if not any(r is True for r in sent):
             raise CommandRejected(f"no route delivered {message[:60]!r}: {self._last_error}")
 
-    async def _send_fcm(self, token: str, message: str, title: object,
-                        image: str | None = None) -> bool:
+    async def _send_fcm(
+        self, token: str, message: str, title: object, image: str | None = None
+    ) -> bool:
         if self._fcm_sender is None or self._session is None:
             return False
         # Like ntfy, the phone fetches the frame itself with no DIDA session, so
@@ -396,7 +419,10 @@ class NotifyAdapter:
         base = await self._app_url() if image else ""
         try:
             result = await self._fcm_sender.send(
-                self._session, token, str(title) if title else "DIDA", message,
+                self._session,
+                token,
+                str(title) if title else "DIDA",
+                message,
                 image=f"{base}{image}" if image and base else None,
             )
         except Exception as exc:
@@ -417,8 +443,9 @@ class NotifyAdapter:
         self._last_error = None
         return True
 
-    async def _send_screen(self, device: str, message: str, title: object,
-                           image: str | None, source: str) -> bool:
+    async def _send_screen(
+        self, device: str, message: str, title: object, image: str | None, source: str
+    ) -> bool:
         """Hand the notification to the adapter that owns the screen. Whether it
         reached the screen is that device's `notify_state`: a remote in deep
         standby answers only later with `failed`, which the device, its command
@@ -431,9 +458,16 @@ class NotifyAdapter:
         if image:
             args["image"] = image
         try:
-            await self._bus.publish_command(Command(
-                entity_id=device, capability="notify", command="notify",
-                ts_ns=time.time_ns(), args=args, source=source))
+            await self._bus.publish_command(
+                Command(
+                    entity_id=device,
+                    capability="notify",
+                    command="notify",
+                    ts_ns=time.time_ns(),
+                    args=args,
+                    source=source,
+                )
+            )
         except Exception as exc:
             self._last_error = f"{device}: {exc}"
             log.warning("notify: hand-off to %s failed: %s", device, exc, exc_info=True)
@@ -462,8 +496,9 @@ class NotifyAdapter:
             log.warning("notify: no snapshot for %s: %s", camera, exc, exc_info=True)
             return None
 
-    async def _send_ntfy(self, topic: str, message: str, title: object,
-                         image: str | None = None) -> bool:
+    async def _send_ntfy(
+        self, topic: str, message: str, title: object, image: str | None = None
+    ) -> bool:
         if self._session is None:
             return False
         import aiohttp
@@ -479,7 +514,9 @@ class NotifyAdapter:
             headers["Attach"] = f"{base}{image}"
         try:
             async with self._session.post(
-                f"{self._server}/{topic}", data=message.encode("utf-8"), headers=headers,
+                f"{self._server}/{topic}",
+                data=message.encode("utf-8"),
+                headers=headers,
                 timeout=aiohttp.ClientTimeout(total=8),
             ) as resp:
                 if resp.status >= 400:
@@ -494,20 +531,28 @@ class NotifyAdapter:
             self._last_error = f"ntfy: {exc}"
             return False
 
-    async def _send_webpush(self, sub: dict, message: str, title: object,
-                            image: str | None = None) -> bool:
+    async def _send_webpush(
+        self, sub: dict, message: str, title: object, image: str | None = None
+    ) -> bool:
         """One Web Push send. A 404/410 from the push service means the browser
         dropped the subscription (app uninstalled, permission revoked) — the row
         is pruned so delivery stays clean instead of erroring forever."""
         if not self._vapid_priv:
-            log.warning("notify: web push subscription exists but the VAPID key is "
-                        "missing/undecryptable — see the api log (api generates the key)")
+            log.warning(
+                "notify: web push subscription exists but the VAPID key is "
+                "missing/undecryptable — see the api log (api generates the key)"
+            )
             self._last_error = "web push: VAPID key missing"
             return False
         from pywebpush import WebPushException, webpush
 
-        payload = json.dumps({"title": str(title or "DIDA"), "message": message,
-                              **({"image": image} if image else {})})
+        payload = json.dumps(
+            {
+                "title": str(title or "DIDA"),
+                "message": message,
+                **({"image": image} if image else {}),
+            }
+        )
         try:
             await asyncio.to_thread(
                 webpush,

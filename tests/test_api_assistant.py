@@ -18,6 +18,7 @@ the model is handed:
 Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). No network: _StubClient replaces AsyncAnthropic.
 """
+
 import json
 from types import SimpleNamespace
 
@@ -87,8 +88,12 @@ def _llm(client, model=CHAT):
 async def _configure(appmod, pool, client):
     """Settings → AI as an admin leaves it, with `client` standing in for the one
     built from the stored key."""
-    await ai_settings(pool).put("anthropic", api_key="sk-ant-test-key", enabled=True,
-                                  models={"chat": CHAT, "author": AUTHOR})
+    await ai_settings(pool).put(
+        "anthropic",
+        api_key="sk-ant-test-key",
+        enabled=True,
+        models={"chat": CHAT, "author": AUTHOR},
+    )
     appmod.app.state.anthropic_client = client
     appmod.app.state.anthropic_key = "sk-ant-test-key"
 
@@ -125,10 +130,17 @@ async def _seed(pool):
     await pool.execute(
         "INSERT INTO current_state (entity_id, capability, value) VALUES "
         "('denon:zzavr', 'media_favorites', $1)",
-        json.dumps([
-            {"preset": 1, "name": "Yammat FM", "url": "https://example/y.mp3", "image": "http://x/y.png"},
-            {"preset": 2, "name": "Radio 101", "url": "https://example/r.mp3", "image": ""},
-        ]),
+        json.dumps(
+            [
+                {
+                    "preset": 1,
+                    "name": "Yammat FM",
+                    "url": "https://example/y.mp3",
+                    "image": "http://x/y.png",
+                },
+                {"preset": 2, "name": "Radio 101", "url": "https://example/r.mp3", "image": ""},
+            ]
+        ),
     )
 
 
@@ -148,7 +160,14 @@ async def test_assistant_tools():
 
     admin = AuthUser(id=1, username="zzasstadmin", role="admin")
     bus = StubBus()
-    ctx = AssistantCtx(chat=_llm(_StubClient()), author=_llm(_StubClient(), AUTHOR), pool=pool, bus=bus, ch=None, user=admin)
+    ctx = AssistantCtx(
+        chat=_llm(_StubClient()),
+        author=_llm(_StubClient(), AUTHOR),
+        pool=pool,
+        bus=bus,
+        ch=None,
+        user=admin,
+    )
 
     # explain_dida — DIDA's only explain-itself surface. Returned as raw text.
     out = await _execute_tool(ctx, "explain_dida", {"topic": "automations"})
@@ -172,25 +191,38 @@ async def test_assistant_tools():
     # get_state filters, so "which lights are on" is ONE call. Without this the
     # model answered it with 8-14 single-entity calls, each a full round of the
     # loop that re-sends the whole conversation.
-    on_off = json.loads(await _execute_tool(
-        ctx, "get_state", {"capability": "source", "entity_ids": ["denon:zzavr"]}))
+    on_off = json.loads(
+        await _execute_tool(
+            ctx, "get_state", {"capability": "source", "entity_ids": ["denon:zzavr"]}
+        )
+    )
     assert [r["capability"] for r in on_off] == ["source"], "filtered to one reading"
     assert json.loads(await _execute_tool(ctx, "get_state", {"device_type": "nosuchtype"})) == []
 
     # A command outside the capability's vocabulary is a readable rejection.
-    bad = json.loads(await _execute_tool(
-        ctx, "send_command",
-        {"entity_id": "denon:zzavr", "capability": "on_off", "command": "explode"},
-    ))
+    bad = json.loads(
+        await _execute_tool(
+            ctx,
+            "send_command",
+            {"entity_id": "denon:zzavr", "capability": "on_off", "command": "explode"},
+        )
+    )
     assert "rejected (capability)" in bad["error"]
     assert bus.commands == [], "an invalid command must not reach the bus"
 
     # A valid one does, tagged with who asked for it.
-    ok = json.loads(await _execute_tool(
-        ctx, "send_command",
-        {"entity_id": "denon:zzavr", "capability": "source",
-         "command": "set_source", "args": {"value": "TUNER"}},
-    ))
+    ok = json.loads(
+        await _execute_tool(
+            ctx,
+            "send_command",
+            {
+                "entity_id": "denon:zzavr",
+                "capability": "source",
+                "command": "set_source",
+                "args": {"value": "TUNER"},
+            },
+        )
+    )
     assert ok["ok"] is True
     assert len(bus.commands) == 1
     assert bus.commands[0].source == "assistant:zzasstadmin"
@@ -218,16 +250,27 @@ async def test_list_entities_carries_type_and_floor_and_hides_diagnostics():
     )
     await pool.execute(
         "INSERT INTO entities (entity_id, adapter, name, device_type, area_id, capabilities) "
-        "VALUES ('mqtt:zzlamp', 'mqtt', 'zz Lamp', 'light', $1, '[\"on_off\"]'::jsonb)", area_id)
+        "VALUES ('mqtt:zzlamp', 'mqtt', 'zz Lamp', 'light', $1, '[\"on_off\"]'::jsonb)",
+        area_id,
+    )
     await pool.execute(
         "INSERT INTO entities (entity_id, adapter, name, device_type, area_id, capabilities) "
-        "VALUES ('mqtt:zzrelay', 'mqtt', 'zz Relay', 'switch', $1, '[\"on_off\"]'::jsonb)", area_id)
+        "VALUES ('mqtt:zzrelay', 'mqtt', 'zz Relay', 'switch', $1, '[\"on_off\"]'::jsonb)",
+        area_id,
+    )
     await pool.execute(
         "INSERT INTO entities (entity_id, adapter, name, capabilities, diagnostic) "
-        "VALUES ('mqtt:zzrssi', 'mqtt', 'zz RSSI', '[\"signal\"]'::jsonb, true)")
+        "VALUES ('mqtt:zzrssi', 'mqtt', 'zz RSSI', '[\"signal\"]'::jsonb, true)"
+    )
 
-    ctx = AssistantCtx(chat=_llm(_StubClient()), author=_llm(_StubClient(), AUTHOR), pool=pool, bus=StubBus(), ch=None,
-                       user=AuthUser(id=1, username="zzasstadmin", role="admin"))
+    ctx = AssistantCtx(
+        chat=_llm(_StubClient()),
+        author=_llm(_StubClient(), AUTHOR),
+        pool=pool,
+        bus=StubBus(),
+        ch=None,
+        user=AuthUser(id=1, username="zzasstadmin", role="admin"),
+    )
 
     listed = json.loads(await _execute_tool(ctx, "list_entities", {"room": "zz Kitchen"}))
     by_id = {e["entity_id"]: e for e in listed}
@@ -278,14 +321,26 @@ async def test_list_alerts_reads_the_live_evaluator():
         def active_list(self):
             return [{"key": "adapter_stale", "scope": "mqtt", "severity": "warning"}]
 
-    ctx = AssistantCtx(chat=_llm(_StubClient()), author=_llm(_StubClient(), AUTHOR), pool=pool, bus=StubBus(), ch=None,
-                       user=AuthUser(id=1, username="zzasstadmin", role="admin"),
-                       alert_evaluator=Evaluator())
+    ctx = AssistantCtx(
+        chat=_llm(_StubClient()),
+        author=_llm(_StubClient(), AUTHOR),
+        pool=pool,
+        bus=StubBus(),
+        ch=None,
+        user=AuthUser(id=1, username="zzasstadmin", role="admin"),
+        alert_evaluator=Evaluator(),
+    )
     out = json.loads(await _execute_tool(ctx, "list_alerts", {}))
     assert out["active"][0]["key"] == "adapter_stale"
 
-    down = AssistantCtx(chat=_llm(_StubClient()), author=_llm(_StubClient(), AUTHOR), pool=pool, bus=StubBus(), ch=None,
-                        user=AuthUser(id=1, username="zzasstadmin", role="admin"))
+    down = AssistantCtx(
+        chat=_llm(_StubClient()),
+        author=_llm(_StubClient(), AUTHOR),
+        pool=pool,
+        bus=StubBus(),
+        ch=None,
+        user=AuthUser(id=1, username="zzasstadmin", role="admin"),
+    )
     out = json.loads(await _execute_tool(down, "list_alerts", {}))
     assert "not running" in out["error"], "a dead evaluator must not read as 'no alerts'"
 
@@ -309,7 +364,14 @@ async def test_assistant_enforces_the_user_boundary():
     )
     restricted = AuthUser(id=user_id, username="zzasstuser", role="user", can_control=False)
     bus = StubBus()
-    ctx = AssistantCtx(chat=_llm(_StubClient()), author=_llm(_StubClient(), AUTHOR), pool=pool, bus=bus, ch=None, user=restricted)
+    ctx = AssistantCtx(
+        chat=_llm(_StubClient()),
+        author=_llm(_StubClient(), AUTHOR),
+        pool=pool,
+        bus=bus,
+        ch=None,
+        user=restricted,
+    )
 
     listed = json.loads(await _execute_tool(ctx, "list_entities", {"adapter": "mqtt"}))
     ids = {e["entity_id"] for e in listed}
@@ -318,31 +380,47 @@ async def test_assistant_enforces_the_user_boundary():
     # includes what you may not see still leaks that it exists. Asserted as a
     # DIFFERENCE against an admin's view, because the shared test database means
     # neither absolute total is this suite's to predict.
-    admin_ctx = AssistantCtx(chat=_llm(_StubClient()), author=_llm(_StubClient(), AUTHOR), pool=pool, bus=bus, ch=None,
-                             user=AuthUser(id=1, username="zzasstadmin", role="admin"))
+    admin_ctx = AssistantCtx(
+        chat=_llm(_StubClient()),
+        author=_llm(_StubClient(), AUTHOR),
+        pool=pool,
+        bus=bus,
+        ch=None,
+        user=AuthUser(id=1, username="zzasstadmin", role="admin"),
+    )
     admin_total = json.loads(await _execute_tool(admin_ctx, "list_entities", {}))["total"]
     user_total = json.loads(await _execute_tool(ctx, "list_entities", {}))["total"]
     assert admin_total - user_total == 1, "the one hidden entity is missing from the count"
 
     # Hidden → 'unknown device' (don't leak that it exists), not 'forbidden'.
-    hidden = json.loads(await _execute_tool(
-        ctx, "send_command",
-        {"entity_id": "mqtt:zzsecret", "capability": "on_off", "command": "turn_on"},
-    ))
+    hidden = json.loads(
+        await _execute_tool(
+            ctx,
+            "send_command",
+            {"entity_id": "mqtt:zzsecret", "capability": "on_off", "command": "turn_on"},
+        )
+    )
     assert "unknown device" in hidden["error"]
 
     # Visible but can_control=false → refused on permission grounds.
-    refused = json.loads(await _execute_tool(
-        ctx, "send_command",
-        {"entity_id": "denon:zzavr", "capability": "on_off", "command": "turn_on"},
-    ))
+    refused = json.loads(
+        await _execute_tool(
+            ctx,
+            "send_command",
+            {"entity_id": "denon:zzavr", "capability": "on_off", "command": "turn_on"},
+        )
+    )
     assert "permission" in refused["error"]
     assert bus.commands == [], "no refused command reached the bus"
 
     # Creating a rule stays admin-only through this door too.
-    created = json.loads(await _execute_tool(
-        ctx, "create_automation", {"name": "zz", "description": "whatever"},
-    ))
+    created = json.loads(
+        await _execute_tool(
+            ctx,
+            "create_automation",
+            {"name": "zz", "description": "whatever"},
+        )
+    )
     assert "administrator" in created["error"]
 
     await _cleanup(pool)
@@ -358,15 +436,28 @@ async def test_synthesis_catalog_carries_option_values():
     await _seed(pool)
 
     definition = {
-        "trigger": {"entity_id": "denon:zzavr", "capability": "on_off", "to": True,
-                    "for_seconds": None},
+        "trigger": {
+            "entity_id": "denon:zzavr",
+            "capability": "on_off",
+            "to": True,
+            "for_seconds": None,
+        },
         "conditions": [],
-        "actions": [{"entity_id": "denon:zzavr", "capability": "source",
-                     "command": "set_source", "value": "TUNER", "delay_ms": None}],
+        "actions": [
+            {
+                "entity_id": "denon:zzavr",
+                "capability": "source",
+                "command": "set_source",
+                "value": "TUNER",
+                "delay_ms": None,
+            }
+        ],
     }
     client = _StubClient(_Resp("end_turn", [_Block("text", text=json.dumps(definition))]))
 
-    out = await synthesize_definition(_llm(client, AUTHOR), pool, "when the avr turns on, select the tuner")
+    out = await synthesize_definition(
+        _llm(client, AUTHOR), pool, "when the avr turns on, select the tuner"
+    )
     assert out["actions"][0]["args"] == {"value": "TUNER"}
 
     assert client.messages.calls[0]["model"] == AUTHOR
@@ -390,22 +481,40 @@ async def test_typed_synthesis_self_corrects_a_rejected_definition():
     await _seed(pool)
 
     bad = {
-        "trigger": {"entity_id": "denon:zzavr", "capability": "on_off",
-                    "to": "yes-please", "for_seconds": None},  # on_off is a bool
-        "conditions": [], "actions": [],
+        "trigger": {
+            "entity_id": "denon:zzavr",
+            "capability": "on_off",
+            "to": "yes-please",
+            "for_seconds": None,
+        },  # on_off is a bool
+        "conditions": [],
+        "actions": [],
     }
     good = {
-        "trigger": {"entity_id": "denon:zzavr", "capability": "on_off",
-                    "to": True, "for_seconds": None},
+        "trigger": {
+            "entity_id": "denon:zzavr",
+            "capability": "on_off",
+            "to": True,
+            "for_seconds": None,
+        },
         "conditions": [],
-        "actions": [{"entity_id": "denon:zzavr", "capability": "on_off",
-                     "command": "turn_off", "value": None, "delay_ms": None}],
+        "actions": [
+            {
+                "entity_id": "denon:zzavr",
+                "capability": "on_off",
+                "command": "turn_off",
+                "value": None,
+                "delay_ms": None,
+            }
+        ],
     }
     client = _StubClient(
         _Resp("end_turn", [_Block("text", text=json.dumps(bad))]),
         _Resp("end_turn", [_Block("text", text=json.dumps(good))]),
     )
-    out = await synthesize_definition(_llm(client, AUTHOR), pool, "when the avr turns on, turn it off")
+    out = await synthesize_definition(
+        _llm(client, AUTHOR), pool, "when the avr turns on, turn it off"
+    )
     assert out["triggers"][0]["to"] is True
 
     # The retry carried the boundary's own words back to the model.
@@ -433,8 +542,14 @@ async def test_automation_and_scene_tools():
     )
 
     bus = StubBus()
-    ctx = AssistantCtx(chat=_llm(_StubClient()), author=_llm(_StubClient(), AUTHOR), pool=pool, bus=bus, ch=None,
-                       user=AuthUser(id=1, username="zzasstadmin", role="admin"))
+    ctx = AssistantCtx(
+        chat=_llm(_StubClient()),
+        author=_llm(_StubClient(), AUTHOR),
+        pool=pool,
+        bus=bus,
+        ch=None,
+        user=AuthUser(id=1, username="zzasstadmin", role="admin"),
+    )
 
     listed = json.loads(await _execute_tool(ctx, "list_automations", {}))
     mine = next(a for a in listed if a["id"] == auto_id)
@@ -446,8 +561,11 @@ async def test_automation_and_scene_tools():
     assert bus.raw == [], "a disabled rule must not reach the engine"
 
     # Re-enabling clears the tripped breaker's last_error (shared set_enabled).
-    enabled = json.loads(await _execute_tool(
-        ctx, "set_automation_enabled", {"automation_id": auto_id, "enabled": True}))
+    enabled = json.loads(
+        await _execute_tool(
+            ctx, "set_automation_enabled", {"automation_id": auto_id, "enabled": True}
+        )
+    )
     assert enabled["enabled"] is True
     assert await pool.fetchval("SELECT last_error FROM automations WHERE id = $1", auto_id) is None
 
@@ -460,7 +578,9 @@ async def test_automation_and_scene_tools():
     # assistant could not reach, so "why didn't the watering run" got a guess.
     await pool.execute(
         "INSERT INTO automation_runs (automation_id, name, outcome, detail) "
-        "VALUES ($1, 'zzasst rule', 'error', 'valve timeout')", auto_id)
+        "VALUES ($1, 'zzasst rule', 'error', 'valve timeout')",
+        auto_id,
+    )
     runs = json.loads(await _execute_tool(ctx, "automation_runs", {"automation_id": auto_id}))
     assert runs[0]["outcome"] == "error" and runs[0]["detail"] == "valve timeout"
 
@@ -491,9 +611,14 @@ async def test_rule_tools_are_admin_only_and_scenes_keep_their_boundary():
         "VALUES ('zzasstuser', 'x', 'user', false) RETURNING id"
     )
     bus = StubBus()
-    ctx = AssistantCtx(chat=_llm(_StubClient()), author=_llm(_StubClient(), AUTHOR), pool=pool, bus=bus, ch=None,
-                       user=AuthUser(id=user_id, username="zzasstuser", role="user",
-                                     can_control=False))
+    ctx = AssistantCtx(
+        chat=_llm(_StubClient()),
+        author=_llm(_StubClient(), AUTHOR),
+        pool=pool,
+        bus=bus,
+        ch=None,
+        user=AuthUser(id=user_id, username="zzasstuser", role="user", can_control=False),
+    )
 
     for tool, args in (
         ("list_automations", {}),
@@ -524,10 +649,13 @@ async def test_command_log_requires_admin_before_reading_history():
     await _seed(pool)
     user_id = await pool.fetchval(
         "INSERT INTO users (username, password_hash, role) "
-        "VALUES ('zzasstuser', 'x', 'user') RETURNING id")
+        "VALUES ('zzasstuser', 'x', 'user') RETURNING id"
+    )
     await pool.execute(
         "INSERT INTO user_access_rules (user_id, kind, scope, ref) "
-        "VALUES ($1, 'view', 'entity', 'mqtt:zzsecret')", user_id)
+        "VALUES ($1, 'view', 'entity', 'mqtt:zzsecret')",
+        user_id,
+    )
 
     class StubCH:
         def __init__(self):
@@ -538,15 +666,23 @@ async def test_command_log_requires_admin_before_reading_history():
 
             self.queries += 1
             now = datetime.now(UTC)
-            return SimpleNamespace(result_rows=[
-                (now, "mqtt:zzsecret", "on_off", "turn_on", "user:someone"),
-                (now, "denon:zzavr", "on_off", "turn_off", "automation:7:Night"),
-            ])
+            return SimpleNamespace(
+                result_rows=[
+                    (now, "mqtt:zzsecret", "on_off", "turn_on", "user:someone"),
+                    (now, "denon:zzavr", "on_off", "turn_off", "automation:7:Night"),
+                ]
+            )
 
     restricted = AuthUser(id=user_id, username="zzasstuser", role="user")
     ch = StubCH()
-    ctx = AssistantCtx(chat=_llm(_StubClient()), author=_llm(_StubClient(), AUTHOR), pool=pool, bus=StubBus(), ch=ch,
-                       user=restricted)
+    ctx = AssistantCtx(
+        chat=_llm(_StubClient()),
+        author=_llm(_StubClient(), AUTHOR),
+        pool=pool,
+        bus=StubBus(),
+        ch=ch,
+        user=restricted,
+    )
 
     for args in ({}, {"entity_id": "mqtt:zzsecret"}, {"entity_id": "denon:zzavr"}):
         out = json.loads(await _execute_tool(ctx, "command_log", args))
@@ -573,13 +709,23 @@ async def test_assistant_events_reports_each_tool_then_done():
     await _seed(pool)
 
     client = _StubClient(
-        _Resp("tool_use", [_Block("tool_use", name="list_entities", input={}, id="tu_1"),
-                           _Block("tool_use", name="explain_dida",
-                                  input={"topic": "scenes"}, id="tu_2")]),
+        _Resp(
+            "tool_use",
+            [
+                _Block("tool_use", name="list_entities", input={}, id="tu_1"),
+                _Block("tool_use", name="explain_dida", input={"topic": "scenes"}, id="tu_2"),
+            ],
+        ),
         _Resp("end_turn", [_Block("text", text="Evo.")]),
     )
-    ctx = AssistantCtx(chat=_llm(client), author=_llm(client, AUTHOR), pool=pool, bus=StubBus(), ch=None,
-                       user=AuthUser(id=1, username="zzasstadmin", role="admin"))
+    ctx = AssistantCtx(
+        chat=_llm(client),
+        author=_llm(client, AUTHOR),
+        pool=pool,
+        bus=StubBus(),
+        ch=None,
+        user=AuthUser(id=1, username="zzasstadmin", role="admin"),
+    )
 
     events = [e async for e in assistant_events(ctx, [], "što imam?")]
     assert [e["type"] for e in events] == ["tool", "tool", "done"]
@@ -588,8 +734,14 @@ async def test_assistant_events_reports_each_tool_then_done():
 
     # run_assistant is a drain of the same generator — one loop, not two.
     client2 = _StubClient(_Resp("end_turn", [_Block("text", text="Bok.")]))
-    ctx2 = AssistantCtx(chat=_llm(client2), author=_llm(client2, AUTHOR), pool=pool, bus=StubBus(), ch=None,
-                        user=AuthUser(id=1, username="zzasstadmin", role="admin"))
+    ctx2 = AssistantCtx(
+        chat=_llm(client2),
+        author=_llm(client2, AUTHOR),
+        pool=pool,
+        bus=StubBus(),
+        ch=None,
+        user=AuthUser(id=1, username="zzasstadmin", role="admin"),
+    )
     assert (await run_assistant(ctx2, [], "bok"))["reply"] == "Bok."
 
     await _cleanup(pool)
@@ -612,8 +764,10 @@ async def test_assistant_endpoint_streams_sse():
     )
 
     client = _StubClient(
-        _Resp("tool_use", [_Block("tool_use", name="explain_dida",
-                                  input={"topic": "overview"}, id="tu_1")]),
+        _Resp(
+            "tool_use",
+            [_Block("tool_use", name="explain_dida", input={"topic": "overview"}, id="tu_1")],
+        ),
         _Resp("end_turn", [_Block("text", text="Evo pregleda.")]),
     )
     appmod.app.state.pool = pool
@@ -624,8 +778,9 @@ async def test_assistant_endpoint_streams_sse():
     await _configure(appmod, pool, client)
 
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app),
-                               base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             r = await c.post("/auth/login", json={"username": "zzasstadmin", "password": "pw"})
             assert r.status_code == 200
 
@@ -668,12 +823,20 @@ async def test_run_assistant_drives_the_tool_loop():
     await _seed(pool)
 
     client = _StubClient(
-        _Resp("tool_use", [_Block("tool_use", name="explain_dida",
-                                  input={"topic": "helpers"}, id="tu_1")]),
+        _Resp(
+            "tool_use",
+            [_Block("tool_use", name="explain_dida", input={"topic": "helpers"}, id="tu_1")],
+        ),
         _Resp("end_turn", [_Block("text", text="Helperi su virtualni entiteti.")]),
     )
-    ctx = AssistantCtx(chat=_llm(client), author=_llm(client, AUTHOR), pool=pool, bus=StubBus(), ch=None,
-                       user=AuthUser(id=1, username="zzasstadmin", role="admin"))
+    ctx = AssistantCtx(
+        chat=_llm(client),
+        author=_llm(client, AUTHOR),
+        pool=pool,
+        bus=StubBus(),
+        ch=None,
+        user=AuthUser(id=1, username="zzasstadmin", role="admin"),
+    )
 
     result = await run_assistant(ctx, [], "što su helperi?")
     assert result["reply"] == "Helperi su virtualni entiteti."
@@ -705,7 +868,9 @@ class _RejectedKey:
         import anthropic
         import httpx2
 
-        response = httpx2.Response(401, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
+        response = httpx2.Response(
+            401, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+        )
 
         async def create(**_kwargs):
             raise anthropic.AuthenticationError("invalid x-api-key", response=response, body=None)
@@ -728,8 +893,10 @@ async def test_rejected_key_names_the_key_not_a_bare_500():
     rule = await pool.fetchval(
         "INSERT INTO automations (name, enabled, definition) VALUES ('zzasst-explain', true, $1::jsonb) "
         "RETURNING id",
-        {"triggers": [{"entity_id": "denon:zzavr", "capability": "on_off"}],
-         "actions": [{"entity_id": "denon:zzavr", "command": "turn_off"}]},
+        {
+            "triggers": [{"entity_id": "denon:zzavr", "capability": "on_off"}],
+            "actions": [{"entity_id": "denon:zzavr", "command": "turn_off"}],
+        },
     )
     appmod.app.state.pool = pool
     appmod.app.state.secret_key = "assistant-sse-test-secret-0123456789abcdef"
@@ -739,8 +906,9 @@ async def test_rejected_key_names_the_key_not_a_bare_500():
     expected = "Anthropic rejected the API key — replace it in Settings → AI"
 
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app),
-                               base_url="http://itest") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
             r = await c.post("/auth/login", json={"username": "zzasstadmin", "password": "pw"})
             assert r.status_code == 200
 
@@ -754,7 +922,11 @@ async def test_rejected_key_names_the_key_not_a_bare_500():
 
             ASSISTANT_LIMITER._buckets.clear()
             r = await c.post("/assistant", json={"message": "što je DIDA?"})
-            events = [json.loads(line[5:].strip()) for line in r.text.splitlines() if line.startswith("data:")]
+            events = [
+                json.loads(line[5:].strip())
+                for line in r.text.splitlines()
+                if line.startswith("data:")
+            ]
             assert events[-1] == {"type": "error", "detail": expected}
     finally:
         await pool.execute("DELETE FROM ai_settings")

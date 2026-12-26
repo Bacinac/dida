@@ -21,11 +21,22 @@ from dida_core.references import (
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ("core", "services", "adapters", "scripts")
-ACCESSORS = {"app_setting", "cached_app_setting", "host_setting", "get_setting", "stored_api_key",
-             "_store", "set_app_setting", "ensure_app_setting", "seed_app_setting", "clear_app_setting"}
+ACCESSORS = {
+    "app_setting",
+    "cached_app_setting",
+    "host_setting",
+    "get_setting",
+    "stored_api_key",
+    "_store",
+    "set_app_setting",
+    "ensure_app_setting",
+    "seed_app_setting",
+    "clear_app_setting",
+}
 _SQL_KEY = re.compile(
     r"app_settings\b.*?(?:key\s*(?:=|IN\s*\()\s*|VALUES\s*\(\s*)'([a-z0-9_]+)'",
-    re.IGNORECASE | re.DOTALL)
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def _python_files():
@@ -46,11 +57,16 @@ def _name(func: ast.expr) -> str | None:
 def _loop_literals(tree: ast.AST) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for node in ast.walk(tree):
-        if (isinstance(node, ast.For) and isinstance(node.target, ast.Name)
-                and isinstance(node.iter, (ast.Tuple, ast.List))):
+        if (
+            isinstance(node, ast.For)
+            and isinstance(node.target, ast.Name)
+            and isinstance(node.iter, (ast.Tuple, ast.List))
+        ):
             found.setdefault(node.target.id, []).extend(
-                e.value for e in node.iter.elts
-                if isinstance(e, ast.Constant) and isinstance(e.value, str))
+                e.value
+                for e in node.iter.elts
+                if isinstance(e, ast.Constant) and isinstance(e.value, str)
+            )
     return found
 
 
@@ -59,15 +75,19 @@ def _keys_in(path: Path) -> set[tuple[str, str]]:
     tree = ast.parse(text)
     constants = {
         t.id: node.value.value
-        for node in tree.body if isinstance(node, ast.Assign)
-        and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
-        for t in node.targets if isinstance(t, ast.Name)
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+        for t in node.targets
+        if isinstance(t, ast.Name)
     }
     loops = _loop_literals(tree)
     keys: set[tuple[str, str]] = set()
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and _name(node.func) in ACCESSORS
-                and len(node.args) >= 2):
+        if not (
+            isinstance(node, ast.Call) and _name(node.func) in ACCESSORS and len(node.args) >= 2
+        ):
             continue
         arg = node.args[1]
         where = f"{path.relative_to(ROOT)}:{node.lineno}"
@@ -79,8 +99,9 @@ def _keys_in(path: Path) -> set[tuple[str, str]]:
             keys.update((k, where) for k in loops[arg.id])
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            keys.update((k, f"{path.relative_to(ROOT)}:{node.lineno}")
-                        for k in _SQL_KEY.findall(node.value))
+            keys.update(
+                (k, f"{path.relative_to(ROOT)}:{node.lineno}") for k in _SQL_KEY.findall(node.value)
+            )
     return keys
 
 
@@ -101,8 +122,15 @@ def test_every_setting_key_in_the_code_is_declared():
 
 def test_the_scan_sees_the_known_writers():
     used = {k for p in _python_files() for k, _ in _keys_in(p)}
-    assert {"heating", "entry_controls", "energy_config", "lan_ip", "contacts_last_sync",
-            "fcm_service_account", "opus_token"} <= used
+    assert {
+        "heating",
+        "entry_controls",
+        "energy_config",
+        "lan_ip",
+        "contacts_last_sync",
+        "fcm_service_account",
+        "opus_token",
+    } <= used
 
 
 def test_seeded_keys_are_declared():
@@ -127,15 +155,34 @@ def test_setting_paths_find_and_rewrite_ids():
 
 
 def test_area_paths_reach_every_field_that_names_an_entity():
-    media = {"sources": [{"key": "music", "player": "opus:dac", "zone": "denon:zone2",
-                          "avr": "denon:avr", "remote": "harmony:hub", "nowplaying": "virtual:np"}]}
-    assert path_references(media, AREA_REFERENCES["media_config"]) == \
-        {"opus:dac", "denon:zone2", "denon:avr", "harmony:hub", "virtual:np"}
+    media = {
+        "sources": [
+            {
+                "key": "music",
+                "player": "opus:dac",
+                "zone": "denon:zone2",
+                "avr": "denon:avr",
+                "remote": "harmony:hub",
+                "nowplaying": "virtual:np",
+            }
+        ]
+    }
+    assert path_references(media, AREA_REFERENCES["media_config"]) == {
+        "opus:dac",
+        "denon:zone2",
+        "denon:avr",
+        "harmony:hub",
+        "virtual:np",
+    }
     heating = {"sensor": "zigbee:t", "valves": ["zigbee:v1", "zigbee:v2"], "offset": -2.0}
-    assert path_references(heating, AREA_REFERENCES["heating_config"]) == \
-        {"zigbee:t", "zigbee:v1", "zigbee:v2"}
+    assert path_references(heating, AREA_REFERENCES["heating_config"]) == {
+        "zigbee:t",
+        "zigbee:v1",
+        "zigbee:v2",
+    }
     sensors = {"excluded": ["ecowitt:ws:indoor:temperature"], "hidden": ["humidity"]}
     assert path_references(sensors, AREA_REFERENCES["sensor_config"]) == {"ecowitt:ws:indoor"}
-    moved = rewrite_paths(sensors, AREA_REFERENCES["sensor_config"],
-                          {"ecowitt:ws:indoor": "ecowitt:ws2:indoor"})
+    moved = rewrite_paths(
+        sensors, AREA_REFERENCES["sensor_config"], {"ecowitt:ws:indoor": "ecowitt:ws2:indoor"}
+    )
     assert moved == {"excluded": ["ecowitt:ws2:indoor:temperature"], "hidden": ["humidity"]}

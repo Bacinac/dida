@@ -17,24 +17,24 @@ PROPS: list[dict] = [
 
 # MiOT actions / writable properties the commands use.
 ACTION_START = (2, 1)
-ACTION_STOP = (2, 2)   # halts in place — the closest thing to "pause" the spec has
+ACTION_STOP = (2, 2)  # halts in place — the closest thing to "pause" the spec has
 ACTION_HOME = (3, 1)
 PROP_FANSPEED = (2, 4)
 
 # Device run-state → canonical `vacuum` state. Rfctrl is manual remote drive —
 # the robot is moving and cleaning, so it reads as active.
 _STATE: dict[int, str] = {
-    1: "idle",        # Dormant
+    1: "idle",  # Dormant
     2: "idle",
     3: "paused",
-    4: "cleaning",    # Sweeping
-    5: "returning",   # GoCharging
+    4: "cleaning",  # Sweeping
+    5: "returning",  # GoCharging
     6: "charging",
     7: "error",
-    8: "cleaning",    # Rfctrl
-    9: "docked",      # Fullcharge
-    10: "idle",       # Shutdown
-    11: "paused",     # FindChargerPause
+    8: "cleaning",  # Rfctrl
+    9: "docked",  # Fullcharge
+    10: "idle",  # Shutdown
+    11: "paused",  # FindChargerPause
 }
 
 # Suction level ↔ canonical option token (the `enum` capability's vocabulary).
@@ -101,5 +101,9 @@ def status_caps(results: list[dict]) -> tuple[dict[str, object], str | None]:
     fault: str | None = None
     code = read.get("error_code")
     if caps.get("vacuum") == "error":
-        fault = ERROR_CODES.get(code, f"error code {code}") if isinstance(code, int) else "unknown fault"
+        fault = (
+            ERROR_CODES.get(code, f"error code {code}")
+            if isinstance(code, int)
+            else "unknown fault"
+        )
     return caps, fault

@@ -14,6 +14,7 @@ yesterday's demo stays up, which is the correct failure.
 
     scripts/demo-privacy-gate.py <fixtures.json>
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -37,11 +38,14 @@ def _load_anon() -> dict:
 
 
 _A = _load_anon()
-PEOPLE = re.compile(r"(?<![a-z])(" + "|".join(_A["people_child"] + _A["people_adult"]) + r")(?![a-z])")
+PEOPLE = re.compile(
+    r"(?<![a-z])(" + "|".join(_A["people_child"] + _A["people_adult"]) + r")(?![a-z])"
+)
 # A name glued into a display identifier ("THPaulaRoom") has letters on both sides,
 # so PEOPLE misses it; its capital initial is the boundary, which lowercasing erases.
-GLUED = re.compile(r"(" + "|".join(
-    n.capitalize() for n in _A["people_child"] + _A["people_adult"]) + r")(?![a-z])")
+GLUED = re.compile(
+    r"(" + "|".join(n.capitalize() for n in _A["people_child"] + _A["people_adult"]) + r")(?![a-z])"
+)
 PLACES = re.compile("|".join(_A["place_tokens"]))
 # A place that is only a place as a word of its own — inside a longer word it is
 # something else entirely, so it is matched whole, not as a substring.
@@ -56,7 +60,8 @@ PLACE_WORDS = re.compile(r"(?<![a-z])(" + "|".join(_A["place_words"]) + r")(?![a
 # locally-administered prefix that pass mints.
 PRIVATE_IP = re.compile(
     r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
-    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b")
+    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b"
+)
 REAL_MAC = re.compile(r"\b(?!02:00:5e)[0-9a-f]{2}(?::[0-9a-f]{2}){5}\b")
 # The same with no separators, as Shelly names a device after it; the guards are
 # the pass's own (see BARE_MAC_RE there), so what it leaves is what this lets by.
@@ -100,7 +105,7 @@ def walk(node: object, where: str) -> None:
     elif isinstance(node, str):
         check(where, node)
         s = node.strip()
-        if s.startswith(("{", "[")):          # JSON nested inside a JSON string
+        if s.startswith(("{", "[")):  # JSON nested inside a JSON string
             with contextlib.suppress(ValueError):
                 walk(json.loads(s), where)
 
@@ -113,8 +118,11 @@ def main() -> int:
     if leaks := record_leaks(data):
         hits.setdefault("/adapters", set()).update(leaks)
     if hits:
-        print("REFUSING: personal names or places in fixtures:",
-              {k: sorted(v) for k, v in hits.items()}, file=sys.stderr)
+        print(
+            "REFUSING: personal names or places in fixtures:",
+            {k: sorted(v) for k, v in hits.items()},
+            file=sys.stderr,
+        )
         return 1
     print(f"clean — {len(data)} endpoints")
     return 0

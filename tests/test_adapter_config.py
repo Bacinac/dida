@@ -12,6 +12,7 @@ Run inside the api image (dida_core installed):
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_adapter_config.py"
 """
+
 import pytest
 from dida_core import ConfigDecryptError, decrypt_secret, encrypt_secret
 
@@ -24,15 +25,21 @@ token = encrypt_secret(KEY_A, "s3cr3t-value")
 
 def test_round_trip():
     assert decrypt_secret(KEY_A, token) == "s3cr3t-value", "round-trip decrypts to the plaintext"
-    assert decrypt_secret(KEY_A, encrypt_secret(KEY_A, "")) == "", "a genuinely-empty encrypted value decrypts to ''"
+    assert decrypt_secret(KEY_A, encrypt_secret(KEY_A, "")) == "", (
+        "a genuinely-empty encrypted value decrypts to ''"
+    )
 
 
 def test_wrong_key():
     # wrong key (simulates a rotated DIDA_SECRET_KEY)
     # default (graceful) path: '' so the many None-guarding callers keep working
-    assert decrypt_secret(KEY_B, token) == "", "wrong key, graceful default → '' (unchanged for owntracks/jellyfin/UI)"
+    assert decrypt_secret(KEY_B, token) == "", (
+        "wrong key, graceful default → '' (unchanged for owntracks/jellyfin/UI)"
+    )
     # config-backbone path: FAIL LOUD instead of laundering the failure into ''
-    with pytest.raises(ConfigDecryptError):  # wrong key, raise_on_error → ConfigDecryptError (esphome/tuya won't silently drop devices)
+    with pytest.raises(
+        ConfigDecryptError
+    ):  # wrong key, raise_on_error → ConfigDecryptError (esphome/tuya won't silently drop devices)
         decrypt_secret(KEY_B, token, raise_on_error=True)
 
 
@@ -95,12 +102,13 @@ def test_a_typo_falls_back_but_says_so(typo, caplog):
     with caplog.at_level("WARNING"):
         assert _cfg({"port": typo}).int("port", 6444) == 6444
     if typo.strip():
-        assert any("port" in r.message and "midea" in r.message for r in caplog.records), \
+        assert any("port" in r.message and "midea" in r.message for r in caplog.records), (
             f"{typo!r} fell back in silence"
+        )
 
 
 def test_the_warning_names_the_adapter_the_key_and_the_value(caplog):
-    """"a config value is bad" in a log shared by 33 adapters is not actionable."""
+    """ "a config value is bad" in a log shared by 33 adapters is not actionable."""
     with caplog.at_level("WARNING"):
         _cfg({"port": "8O96"}).int("port", 6444)
     msg = caplog.records[0].getMessage()
@@ -139,10 +147,14 @@ def test_every_records_field_is_a_form():
     assert {a for a, _ in lists} >= {"frigate", "baba", "esphome"}
     for a, f in lists:
         assert f.items, f"{a}.{f.key} has no parts to draw"
-        assert [i.key for i in f.items if i.required], f"{a}.{f.key} has no address to key a record by"
+        assert [i.key for i in f.items if i.required], (
+            f"{a}.{f.key} has no address to key a record by"
+        )
         assert f.items[0].key == "name", f"{a}.{f.key} is keyed by its name first"
         for i in f.items:
             assert not i.items, f"{a}.{f.key}.{i.key}: a record does not nest"
-            assert (i.type == "password") == i.secret, f"{a}.{f.key}.{i.key}: a password is secret and only it"
+            assert (i.type == "password") == i.secret, (
+                f"{a}.{f.key}.{i.key}: a password is secret and only it"
+            )
         if any(i.secret for i in f.items):
             assert f.secret, f"{a}.{f.key} holds a secret part, so it is encrypted at rest"

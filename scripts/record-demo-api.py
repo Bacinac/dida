@@ -5,6 +5,7 @@ production snapshot) and captures each /api GET into a fixture map. The demo
 build replays these, so the shipped frontend is the real one — only its
 network layer is swapped.
 """
+
 import contextlib
 import json
 import os
@@ -24,13 +25,36 @@ OUT = Path(os.environ.get("DIDA_DEMO_OUT", "/out"))
 ERRORS = "__errors__"
 
 ROUTES = [
-    "/floorplan", "/cameras", "/media", "/heating", "/automations",
-    "/automations/schedules", "/history", "/panel", "/entry", "/about", "/account",
-    "/settings/adapters", "/settings/alerts", "/settings/areas", "/settings/backup",
-    "/settings/commands", "/settings/contacts", "/settings/devices", "/settings/floors",
-    "/settings/helpers", "/settings/keys", "/settings/logs", "/settings/network",
-    "/settings/panel", "/settings/retention", "/settings/scenes", "/settings/system",
-    "/settings/translations", "/settings/users", "/settings/zones",
+    "/floorplan",
+    "/cameras",
+    "/media",
+    "/heating",
+    "/automations",
+    "/automations/schedules",
+    "/history",
+    "/panel",
+    "/entry",
+    "/about",
+    "/account",
+    "/settings/adapters",
+    "/settings/alerts",
+    "/settings/areas",
+    "/settings/backup",
+    "/settings/commands",
+    "/settings/contacts",
+    "/settings/devices",
+    "/settings/floors",
+    "/settings/helpers",
+    "/settings/keys",
+    "/settings/logs",
+    "/settings/network",
+    "/settings/panel",
+    "/settings/retention",
+    "/settings/scenes",
+    "/settings/system",
+    "/settings/translations",
+    "/settings/users",
+    "/settings/zones",
 ]
 
 
@@ -80,7 +104,7 @@ def visit(page, route: str, seen: list[str], fixtures: dict[str, object]) -> boo
     """Open one route, twice if it stays silent; True once it has answered."""
     for attempt in (1, 2):
         before = len(seen)
-        with contextlib.suppress(Exception):     # a poll-forever page never settles
+        with contextlib.suppress(Exception):  # a poll-forever page never settles
             page.goto(f"{BASE}{route}", wait_until="networkidle", timeout=25000)
         waited = 0
         while len(seen) == before and waited < 10000:
@@ -99,7 +123,7 @@ def main() -> int:
     fixtures: dict[str, object] = {}
     errors: dict[str, dict] = {}
     misses: list[str] = []
-    seen: list[str] = []          # every answer, error or not, in order — the liveness signal
+    seen: list[str] = []  # every answer, error or not, in order — the liveness signal
     gone: set[str] = set()
 
     with sync_playwright() as p:
@@ -107,8 +131,10 @@ def main() -> int:
         # Without this the browser answers repeat calls from cache (304, no
         # body) and those endpoints never get recorded — half the app then
         # ships empty.
-        ctx = b.new_context(viewport={"width": 1440, "height": 900},
-                            extra_http_headers={"Cache-Control": "no-cache", "Pragma": "no-cache"})
+        ctx = b.new_context(
+            viewport={"width": 1440, "height": 900},
+            extra_http_headers={"Cache-Control": "no-cache", "Pragma": "no-cache"},
+        )
         page = ctx.new_page()
 
         def on_response(res):
@@ -126,7 +152,7 @@ def main() -> int:
             if res.status >= 400 and res.request.resource_type in ("fetch", "xhr"):
                 try:
                     body = res.json()
-                except (ValueError, PlaywrightError):
+                except ValueError, PlaywrightError:
                     body = None
                 if key not in errors:
                     print(f"    {key}: {res.status}", flush=True)
@@ -184,8 +210,10 @@ def main() -> int:
     fixtures[ERRORS] = failures
     (OUT / "api-fixtures.json").write_text(json.dumps(fixtures))
     print("endpoints:", len(fixtures) - 1)
-    print("error answers replayed as recorded:",
-          ", ".join(f"{k} ({v['status']})" for k, v in sorted(failures.items())) or "none")
+    print(
+        "error answers replayed as recorded:",
+        ", ".join(f"{k} ({v['status']})" for k, v in sorted(failures.items())) or "none",
+    )
     print("non-JSON responses:", misses[:8] or "none")
     print("bodies dropped before they were read:", sorted(gone - fixtures.keys()) or "none")
     return 0

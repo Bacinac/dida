@@ -33,6 +33,7 @@ def _reconciler(grace=300.0):
 
 # --- PresenceReconciler.resolve ---------------------------------------------
 
+
 def test_first_verdict_publishes_the_value():
     r = _reconciler()
     out = r.resolve(EID, present=True, site="Home", current={}, refresh_seconds=60, now=1000.0)
@@ -56,15 +57,21 @@ def test_unchanged_verdict_republishes_past_refresh_window():
     r = _reconciler()
     r.resolve(EID, present=True, site="Home", current={}, refresh_seconds=60, now=1000.0)
     out = r.resolve(EID, present=True, site="Home", current={}, refresh_seconds=60, now=1070.0)
-    assert out == "Home", "past the refresh window the same verdict is re-published (anti-staleness)"
+    assert out == "Home", (
+        "past the refresh window the same verdict is re-published (anti-staleness)"
+    )
 
 
 def test_fresh_foreign_claim_owns_the_value():
     # Network says 'away', but a GPS source wrote 'Home' 5s ago -> yield to GPS.
     r = _reconciler(grace=300.0)
     out = r.resolve(
-        EID, present=False, site="Home",
-        current={EID: ("Home", 5.0)}, refresh_seconds=60, now=1000.0,
+        EID,
+        present=False,
+        site="Home",
+        current={EID: ("Home", 5.0)},
+        refresh_seconds=60,
+        now=1000.0,
     )
     assert out is None, "a fresh disagreeing GPS claim owns the value; network stays quiet"
 
@@ -74,8 +81,12 @@ def test_stale_foreign_claim_is_repaired_by_network():
     # live network verdict repairs.
     r = _reconciler(grace=300.0)
     out = r.resolve(
-        EID, present=False, site="Home",
-        current={EID: ("Home", 400.0)}, refresh_seconds=60, now=1000.0,
+        EID,
+        present=False,
+        site="Home",
+        current={EID: ("Home", 400.0)},
+        refresh_seconds=60,
+        now=1000.0,
     )
     assert out == "away", "a foreign claim older than the grace window is overridden by the network"
 
@@ -85,8 +96,12 @@ def test_present_beats_fresh_foreign_claim():
     # (coarse WiFi/cell fix hundreds of metres out) cannot argue with that.
     r = _reconciler(grace=300.0)
     out = r.resolve(
-        EID, present=True, site="Home",
-        current={EID: ("Elsewhere", 5.0)}, refresh_seconds=60, now=1000.0,
+        EID,
+        present=True,
+        site="Home",
+        current={EID: ("Elsewhere", 5.0)},
+        refresh_seconds=60,
+        now=1000.0,
     )
     assert out == "Home", "an actively-seen phone publishes the site over any fresh foreign claim"
 
@@ -96,11 +111,17 @@ def test_present_repairs_fresh_gps_away():
     # network verdict repairs it on the next scan (the 2026-07-13 'locira me
     # daleko dok sam na wifiju' regression).
     r = _reconciler(grace=300.0)
-    assert r.resolve(EID, present=True, site="Home", current={},
-                     refresh_seconds=60, now=1000.0) == "Home"
+    assert (
+        r.resolve(EID, present=True, site="Home", current={}, refresh_seconds=60, now=1000.0)
+        == "Home"
+    )
     out = r.resolve(
-        EID, present=True, site="Home",
-        current={EID: ("away", 5.0)}, refresh_seconds=60, now=1010.0,
+        EID,
+        present=True,
+        site="Home",
+        current={EID: ("away", 5.0)},
+        refresh_seconds=60,
+        now=1010.0,
     )
     assert out == "Home", "while present the network never yields — fresh GPS 'away' is repaired"
 
@@ -110,11 +131,17 @@ def test_own_previous_claim_is_not_treated_as_foreign():
     # flips to 'away'. The stored 'Home' is OUR claim, not a foreign one, so we do
     # NOT yield to it — we overwrite our own stale claim with 'away'.
     r = _reconciler(grace=300.0)
-    assert r.resolve(EID, present=True, site="Home", current={},
-                     refresh_seconds=60, now=1000.0) == "Home"
+    assert (
+        r.resolve(EID, present=True, site="Home", current={}, refresh_seconds=60, now=1000.0)
+        == "Home"
+    )
     out = r.resolve(
-        EID, present=False, site="Home",
-        current={EID: ("Home", 5.0)}, refresh_seconds=60, now=1010.0,
+        EID,
+        present=False,
+        site="Home",
+        current={EID: ("Home", 5.0)},
+        refresh_seconds=60,
+        now=1010.0,
     )
     assert out == "away", "a stored value equal to our own last publish is never yielded to"
 
@@ -129,6 +156,7 @@ def test_resolve_defaults_now_to_wall_clock():
 
 # --- fetch_presence_locations -----------------------------------------------
 
+
 def _row(entity_id, value, age_seconds):
     return {"entity_id": entity_id, "capability": "location", "value": value, "age": age_seconds}
 
@@ -136,17 +164,20 @@ def _row(entity_id, value, age_seconds):
 async def test_fetch_asks_for_presence_locations_only():
     broker = FakeBroker(state=[_row(EID, "Home", 100.0)])
     out = await fetch_presence_locations(broker)
-    assert broker.asked("state") == [{"prefix": "presence:", "capabilities": ["location"]}], \
+    assert broker.asked("state") == [{"prefix": "presence:", "capabilities": ["location"]}], (
         "one state read, scoped to presence locations"
+    )
     assert out[EID] == ("Home", 100.0), "value and age pass through as the api reports them"
 
 
 async def test_fetch_skips_non_string_values():
-    broker = FakeBroker(state=[
-        _row("presence:a", "Home", 5.0),
-        _row("presence:b", 42, 5.0),      # int -> not a location, skipped
-        _row("presence:c", None, 5.0),    # NULL -> skipped
-    ])
+    broker = FakeBroker(
+        state=[
+            _row("presence:a", "Home", 5.0),
+            _row("presence:b", 42, 5.0),  # int -> not a location, skipped
+            _row("presence:c", None, 5.0),  # NULL -> skipped
+        ]
+    )
     out = await fetch_presence_locations(broker)
     assert set(out) == {"presence:a"}, "only string-valued rows become locations"
 

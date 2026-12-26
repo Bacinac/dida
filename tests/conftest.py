@@ -1,4 +1,5 @@
 """Shared pytest fixtures for the DIDA suite."""
+
 import pytest
 
 

@@ -85,9 +85,20 @@ _ADBKEY_PUB = str(_ADB_DIR / "adbkey.pub")
 
 # Main media entity. volume/mute join the catalog once the device actually reports
 # volume (some feed an AVR and report none → no phantom field).
-_BASE_CAPS = ["on_off", "media_transport", "source", "source_options", "media_title",
-              "media_artist", "media_album", "media_art", "media_position", "media_duration",
-              "channel", "text"]
+_BASE_CAPS = [
+    "on_off",
+    "media_transport",
+    "source",
+    "source_options",
+    "media_title",
+    "media_artist",
+    "media_album",
+    "media_art",
+    "media_position",
+    "media_duration",
+    "channel",
+    "text",
+]
 _VOLUME_CAPS = ["volume", "mute"]
 # The screen entity's, announced only with the DIDA TV app on the box.
 _NOTIFY_CAPS = ["notify_state", "notify_error"]
@@ -97,7 +108,13 @@ _UNITS = {"volume": "%"}
 
 # adb_shell closes its socket when a read times out, while python-androidtv keeps the
 # object: every later call dies on the dead transport, so any of these ends the link.
-_LINK_ERRORS = (TcpTimeoutException, AdbTimeoutError, AdbConnectionError, InvalidTransportError, OSError)
+_LINK_ERRORS = (
+    TcpTimeoutException,
+    AdbTimeoutError,
+    AdbConnectionError,
+    InvalidTransportError,
+    OSError,
+)
 _SNAP_DIR = Path("/snap")
 
 
@@ -114,7 +131,7 @@ class AndroidTVAdapter:
     def __init__(self) -> None:
         self._bus: Bus | None = None
         self._cfg: AdapterConfig | None = None
-        self._atv = None                     # AndroidTVAsync
+        self._atv = None  # AndroidTVAsync
         self._entity: str | None = None
         self._name = "Shield"
         self._host = ""
@@ -123,12 +140,12 @@ class AndroidTVAdapter:
         self._connected = False
         self._reach: bool | None = None  # last reachability we published (edge-trigger)
         self._has_volume = False
-        self._app_ready = False              # the DIDA TV app is on the box and may draw
-        self._app_seen: int | None = None    # the artifact version last put to the box
-        self._corner = ""                    # the source playing in the box's corner, "" = nothing
-        self._snapping = False               # debounce fast post-command snapshots
-        self._snap_hash: str | None = None   # last screencap JPEG digest (art dedupe)
-        self._snap_v = 0                      # cache-buster bumped only when the image changes
+        self._app_ready = False  # the DIDA TV app is on the box and may draw
+        self._app_seen: int | None = None  # the artifact version last put to the box
+        self._corner = ""  # the source playing in the box's corner, "" = nothing
+        self._snapping = False  # debounce fast post-command snapshots
+        self._snap_hash: str | None = None  # last screencap JPEG digest (art dedupe)
+        self._snap_v = 0  # cache-buster bumped only when the image changes
         self._retry: asyncio.Event | None = None
         self._run_task: asyncio.Task | None = None
 
@@ -144,13 +161,15 @@ class AndroidTVAdapter:
             return None
         try:
             data = json.loads(token)
-        except (json.JSONDecodeError, TypeError):
+        except json.JSONDecodeError, TypeError:
             log.error("androidtv: _adb_key blob is not JSON")
             return None
         return data if isinstance(data, dict) and data.get("priv") and data.get("pub") else None
 
     async def _save_key(self, priv: str, pub: str) -> None:
-        await self.broker.call("store", key="_adb_key", value=json.dumps({"priv": priv, "pub": pub}))
+        await self.broker.call(
+            "store", key="_adb_key", value=json.dumps({"priv": priv, "pub": pub})
+        )
 
     def _write_key_files(self, priv: str, pub: str) -> None:
         _ADB_DIR.mkdir(parents=True, exist_ok=True)
@@ -224,9 +243,11 @@ class AndroidTVAdapter:
                     await self._on_connected()
                     await self._poll_until_disconnect()
                     await self._close_atv()
-                    delay = 5    # a live link dropped — the key is already accepted, reconnect is silent
+                    delay = (
+                        5  # a live link dropped — the key is already accepted, reconnect is silent
+                    )
                 else:
-                    delay = 30   # auth not completed yet — WAIT, don't spam the on-TV "Allow debugging?" prompt
+                    delay = 30  # auth not completed yet — WAIT, don't spam the on-TV "Allow debugging?" prompt
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -266,7 +287,9 @@ class AndroidTVAdapter:
         if not ok:
             with contextlib.suppress(Exception):
                 await atv.adb_close()
-            self.status.error("not connected — enable Network debugging + accept the prompt on the TV")
+            self.status.error(
+                "not connected — enable Network debugging + accept the prompt on the TV"
+            )
             return False
         self._atv = atv
         self._connected = True
@@ -296,9 +319,9 @@ class AndroidTVAdapter:
 
     async def _on_connected(self) -> None:
         self.status.ok(self._name)
-        await self._pull_apps()      # sets self._apps from the device
+        await self._pull_apps()  # sets self._apps from the device
         self._app_ready = await self._ensure_app()
-        await self._announce()       # publishes the entity + source_options
+        await self._announce()  # publishes the entity + source_options
         if self._app_ready:
             await self._adopt_corner()
         with contextlib.suppress(Exception):
@@ -342,14 +365,23 @@ class AndroidTVAdapter:
         if on and not current_app:
             current_app = await self._probe_current_app()
         await self._publish(self._entity, "on_off", on)
-        await self._publish(self._entity, "media_transport", TRANSPORT_STATE.get(state or "", "idle"))
+        await self._publish(
+            self._entity, "media_transport", TRANSPORT_STATE.get(state or "", "idle")
+        )
         if on and current_app:
             await self._set_app(str(current_app))
             await self._pull_now_playing()
         else:
             # Screensaver / no foreground app (the Shield reports current_app=None
             # in ambient mode) — clear now-playing so a stale app label doesn't linger.
-            for cap in ("source", "media_title", "media_artist", "media_album", "media_art", "text"):
+            for cap in (
+                "source",
+                "media_title",
+                "media_artist",
+                "media_album",
+                "media_art",
+                "text",
+            ):
                 await self._publish(self._entity, cap, "")
         if vol is not None:
             if not self._has_volume:
@@ -370,7 +402,9 @@ class AndroidTVAdapter:
         python-androidtv's `state` on Android 11+ (which can wrongly read 'off')."""
         raw = None
         with contextlib.suppress(Exception):
-            raw = await self._atv.adb_shell("dumpsys power | grep -iE 'mWakefulness|Display Power|mScreenOn'")
+            raw = await self._atv.adb_shell(
+                "dumpsys power | grep -iE 'mWakefulness|Display Power|mScreenOn'"
+            )
         if not raw:
             return None
         low = raw.lower()
@@ -465,7 +499,7 @@ class AndroidTVAdapter:
             buf = io.BytesIO()
             img.convert("RGB").save(buf, format="JPEG", quality=72)
             return buf.getvalue()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return b""
 
     async def _snap_now(self) -> None:
@@ -510,29 +544,58 @@ class AndroidTVAdapter:
     async def _announce(self) -> None:
         assert self._bus is not None and self._entity is not None
         caps = _BASE_CAPS + (_VOLUME_CAPS if self._has_volume else [])
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=self._entity, adapter=NAMESPACE, name=self._name, device_type="media",
-            device=self._host, device_name=self._name, capabilities=caps,
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=self._entity,
+                adapter=NAMESPACE,
+                name=self._name,
+                device_type="media",
+                device=self._host,
+                device_name=self._name,
+                capabilities=caps,
+            )
+        )
         for suffix, (_method, label) in NAV_KEYS.items():
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=f"{self._entity}_{suffix}", adapter=NAMESPACE,
-                name=f"{self._name} — {label}", device_type="button",
-                device=self._host, device_name=self._name, capabilities=["press"],
-            ))
+            await self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=f"{self._entity}_{suffix}",
+                    adapter=NAMESPACE,
+                    name=f"{self._name} — {label}",
+                    device_type="button",
+                    device=self._host,
+                    device_name=self._name,
+                    capabilities=["press"],
+                )
+            )
         if self._app_ready:
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=SCREEN_ENTITY, adapter=NAMESPACE, name=f"{self._name} — Screen",
-                device_type="sensor", device=self._host, device_name=self._name,
-                capabilities=_NOTIFY_CAPS,
-            ))
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=CORNER_ENTITY, adapter=NAMESPACE, name=f"{self._name} — Corner",
-                device_type="sensor", device=self._host, device_name=self._name,
-                capabilities=_CORNER_CAPS,
-            ))
-            for cap, value in (("corner", self._corner), ("corner_state", "idle"),
-                               ("corner_error", ""), ("corner_sound", False)):
+            await self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=SCREEN_ENTITY,
+                    adapter=NAMESPACE,
+                    name=f"{self._name} — Screen",
+                    device_type="sensor",
+                    device=self._host,
+                    device_name=self._name,
+                    capabilities=_NOTIFY_CAPS,
+                )
+            )
+            await self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=CORNER_ENTITY,
+                    adapter=NAMESPACE,
+                    name=f"{self._name} — Corner",
+                    device_type="sensor",
+                    device=self._host,
+                    device_name=self._name,
+                    capabilities=_CORNER_CAPS,
+                )
+            )
+            for cap, value in (
+                ("corner", self._corner),
+                ("corner_state", "idle"),
+                ("corner_error", ""),
+                ("corner_sound", False),
+            ):
                 if (CORNER_ENTITY, cap) not in self._last:
                     await self._publish(CORNER_ENTITY, cap, value)
         await self._publish(self._entity, "source_options", app_options(self._apps))
@@ -545,21 +608,34 @@ class AndroidTVAdapter:
             return
         self._last[k] = value
         assert self._bus is not None
-        await self._bus.publish_state(StateUpdate(
-            entity_id=eid, capability=cap, value=value,  # type: ignore[arg-type]
-            adapter=NAMESPACE, ts_ns=time.time_ns(), unit=_UNITS.get(cap),
-            name=self._name, device=self._host, device_name=self._name,
-        ))
+        await self._bus.publish_state(
+            StateUpdate(
+                entity_id=eid,
+                capability=cap,
+                value=value,  # type: ignore[arg-type]
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                unit=_UNITS.get(cap),
+                name=self._name,
+                device=self._host,
+                device_name=self._name,
+            )
+        )
 
     # --- commands ----------------------------------------------------------
 
     async def handle_command(self, command: Command) -> None:
         if self._atv is None or not self._connected:
             raise CommandRejected("not connected")
-        eid, cap, cmd, args = command.entity_id, command.capability, command.command, dict(command.args)
+        eid, cap, cmd, args = (
+            command.entity_id,
+            command.capability,
+            command.command,
+            dict(command.args),
+        )
         try:
             if cap == "press" and self._entity and eid.startswith(f"{self._entity}_"):
-                nav = NAV_KEYS.get(eid[len(self._entity) + 1:])
+                nav = NAV_KEYS.get(eid[len(self._entity) + 1 :])
                 if nav:
                     await getattr(self._atv, nav[0])()
             elif eid == SCREEN_ENTITY:
@@ -604,10 +680,16 @@ class AndroidTVAdapter:
                 await self._atv.adb_push(str(tvapp.APK), tvapp.DEVICE_APK)
                 out = await self._atv.adb_shell(tvapp.INSTALL) or ""
                 if "Success" not in out:
-                    log.error("androidtv: DIDA TV app %s not installed on %s: %s",
-                              want, self._name, out.strip()[-200:])
+                    log.error(
+                        "androidtv: DIDA TV app %s not installed on %s: %s",
+                        want,
+                        self._name,
+                        out.strip()[-200:],
+                    )
                     return False
-                log.info("androidtv: DIDA TV app %s installed on %s (was %s)", want, self._name, have)
+                log.info(
+                    "androidtv: DIDA TV app %s installed on %s (was %s)", want, self._name, have
+                )
             await self._atv.adb_shell(tvapp.ALLOW_OVERLAY)
             return True
         except _LINK_ERRORS:
@@ -669,7 +751,9 @@ class AndroidTVAdapter:
             return
         image = await self._frame_url(str(args.get("image") or ""))
         try:
-            out = await self._atv.adb_shell(tvapp.broadcast(message, str(args.get("title") or ""), image))
+            out = await self._atv.adb_shell(
+                tvapp.broadcast(message, str(args.get("title") or ""), image)
+            )
             code, word = tvapp.result(out or "")
             if code == tvapp.SHOWN:
                 await asyncio.sleep(tvapp.SETTLE_S)
@@ -723,7 +807,9 @@ class AndroidTVAdapter:
             raise CommandRejected("show needs a source")
         if self._last.get((self._entity, "on_off")) is False:
             await self._publish_corner(self._corner, "failed", "asleep")
-            log.info("androidtv: %s not put in the corner of %s, the screen is off", source, self._name)
+            log.info(
+                "androidtv: %s not put in the corner of %s, the screen is off", source, self._name
+            )
             return
         await self._publish_corner(self._corner, "starting")
         try:
@@ -737,7 +823,12 @@ class AndroidTVAdapter:
             raise CommandRejected(f"no address the box can fetch {source} from")
         # A corner starts silent every time: its sound is asked for on its own,
         # so the programme underneath is never drowned by surprise.
-        order = {"op": "play", "url": f"{base}{path}", "live": not source.startswith("opus:"), "sound": False}
+        order = {
+            "op": "play",
+            "url": f"{base}{path}",
+            "live": not source.startswith("opus:"),
+            "sound": False,
+        }
         try:
             code, _said = await self._corner_order(order)
         except _LINK_ERRORS:
@@ -765,12 +856,19 @@ class AndroidTVAdapter:
             log.warning("androidtv: the corner of %s is gone (%s, %s)", self._name, code, said)
             await self._publish_corner("", "failed", "remote")
         elif state == "error":
-            log.warning("androidtv: %s in the corner of %s failed: %s", self._corner, self._name, said.get("error"))
+            log.warning(
+                "androidtv: %s in the corner of %s failed: %s",
+                self._corner,
+                self._name,
+                said.get("error"),
+            )
             await self._publish_corner("", "failed", "source")
         elif state == "ended":
             await self._publish_corner("", "idle")
         else:
-            await self._publish_corner(self._corner, tvapp.CORNER_STATES.get(str(state), "starting"))
+            await self._publish_corner(
+                self._corner, tvapp.CORNER_STATES.get(str(state), "starting")
+            )
 
     async def _adopt_corner(self) -> None:
         """A corner left playing by an earlier run of this adapter names a source
@@ -829,7 +927,10 @@ class AndroidTVAdapter:
             raise ValueError(f"androidtv: refusing to launch invalid package {package!r}")
         with contextlib.suppress(Exception):
             await self._atv.adb_shell("input keyevent 224")  # KEYCODE_WAKEUP
-        for cat in ("android.intent.category.LEANBACK_LAUNCHER", "android.intent.category.LAUNCHER"):
+        for cat in (
+            "android.intent.category.LEANBACK_LAUNCHER",
+            "android.intent.category.LAUNCHER",
+        ):
             out = ""
             with contextlib.suppress(Exception):
                 out = await self._atv.adb_shell(f"monkey -p {package} -c {cat} 1") or ""

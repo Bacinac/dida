@@ -54,8 +54,10 @@ async def seed_from_env(pool) -> None:
         if await _write(pool, key, encrypt_secret(secret, value)):
             seeded.append(key)
     if seeded:
-        log.info("seeded from the environment (first boot, not read again): %s",
-                 ", ".join(sorted(seeded)))
+        log.info(
+            "seeded from the environment (first boot, not read again): %s",
+            ", ".join(sorted(seeded)),
+        )
 
 
 async def _write(pool, key: str, value: str) -> bool:

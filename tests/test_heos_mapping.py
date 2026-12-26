@@ -11,6 +11,7 @@ the falsy-vs-unknown "idle" transport fallback, the song-over-station title
 precedence for radio, the ms->s duration/position conversion (including the
 0-is-not-None edge case), and the entity_id slug.
 """
+
 from types import SimpleNamespace
 
 from dida_adapter_heos.mapping import _clean, entity_id, read_player, read_position
@@ -19,7 +20,9 @@ from dida_adapter_heos.mapping import _clean, entity_id, read_player, read_posit
 # --- entity_id -----------------------------------------------------------------
 def test_entity_id():
     assert entity_id("iFi Zen") == "heos:ifi_zen", "spaces collapse to a single underscore"
-    assert entity_id("Kitchen (2)") == "heos:kitchen_2", "punctuation run collapses to one underscore, trimmed"
+    assert entity_id("Kitchen (2)") == "heos:kitchen_2", (
+        "punctuation run collapses to one underscore, trimmed"
+    )
     assert entity_id("") == "heos:player", "empty name falls back to 'player'"
     assert entity_id(None) == "heos:player", "no name at all falls back to 'player'"
 
@@ -46,9 +49,13 @@ def test_read_player_transport():
     assert read_player(p)["media_transport"] == "stopped", "state.value 'stop' -> stopped"
 
     # falsy/missing state -> idle, without ever reaching the lookup table
-    assert read_player(SimpleNamespace(state=None, now_playing_media=None))["media_transport"] == "idle", \
-        "falsy state -> idle"
-    assert read_player(SimpleNamespace())["media_transport"] == "idle", "missing state attr entirely -> idle"
+    assert (
+        read_player(SimpleNamespace(state=None, now_playing_media=None))["media_transport"]
+        == "idle"
+    ), "falsy state -> idle"
+    assert read_player(SimpleNamespace())["media_transport"] == "idle", (
+        "missing state attr entirely -> idle"
+    )
 
     # an unrecognised but TRUTHY state -> idle, the dict-lookup default
     p = SimpleNamespace(state=SimpleNamespace(value="buffering"), now_playing_media=None)
@@ -58,8 +65,13 @@ def test_read_player_transport():
 # --- read_player: now-playing metadata ---------------------------------------
 def test_read_player_now_playing():
     npm = SimpleNamespace(
-        song="Song A", station="Ignored FM", artist="Artist A", album="Album A",
-        image_url="http://art/x.jpg", duration=125000, current_position=45000,
+        song="Song A",
+        station="Ignored FM",
+        artist="Artist A",
+        album="Album A",
+        image_url="http://art/x.jpg",
+        duration=125000,
+        current_position=45000,
     )
     p = SimpleNamespace(state=SimpleNamespace(value="play"), now_playing_media=npm)
     out = read_player(p)
@@ -71,8 +83,13 @@ def test_read_player_now_playing():
 
     # radio: no song, only a station name -> station becomes the title
     npm = SimpleNamespace(
-        song=None, station="Jazz FM", artist=None, album=None, image_url=None,
-        duration=0, current_position=None,
+        song=None,
+        station="Jazz FM",
+        artist=None,
+        album=None,
+        image_url=None,
+        duration=0,
+        current_position=None,
     )
     out = read_player(SimpleNamespace(state=SimpleNamespace(value="play"), now_playing_media=npm))
     assert out["media_title"] == "Jazz FM", "no song -> falls back to station (radio)"
@@ -87,15 +104,23 @@ def test_read_player_now_playing():
 # --- read_position -------------------------------------------------------------
 def test_read_position():
     npm = SimpleNamespace(current_position=45000)
-    assert read_position(SimpleNamespace(now_playing_media=npm)) == 45, "position ms -> whole seconds"
+    assert read_position(SimpleNamespace(now_playing_media=npm)) == 45, (
+        "position ms -> whole seconds"
+    )
 
     npm0 = SimpleNamespace(current_position=0)
-    assert read_position(SimpleNamespace(now_playing_media=npm0)) == 0, "position 0 stays 0, not None"
+    assert read_position(SimpleNamespace(now_playing_media=npm0)) == 0, (
+        "position 0 stays 0, not None"
+    )
 
     npm_none = SimpleNamespace(current_position=None)
-    assert read_position(SimpleNamespace(now_playing_media=npm_none)) is None, "unknown position -> None"
+    assert read_position(SimpleNamespace(now_playing_media=npm_none)) is None, (
+        "unknown position -> None"
+    )
 
-    assert read_position(SimpleNamespace(now_playing_media=None)) is None, "no now-playing media -> None"
+    assert read_position(SimpleNamespace(now_playing_media=None)) is None, (
+        "no now-playing media -> None"
+    )
 
 
 # --- reachability: the verdict from the source, edge-triggered --------------------
@@ -129,8 +154,11 @@ async def test_the_one_sockets_verdict_fans_out_to_every_player():
 
     a = HeosAdapter()
     a._bus = _ReachBus()
-    a._tracked = {1: _Tracked("192.168.1.40"), 2: _Tracked("192.168.1.41"),
-                  3: _Tracked(None)}  # a player with no ip contributes nothing
+    a._tracked = {
+        1: _Tracked("192.168.1.40"),
+        2: _Tracked("192.168.1.41"),
+        3: _Tracked(None),
+    }  # a player with no ip contributes nothing
     await a._publish_reach(False, "connection lost")
     assert _rkeys(a._bus) == [("192.168.1.40", False), ("192.168.1.41", False)]
     await a._publish_reach(False, "still lost")

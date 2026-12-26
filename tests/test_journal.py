@@ -14,6 +14,7 @@ Run inside the api image (dida_core + clickhouse-connect installed):
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "PYTHONPATH=/w/core/src:/w/services/journal/src python -m pytest tests/test_journal.py"
 """
+
 from __future__ import annotations
 
 import ast
@@ -43,12 +44,18 @@ class FakeBus:
 
 # --- emit side ---------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_emit_builds_the_event_and_serialises_data():
     bus = FakeBus()
     await emit_journal(
-        bus, "automation_fired", entity_id="mqtt:kitchen_light", device_key="mqtt:kitchen",
-        source="automation", severity="notice", message="Motion → light",
+        bus,
+        "automation_fired",
+        entity_id="mqtt:kitchen_light",
+        device_key="mqtt:kitchen",
+        source="automation",
+        severity="notice",
+        message="Motion → light",
         data={"automation_id": 7, "value": True},
     )
     (event,) = bus.published
@@ -57,8 +64,9 @@ async def test_emit_builds_the_event_and_serialises_data():
     assert event.device_key == "mqtt:kitchen"
     assert event.source == "automation"
     assert event.severity == "notice"
-    assert json.loads(event.data) == {"automation_id": 7, "value": True}, \
+    assert json.loads(event.data) == {"automation_id": 7, "value": True}, (
         "data is carried as a JSON string, not a dict — msgspec struct field is String"
+    )
     assert event.ts_ns > 0, "the event is stamped at emit time"
 
 
@@ -90,8 +98,9 @@ async def test_emit_passes_every_known_severity_through(severity: str):
 @pytest.mark.asyncio
 async def test_emit_truncates_a_runaway_message_and_payload():
     bus = FakeBus()
-    await emit_journal(bus, "automation_error", message="x" * 50_000,
-                       data={"traceback": "y" * 50_000})
+    await emit_journal(
+        bus, "automation_error", message="x" * 50_000, data={"traceback": "y" * 50_000}
+    )
     event = bus.published[0]
     assert len(event.message) == _MAX_MESSAGE, "a huge exception string is bounded"
     assert len(event.data) == _MAX_DATA, "so is its JSON detail"
@@ -115,6 +124,7 @@ async def test_emit_never_raises_on_unserialisable_detail():
 
 
 # --- sink side ---------------------------------------------------------------
+
 
 class FakeCH:
     def __init__(self, explode: bool = False) -> None:
@@ -141,19 +151,30 @@ def _writer(client) -> JournalWriter:
 async def test_write_maps_the_event_onto_the_columns_in_order():
     ch = FakeCH()
     w = _writer(ch)
-    await w.write(JournalEvent(
-        ts_ns=1_700_000_000_500_000_000, kind="offline", entity_id="mqtt:x",
-        device_key="mqtt:dev", source="engine", severity="warning",
-        message="no report for 10 min", data='{"last_seen":"14:02"}',
-    ))
+    await w.write(
+        JournalEvent(
+            ts_ns=1_700_000_000_500_000_000,
+            kind="offline",
+            entity_id="mqtt:x",
+            device_key="mqtt:dev",
+            source="engine",
+            severity="warning",
+            message="no report for 10 min",
+            data='{"last_seen":"14:02"}',
+        )
+    )
     table, (row,), columns = ch.rows[0]
     assert table == "device_events"
     assert columns == COLUMNS
     assert dict(zip(columns, row, strict=True)) == {
         "ts": datetime.fromtimestamp(1_700_000_000.5, tz=UTC),
-        "entity_id": "mqtt:x", "device_key": "mqtt:dev", "source": "engine",
-        "kind": "offline", "severity": "warning",
-        "message": "no report for 10 min", "data": '{"last_seen":"14:02"}',
+        "entity_id": "mqtt:x",
+        "device_key": "mqtt:dev",
+        "source": "engine",
+        "kind": "offline",
+        "severity": "warning",
+        "message": "no report for 10 min",
+        "data": '{"last_seen":"14:02"}',
     }, "row positions must line up with COLUMNS — a silent shift would mislabel every event"
 
 
@@ -181,10 +202,17 @@ async def test_write_counts_only_what_landed():
 
 # --- schema ------------------------------------------------------------------
 
+
 def test_migration_matches_the_columns_the_writer_inserts():
     # The writer names its columns explicitly, so a column renamed in the DDL
     # without touching COLUMNS would only fail at runtime, on the first event.
-    sql = Path(__file__).resolve().parents[1].joinpath("ch/migrations/0006_device_events.sql").read_text()
+    sql = (
+        Path(__file__)
+        .resolve()
+        .parents[1]
+        .joinpath("ch/migrations/0006_device_events.sql")
+        .read_text()
+    )
     body = sql.split("CREATE TABLE IF NOT EXISTS device_events (", 1)[1].split(") ENGINE", 1)[0]
     declared = [line.strip().split()[0] for line in body.strip().splitlines() if line.strip()]
     assert declared == COLUMNS, "device_events columns and JournalWriter.COLUMNS must agree"
@@ -192,7 +220,13 @@ def test_migration_matches_the_columns_the_writer_inserts():
 
 def test_migration_sets_the_dedup_window():
     # Redelivery after an ambiguous insert must not duplicate a timeline entry.
-    sql = Path(__file__).resolve().parents[1].joinpath("ch/migrations/0006_device_events.sql").read_text()
+    sql = (
+        Path(__file__)
+        .resolve()
+        .parents[1]
+        .joinpath("ch/migrations/0006_device_events.sql")
+        .read_text()
+    )
     assert "non_replicated_deduplication_window = 100" in sql
 
 
@@ -200,11 +234,13 @@ def test_journal_subject_is_its_own_stream_not_the_live_event_republish():
     # dida.events is the live state republish (every accepted update); putting
     # discrete events on it would drown them and couple two unrelated firehoses.
     from dida_core.events import ENGINE_EVENTS_SUBJECT
+
     assert journal_subject("engine") == f"{JOURNAL_SUBJECT}.engine"
     assert not journal_subject("engine").startswith(ENGINE_EVENTS_SUBJECT)
 
 
 # --- adapter online/offline via StatusReporter --------------------------------
+
 
 @pytest.mark.asyncio
 async def test_status_reporter_journals_only_transitions():
@@ -220,7 +256,7 @@ async def test_status_reporter_journals_only_transitions():
 
     rep.connecting("dialing")
     rep.ok("connected to broker")
-    rep.ok("connected to broker")          # same state, same detail
+    rep.ok("connected to broker")  # same state, same detail
     rep.ok("connected to broker (2 nodes)")  # same state, NEW detail
     await asyncio.sleep(0)  # let the spawned emit tasks run
     await asyncio.sleep(0)
@@ -255,7 +291,7 @@ async def test_status_reporter_without_a_bus_is_silent_not_broken():
     from dida_core.health import StatusReporter
 
     rep = StatusReporter("virtual")
-    rep.ok()          # must not raise
+    rep.ok()  # must not raise
     rep.error("x")
     assert rep.snapshot()["state"] == "error"
 
@@ -269,7 +305,7 @@ def test_status_reporter_off_loop_records_the_state_and_skips_the_journal():
 
     rep = StatusReporter("govee")
     rep._bus = FakeBus()
-    rep.ok("2 devices")          # must not raise
+    rep.ok("2 devices")  # must not raise
     assert rep.snapshot()["state"] == "ok"
     assert rep._bus.published == [], "nothing journalled without a loop to run it on"
 
@@ -284,18 +320,21 @@ async def test_emit_coerces_none_fields_so_the_consumer_can_decode_them():
     import msgspec
 
     bus = FakeBus()
-    await emit_journal(bus, "validation_rejected", entity_id="mqtt:x",
-                       device_key=None, source=None, message=None)
+    await emit_journal(
+        bus, "validation_rejected", entity_id="mqtt:x", device_key=None, source=None, message=None
+    )
     (event,) = bus.published
     assert (event.device_key, event.source, event.message) == ("", "", "")
     round_tripped = msgspec.msgpack.Decoder(JournalEvent).decode(
-        msgspec.msgpack.Encoder().encode(event))
-    assert round_tripped.kind == "validation_rejected", \
+        msgspec.msgpack.Encoder().encode(event)
+    )
+    assert round_tripped.kind == "validation_rejected", (
         "the event must survive the encode/decode the bus actually performs"
-
+    )
 
 
 # --- app logs (the third firehose) -------------------------------------------
+
 
 @pytest.mark.asyncio
 async def test_logs_are_written_as_ONE_batch_not_row_by_row():
@@ -307,12 +346,25 @@ async def test_logs_are_written_as_ONE_batch_not_row_by_row():
 
     ch = FakeCH()
     w = _writer(ch)
-    await w.write_logs([
-        LogRecord(ts_ns=1_700_000_000_000_000_000, service="engine", level="INFO",
-                  logger="dida.engine", message="alive"),
-        LogRecord(ts_ns=1_700_000_001_000_000_000, service="api", level="ERROR",
-                  logger="dida.api", message="boom", exc="Traceback…"),
-    ])
+    await w.write_logs(
+        [
+            LogRecord(
+                ts_ns=1_700_000_000_000_000_000,
+                service="engine",
+                level="INFO",
+                logger="dida.engine",
+                message="alive",
+            ),
+            LogRecord(
+                ts_ns=1_700_000_001_000_000_000,
+                service="api",
+                level="ERROR",
+                logger="dida.api",
+                message="boom",
+                exc="Traceback…",
+            ),
+        ]
+    )
     assert len(ch.rows) == 1, "one insert, not one per line"
     table, rows, columns = ch.rows[0]
     assert table == "app_logs" and columns == LOG_COLUMNS and len(rows) == 2
@@ -334,8 +386,9 @@ async def test_a_failed_log_batch_raises_so_the_whole_batch_redelivers():
     ch = FakeCH(explode=True)
     w = _writer(ch)
     with pytest.raises(ConnectionError):
-        await w.write_logs([LogRecord(ts_ns=1, service="engine", level="INFO",
-                                      logger="dida.engine", message="x")])
+        await w.write_logs(
+            [LogRecord(ts_ns=1, service="engine", level="INFO", logger="dida.engine", message="x")]
+        )
     assert ch.closed and w._client is None
     assert w.stats()["failed"] == 1
 
@@ -343,7 +396,9 @@ async def test_a_failed_log_batch_raises_so_the_whole_batch_redelivers():
 def test_app_logs_migration_matches_the_columns_the_writer_inserts():
     from dida_journal.__main__ import LOG_COLUMNS
 
-    sql = Path(__file__).resolve().parents[1].joinpath("ch/migrations/0007_app_logs.sql").read_text()
+    sql = (
+        Path(__file__).resolve().parents[1].joinpath("ch/migrations/0007_app_logs.sql").read_text()
+    )
     body = sql.split("CREATE TABLE IF NOT EXISTS app_logs (", 1)[1].split(") ENGINE", 1)[0]
     declared = [line.strip().split()[0] for line in body.strip().splitlines() if line.strip()]
     assert declared == LOG_COLUMNS
@@ -372,7 +427,7 @@ async def test_two_consumers_racing_to_connect_build_exactly_one_client():
     built = []
 
     async def slow_client():
-        await asyncio.sleep(0)      # a real connect yields; that is the whole window
+        await asyncio.sleep(0)  # a real connect yields; that is the whole window
         c = FakeCH()
         built.append(c)
         return c
@@ -429,8 +484,11 @@ def _assigned(fn, name: str) -> list[ast.expr]:
             if isinstance(target, ast.Name) and target.id == name:
                 out.append(node.value)
             elif isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple):
-                out += [v for t, v in zip(target.elts, node.value.elts, strict=True)
-                        if isinstance(t, ast.Name) and t.id == name]
+                out += [
+                    v
+                    for t, v in zip(target.elts, node.value.elts, strict=True)
+                    if isinstance(t, ast.Name) and t.id == name
+                ]
     return out
 
 
@@ -441,9 +499,17 @@ def test_every_emitted_kind_is_in_the_vocabulary():
     for where, fn, line, arg in _journal_calls():
         seen += 1
         said = _assigned(fn, arg.id) if isinstance(arg, ast.Name) else [arg]
-        said = [x for one in said for x in ([one.body, one.orelse] if isinstance(one, ast.IfExp) else [one])]
-        if isinstance(arg, ast.Name) and not (said and all(isinstance(one, ast.Constant) for one in said)):
-            assert (where, fn.name) in PASSED_ON, f"{where}:{line} passes a kind nothing here bounds"
+        said = [
+            x
+            for one in said
+            for x in ([one.body, one.orelse] if isinstance(one, ast.IfExp) else [one])
+        ]
+        if isinstance(arg, ast.Name) and not (
+            said and all(isinstance(one, ast.Constant) for one in said)
+        ):
+            assert (where, fn.name) in PASSED_ON, (
+                f"{where}:{line} passes a kind nothing here bounds"
+            )
             continue
         for one in said:
             assert isinstance(one, ast.Constant), f"{where}:{line} builds its kind"
@@ -456,5 +522,9 @@ def test_the_bounded_kinds_are_in_the_vocabulary():
     kinds = set(get_args(JournalKind))
     assert set(StatusReporter._JOURNAL_KIND.values()) <= kinds
     baba = ast.parse((ROOT / "adapters/baba/src/dida_adapter_baba/adapter.py").read_text())
-    place = next(n.value for n in baba.body if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") == "PLACE_KINDS")
+    place = next(
+        n.value
+        for n in baba.body
+        if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") == "PLACE_KINDS"
+    )
     assert {c.value for c in place.elts} <= kinds

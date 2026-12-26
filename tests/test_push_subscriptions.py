@@ -61,28 +61,29 @@ class _Request:
         self.pool = pool or _Pool()
         self.bus = bus or _Bus()
         self.headers = {"user-agent": agent}
-        self.app = type("A", (), {"state": type("S", (), {
-            "pool": self.pool, "bus": self.bus})()})()
+        self.app = type("A", (), {"state": type("S", (), {"pool": self.pool, "bus": self.bus})()})()
 
 
 def _sub(endpoint=ENDPOINT):
-    return mod.PushSubscribeIn(endpoint=endpoint,
-                               keys={"p256dh": "BPk...", "auth": "tok"})
+    return mod.PushSubscribeIn(endpoint=endpoint, keys={"p256dh": "BPk...", "auth": "tok"})
 
 
 # --- what may be stored as an endpoint ------------------------------------------
 
 
-@pytest.mark.parametrize("endpoint", [
-    "http://fcm.googleapis.com/fcm/send/abc",
-    "javascript:alert(1)//aaaaaaaaaa",
-    "file:///etc/passwd",
-    "//fcm.googleapis.com/fcm/send/abc",
-    "ftp://example.com/aaaaaaaa",
-    "",
-    "https://",
-    "x" * 2049,
-])
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://fcm.googleapis.com/fcm/send/abc",
+        "javascript:alert(1)//aaaaaaaaaa",
+        "file:///etc/passwd",
+        "//fcm.googleapis.com/fcm/send/abc",
+        "ftp://example.com/aaaaaaaa",
+        "",
+        "https://",
+        "x" * 2049,
+    ],
+)
 def test_an_endpoint_that_is_not_an_https_url_is_refused(endpoint):
     """The endpoint is a URL the notify adapter will POST encrypted payloads to.
     Anything the model accepts here, the adapter later dials."""
@@ -90,14 +91,17 @@ def test_an_endpoint_that_is_not_an_https_url_is_refused(endpoint):
         mod.PushSubscribeIn(endpoint=endpoint, keys={"p256dh": "k", "auth": "a"})
 
 
-@pytest.mark.parametrize("endpoint", [
-    "https://evil.example/fcm/send/abc",
-    "https://fcm.googleapis.com.evil.example/fcm/send/abc",
-    "https://fcm.googleapis.com@evil.example/fcm/send/abc",
-    "https://192.168.1.100/fcm/send/abc",
-    "https://fcm.googleapis.com:8443/fcm/send/abc",
-    "https://notify.windows.com.example/abc",
-])
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://evil.example/fcm/send/abc",
+        "https://fcm.googleapis.com.evil.example/fcm/send/abc",
+        "https://fcm.googleapis.com@evil.example/fcm/send/abc",
+        "https://192.168.1.100/fcm/send/abc",
+        "https://fcm.googleapis.com:8443/fcm/send/abc",
+        "https://notify.windows.com.example/abc",
+    ],
+)
 def test_an_endpoint_outside_the_browsers_push_services_is_refused(endpoint):
     """The notify adapter dials what is stored; anything else here would make it
     request a LAN address or a stranger's server."""
@@ -105,21 +109,31 @@ def test_an_endpoint_outside_the_browsers_push_services_is_refused(endpoint):
         mod.PushSubscribeIn(endpoint=endpoint, keys={"p256dh": "k", "auth": "a"})
 
 
-@pytest.mark.parametrize("endpoint", [
-    ENDPOINT,
-    "https://updates.push.services.mozilla.com/wpush/v2/gAAAAABk",
-    "https://web.push.apple.com/QGuQyavXutnMH7tH",
-    "https://wns2-par02p.notify.windows.com/w/?token=BQYAAAB",
-])
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        ENDPOINT,
+        "https://updates.push.services.mozilla.com/wpush/v2/gAAAAABk",
+        "https://web.push.apple.com/QGuQyavXutnMH7tH",
+        "https://wns2-par02p.notify.windows.com/w/?token=BQYAAAB",
+    ],
+)
 def test_every_browser_push_service_is_accepted(endpoint):
-    assert mod.PushSubscribeIn(endpoint=endpoint, keys={"p256dh": "k", "auth": "a"}).endpoint == endpoint
+    assert (
+        mod.PushSubscribeIn(endpoint=endpoint, keys={"p256dh": "k", "auth": "a"}).endpoint
+        == endpoint
+    )
 
 
 def test_the_subscription_keys_are_required_and_bounded():
     """Without them the payload cannot be encrypted; unbounded they are a row the
     caller sizes."""
-    for keys in ({"p256dh": "", "auth": "a"}, {"p256dh": "k", "auth": ""},
-                 {"p256dh": "x" * 513, "auth": "a"}, {"p256dh": "k", "auth": "x" * 257}):
+    for keys in (
+        {"p256dh": "", "auth": "a"},
+        {"p256dh": "k", "auth": ""},
+        {"p256dh": "x" * 513, "auth": "a"},
+        {"p256dh": "k", "auth": "x" * 257},
+    ):
         with pytest.raises(ValidationError):
             mod.PushSubscribeIn(endpoint=ENDPOINT, keys=keys)
 
@@ -210,9 +224,13 @@ async def test_a_user_with_no_subscription_is_told_so():
 
 async def test_an_empty_message_still_sends_something_readable():
     req = _Request()
-    await mod.push_test(mod.PushTestIn(message="   "), req, user=dataclasses.replace(MARKO, locale="hr"))
+    await mod.push_test(
+        mod.PushTestIn(message="   "), req, user=dataclasses.replace(MARKO, locale="hr")
+    )
     assert req.bus.commands[0].args["message"] == "Probna obavijest", "in the reader's language"
-    await mod.push_test(mod.PushTestIn(message=""), req, user=dataclasses.replace(MARKO, locale="en"))
+    await mod.push_test(
+        mod.PushTestIn(message=""), req, user=dataclasses.replace(MARKO, locale="en")
+    )
     assert req.bus.commands[1].args["message"] == "Test notification"
 
 
@@ -241,8 +259,8 @@ async def test_an_existing_keypair_is_never_regenerated(monkeypatch):
 
         def acquire(self):
             raise AssertionError("keygen ran with a key already present")
-    monkeypatch.setattr(mod, "ensure_app_setting",
-                        lambda *a: written.append(a))
+
+    monkeypatch.setattr(mod, "ensure_app_setting", lambda *a: written.append(a))
     await mod.ensure_vapid(_P())
     assert written == []
 
@@ -268,6 +286,7 @@ async def test_the_notify_target_directory_is_admin_only():
     """It enumerates every user holding a subscription — the household roster,
     handed to a login that was given one page."""
     import inspect
+
     sig = inspect.signature(mod.notify_targets)
     dep = sig.parameters["_admin"].default
     assert getattr(dep, "dependency", None) is mod.require_admin

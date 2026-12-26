@@ -40,7 +40,8 @@ async def provision(conn: asyncpg.Connection, secret: str, db: str) -> None:
         password = await conn.fetchval("SELECT quote_literal($1)", db_password(secret, role))
         await conn.execute(
             f'ALTER ROLE "{role}" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
-            f"NOREPLICATION NOBYPASSRLS PASSWORD {password}")
+            f"NOREPLICATION NOBYPASSRLS PASSWORD {password}"
+        )
     # A restore boots every other session off the database, the host services' too.
     await conn.execute(f'GRANT pg_signal_backend TO "{APP}"')
     await _hand_over(conn, db)
@@ -62,14 +63,20 @@ async def grant(conn: asyncpg.Connection | asyncpg.Pool) -> None:
 async def _hand_over(conn: asyncpg.Connection, db: str) -> None:
     """Give `dida_app` the database and everything in it the superuser built. A table
     takes its indexes and owned sequences along, so sequences come after."""
-    if await conn.fetchval(
-            "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1", db) != APP:
+    if (
+        await conn.fetchval(
+            "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1", db
+        )
+        != APP
+    ):
         await conn.execute(f'ALTER DATABASE "{db}" OWNER TO "{APP}"')
     for kinds in (["r", "p", "v", "m"], ["S"]):
         rows = await conn.fetch(
             "SELECT relkind::text AS kind, oid::regclass::text AS name FROM pg_class "
             "WHERE relnamespace = 'public'::regnamespace AND relkind::text = ANY($1) "
             "AND relowner <> (SELECT oid FROM pg_roles WHERE rolname = $2)",
-            kinds, APP)
+            kinds,
+            APP,
+        )
         for r in rows:
             await conn.execute(f'ALTER {_RELATION[r["kind"]]} {r["name"]} OWNER TO "{APP}"')

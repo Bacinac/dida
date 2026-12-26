@@ -8,6 +8,7 @@ Run via the pytest gate (see tests/run.sh); or directly in the api image:
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_radio_tuner.py"
 """
+
 from types import SimpleNamespace
 
 from dida_api import radio_tuner
@@ -15,7 +16,11 @@ from dida_api.radio_tuner import _pick_index
 from dida_core import Command
 
 # List order = index order (the caller sorts by sort_order,id before calling).
-stations = [{"id": 1, "name": "Yammat FM"}, {"id": 9, "name": "Drone Zone"}, {"id": 3, "name": "Jazz"}]
+stations = [
+    {"id": 1, "name": "Yammat FM"},
+    {"id": 9, "name": "Drone Zone"},
+    {"id": 3, "name": "Jazz"},
+]
 
 
 def test_station_pin():
@@ -26,7 +31,9 @@ def test_station_pin():
     assert _pick_index(stations, "play", None, "9") == 1, "pin by id (string)"
     assert _pick_index(stations, "play", None, 3) == 2, "pin by id (int)"
     assert _pick_index(stations, "play", 9, "No Such Station") == 1, "unknown pin → current"
-    assert _pick_index(stations, "play", None, "No Such Station") == 0, "unknown pin, no current → first"
+    assert _pick_index(stations, "play", None, "No Such Station") == 0, (
+        "unknown pin, no current → first"
+    )
 
 
 def test_cycle():
@@ -83,15 +90,24 @@ async def _tuner(monkeypatch, settings):
     monkeypatch.setattr(radio_tuner.opus, "stations", opus_stations)
     bus = _Bus()
     await radio_tuner.start(SimpleNamespace(state=SimpleNamespace(bus=bus, pool=None)))
-    await bus.handler(Command(entity_id="radio:tuner", capability="media_transport",
-                              command="play", ts_ns=1, args={}, source="automation:74:AUDIO-Patio"))
+    await bus.handler(
+        Command(
+            entity_id="radio:tuner",
+            capability="media_transport",
+            command="play",
+            ts_ns=1,
+            args={},
+            source="automation:74:AUDIO-Patio",
+        )
+    )
     return bus.published
 
 
 async def test_plays_on_the_configured_player(monkeypatch):
     sent = await _tuner(monkeypatch, {"radio_player": "opus:dac"})
     assert [(c.entity_id, c.command, c.args["uri"], c.source) for c in sent] == [
-        ("opus:dac", "play_media", "https://stream.example/yammat.mp3", "automation:74:AUDIO-Patio")]
+        ("opus:dac", "play_media", "https://stream.example/yammat.mp3", "automation:74:AUDIO-Patio")
+    ]
 
 
 async def test_no_configured_player_plays_nowhere(monkeypatch):

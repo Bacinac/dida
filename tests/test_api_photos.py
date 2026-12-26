@@ -9,6 +9,7 @@ Runs in the api image against the runner's ephemeral Postgres (tests/run.sh);
 bypasses the app lifespan by wiring app.state directly. The player is a stubbed
 httpx.AsyncClient — no network.
 """
+
 import io
 import struct
 from typing import ClassVar
@@ -38,7 +39,7 @@ def _jpeg_size(data: bytes) -> tuple[int, int]:
             continue
         marker = data[i + 1]
         if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-            h, w = struct.unpack(">HH", data[i + 5:i + 9])
+            h, w = struct.unpack(">HH", data[i + 5 : i + 9])
             return w, h
         i += 1
     raise ValueError("no SOF marker")
@@ -85,11 +86,22 @@ class StubPlayer:
             raise ConnectError("OPUS down")
         StubPlayer.calls.append((f"{self.base_url}{path}", params, self.headers))
         if path == "/photos/wall":
-            return StubResponse(json_data={"photos": [
-                {"id": PHOTO_A, "taken_at": "2024-10-06T11:12:27+00:00", "place": "Rovinj", "country": "HR"},
-                {"id": "../evil"}, {"id": PHOTO_A.upper()}, {"not": "an id"},
-                {"id": PHOTO_B, "taken_at": None, "place": None, "country": None},
-            ]})
+            return StubResponse(
+                json_data={
+                    "photos": [
+                        {
+                            "id": PHOTO_A,
+                            "taken_at": "2024-10-06T11:12:27+00:00",
+                            "place": "Rovinj",
+                            "country": "HR",
+                        },
+                        {"id": "../evil"},
+                        {"id": PHOTO_A.upper()},
+                        {"not": "an id"},
+                        {"id": PHOTO_B, "taken_at": None, "place": None, "country": None},
+                    ]
+                }
+            )
         if path == f"/photos/{PHOTO_A}/preview":
             return StubResponse(content=BIG_AVIF, headers={"content-type": "image/avif"})
         return StubResponse(status_code=404)
@@ -132,18 +144,27 @@ async def test_photos_come_from_opus(monkeypatch):
         assert r.status_code == 404 and r.json()["detail"] == "photos_not_configured"
         assert StubPlayer.calls == []
 
-        r = await c.put("/settings", json={"opus_url": "http://opus.test:8098/", "opus_token": TOKEN})
+        r = await c.put(
+            "/settings", json={"opus_url": "http://opus.test:8098/", "opus_token": TOKEN}
+        )
         assert r.status_code == 204
 
         r = await c.get("/photos/random?count=5")
         assert r.status_code == 200
         items = r.json()["photos"]
         assert [p["id"] for p in items] == [PHOTO_A, PHOTO_B], "anything but a checksum dropped"
-        assert items[0] == {"id": PHOTO_A, "taken_at": "2024-10-06T11:12:27+00:00",
-                            "place": "Rovinj", "country": "HR"}
+        assert items[0] == {
+            "id": PHOTO_A,
+            "taken_at": "2024-10-06T11:12:27+00:00",
+            "place": "Rovinj",
+            "country": "HR",
+        }
         assert items[1]["place"] is None and items[1]["country"] is None
-        assert StubPlayer.calls[-1] == ("http://opus.test:8098/api/photos/wall", {"count": 5},
-                                        {opus.TOKEN_HEADER: TOKEN})
+        assert StubPlayer.calls[-1] == (
+            "http://opus.test:8098/api/photos/wall",
+            {"count": 5},
+            {opus.TOKEN_HEADER: TOKEN},
+        )
 
         r = await c.get(f"/photos/{PHOTO_A}/preview")
         assert r.status_code == 200
@@ -175,16 +196,23 @@ async def test_photos_come_from_opus(monkeypatch):
         assert r.status_code == 403
         count = len(StubPlayer.calls)
         assert (await c.get(f"/photos/{PHOTO_A}/preview")).status_code == 403
-        await pool.execute("UPDATE users SET allowed_pages = ARRAY['entry'] WHERE username = 'photouser'")
+        await pool.execute(
+            "UPDATE users SET allowed_pages = ARRAY['entry'] WHERE username = 'photouser'"
+        )
         assert (await c.get("/photos/random")).status_code == 403
         assert (await c.get(f"/photos/{PHOTO_A}/preview")).status_code == 403
         assert len(StubPlayer.calls) == count
 
     await ensure_wallpanel(pool)
     panel = await fetch_user_by_username(pool, "wallpanel")
-    token = encode_session_token(panel.id, appmod.app.state.secret_key, token_version=panel.token_version, ttl=TOKEN_TTL)
-    async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest",
-                           headers={"Authorization": f"Bearer {token}"}) as c:
+    token = encode_session_token(
+        panel.id, appmod.app.state.secret_key, token_version=panel.token_version, ttl=TOKEN_TTL
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=appmod.app),
+        base_url="http://itest",
+        headers={"Authorization": f"Bearer {token}"},
+    ) as c:
         assert (await c.get("/photos/random")).status_code == 200
         assert (await c.get(f"/photos/{PHOTO_A}/preview")).status_code == 200
 

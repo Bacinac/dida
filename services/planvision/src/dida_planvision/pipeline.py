@@ -30,18 +30,18 @@ import numpy as np
 from PIL import Image
 
 # ── tunables (fractions of the plan's larger side / area unless noted) ───────
-MAX_DIM = 1024          # work resolution cap
+MAX_DIM = 1024  # work resolution cap
 MAX_IMAGE_PIXELS = 8 * 1024 * 1024
-BORDER_DARK = 50        # a wall pixel is at least this dark (walls are black; floors lighter)
-BORDER_THICK = 0.006    # thickness open (frac of big): drops tile grout / text / fixtures
+BORDER_DARK = 50  # a wall pixel is at least this dark (walls are black; floors lighter)
+BORDER_THICK = 0.006  # thickness open (frac of big): drops tile grout / text / fixtures
 BORDER_KEEP_LEN = 0.04  # a wall stroke spans ≥ this — shorter = floating blob, dropped
-SEG_MINLEN = 0.018      # min length of a directional (v/h) stroke segment
+SEG_MINLEN = 0.018  # min length of a directional (v/h) stroke segment
 BORDER_UNIFORM = 0.008  # ONE uniform thickness for every border → junctions meet flush
-BORDER_TOL = 0.02       # two runs are the SAME line within this
-BORDER_MERGE = 0.30     # merge colinear pieces into ONE whole border across gaps up to this
-                        # (closes doors/windows/wide openings; only a room-width gap stays)
-MIN_ROOM = 0.004        # drop enclosed regions smaller than this fraction of the plan
-POLY_EPS = 0.012        # Douglas-Peucker simplification (frac of big) — plans are rectilinear
+BORDER_TOL = 0.02  # two runs are the SAME line within this
+BORDER_MERGE = 0.30  # merge colinear pieces into ONE whole border across gaps up to this
+# (closes doors/windows/wide openings; only a room-width gap stays)
+MIN_ROOM = 0.004  # drop enclosed regions smaller than this fraction of the plan
+POLY_EPS = 0.012  # Douglas-Peucker simplification (frac of big) — plans are rectilinear
 
 
 def work_size(w: int, h: int) -> tuple[int, int]:
@@ -63,7 +63,12 @@ def _load_gray(data: bytes) -> tuple[np.ndarray, int, int]:
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(BytesIO(data)) as image:
                 w0, h0 = image.size
-    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+    except (
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+    ) as exc:
         raise ValueError("undecodable image") from exc
     if w0 * h0 > MAX_IMAGE_PIXELS:
         raise ValueError(f"image exceeds {MAX_IMAGE_PIXELS} decoded pixels")
@@ -102,8 +107,9 @@ def _stroke_mask(gray: np.ndarray) -> np.ndarray:
     big = max(w, h)
     black = (gray < BORDER_DARK).astype(np.uint8) * 255
     kt = max(3, int(big * BORDER_THICK))
-    thick = cv2.morphologyEx(black, cv2.MORPH_OPEN,
-                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kt, kt)))
+    thick = cv2.morphologyEx(
+        black, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kt, kt))
+    )
     n, lbl, stats, _ = cv2.connectedComponentsWithStats(thick, 8)
     keep = np.zeros_like(thick)
     for i in range(1, n):
@@ -117,17 +123,29 @@ def _segments(keep: np.ndarray, big: int) -> dict[str, list[tuple[float, float, 
     (line_pos = x) and horizontal strokes (line_pos = y), via a directional opening."""
     minlen = max(5, int(big * SEG_MINLEN))
     out: dict[str, list[tuple[float, float, float, float]]] = {"v": [], "h": []}
-    v = cv2.morphologyEx(keep, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, minlen)))
+    v = cv2.morphologyEx(
+        keep, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, minlen))
+    )
     n, _, st, _ = cv2.connectedComponentsWithStats(v, 8)
     for i in range(1, n):
-        x, y, ww, hh = (st[i, cv2.CC_STAT_LEFT], st[i, cv2.CC_STAT_TOP],
-                        st[i, cv2.CC_STAT_WIDTH], st[i, cv2.CC_STAT_HEIGHT])
+        x, y, ww, hh = (
+            st[i, cv2.CC_STAT_LEFT],
+            st[i, cv2.CC_STAT_TOP],
+            st[i, cv2.CC_STAT_WIDTH],
+            st[i, cv2.CC_STAT_HEIGHT],
+        )
         out["v"].append((x + ww / 2, y, y + hh, ww))
-    hm = cv2.morphologyEx(keep, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (minlen, 1)))
+    hm = cv2.morphologyEx(
+        keep, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (minlen, 1))
+    )
     n, _, st, _ = cv2.connectedComponentsWithStats(hm, 8)
     for i in range(1, n):
-        x, y, ww, hh = (st[i, cv2.CC_STAT_LEFT], st[i, cv2.CC_STAT_TOP],
-                        st[i, cv2.CC_STAT_WIDTH], st[i, cv2.CC_STAT_HEIGHT])
+        x, y, ww, hh = (
+            st[i, cv2.CC_STAT_LEFT],
+            st[i, cv2.CC_STAT_TOP],
+            st[i, cv2.CC_STAT_WIDTH],
+            st[i, cv2.CC_STAT_HEIGHT],
+        )
         out["h"].append((y + hh / 2, x, x + ww, hh))
     return out
 
@@ -158,15 +176,18 @@ def _border_rects(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
             cs, ce = ivals[0]
             runs = []
             for s, e in ivals[1:]:
-                if s - ce <= maxgap:          # a door/window/opening → fill it, one whole run
+                if s - ce <= maxgap:  # a door/window/opening → fill it, one whole run
                     ce = max(ce, e)
-                else:                          # a real break (room-width) → separate border
+                else:  # a real break (room-width) → separate border
                     runs.append((cs, ce))
                     cs, ce = s, e
             runs.append((cs, ce))
             for s, e in runs:
-                rects.append((line - tk // 2, s, tk, e - s) if orient == "v"
-                             else (s, line - tk // 2, e - s, tk))
+                rects.append(
+                    (line - tk // 2, s, tk, e - s)
+                    if orient == "v"
+                    else (s, line - tk // 2, e - s, tk)
+                )
     return rects
 
 
@@ -176,8 +197,15 @@ def extract_borders(gray: np.ndarray) -> list[list[float]]:
     derives rooms from the confirmed set."""
     h, w = gray.shape
     rects = _border_rects(gray)
-    return [[round(x / w * 1000) / 10, round(y / h * 1000) / 10,
-             round(ww / w * 1000) / 10, round(hh / h * 1000) / 10] for x, y, ww, hh in rects]
+    return [
+        [
+            round(x / w * 1000) / 10,
+            round(y / h * 1000) / 10,
+            round(ww / w * 1000) / 10,
+            round(hh / h * 1000) / 10,
+        ]
+        for x, y, ww, hh in rects
+    ]
 
 
 def _rasterize(rects_pct: list[list[float]], w: int, h: int) -> np.ndarray:
@@ -264,8 +292,9 @@ def _true_runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(d[::2].tolist(), d[1::2].tolist(), strict=False))
 
 
-def _split_between(rect: list[float], ma: np.ndarray, mb: np.ndarray,
-                   tk: int) -> tuple[list[list[float]], list[list[float]]]:
+def _split_between(
+    rect: list[float], ma: np.ndarray, mb: np.ndarray, tk: int
+) -> tuple[list[list[float]], list[list[float]]]:
     """Split ONE border %-rect against the EXACT 'between A and B' criterion: a stretch
     of border separates A from B iff A lies on one flank and B on the other (sampled
     from the two room masks just past each face). Returns (kept, removed) %-rects.
@@ -311,16 +340,19 @@ def _split_between(rect: list[float], ma: np.ndarray, mb: np.ndarray,
             b_pos |= mb[hi, pos] > 0
     between = (a_neg & b_pos) | (a_pos & b_neg)
     big = max(W, H)
-    min_gap = max(3, int(0.004 * big))    # ignore single-pixel noise in the criterion
-    min_keep = max(2, int(0.008 * big))   # drop leftover slivers
+    min_gap = max(3, int(0.004 * big))  # ignore single-pixel noise in the criterion
+    min_keep = max(2, int(0.008 * big))  # drop leftover slivers
     erase = [(s, e) for s, e in _true_runs(between) if e - s >= min_gap]
     if not erase:
         return [rect], []
 
     def sub(s: int, e: int) -> list[float]:
         lo_pct, hi_pct = (p0 + s) / denom * 100, (p0 + e) / denom * 100
-        return ([x, round(lo_pct, 1), ww, round(hi_pct - lo_pct, 1)] if vertical
-                else [round(lo_pct, 1), y, round(hi_pct - lo_pct, 1), hh])
+        return (
+            [x, round(lo_pct, 1), ww, round(hi_pct - lo_pct, 1)]
+            if vertical
+            else [round(lo_pct, 1), y, round(hi_pct - lo_pct, 1), hh]
+        )
 
     kept: list[list[float]] = []
     prev = 0
@@ -333,9 +365,9 @@ def _split_between(rect: list[float], ma: np.ndarray, mb: np.ndarray,
     return kept, [sub(s, e) for s, e in erase]
 
 
-def erase_border_between(borders: list[list[float]], poly_a: list[list[float]],
-                         poly_b: list[list[float]], w: int,
-                         h: int) -> tuple[list[list[float]], list[list[float]]]:
+def erase_border_between(
+    borders: list[list[float]], poly_a: list[list[float]], poly_b: list[list[float]], w: int, h: int
+) -> tuple[list[list[float]], list[list[float]]]:
     """Merge two adjacent rooms by ERASING the border between them — borders are the
     source of truth, so two rooms become one by removing their divider, never by
     unioning polygons. Returns (kept, removed): the thinned border set plus the erased
@@ -366,14 +398,26 @@ if __name__ == "__main__":
     rooms = rooms_from_borders(borders, W, H)
     base = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
     over = base.copy()
-    palette = [(0, 200, 255), (0, 255, 120), (255, 120, 0), (200, 0, 255), (0, 160, 255),
-               (255, 0, 120), (120, 255, 0), (255, 200, 0), (0, 255, 255), (160, 80, 255)]
+    palette = [
+        (0, 200, 255),
+        (0, 255, 120),
+        (255, 120, 0),
+        (200, 0, 255),
+        (0, 160, 255),
+        (255, 0, 120),
+        (120, 255, 0),
+        (255, 200, 0),
+        (0, 255, 255),
+        (160, 80, 255),
+    ]
     for idx, poly in enumerate(rooms):
         pts = np.array([[round(x / 100 * W), round(y / 100 * H)] for x, y in poly], np.int32)
         cv2.fillPoly(over, [pts], palette[idx % len(palette)])
     out = cv2.addWeighted(over, 0.4, base, 0.6, 0)
     for x, y, w, h in borders:
         x0, y0 = round(x / 100 * W), round(y / 100 * H)
-        cv2.rectangle(out, (x0, y0), (x0 + round(w / 100 * W), y0 + round(h / 100 * H)), (0, 0, 200), -1)
+        cv2.rectangle(
+            out, (x0, y0), (x0 + round(w / 100 * W), y0 + round(h / 100 * H)), (0, 0, 200), -1
+        )
     cv2.imwrite(dst, out)
     print(f"borders={len(borders)} rooms={len(rooms)} → {dst}")

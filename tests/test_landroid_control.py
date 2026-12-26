@@ -7,6 +7,7 @@ command sent into it (the schedule's morning start included) was logged and
 discarded. These tests pin the recovery: the watchdog rebuilds the session, a
 command rebuilds before giving up, and giving up is loud.
 """
+
 import time
 
 import pytest
@@ -55,8 +56,13 @@ def _command(name: str) -> Command:
 
 
 def _torque(value) -> Command:
-    return Command(entity_id=TORQUE_ENTITY, capability="number", command="set_value",
-                   ts_ns=0, args={"value": value})
+    return Command(
+        entity_id=TORQUE_ENTITY,
+        capability="number",
+        command="set_value",
+        ts_ns=0,
+        args={"value": value},
+    )
 
 
 async def test_watchdog_rebuilds_only_after_the_grace_window():
@@ -104,7 +110,9 @@ async def test_command_gives_up_loud_when_the_rebuild_fails():
         await a.handle_command(_command("start"))
 
     assert a._cloud.sent == [], "nothing can be sent over a link that never came back"
-    assert a.status.snapshot()["state"] == "error", "control being dead shows as error, not a green badge"
+    assert a.status.snapshot()["state"] == "error", (
+        "control being dead shows as error, not a green badge"
+    )
 
 
 async def test_torque_is_written_to_the_mower():

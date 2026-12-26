@@ -61,9 +61,18 @@ async def _fresh_pool():
 
 async def _announce(engine, slug, native, *, field=None):
     eid = f"ren:{slug}" + (f":{field}" if field else "")
-    await engine.on_entity_info(EntityInfo(
-        entity_id=eid, adapter="ren", capabilities=["on_off"], name=slug,
-        device=slug, device_name=slug, device_type="switch", native_key=native))
+    await engine.on_entity_info(
+        EntityInfo(
+            entity_id=eid,
+            adapter="ren",
+            capabilities=["on_off"],
+            name=slug,
+            device=slug,
+            device_name=slug,
+            device_type="switch",
+            native_key=native,
+        )
+    )
     return eid
 
 
@@ -76,14 +85,22 @@ async def test_the_same_device_under_a_new_name_moves_instead_of_forking():
 
         await _announce(engine, "new_name", "0xAABB")
 
-        ids = [r["entity_id"] for r in await pool.fetch(
-            "SELECT entity_id FROM entities WHERE entity_id LIKE 'ren:%' ORDER BY 1")]
-        assert ids == ["ren:new_name", "ren:new_name:power"], \
+        ids = [
+            r["entity_id"]
+            for r in await pool.fetch(
+                "SELECT entity_id FROM entities WHERE entity_id LIKE 'ren:%' ORDER BY 1"
+            )
+        ]
+        assert ids == ["ren:new_name", "ren:new_name:power"], (
             f"expected the device to MOVE, got {ids}"
-        assert await pool.fetchval(
-            "SELECT count(*) FROM devices WHERE device_key = 'old_name'") == 0
-        assert await pool.fetchval(
-            "SELECT native_key FROM devices WHERE device_key = 'new_name'") == "0xAABB"
+        )
+        assert (
+            await pool.fetchval("SELECT count(*) FROM devices WHERE device_key = 'old_name'") == 0
+        )
+        assert (
+            await pool.fetchval("SELECT native_key FROM devices WHERE device_key = 'new_name'")
+            == "0xAABB"
+        )
     finally:
         await pool.close()
 
@@ -94,17 +111,36 @@ async def test_a_literal_prefix_cannot_rename_a_similarly_named_device():
     try:
         await _announce(engine, "old_name", "0xAABB", field="on_off")
         await _announce(engine, "oldXname", "0xCCDD", field="temperature")
-        await pool.execute("INSERT INTO current_state (entity_id, capability, value, ts_ns) VALUES ($1, 'temperature', '23.5', 1)",
-                           "ren:oldXname:temperature")
-        await pool.execute("INSERT INTO app_settings (key, value) VALUES ('entry_controls', $1)",
-                           json.dumps({"state_car": "ren:oldXname:temperature"}))
+        await pool.execute(
+            "INSERT INTO current_state (entity_id, capability, value, ts_ns) VALUES ($1, 'temperature', '23.5', 1)",
+            "ren:oldXname:temperature",
+        )
+        await pool.execute(
+            "INSERT INTO app_settings (key, value) VALUES ('entry_controls', $1)",
+            json.dumps({"state_car": "ren:oldXname:temperature"}),
+        )
         await _announce(engine, "new_name", "0xAABB", field="on_off")
-        assert await pool.fetchval("SELECT device_key FROM entities WHERE entity_id = 'ren:oldXname:temperature'") == "oldXname"
-        assert await pool.fetchval("SELECT value FROM current_state WHERE entity_id = 'ren:oldXname:temperature'") == "23.5"
-        assert json.loads(await pool.fetchval("SELECT value FROM app_settings WHERE key = 'entry_controls'")) == {
-            "state_car": "ren:oldXname:temperature"}
-        assert await pool.fetchval("SELECT entity_id FROM entities WHERE entity_id = 'ren:new_name:on_off'")
-        assert not await pool.fetchval("SELECT entity_id FROM entities WHERE entity_id = 'ren:new_name:temperature'")
+        assert (
+            await pool.fetchval(
+                "SELECT device_key FROM entities WHERE entity_id = 'ren:oldXname:temperature'"
+            )
+            == "oldXname"
+        )
+        assert (
+            await pool.fetchval(
+                "SELECT value FROM current_state WHERE entity_id = 'ren:oldXname:temperature'"
+            )
+            == "23.5"
+        )
+        assert json.loads(
+            await pool.fetchval("SELECT value FROM app_settings WHERE key = 'entry_controls'")
+        ) == {"state_car": "ren:oldXname:temperature"}
+        assert await pool.fetchval(
+            "SELECT entity_id FROM entities WHERE entity_id = 'ren:new_name:on_off'"
+        )
+        assert not await pool.fetchval(
+            "SELECT entity_id FROM entities WHERE entity_id = 'ren:new_name:temperature'"
+        )
     finally:
         await pool.execute("DELETE FROM entities WHERE entity_id = 'ren:oldXname:temperature'")
         await pool.execute("DELETE FROM devices WHERE device_key = 'oldXname'")
@@ -121,21 +157,32 @@ async def test_the_rules_that_named_it_are_rewritten():
         await pool.execute(
             "INSERT INTO automations (name, definition, enabled) VALUES ($1, $2, true)",
             "rename-test-typed",
-            json.dumps({"triggers": [{"entity_id": "ren:old_name"}],
-                        "actions": [{"entity_id": "ren:old_name", "command": "turn_on"}]}))
+            json.dumps(
+                {
+                    "triggers": [{"entity_id": "ren:old_name"}],
+                    "actions": [{"entity_id": "ren:old_name", "command": "turn_on"}],
+                }
+            ),
+        )
         await pool.execute(
             "INSERT INTO automations (name, definition, enabled) VALUES ($1, $2, true)",
             "rename-test-script",
-            json.dumps({"script": 'turn_on("ren:old_name")\nnotify("marko", "ren:old_name on")'}))
+            json.dumps({"script": 'turn_on("ren:old_name")\nnotify("marko", "ren:old_name on")'}),
+        )
         await pool.execute(
             "INSERT INTO automations (name, definition, enabled) VALUES ($1, $2, true)",
             "rename-test-untouched",
-            json.dumps({"actions": [{"entity_id": "ren:someone_else"}]}))
+            json.dumps({"actions": [{"entity_id": "ren:someone_else"}]}),
+        )
 
         await _announce(engine, "new_name", "0xAABB")
 
-        rows = {r["name"]: r["definition"] for r in await pool.fetch(
-            "SELECT name, definition FROM automations WHERE name LIKE 'rename-test%'")}
+        rows = {
+            r["name"]: r["definition"]
+            for r in await pool.fetch(
+                "SELECT name, definition FROM automations WHERE name LIKE 'rename-test%'"
+            )
+        }
         typed = rows["rename-test-typed"]
         typed = json.loads(typed)
         assert typed["triggers"][0]["entity_id"] == "ren:new_name"
@@ -144,13 +191,15 @@ async def test_the_rules_that_named_it_are_rewritten():
         scripted = rows["rename-test-script"]
         scripted = json.loads(scripted)
         assert 'turn_on("ren:new_name")' in scripted["script"]
-        assert '"ren:old_name on"' in scripted["script"], \
+        assert '"ren:old_name on"' in scripted["script"], (
             "the notify TEXT was rewritten — only entity arguments may move"
+        )
 
         other = rows["rename-test-untouched"]
         other = json.loads(other)
-        assert other["actions"][0]["entity_id"] == "ren:someone_else", \
+        assert other["actions"][0]["entity_id"] == "ren:someone_else", (
             "an unrelated rule was rewritten"
+        )
     finally:
         await pool.close()
 
@@ -168,27 +217,39 @@ async def test_settings_and_room_configs_that_named_it_are_rewritten():
             "INSERT INTO app_settings (key, value) VALUES ('entry_controls', $1), "
             "('energy_config', $2), ('radio_player', 'ren:old_name')",
             json.dumps({"car": "ren:old_name", "door": "ren:someone_else", "notify_on_open": True}),
-            json.dumps({"ren:old_name:energy": "submeter"}))
+            json.dumps({"ren:old_name:energy": "submeter"}),
+        )
         await pool.execute(
             "INSERT INTO areas (name, media_config, sensor_config) VALUES ($1, $2, $3)",
             "rename-test-area",
             json.dumps({"sources": [{"key": "music", "player": "ren:old_name"}]}),
-            json.dumps({"excluded": ["ren:old_name:power"], "hidden": ["power"]}))
+            json.dumps({"excluded": ["ren:old_name:power"], "hidden": ["power"]}),
+        )
         await _announce(engine, "new_name", "0xAABB")
 
-        settings = {r["key"]: r["value"] for r in await pool.fetch(
-            "SELECT key, value FROM app_settings "
-            "WHERE key IN ('entry_controls', 'energy_config', 'radio_player')")}
-        assert json.loads(settings["entry_controls"]) == \
-            {"car": "ren:new_name", "door": "ren:someone_else", "notify_on_open": True}
+        settings = {
+            r["key"]: r["value"]
+            for r in await pool.fetch(
+                "SELECT key, value FROM app_settings "
+                "WHERE key IN ('entry_controls', 'energy_config', 'radio_player')"
+            )
+        }
+        assert json.loads(settings["entry_controls"]) == {
+            "car": "ren:new_name",
+            "door": "ren:someone_else",
+            "notify_on_open": True,
+        }
         assert json.loads(settings["energy_config"]) == {"ren:new_name:energy": "submeter"}
         assert settings["radio_player"] == "ren:new_name"
 
         area = await pool.fetchrow(
-            "SELECT media_config, sensor_config FROM areas WHERE name = 'rename-test-area'")
+            "SELECT media_config, sensor_config FROM areas WHERE name = 'rename-test-area'"
+        )
         assert json.loads(area["media_config"])["sources"][0]["player"] == "ren:new_name"
-        assert json.loads(area["sensor_config"]) == \
-            {"excluded": ["ren:new_name:power"], "hidden": ["power"]}
+        assert json.loads(area["sensor_config"]) == {
+            "excluded": ["ren:new_name:power"],
+            "hidden": ["power"],
+        }
     finally:
         await pool.close()
 
@@ -203,14 +264,25 @@ async def test_the_live_state_moves_with_the_entity():
         await _announce(engine, "old_name", "0xAABB")
         await pool.execute(
             "INSERT INTO current_state (entity_id, capability, value, ts_ns) "
-            "VALUES ($1, 'on_off', $2, 1)", "ren:old_name", json.dumps(True))
+            "VALUES ($1, 'on_off', $2, 1)",
+            "ren:old_name",
+            json.dumps(True),
+        )
 
         await _announce(engine, "new_name", "0xAABB")
 
-        assert await pool.fetchval(
-            "SELECT count(*) FROM current_state WHERE entity_id = 'ren:new_name'") == 1
-        assert await pool.fetchval(
-            "SELECT count(*) FROM current_state WHERE entity_id = 'ren:old_name'") == 0
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM current_state WHERE entity_id = 'ren:new_name'"
+            )
+            == 1
+        )
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM current_state WHERE entity_id = 'ren:old_name'"
+            )
+            == 0
+        )
     finally:
         await pool.close()
 
@@ -224,8 +296,10 @@ async def test_a_device_with_no_native_key_behaves_exactly_as_before():
     try:
         await _announce(engine, "old_name", None)
         await _announce(engine, "new_name", None)
-        ids = sorted(r["entity_id"] for r in await pool.fetch(
-            "SELECT entity_id FROM entities WHERE entity_id LIKE 'ren:%'"))
+        ids = sorted(
+            r["entity_id"]
+            for r in await pool.fetch("SELECT entity_id FROM entities WHERE entity_id LIKE 'ren:%'")
+        )
         assert ids == ["ren:new_name", "ren:old_name"]
     finally:
         await pool.close()
@@ -237,8 +311,10 @@ async def test_a_different_device_with_a_different_key_is_not_a_rename():
     try:
         await _announce(engine, "old_name", "0xAABB")
         await _announce(engine, "new_name", "0xCCDD")
-        ids = sorted(r["entity_id"] for r in await pool.fetch(
-            "SELECT entity_id FROM entities WHERE entity_id LIKE 'ren:%'"))
+        ids = sorted(
+            r["entity_id"]
+            for r in await pool.fetch("SELECT entity_id FROM entities WHERE entity_id LIKE 'ren:%'")
+        )
         assert ids == ["ren:new_name", "ren:old_name"], "two devices were merged"
     finally:
         await pool.close()
@@ -253,13 +329,22 @@ async def test_renaming_INTO_an_existing_id_is_refused_rather_than_merged():
         await _announce(engine, "old_name", "0xAABB")
         await _announce(engine, "taken", "0xEEFF")
 
-        await engine.on_entity_info(EntityInfo(
-            entity_id="ren:taken", adapter="ren", capabilities=["on_off"],
-            name="taken", device="taken", device_name="taken", native_key="0xAABB"))
+        await engine.on_entity_info(
+            EntityInfo(
+                entity_id="ren:taken",
+                adapter="ren",
+                capabilities=["on_off"],
+                name="taken",
+                device="taken",
+                device_name="taken",
+                native_key="0xAABB",
+            )
+        )
 
-        assert await pool.fetchval(
-            "SELECT count(*) FROM entities WHERE entity_id = 'ren:old_name'") == 1, \
-            "the refused rename moved the entity anyway"
+        assert (
+            await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id = 'ren:old_name'")
+            == 1
+        ), "the refused rename moved the entity anyway"
     finally:
         await pool.close()
 
@@ -274,11 +359,13 @@ async def test_re_announcing_the_same_name_is_not_a_rename():
         await pool.execute(
             "INSERT INTO automations (name, definition, enabled) VALUES ($1, $2, true)",
             "rename-test-stable",
-            json.dumps({"actions": [{"entity_id": "ren:old_name"}]}))
+            json.dumps({"actions": [{"entity_id": "ren:old_name"}]}),
+        )
         for _ in range(3):
             await _announce(engine, "old_name", "0xAABB")
         row = await pool.fetchval(
-            "SELECT definition FROM automations WHERE name = 'rename-test-stable'")
+            "SELECT definition FROM automations WHERE name = 'rename-test-stable'"
+        )
         row = json.loads(row)
         assert row["actions"][0]["entity_id"] == "ren:old_name"
     finally:

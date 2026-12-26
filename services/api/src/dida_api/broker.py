@@ -78,9 +78,11 @@ def _sealed(adapter: str, key: str) -> bool:
 
 
 def _may_read_setting(adapter: str, key: str) -> bool:
-    return (key in _PUBLIC_SETTINGS
-            or adapter in _SEALED_SETTINGS.get(key, ())
-            or adapter in _OWNED_SETTINGS.get(key, ()))
+    return (
+        key in _PUBLIC_SETTINGS
+        or adapter in _SEALED_SETTINGS.get(key, ())
+        or adapter in _OWNED_SETTINGS.get(key, ())
+    )
 
 
 def _own(adapter: str, entity_id: str) -> None:
@@ -106,7 +108,8 @@ async def _config(ctx: Ctx, adapter: str, of: str | None = None) -> dict:
 
 async def _stored(ctx: Ctx, adapter: str, key: str) -> str | None:
     value = await ctx.pool.fetchval(
-        "SELECT value FROM adapter_config WHERE adapter = $1 AND key = $2", adapter, key)
+        "SELECT value FROM adapter_config WHERE adapter = $1 AND key = $2", adapter, key
+    )
     if value is None or not _sealed(adapter, key):
         return value
     return decrypt_secret(ctx.secret, value, adapter=adapter, key=key, raise_on_error=True)
@@ -118,7 +121,10 @@ async def _store(ctx: Ctx, adapter: str, key: str, value: str) -> None:
     await ctx.pool.execute(
         "INSERT INTO adapter_config (adapter, key, value) VALUES ($1, $2, $3) "
         "ON CONFLICT (adapter, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
-        adapter, key, value)
+        adapter,
+        key,
+        value,
+    )
 
 
 async def _store_if_current(ctx: Ctx, adapter: str, key: str, current: str, value: str) -> bool:
@@ -126,7 +132,10 @@ async def _store_if_current(ctx: Ctx, adapter: str, key: str, current: str, valu
         raise Refused("only the OAuth grant supports conditional storage")
     async with ctx.pool.acquire() as conn, conn.transaction():
         previous = await conn.fetchval(
-            "SELECT value FROM adapter_config WHERE adapter = $1 AND key = $2 FOR UPDATE", adapter, key)
+            "SELECT value FROM adapter_config WHERE adapter = $1 AND key = $2 FOR UPDATE",
+            adapter,
+            key,
+        )
         if previous is None:
             return False
         plain = decrypt_secret(ctx.secret, previous, adapter=adapter, key=key, raise_on_error=True)
@@ -134,7 +143,10 @@ async def _store_if_current(ctx: Ctx, adapter: str, key: str, current: str, valu
             return False
         await conn.execute(
             "UPDATE adapter_config SET value = $3, updated_at = now() WHERE adapter = $1 AND key = $2",
-            adapter, key, encrypt_secret(ctx.secret, value))
+            adapter,
+            key,
+            encrypt_secret(ctx.secret, value),
+        )
     return True
 
 
@@ -144,8 +156,13 @@ async def _frigate_migrate(ctx: Ctx, adapter: str) -> dict:
     return await migrate_sites(ctx.pool, ctx.secret)
 
 
-async def _entities(ctx: Ctx, adapter: str, prefix: str | None = None,
-                    capability: str | None = None, own: bool = False) -> list[dict]:
+async def _entities(
+    ctx: Ctx,
+    adapter: str,
+    prefix: str | None = None,
+    capability: str | None = None,
+    own: bool = False,
+) -> list[dict]:
     where, args = [], []
     _in_reach(adapter, where, args)
     if own:
@@ -161,13 +178,19 @@ async def _entities(ctx: Ctx, adapter: str, prefix: str | None = None,
         "SELECT entity_id, device_key, name, COALESCE(NULLIF(label, ''), name) AS friendly, "  # noqa: S608
         "exposed, (fp_floor IS NOT NULL OR area_id IS NOT NULL) AS placed FROM entities"
         f" WHERE {' AND '.join(where)} ORDER BY entity_id",
-        *args)
+        *args,
+    )
     return [dict(r) for r in rows]
 
 
-async def _forget(ctx: Ctx, adapter: str, entity_ids: list[str] | None = None,
-                  device_keys: list[str] | None = None, prefix: str | None = None,
-                  keep_placed: bool = False) -> dict:
+async def _forget(
+    ctx: Ctx,
+    adapter: str,
+    entity_ids: list[str] | None = None,
+    device_keys: list[str] | None = None,
+    prefix: str | None = None,
+    keep_placed: bool = False,
+) -> dict:
     """Drop this adapter's entities and their live values. `keep_placed` keeps the
     row of one somebody put on the floor plan or in a room — the operator's work,
     which a reversible change at the source must not spend."""
@@ -181,31 +204,53 @@ async def _forget(ctx: Ctx, adapter: str, entity_ids: list[str] | None = None,
     async with ctx.pool.acquire() as conn, conn.transaction():
         ids = set(entity_ids)
         if device_keys:
-            ids |= {r["entity_id"] for r in await conn.fetch(
-                "SELECT entity_id FROM entities WHERE adapter = $1 AND device_key = ANY($2::text[])",
-                adapter, device_keys)}
+            ids |= {
+                r["entity_id"]
+                for r in await conn.fetch(
+                    "SELECT entity_id FROM entities WHERE adapter = $1 AND device_key = ANY($2::text[])",
+                    adapter,
+                    device_keys,
+                )
+            }
         if prefix is not None:
-            ids |= {r["entity_id"] for r in await conn.fetch(
-                "SELECT entity_id FROM entities WHERE adapter = $1 AND starts_with(entity_id, $2)",
-                adapter, prefix)}
+            ids |= {
+                r["entity_id"]
+                for r in await conn.fetch(
+                    "SELECT entity_id FROM entities WHERE adapter = $1 AND starts_with(entity_id, $2)",
+                    adapter,
+                    prefix,
+                )
+            }
             await conn.execute("DELETE FROM current_state WHERE starts_with(entity_id, $1)", prefix)
         await conn.execute("DELETE FROM current_state WHERE entity_id = ANY($1::text[])", list(ids))
         present = await conn.fetchval(
             "SELECT count(*) FROM entities WHERE adapter = $1 AND entity_id = ANY($2::text[])",
-            adapter, list(ids))
+            adapter,
+            list(ids),
+        )
         gone = await conn.fetch(
             f"DELETE FROM entities WHERE adapter = $1 AND entity_id = ANY($2::text[]){unplaced} "  # noqa: S608
-            "RETURNING entity_id", adapter, list(ids))
+            "RETURNING entity_id",
+            adapter,
+            list(ids),
+        )
         if device_keys:
             await conn.execute(
                 "DELETE FROM devices d WHERE d.adapter = $1 AND d.device_key = ANY($2::text[]) "
                 "AND NOT EXISTS (SELECT 1 FROM entities e WHERE e.device_key = d.device_key)",
-                adapter, device_keys)
+                adapter,
+                device_keys,
+            )
     return {"kept": int(present) - len(gone)}
 
 
-async def _state(ctx: Ctx, adapter: str, entity_ids: list[str] | None = None,
-                 prefix: str | None = None, capabilities: list[str] | None = None) -> list[dict]:
+async def _state(
+    ctx: Ctx,
+    adapter: str,
+    entity_ids: list[str] | None = None,
+    prefix: str | None = None,
+    capabilities: list[str] | None = None,
+) -> list[dict]:
     where, args = [], []
     if entity_ids is not None:
         args.append(list(entity_ids))
@@ -221,9 +266,18 @@ async def _state(ctx: Ctx, adapter: str, entity_ids: list[str] | None = None,
     _in_reach(adapter, where, args)
     rows = await ctx.pool.fetch(
         "SELECT entity_id, capability, value, EXTRACT(EPOCH FROM (now() - updated_at)) AS age "  # noqa: S608
-        f"FROM current_state WHERE {' AND '.join(where)}", *args)
-    return [{"entity_id": r["entity_id"], "capability": r["capability"],
-             "value": r["value"], "age": float(r["age"])} for r in rows]
+        f"FROM current_state WHERE {' AND '.join(where)}",
+        *args,
+    )
+    return [
+        {
+            "entity_id": r["entity_id"],
+            "capability": r["capability"],
+            "value": r["value"],
+            "age": float(r["age"]),
+        }
+        for r in rows
+    ]
 
 
 async def _setting(ctx: Ctx, adapter: str, key: str) -> str | None:
@@ -239,7 +293,8 @@ async def _setting_age(ctx: Ctx, adapter: str, key: str) -> float | None:
     if adapter not in _OWNED_SETTINGS.get(key, ()):
         raise Refused(f"setting {key} is not {adapter}'s")
     age = await ctx.pool.fetchval(
-        "SELECT EXTRACT(EPOCH FROM (now() - updated_at)) FROM app_settings WHERE key = $1", key)
+        "SELECT EXTRACT(EPOCH FROM (now() - updated_at)) FROM app_settings WHERE key = $1", key
+    )
     return None if age is None else float(age)
 
 
@@ -262,7 +317,8 @@ async def _house(ctx: Ctx, adapter: str) -> dict:
 
 async def _zones(ctx: Ctx, adapter: str) -> list[dict]:
     rows = await ctx.pool.fetch(
-        "SELECT name, latitude, longitude, radius_m, is_home FROM zones ORDER BY name")
+        "SELECT name, latitude, longitude, radius_m, is_home FROM zones ORDER BY name"
+    )
     return [dict(r) for r in rows]
 
 
@@ -272,8 +328,9 @@ async def _people(ctx: Ctx, adapter: str) -> dict:
     return {"announced": [dict(r) for r in rows], "total": int(total)}
 
 
-async def _store_book(ctx: Ctx, adapter: str, book: list[dict], source: str, prune: bool = False,
-                      retire: str = "") -> dict:
+async def _store_book(
+    ctx: Ctx, adapter: str, book: list[dict], source: str, prune: bool = False, retire: str = ""
+) -> dict:
     for entry in book:
         if entry.get("born"):
             entry["born"] = dt.date.fromisoformat(entry["born"])
@@ -287,7 +344,8 @@ async def _schedules(ctx: Ctx, adapter: str) -> list[dict]:
 
 async def _virtual_entities(ctx: Ctx, adapter: str) -> list[dict]:
     rows = await ctx.pool.fetch(
-        "SELECT entity_id, name, capability, options, category, default_value FROM virtual_entities")
+        "SELECT entity_id, name, capability, options, category, default_value FROM virtual_entities"
+    )
     return [dict(r) for r in rows]
 
 
@@ -306,9 +364,11 @@ async def _push_routes(ctx: Ctx, adapter: str) -> dict:
     login's web-push subscriptions and app tokens."""
     webpush = await ctx.pool.fetch(
         "SELECT u.username, ps.endpoint, ps.p256dh, ps.auth "
-        "FROM push_subscriptions ps JOIN users u ON u.id = ps.user_id")
+        "FROM push_subscriptions ps JOIN users u ON u.id = ps.user_id"
+    )
     fcm = await ctx.pool.fetch(
-        "SELECT u.username, f.token, f.user_agent FROM fcm_tokens f JOIN users u ON u.id = f.user_id")
+        "SELECT u.username, f.token, f.user_agent FROM fcm_tokens f JOIN users u ON u.id = f.user_id"
+    )
     return {
         "vapid_private": await _signing_key(ctx, adapter, "webpush_vapid_private"),
         "contact": await _setting(ctx, adapter, "webpush_contact"),
@@ -318,8 +378,9 @@ async def _push_routes(ctx: Ctx, adapter: str) -> dict:
     }
 
 
-async def _push_prune(ctx: Ctx, adapter: str, fcm_token: str | None = None,
-                      endpoint: str | None = None) -> None:
+async def _push_prune(
+    ctx: Ctx, adapter: str, fcm_token: str | None = None, endpoint: str | None = None
+) -> None:
     if fcm_token:
         await ctx.pool.execute("DELETE FROM fcm_tokens WHERE token = $1", fcm_token)
     if endpoint:
@@ -327,17 +388,29 @@ async def _push_prune(ctx: Ctx, adapter: str, fcm_token: str | None = None,
 
 
 async def _push_ok(ctx: Ctx, adapter: str, endpoint: str) -> None:
-    await ctx.pool.execute("UPDATE push_subscriptions SET last_ok_at = now() WHERE endpoint = $1", endpoint)
+    await ctx.pool.execute(
+        "UPDATE push_subscriptions SET last_ok_at = now() WHERE endpoint = $1", endpoint
+    )
 
 
-async def _media_output(ctx: Ctx, adapter: str, entity_id: str, probe_url: str,
-                        dac: str | None = None, link: str | None = None) -> None:
+async def _media_output(
+    ctx: Ctx,
+    adapter: str,
+    entity_id: str,
+    probe_url: str,
+    dac: str | None = None,
+    link: str | None = None,
+) -> None:
     _own(adapter, entity_id)
     await ctx.pool.execute(
         "INSERT INTO media_renderer_output (entity_id, probe_url, dac, link) VALUES ($1, $2, $3, $4) "
         "ON CONFLICT (entity_id) DO UPDATE "
         "SET probe_url = EXCLUDED.probe_url, dac = EXCLUDED.dac, link = EXCLUDED.link",
-        entity_id, probe_url, dac, link)
+        entity_id,
+        probe_url,
+        dac,
+        link,
+    )
 
 
 async def _clip(ctx: Ctx, adapter: str, source: str) -> str:
@@ -360,15 +433,23 @@ async def _voice(ctx: Ctx, adapter: str, activities: list[str] | None = None) ->
     """What the Matter bridge exposes, with the values it starts from. Postgres
     decides what is voiced (`voice_effective`: a rule plus a per-entity override), so
     neither the bridge nor the UI restates the rule."""
+
     async def kind(where: str, capabilities: list[str], *args: Any, name: str = "e.name") -> dict:
         entities = await ctx.pool.fetch(
             f"SELECT e.entity_id, {name} AS name, e.device_type FROM entities e WHERE {where} ORDER BY e.entity_id",  # noqa: S608
-            *args)
+            *args,
+        )
         ids = [r["entity_id"] for r in entities]
-        states = await ctx.pool.fetch(
-            "SELECT entity_id, capability, value FROM current_state "
-            "WHERE entity_id = ANY($1::text[]) AND capability = ANY($2::text[])",
-            ids, capabilities) if ids else []
+        states = (
+            await ctx.pool.fetch(
+                "SELECT entity_id, capability, value FROM current_state "
+                "WHERE entity_id = ANY($1::text[]) AND capability = ANY($2::text[])",
+                ids,
+                capabilities,
+            )
+            if ids
+            else []
+        )
         return {"entities": [dict(r) for r in entities], "states": [dict(r) for r in states]}
 
     return {
@@ -376,17 +457,24 @@ async def _voice(ctx: Ctx, adapter: str, activities: list[str] | None = None) ->
         # reports both would give matter.js one slug twice, and it refuses to start.
         "controllables": await kind(
             f"{_VOICED} AND e.device_type IS DISTINCT FROM 'cover' AND {_has('on_off')} "
-            f"AND NOT {_has('hvac_mode')}", ["on_off", "brightness"]),
+            f"AND NOT {_has('hvac_mode')}",
+            ["on_off", "brightness"],
+        ),
         "climates": await kind(
-            f"{_VOICED} AND {_has('hvac_mode')}", ["hvac_mode", "target_temperature", "temperature"]),
+            f"{_VOICED} AND {_has('hvac_mode')}", ["hvac_mode", "target_temperature", "temperature"]
+        ),
         # A gate is renamed through its label: the virtual adapter re-announces its
         # own name on every reconnect and would overwrite a direct edit.
         "covers": await kind(
-            f"{_VOICED} AND e.device_type = 'cover' AND {_has('on_off')}", ["on_off"],
-            name="COALESCE(e.label, e.name)"),
+            f"{_VOICED} AND e.device_type = 'cover' AND {_has('on_off')}",
+            ["on_off"],
+            name="COALESCE(e.label, e.name)",
+        ),
         "activities": await kind(
-            "e.entity_id = ANY($1::text[])", ["source", "source_options", "source_labels"],
-            list(activities or [])),
+            "e.entity_id = ANY($1::text[])",
+            ["source", "source_options", "source_labels"],
+            list(activities or []),
+        ),
     }
 
 
@@ -438,11 +526,14 @@ async def _harmony_hub_backup(ctx: Ctx, adapter: str, copy: str, sha256: str) ->
         inserted = await conn.fetchval(
             "INSERT INTO harmony_hub_backups (digest, copy) VALUES ($1, $2) "
             "ON CONFLICT (digest) DO UPDATE SET confirmed_at = now() RETURNING xmax = 0",
-            digest, encrypt_secret(ctx.secret, copy))
+            digest,
+            encrypt_secret(ctx.secret, copy),
+        )
         await conn.execute(
             "DELETE FROM harmony_hub_backups WHERE id NOT IN "
             "(SELECT id FROM harmony_hub_backups ORDER BY confirmed_at DESC, id DESC LIMIT $1)",
-            HUB_BACKUPS_KEPT)
+            HUB_BACKUPS_KEPT,
+        )
     return "new" if inserted else "same"
 
 
@@ -515,8 +606,11 @@ async def serve_broker(bus, pool) -> None:
         try:
             request = json.loads(fernet.decrypt(msg.data, ttl=TTL))
         except InvalidToken:
-            log.warning("broker: request on %s not sealed with its key (or older than %ds) — dropped",
-                        msg.subject, TTL)
+            log.warning(
+                "broker: request on %s not sealed with its key (or older than %ds) — dropped",
+                msg.subject,
+                TTL,
+            )
             return
         t0 = time.monotonic()
         reply = await answer(ctx, adapter, request)

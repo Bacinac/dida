@@ -48,8 +48,9 @@ async def list_virtual(request: Request, _user: AuthUser = Depends(current_user)
 
 
 @router.post("/virtual", status_code=201)
-async def create_virtual(body: VirtualIn, request: Request,
-                         _admin: AuthUser = Depends(require_admin)) -> dict:
+async def create_virtual(
+    body: VirtualIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     cap = body.capability
     if cap not in VIRTUAL_CAPS:
         raise Refusal(400, "capability.not_allowed", allowed=", ".join(sorted(VIRTUAL_CAPS)))
@@ -73,7 +74,11 @@ async def create_virtual(body: VirtualIn, request: Request,
         row = await request.app.state.pool.fetchrow(
             "INSERT INTO virtual_entities (entity_id, name, capability, options, category) "
             "VALUES ($1, $2, $3, $4, $5) RETURNING entity_id, name, capability, options, category, created_at",
-            entity_id, body.name.strip(), cap, opts, body.category,
+            entity_id,
+            body.name.strip(),
+            cap,
+            opts,
+            body.category,
         )
     except asyncpg.UniqueViolationError as exc:
         raise Refusal(409, "helper.exists", name=entity_id) from exc
@@ -81,8 +86,9 @@ async def create_virtual(body: VirtualIn, request: Request,
 
 
 @router.delete("/virtual/{entity_id:path}", status_code=204)
-async def delete_virtual(entity_id: str, request: Request,
-                         _admin: AuthUser = Depends(require_admin)) -> None:
+async def delete_virtual(
+    entity_id: str, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     if not entity_id.startswith("virtual:"):
         raise Refusal(400, "helper.not_virtual")
     pool = request.app.state.pool

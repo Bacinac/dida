@@ -15,6 +15,7 @@ only, and only the files the manifest lists; anything else is 404.
 The folder is a read-only mount (`DIDA_HUB_PACKAGE_DIR`): on the dev box it is
 dida-remote's build output itself, on an installation what the deploy shipped.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -88,7 +89,9 @@ def _bundle_secret(path: Path) -> str | None:
     if key not in _bundle_checked:
         try:
             with tarfile.open(path, "r:gz") as tar:
-                found = next((m.name for m in tar.getmembers() if _SECRET_NAME.search(m.name)), None)
+                found = next(
+                    (m.name for m in tar.getmembers() if _SECRET_NAME.search(m.name)), None
+                )
         except (tarfile.TarError, OSError, EOFError) as exc:
             raise PackageMissing(f"{HUB_BUNDLE} is not a readable archive: {exc}") from exc
         _bundle_checked.clear()
@@ -118,21 +121,36 @@ def read_manifest(folder: Path | None = None) -> dict:
         raise PackageMissing(f"{MANIFEST} lists no {HUB_BUNDLE}")
     sig = folder / SIGNATURE
     if not sig.is_file() or not _SIG.match(sig.read_text(encoding="utf-8").strip()):
-        raise PackageMissing(f"{SIGNATURE} is missing or not 128 hex characters: the hub would refuse it")
+        raise PackageMissing(
+            f"{SIGNATURE} is missing or not 128 hex characters: the hub would refuse it"
+        )
     for name, meta in files.items():
         if not isinstance(name, str) or not _FILE.match(name) or name in (MANIFEST, SIGNATURE):
-            raise PackageMissing(f"{MANIFEST} lists a file name that is not a plain relative path: {name!r}")
-        if not isinstance(meta, dict) or not isinstance(meta.get("size"), int) \
-                or not isinstance(meta.get("sha256"), str) or not _SHA256.match(meta["sha256"]):
+            raise PackageMissing(
+                f"{MANIFEST} lists a file name that is not a plain relative path: {name!r}"
+            )
+        if (
+            not isinstance(meta, dict)
+            or not isinstance(meta.get("size"), int)
+            or not isinstance(meta.get("sha256"), str)
+            or not _SHA256.match(meta["sha256"])
+        ):
             raise PackageMissing(f"{MANIFEST} has no size and sha256 for {name}")
         f = folder / name
         if not f.is_file() or f.stat().st_size != meta["size"]:
-            raise PackageMissing(f"{name} is missing or not the size {MANIFEST} names: the package is not whole")
+            raise PackageMissing(
+                f"{name} is missing or not the size {MANIFEST} names: the package is not whole"
+            )
     secret = _bundle_secret(folder / HUB_BUNDLE)
     if secret:
-        raise PackageMissing(f"{HUB_BUNDLE} carries {secret}: a package with a secret is never served")
-    return {"version": version, "platform": platform,
-            "files": {n: m["size"] for n, m in sorted(files.items())}}
+        raise PackageMissing(
+            f"{HUB_BUNDLE} carries {secret}: a package with a secret is never served"
+        )
+    return {
+        "version": version,
+        "platform": platform,
+        "files": {n: m["size"] for n, m in sorted(files.items())},
+    }
 
 
 @router.get("/package/{version}/{name:path}", include_in_schema=False)
@@ -153,8 +171,11 @@ def package_file(version: str, name: str) -> FileResponse:
     path = (PACKAGE_DIR / name).resolve()
     if not path.is_relative_to(root) or not path.is_file():
         raise Refusal(404, "package.no_file")
-    media = "application/json" if name == MANIFEST else (
-        "text/plain" if name == SIGNATURE else "application/octet-stream")
+    media = (
+        "application/json"
+        if name == MANIFEST
+        else ("text/plain" if name == SIGNATURE else "application/octet-stream")
+    )
     return FileResponse(path, media_type=media)
 
 
@@ -248,7 +269,12 @@ async def update_status(request: Request, _admin: AuthUser = Depends(require_adm
     as the hub says it) and whether the package can be applied, with the reason
     when not."""
     package, problem, hub = await _update_state(request)
-    return {"package": package, "package_error": problem, "hub": hub, "blocked": _verdict(package, hub)}
+    return {
+        "package": package,
+        "package_error": problem,
+        "hub": hub,
+        "blocked": _verdict(package, hub),
+    }
 
 
 @router.post("/update")
@@ -278,6 +304,11 @@ async def update_apply(request: Request, admin: AuthUser = Depends(require_admin
     if resp.status_code >= 400 or data.get("ok") is False or not data.get("update_run"):
         said = f"{data.get('status') or ''} {data.get('error') or resp.text[:200]}".strip()
         raise Refusal(502, "hub.update_refused", status=resp.status_code, detail=said)
-    log.info("harmony: hub update to %s started by %s (run %s, source %s)",
-             package["version"], admin.username, data["update_run"], source)
+    log.info(
+        "harmony: hub update to %s started by %s (run %s, source %s)",
+        package["version"],
+        admin.username,
+        data["update_run"],
+        source,
+    )
     return {"update_run": data["update_run"], "version": package["version"], "source": source}

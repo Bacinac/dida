@@ -108,17 +108,23 @@ async def list_helpers(request: Request, _user: AuthUser = Depends(current_user)
 
 
 @router.post("", status_code=201)
-async def create_helper(body: HelperIn, request: Request,
-                        _admin: AuthUser = Depends(require_admin)) -> dict:
+async def create_helper(
+    body: HelperIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     _validate(body)
     import json
+
     slug = re.sub(r"[^a-z0-9_]+", "_", body.name.strip().lower()).strip("_") or "helper"
     entity_id = f"helper:{slug}"
     try:
         row = await request.app.state.pool.fetchrow(
             f"INSERT INTO computed_helpers (entity_id, name, capability, definition, enabled) "  # noqa: S608
             f"VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING {_COLS}",
-            entity_id, body.name.strip(), body.capability, json.dumps(body.definition), body.enabled,
+            entity_id,
+            body.name.strip(),
+            body.capability,
+            json.dumps(body.definition),
+            body.enabled,
         )
     except asyncpg.UniqueViolationError as exc:
         raise Refusal(409, "helper.exists", name=entity_id) from exc
@@ -126,14 +132,20 @@ async def create_helper(body: HelperIn, request: Request,
 
 
 @router.put("/{helper_id}")
-async def update_helper(helper_id: int, body: HelperIn, request: Request,
-                        _admin: AuthUser = Depends(require_admin)) -> dict:
+async def update_helper(
+    helper_id: int, body: HelperIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     _validate(body)
     import json
+
     row = await request.app.state.pool.fetchrow(
         f"UPDATE computed_helpers SET name = $2, capability = $3, definition = $4::jsonb, "  # noqa: S608
         f"enabled = $5, last_error = NULL, updated_at = now() WHERE id = $1 RETURNING {_COLS}",
-        helper_id, body.name.strip(), body.capability, json.dumps(body.definition), body.enabled,
+        helper_id,
+        body.name.strip(),
+        body.capability,
+        json.dumps(body.definition),
+        body.enabled,
     )
     if row is None:
         raise Refusal(404, "helper.not_found")
@@ -141,8 +153,9 @@ async def update_helper(helper_id: int, body: HelperIn, request: Request,
 
 
 @router.delete("/{helper_id}", status_code=204)
-async def delete_helper(helper_id: int, request: Request,
-                        _admin: AuthUser = Depends(require_admin)) -> None:
+async def delete_helper(
+    helper_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         eid = await conn.fetchval("SELECT entity_id FROM computed_helpers WHERE id = $1", helper_id)
         if eid is None:

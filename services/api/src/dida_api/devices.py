@@ -22,8 +22,8 @@ router = APIRouter(tags=["devices"])
 
 
 class DevicePatch(BaseModel):
-    name: str | None = None      # friendly label (empty clears → auto name shows)
-    area_id: int | None = None   # room for the whole device (null clears)
+    name: str | None = None  # friendly label (empty clears → auto name shows)
+    area_id: int | None = None  # room for the whole device (null clears)
     device_type: str | None = None  # canonical DIDA type for the whole device (all its gangs)
 
 
@@ -37,14 +37,18 @@ async def devices_list(request: Request, user: AuthUser = Depends(current_user))
     if user.role == "admin":
         return [dict(r) for r in rows]
     hidden = await hidden_for(pool, user)
-    keys = {r["device_key"] for r in await pool.fetch("SELECT entity_id, device_key FROM entities")
-            if r["entity_id"] not in hidden}
+    keys = {
+        r["device_key"]
+        for r in await pool.fetch("SELECT entity_id, device_key FROM entities")
+        if r["entity_id"] not in hidden
+    }
     return [dict(r) for r in rows if r["device_key"] in keys]
 
 
 @router.patch("/devices/{key}")
-async def patch_device(key: str, body: DevicePatch, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> dict:
+async def patch_device(
+    key: str, body: DevicePatch, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Device-level edits. `name` sets the LABEL (one devices row, entities' own
     names untouched). `area_id` sets the ROOM for the whole device (all its
     entities). Only fields present in the request are applied."""
@@ -64,13 +68,16 @@ async def patch_device(key: str, body: DevicePatch, request: Request,
         await pool.execute(
             "INSERT INTO devices (device_key, adapter, label) VALUES ($1, $2, $3) "
             "ON CONFLICT (device_key) DO UPDATE SET label = EXCLUDED.label",
-            key, adapter, label,
+            key,
+            adapter,
+            label,
         )
     if "area_id" in fields:
         # Match grouped (device_key) AND ungrouped (entity_id == key) entities.
         await pool.execute(
             "UPDATE entities SET area_id = $1 WHERE device_key = $2 OR entity_id = $2",
-            body.area_id, key,
+            body.area_id,
+            key,
         )
     if "device_type" in fields:
         dt = body.device_type
@@ -79,13 +86,16 @@ async def patch_device(key: str, body: DevicePatch, request: Request,
         # Set DIDA's canonical type across the whole device (all its gangs).
         await pool.execute(
             "UPDATE entities SET device_type = $1 WHERE device_key = $2 OR entity_id = $2",
-            dt, key,
+            dt,
+            key,
         )
     return {"ok": True}
 
 
 @router.get("/devices/removed")
-async def removed_devices(request: Request, _admin: AuthUser = Depends(require_admin)) -> list[dict]:
+async def removed_devices(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> list[dict]:
     """Devices someone removed, newest first. Without this the block list is
     invisible: a device that refuses to come back looks like a broken adapter."""
     rows = await request.app.state.pool.fetch(
@@ -95,8 +105,9 @@ async def removed_devices(request: Request, _admin: AuthUser = Depends(require_a
 
 
 @router.delete("/devices/removed/{key}", status_code=204)
-async def restore_device(key: str, request: Request,
-                         _admin: AuthUser = Depends(require_admin)) -> None:
+async def restore_device(
+    key: str, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     """Lift the block on a removed device. Nothing is re-created here — the
     engine lifts its block and asks the device's adapter to announce it again. A
     device whose adapter is gone (uninstalled, unconfigured, unplugged) simply
@@ -115,7 +126,9 @@ async def restore_device(key: str, request: Request,
 
 
 @router.delete("/devices/{key}", status_code=204)
-async def delete_device(key: str, request: Request, _admin: AuthUser = Depends(require_admin)) -> None:
+async def delete_device(
+    key: str, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     """Remove a device from every adapter, uniformly. `key` is the device_key of a
     grouped device, or the entity_id of an ungrouped one. The engine blocks the key
     so a still-polling adapter can't re-create it (durable); its entities, state and
@@ -134,7 +147,9 @@ async def delete_device(key: str, request: Request, _admin: AuthUser = Depends(r
     await pool.execute(
         "INSERT INTO removed_devices (key, adapter, name) VALUES ($1, $2, $3) "
         "ON CONFLICT (key) DO UPDATE SET adapter = EXCLUDED.adapter, name = EXCLUDED.name, removed_at = now()",
-        key, adapter, name,
+        key,
+        adapter,
+        name,
     )
     # Tell the engine to start dropping this key BEFORE we delete, so an in-flight
     # re-publish can't resurrect the rows we're about to remove.

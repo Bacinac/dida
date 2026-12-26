@@ -38,11 +38,18 @@ async def resolve_target(pool) -> str | None:
 async def _heos_player(pool) -> str | None:
     """The house's one HEOS player. With none, or several, there is no saying which
     amplifier was meant, and the tuner refuses instead of picking."""
-    players = [r["entity_id"] for r in await pool.fetch(
-        "SELECT entity_id FROM entities WHERE adapter = 'heos' "
-        "AND capabilities @> '[\"media_transport\"]'::jsonb ORDER BY entity_id")]
+    players = [
+        r["entity_id"]
+        for r in await pool.fetch(
+            "SELECT entity_id FROM entities WHERE adapter = 'heos' "
+            "AND capabilities @> '[\"media_transport\"]'::jsonb ORDER BY entity_id"
+        )
+    ]
     if len(players) != 1:
-        log.error("radio_tuner: the emergency install needs exactly one HEOS player, found %d", len(players))
+        log.error(
+            "radio_tuner: the emergency install needs exactly one HEOS player, found %d",
+            len(players),
+        )
         return None
     return players[0]
 
@@ -64,7 +71,11 @@ def _pick_index(stations, command: str, cur_id, station_sel) -> int | None:
     if station_sel is not None:
         key = str(station_sel).strip().lower()
         return next(
-            (i for i, s in enumerate(stations) if str(s["name"]).lower() == key or str(s["id"]) == key),
+            (
+                i
+                for i, s in enumerate(stations)
+                if str(s["name"]).lower() == key or str(s["id"]) == key
+            ),
             max(idx, 0),
         )
     if command == "next":
@@ -89,10 +100,16 @@ async def relay_command(pool, bus, cmd: Command, target: str) -> None:
     if idx is None:
         return
     st = stations[idx]
-    await bus.publish_command(await prepare_command(
-        pool, target, "media_transport", "play_media",
-        {"uri": st["url"], "title": st["name"], "art": st.get("logo") or ""},
-        source=cmd.source))
+    await bus.publish_command(
+        await prepare_command(
+            pool,
+            target,
+            "media_transport",
+            "play_media",
+            {"uri": st["url"], "title": st["name"], "art": st.get("logo") or ""},
+            source=cmd.source,
+        )
+    )
     await _set_current(pool, st["id"])
     log.info("radio_tuner: %s → %r on %s", cmd.command, st["name"], target)
 
@@ -108,8 +125,11 @@ async def start(app) -> None:
             return
         target = await resolve_target(pool)
         if target is None:
-            log.error("radio_tuner: %s from %s refused — no radio_player is configured",
-                      cmd.command, cmd.source)
+            log.error(
+                "radio_tuner: %s from %s refused — no radio_player is configured",
+                cmd.command,
+                cmd.source,
+            )
             return
         try:
             await relay_command(pool, bus, cmd, target)

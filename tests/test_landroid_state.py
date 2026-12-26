@@ -6,6 +6,7 @@ And the fault line itself (`dat.le`) was dropped on the floor, so a mower parked
 by a broken boundary loop reported plain "idle" — indistinguishable from one that
 had finished the lawn, and silent for as long as nobody walked outside.
 """
+
 from dida_adapter_landroid.adapter import (
     MOWER_STATE,
     TORQUE_ENTITY,
@@ -32,8 +33,14 @@ class StubBus:
 
 
 class StubDevice:
-    def __init__(self, status_id: int, error_id: int, error: str, percent: float = 50.0,
-                 torque: int | None = None) -> None:
+    def __init__(
+        self,
+        status_id: int,
+        error_id: int,
+        error: str,
+        percent: float = 50.0,
+        torque: int | None = None,
+    ) -> None:
         self.status = {"id": status_id, "description": "whatever"}
         self.error = {"id": error_id, "description": error}
         self.battery = {"percent": percent, "charging": False}

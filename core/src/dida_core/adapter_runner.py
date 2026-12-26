@@ -79,11 +79,20 @@ async def run_adapter(adapter) -> None:
                 try:
                     await adapter.handle_command(command)
                 except CommandRejected as exc:
-                    log.warning("command %s %s/%s rejected: %s", command.entity_id,
-                                command.capability, command.command, exc)
+                    log.warning(
+                        "command %s %s/%s rejected: %s",
+                        command.entity_id,
+                        command.capability,
+                        command.command,
+                        exc,
+                    )
                     await emit_journal(
-                        bus, "command_failed", entity_id=command.entity_id,
-                        source=f"adapter:{name}", severity="error", message=str(exc),
+                        bus,
+                        "command_failed",
+                        entity_id=command.entity_id,
+                        source=f"adapter:{name}",
+                        severity="error",
+                        message=str(exc),
                         data={"capability": command.capability, "command": command.command},
                     )
                 except Exception as exc:
@@ -93,8 +102,12 @@ async def run_adapter(adapter) -> None:
                     # this the timeline shows the ask and never the refusal, which
                     # reads as "DIDA sent it, the device just ignored it".
                     await emit_journal(
-                        bus, "command_failed", entity_id=command.entity_id,
-                        source=f"adapter:{name}", severity="error", message=str(exc),
+                        bus,
+                        "command_failed",
+                        entity_id=command.entity_id,
+                        source=f"adapter:{name}",
+                        severity="error",
+                        message=str(exc),
                         data={"capability": command.capability, "command": command.command},
                     )
                     raise  # spawn() still logs it — the journal adds, never replaces

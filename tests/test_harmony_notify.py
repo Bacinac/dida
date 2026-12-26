@@ -54,8 +54,12 @@ def _noise_png(size) -> bytes:
 
     rnd = random.Random(7)
     img = Image.new("RGB", size)
-    img.putdata([(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256))
-                 for _ in range(size[0] * size[1])])
+    img.putdata(
+        [
+            (rnd.randrange(256), rnd.randrange(256), rnd.randrange(256))
+            for _ in range(size[0] * size[1])
+        ]
+    )
     out = io.BytesIO()
     img.save(out, "PNG")
     return out.getvalue()
@@ -74,8 +78,9 @@ def _adapter(hub, monkeypatch) -> HarmonyAdapter:
 
 
 def _cmd(slot=1, capability="notify", command="notify", **args) -> Command:
-    return Command(entity_id=remote_entity(slot), capability=capability, command=command,
-                   ts_ns=1, args=args)
+    return Command(
+        entity_id=remote_entity(slot), capability=capability, command=command, ts_ns=1, args=args
+    )
 
 
 class _Hub:
@@ -101,8 +106,13 @@ def _accepted(nid=7):
 
 
 async def test_a_shown_notification_sends_only_hub_fields_and_publishes_the_verdict(monkeypatch):
-    hub = _Hub(_accepted(), [{"ok": True, "slot": 1, "id": 7, "state": "sending"},
-                             {"ok": True, "slot": 1, "id": 7, "state": "shown"}])
+    hub = _Hub(
+        _accepted(),
+        [
+            {"ok": True, "slot": 1, "id": 7, "state": "sending"},
+            {"ok": True, "slot": 1, "id": 7, "state": "shown"},
+        ],
+    )
     a = _adapter(hub, monkeypatch)
     await a.handle_command(_cmd(message="Netko je na ulazu", title="Zvono"))
     [body] = hub.bodies
@@ -112,8 +122,12 @@ async def test_a_shown_notification_sends_only_hub_fields_and_publishes_the_verd
     assert hub.paths[0] == ("POST", "/api/rf/notify", "slot=1")
     assert hub.paths[-1] == ("GET", "/api/rf/notify", "slot=1")
     eid = remote_entity(1)
-    assert a._bus.states == [(eid, "notify_state", "sending"), (eid, "notify_error", ""),
-                             (eid, "notify_state", "shown"), (eid, "notify_error", "")]
+    assert a._bus.states == [
+        (eid, "notify_state", "sending"),
+        (eid, "notify_error", ""),
+        (eid, "notify_state", "shown"),
+        (eid, "notify_error", ""),
+    ]
 
 
 # The hub's own sentence for a remote on battery that never acked the first frame (rf_notify.c).
@@ -248,9 +262,13 @@ async def test_the_frame_is_fetched_from_the_apis_own_snap_route(monkeypatch):
 
     real = httpx.AsyncClient
     a = _adapter(_Hub(_accepted()), monkeypatch)
-    monkeypatch.setattr(harmony.httpx, "AsyncClient", lambda **kw: real(**kw, transport=httpx.MockTransport(api)))
+    monkeypatch.setattr(
+        harmony.httpx, "AsyncClient", lambda **kw: real(**kw, transport=httpx.MockTransport(api))
+    )
     a._api_url = "http://api:8090"
-    image = f"/api/snap/{secrets.token_urlsafe(24)}.jpg"  # as dida_api.camera.mint_snapshot returns it
+    image = (
+        f"/api/snap/{secrets.token_urlsafe(24)}.jpg"  # as dida_api.camera.mint_snapshot returns it
+    )
     frame = await a._notify_frame(image)
     assert asked == [image.removeprefix("/api")]
     assert frame is not None and len(frame) > 0 and len(frame) <= NOTIFY_FRAME_MAX
@@ -277,12 +295,14 @@ def test_folded_length_counts_what_the_hub_widens():
 
 
 def test_screens_are_the_active_remotes_with_a_screen():
-    rf = {"slots": [
-        {"slot": 1, "active": True, "has_screen": True, "model_name": "Harmony Elite"},
-        {"slot": 2, "active": True, "has_screen": False, "model_name": "Harmony Companion"},
-        {"slot": 3, "active": False, "has_screen": True, "model_name": None},
-        {"slot": 4, "active": True, "has_screen": True, "model_name": None},
-    ]}
+    rf = {
+        "slots": [
+            {"slot": 1, "active": True, "has_screen": True, "model_name": "Harmony Elite"},
+            {"slot": 2, "active": True, "has_screen": False, "model_name": "Harmony Companion"},
+            {"slot": 3, "active": False, "has_screen": True, "model_name": None},
+            {"slot": 4, "active": True, "has_screen": True, "model_name": None},
+        ]
+    }
     assert screen_slots(rf) == {1: "Harmony Elite", 4: "Remote 4"}
     assert screen_slots({}) == {}
 

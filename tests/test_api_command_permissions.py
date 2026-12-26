@@ -7,6 +7,7 @@ Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly — the routes read app.state.pool/.secret_key/.bus.
 """
+
 import json
 
 import dida_api.app as appmod
@@ -40,7 +41,10 @@ async def test_command_permission_gate():
     await pool.execute("DELETE FROM user_access_rules WHERE ref = 'mqtt:permlamp'")
     await pool.execute("DELETE FROM users WHERE username IN ('cmdadmin', 'cmduser')")
     await pool.execute("DELETE FROM entities WHERE entity_id = 'mqtt:permlamp'")
-    await pool.execute("INSERT INTO users (username, password_hash, role) VALUES ('cmdadmin', $1, 'admin')", await hash_password("pw"))
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('cmdadmin', $1, 'admin')",
+        await hash_password("pw"),
+    )
     user_id = await pool.fetchval(
         "INSERT INTO users (username, password_hash, role, can_control) VALUES ('cmduser', $1, 'user', false) RETURNING id",
         await hash_password("pw"),
@@ -84,7 +88,10 @@ async def test_command_permission_gate():
     await pool.close()
 
 
-@pytest.mark.parametrize("access", ["allowed", "denied", "hidden", "missing_player", "empty_stations", "opus_unavailable"])
+@pytest.mark.parametrize(
+    "access",
+    ["allowed", "denied", "hidden", "missing_player", "empty_stations", "opus_unavailable"],
+)
 async def test_rest_and_assistant_authorize_the_same_radio_player(monkeypatch, access):
     pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(pool, "db/migrations")
@@ -92,7 +99,8 @@ async def test_rest_and_assistant_authorize_the_same_radio_player(monkeypatch, a
     await pool.execute("DELETE FROM entities WHERE entity_id = 'opus:permplayer'")
     uid = await pool.fetchval(
         "INSERT INTO users (username, password_hash, role, can_control) "
-        "VALUES ('radioperm', $1, 'user', true) RETURNING id", await hash_password("pw"),
+        "VALUES ('radioperm', $1, 'user', true) RETURNING id",
+        await hash_password("pw"),
     )
     await pool.execute(
         "INSERT INTO entities (entity_id, adapter, capabilities) "
@@ -101,7 +109,8 @@ async def test_rest_and_assistant_authorize_the_same_radio_player(monkeypatch, a
     if access in ("denied", "hidden"):
         await pool.execute(
             "INSERT INTO user_access_rules (user_id, kind, scope, ref) VALUES ($1, $2, 'entity', 'opus:permplayer')",
-            uid, "control" if access == "denied" else "view",
+            uid,
+            "control" if access == "denied" else "view",
         )
     stations = []
 
@@ -123,11 +132,19 @@ async def test_rest_and_assistant_authorize_the_same_radio_player(monkeypatch, a
     appmod.app.state.secret_key = "radio-perm-test-secret-0123456789abcdef"
     appmod.app.state.bus = bus
     command = {"entity_id": "radio:tuner", "capability": "media_transport", "command": "play"}
-    async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=appmod.app), base_url="http://itest"
+    ) as client:
         await _login(client, "radioperm", "pw")
         response = await client.post("/command", json=command)
-    ctx = assistant.AssistantCtx(chat=None, author=None, pool=pool, bus=bus, ch=None,
-                                 user=AuthUser(id=uid, username="radioperm", role="user"))
+    ctx = assistant.AssistantCtx(
+        chat=None,
+        author=None,
+        pool=pool,
+        bus=bus,
+        ch=None,
+        user=AuthUser(id=uid, username="radioperm", role="user"),
+    )
     output = json.loads(await assistant._execute_tool(ctx, "send_command", command))
     if access == "allowed":
         assert response.status_code == 200 and output["ok"] is True
@@ -138,9 +155,16 @@ async def test_rest_and_assistant_authorize_the_same_radio_player(monkeypatch, a
         assert len(stations) == 2
         assert len(ctx.actions) == 1
     else:
-        assert response.status_code == {
-            "denied": 403, "hidden": 404, "missing_player": 409, "empty_stations": 400, "opus_unavailable": 503,
-        }[access]
+        assert (
+            response.status_code
+            == {
+                "denied": 403,
+                "hidden": 404,
+                "missing_player": 409,
+                "empty_stations": 400,
+                "opus_unavailable": 503,
+            }[access]
+        )
         assert "error" in output
         if access == "hidden":
             assert output["error"] == "rejected (capability): unknown device"
@@ -184,8 +208,16 @@ async def test_radio_dispatch_keeps_the_authorized_target(monkeypatch):
     monkeypatch.setattr(radio_tuner, "app_setting", app_setting)
     monkeypatch.setattr(radio_tuner, "_set_current", set_current)
     bus = StubBus()
-    await commands.dispatch_command(None, bus, AuthUser(id=1, username="user", role="user"),
-                                    "radio:tuner", "media_transport", "play", {}, source="user:user")
+    await commands.dispatch_command(
+        None,
+        bus,
+        AuthUser(id=1, username="user", role="user"),
+        "radio:tuner",
+        "media_transport",
+        "play",
+        {},
+        source="user:user",
+    )
     assert checked == ["radio:tuner", "opus:authorized"]
     assert len(target_calls) == 1
     assert [c.entity_id for c in bus.commands] == ["opus:authorized"]

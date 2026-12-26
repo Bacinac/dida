@@ -8,6 +8,7 @@ other suite stays zero-infra. Uses the real Engine + a real asyncpg pool, with a
 stub bus + stub history (we assert on projection + the accept/stale/reject
 counters, not on delivery).
 """
+
 import asyncio
 import contextlib
 import json
@@ -25,7 +26,7 @@ class StubBus:
     event for the outbox, and (via OutboxRelay) publishing raw payloads + flushing."""
 
     def __init__(self, fail_publish=False, fail_flush=False):
-        self.published = []          # (subject, payload) actually handed to the bus
+        self.published = []  # (subject, payload) actually handed to the bus
         self._fail_publish = fail_publish
         self._fail_flush = fail_flush
 
@@ -53,7 +54,9 @@ class StubHistory:
 
 
 def upd(cap, value, ts):
-    return StateUpdate(entity_id="test:sensor:1", capability=cap, value=value, adapter="test", ts_ns=ts)
+    return StateUpdate(
+        entity_id="test:sensor:1", capability=cap, value=value, adapter="test", ts_ns=ts
+    )
 
 
 async def test_next_occurrence_clear_replaces_the_persisted_date_and_is_published():
@@ -65,10 +68,20 @@ async def test_next_occurrence_clear_replaces_the_persisted_date_and_is_publishe
         bus, history = StubBus(), StubHistory()
         engine = Engine(bus, pool, history)
         for value, stamp in [("2026-10-05", 1000), ("", 2000)]:
-            await engine.on_state(StateUpdate(entity_id=eid, capability="next_occurrence", value=value,
-                                              adapter="test", ts_ns=stamp))
+            await engine.on_state(
+                StateUpdate(
+                    entity_id=eid,
+                    capability="next_occurrence",
+                    value=value,
+                    adapter="test",
+                    ts_ns=stamp,
+                )
+            )
         assert engine._accepted == 2 and engine._rejected == 0
-        stored = await pool.fetchval("SELECT value FROM current_state WHERE entity_id=$1 AND capability='next_occurrence'", eid)
+        stored = await pool.fetchval(
+            "SELECT value FROM current_state WHERE entity_id=$1 AND capability='next_occurrence'",
+            eid,
+        )
         assert json.loads(stored) == ""
         queued = await pool.fetch("SELECT payload FROM state_outbox")
         updates = [_decode(bytes(row["payload"])) for row in queued]
@@ -81,7 +94,9 @@ async def test_next_occurrence_clear_replaces_the_persisted_date_and_is_publishe
 async def test_engine_projection_and_ts_ns_idempotency():
     pool = await pg_pool(min_size=1, max_size=2, init=jsonb_init)
     await apply_migrations(pool, "db/migrations")
-    await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:sensor:1'")  # idempotent re-runs
+    await pool.execute(
+        "DELETE FROM current_state WHERE entity_id = 'test:sensor:1'"
+    )  # idempotent re-runs
     await pool.execute("DELETE FROM state_outbox")
 
     bus, hist = StubBus(), StubHistory()
@@ -98,19 +113,27 @@ async def test_engine_projection_and_ts_ns_idempotency():
     # 1) a valid update is validated, projected, published, and historised
     await eng.on_state(upd("temperature", 21.5, 1000))
     r = await row()
-    assert r is not None and float(r["value"]) == 21.5 and r["ts_ns"] == 1000, "valid update projected to current_state"
-    assert eng._accepted == 1 and await queued() == 1 and len(hist.rows) == 1, "accepted → one queued event + one history point"
+    assert r is not None and float(r["value"]) == 21.5 and r["ts_ns"] == 1000, (
+        "valid update projected to current_state"
+    )
+    assert eng._accepted == 1 and await queued() == 1 and len(hist.rows) == 1, (
+        "accepted → one queued event + one history point"
+    )
 
     # 2) EXACT redelivery (same ts_ns) is a no-op — the '<' guard: equal
     #    ts_ns can only be a JetStream at-least-once duplicate, never a new value
     await eng.on_state(upd("temperature", 21.5, 1000))
     assert eng._stale == 1, "exact redelivery counted stale, not accepted"
-    assert await queued() == 1 and len(hist.rows) == 1, "redelivery queues NO event and no history point (no phantom transition / double count)"
+    assert await queued() == 1 and len(hist.rows) == 1, (
+        "redelivery queues NO event and no history point (no phantom transition / double count)"
+    )
 
     # 3) an out-of-order OLDER value cannot regress the stored row
     await eng.on_state(upd("temperature", 99.0, 500))
     r = await row()
-    assert eng._stale == 2 and float(r["value"]) == 21.5 and r["ts_ns"] == 1000, "older redelivery dropped, row unchanged"
+    assert eng._stale == 2 and float(r["value"]) == 21.5 and r["ts_ns"] == 1000, (
+        "older redelivery dropped, row unchanged"
+    )
 
     # 4) a strictly NEWER value is applied
     await eng.on_state(upd("temperature", 22.0, 2000))
@@ -122,7 +145,9 @@ async def test_engine_projection_and_ts_ns_idempotency():
     await eng.on_state(upd("temperature", "hot", 3000))
     r = await row()
     assert eng._rejected == 1, "type-invalid value rejected at the capability boundary"
-    assert float(r["value"]) == 22.0 and r["ts_ns"] == 2000, "rejected update did NOT corrupt current_state"
+    assert float(r["value"]) == 22.0 and r["ts_ns"] == 2000, (
+        "rejected update did NOT corrupt current_state"
+    )
     assert await queued() == 2, "rejected update queued no event"
 
     await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:sensor:1'")
@@ -140,19 +165,31 @@ async def test_engine_rejects_oversized_metadata():
     eng = Engine(StubBus(), pool, StubHistory())
 
     huge = "x" * 600  # > _MAX_META (512)
-    await eng.on_state(StateUpdate(
-        entity_id="test:meta:1", capability="temperature", value=21.0, adapter="test",
-        ts_ns=1000, name=huge,
-    ))
+    await eng.on_state(
+        StateUpdate(
+            entity_id="test:meta:1",
+            capability="temperature",
+            value=21.0,
+            adapter="test",
+            ts_ns=1000,
+            name=huge,
+        )
+    )
     assert eng._rejected == 1, "an oversized metadata string is rejected at the boundary"
     r = await pool.fetchval("SELECT count(*) FROM current_state WHERE entity_id = 'test:meta:1'")
     assert r == 0, "the rejected update never reached current_state"
 
     # a normal-sized name still projects fine
-    await eng.on_state(StateUpdate(
-        entity_id="test:meta:1", capability="temperature", value=21.0, adapter="test",
-        ts_ns=2000, name="Kitchen sensor",
-    ))
+    await eng.on_state(
+        StateUpdate(
+            entity_id="test:meta:1",
+            capability="temperature",
+            value=21.0,
+            adapter="test",
+            ts_ns=2000,
+            name="Kitchen sensor",
+        )
+    )
     r = await pool.fetchval("SELECT count(*) FROM current_state WHERE entity_id = 'test:meta:1'")
     assert r == 1, "a normal metadata string projects normally"
 
@@ -170,16 +207,28 @@ async def test_engine_rejects_far_future_ts_ns():
     eng = Engine(StubBus(), pool, StubHistory())
 
     future = time.time_ns() + 10 * 60 * 1_000_000_000  # 10 min ahead → > the 5 min bound
-    await eng.on_state(StateUpdate(
-        entity_id="test:skew:1", capability="temperature", value=21.0, adapter="test", ts_ns=future,
-    ))
+    await eng.on_state(
+        StateUpdate(
+            entity_id="test:skew:1",
+            capability="temperature",
+            value=21.0,
+            adapter="test",
+            ts_ns=future,
+        )
+    )
     assert eng._rejected == 1, "a far-future ts_ns is rejected at the boundary"
     r = await pool.fetchval("SELECT count(*) FROM current_state WHERE entity_id = 'test:skew:1'")
     assert r == 0, "the skewed update never reached current_state (no wedge)"
 
-    await eng.on_state(StateUpdate(
-        entity_id="test:skew:1", capability="temperature", value=21.0, adapter="test", ts_ns=time.time_ns(),
-    ))
+    await eng.on_state(
+        StateUpdate(
+            entity_id="test:skew:1",
+            capability="temperature",
+            value=21.0,
+            adapter="test",
+            ts_ns=time.time_ns(),
+        )
+    )
     r = await pool.fetchval("SELECT count(*) FROM current_state WHERE entity_id = 'test:skew:1'")
     assert r == 1, "a near-now ts_ns projects normally"
 
@@ -196,15 +245,22 @@ async def test_state_and_its_announcement_commit_together():
     await pool.execute("DELETE FROM state_outbox")
 
     eng = Engine(StubBus(), pool, StubHistory())
-    await eng.on_state(StateUpdate(
-        entity_id="test:pub:1", capability="temperature", value=20.0, adapter="test", ts_ns=1000,
-    ))
+    await eng.on_state(
+        StateUpdate(
+            entity_id="test:pub:1",
+            capability="temperature",
+            value=20.0,
+            adapter="test",
+            ts_ns=1000,
+        )
+    )
 
     rows = await pool.fetch("SELECT payload FROM state_outbox")
     assert len(rows) == 1, "the projected update queued exactly one announcement"
     ev = _decode(rows[0]["payload"])
-    assert (ev.entity_id, ev.capability, ev.value) == ("test:pub:1", "temperature", 20.0), \
+    assert (ev.entity_id, ev.capability, ev.value) == ("test:pub:1", "temperature", 20.0), (
         "the queued payload is the validated event, ready to publish verbatim"
+    )
 
     await pool.execute("DELETE FROM state_outbox")
     await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:pub:1'")
@@ -222,14 +278,21 @@ async def test_a_publish_that_never_happened_is_not_lost():
 
     down = StubBus(fail_publish=True)
     eng = Engine(down, pool, StubHistory())
-    await eng.on_state(StateUpdate(
-        entity_id="test:pub:2", capability="temperature", value=21.0, adapter="test", ts_ns=1000,
-    ))
+    await eng.on_state(
+        StateUpdate(
+            entity_id="test:pub:2",
+            capability="temperature",
+            value=21.0,
+            adapter="test",
+            ts_ns=1000,
+        )
+    )
     relay = OutboxRelay(down, pool)
     with contextlib.suppress(RuntimeError):  # bus down; run() logs + retries — row must survive
         await relay.drain_once()
-    assert await pool.fetchval("SELECT count(*) FROM state_outbox") == 1, \
+    assert await pool.fetchval("SELECT count(*) FROM state_outbox") == 1, (
         "a failed publish leaves the event queued — not dropped"
+    )
 
     # The bus comes back: the SAME event is announced, nothing re-projected.
     up = StubBus()
@@ -248,9 +311,15 @@ async def test_a_relay_that_cannot_drain_is_reported_stuck():
     await pool.execute("DELETE FROM state_outbox")
 
     down = StubBus(fail_publish=True)
-    await Engine(down, pool, StubHistory()).on_state(StateUpdate(
-        entity_id="test:pub:5", capability="temperature", value=20.0, adapter="test", ts_ns=1000,
-    ))
+    await Engine(down, pool, StubHistory()).on_state(
+        StateUpdate(
+            entity_id="test:pub:5",
+            capability="temperature",
+            value=20.0,
+            adapter="test",
+            ts_ns=1000,
+        )
+    )
     relay = OutboxRelay(down, pool)
     relay._drained_at -= 31
     with contextlib.suppress(RuntimeError):
@@ -273,14 +342,21 @@ async def test_rows_are_kept_until_the_bus_confirms_the_flush():
     await pool.execute("DELETE FROM state_outbox")
 
     eng = Engine(StubBus(), pool, StubHistory())
-    await eng.on_state(StateUpdate(
-        entity_id="test:pub:3", capability="temperature", value=22.0, adapter="test", ts_ns=1000,
-    ))
+    await eng.on_state(
+        StateUpdate(
+            entity_id="test:pub:3",
+            capability="temperature",
+            value=22.0,
+            adapter="test",
+            ts_ns=1000,
+        )
+    )
     unflushed = StubBus(fail_flush=True)
     with contextlib.suppress(RuntimeError):
         await OutboxRelay(unflushed, pool).drain_once()
-    assert await pool.fetchval("SELECT count(*) FROM state_outbox") == 1, \
+    assert await pool.fetchval("SELECT count(*) FROM state_outbox") == 1, (
         "published but not flushed is NOT delivered — the row stays until it is"
+    )
 
     await pool.execute("DELETE FROM state_outbox")
     await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:pub:3'")
@@ -297,12 +373,14 @@ async def test_a_duplicate_redelivery_queues_no_second_announcement():
     await pool.execute("DELETE FROM state_outbox")
 
     eng = Engine(StubBus(), pool, StubHistory())
-    same = StateUpdate(entity_id="test:pub:4", capability="temperature", value=23.0,
-                       adapter="test", ts_ns=1000)
+    same = StateUpdate(
+        entity_id="test:pub:4", capability="temperature", value=23.0, adapter="test", ts_ns=1000
+    )
     await eng.on_state(same)
     await eng.on_state(same)  # JetStream at-least-once replay
-    assert await pool.fetchval("SELECT count(*) FROM state_outbox") == 1, \
+    assert await pool.fetchval("SELECT count(*) FROM state_outbox") == 1, (
         "the replay projected nothing, so it announces nothing"
+    )
     assert eng._stale == 1, "and it is counted as the duplicate it is"
 
     await pool.execute("DELETE FROM state_outbox")
@@ -321,11 +399,19 @@ async def test_drain_publishes_in_projection_order():
     bus = StubBus()
     eng = Engine(bus, pool, StubHistory())
     for i, temp in enumerate((10.0, 11.0, 12.0), start=1):
-        await eng.on_state(StateUpdate(entity_id="test:pub:5", capability="temperature",
-                                       value=temp, adapter="test", ts_ns=1000 + i))
+        await eng.on_state(
+            StateUpdate(
+                entity_id="test:pub:5",
+                capability="temperature",
+                value=temp,
+                adapter="test",
+                ts_ns=1000 + i,
+            )
+        )
     assert await OutboxRelay(bus, pool).drain_once() == 3
-    assert [_decode(p).value for _, p in bus.published] == [10.0, 11.0, 12.0], \
+    assert [_decode(p).value for _, p in bus.published] == [10.0, 11.0, 12.0], (
         "announced in the order they were projected"
+    )
 
     await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:pub:5'")
     await pool.close()
@@ -345,8 +431,11 @@ async def test_a_failed_drain_round_does_not_kill_the_relay():
 
     bus = StubBus(fail_publish=True)
     eng = Engine(bus, pool, StubHistory())
-    await eng.on_state(StateUpdate(entity_id="test:pub:9", capability="temperature",
-                                   value=13.0, adapter="test", ts_ns=2000))
+    await eng.on_state(
+        StateUpdate(
+            entity_id="test:pub:9", capability="temperature", value=13.0, adapter="test", ts_ns=2000
+        )
+    )
 
     relay = OutboxRelay(bus, pool)
     stop = asyncio.Event()

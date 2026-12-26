@@ -95,8 +95,13 @@ class OpusAdapter:
                     self.status.idle("OPUS is not configured — Settings → Network")
                     await asyncio.sleep(10)
                     continue
-                problems = [p for p in await asyncio.gather(
-                    *(self._read(url, token, out) for out in self._outputs.values())) if p]
+                problems = [
+                    p
+                    for p in await asyncio.gather(
+                        *(self._read(url, token, out) for out in self._outputs.values())
+                    )
+                    if p
+                ]
                 if problems:
                     self._gate.fail("; ".join(problems))  # type: ignore[union-attr]
                 elif self._outputs[TV].last.get("media_transport") == "idle":
@@ -137,10 +142,17 @@ class OpusAdapter:
         if out.announced and out.name == name:
             return
         out.name = name
-        await self._bus.publish_entity(EntityInfo(  # type: ignore[union-attr]
-            entity_id=out.entity, adapter=NAMESPACE, name=name, device_type="media",
-            device=out.entity, device_name=name, capabilities=out.capabilities,
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(  # type: ignore[union-attr]
+                entity_id=out.entity,
+                adapter=NAMESPACE,
+                name=name,
+                device_type="media",
+                device=out.entity,
+                device_name=name,
+                capabilities=out.capabilities,
+            )
+        )
         out.announced = True
 
     async def _publish_reach(self, out: _Output, ok: bool, detail: str = "") -> None:
@@ -153,11 +165,19 @@ class OpusAdapter:
         if out.last.get(capability) == value:
             return
         out.last[capability] = value
-        await self._bus.publish_state(StateUpdate(  # type: ignore[union-attr]
-            entity_id=out.entity, capability=capability, value=value,  # type: ignore[arg-type]
-            adapter=NAMESPACE, ts_ns=time.time_ns(), unit=_UNITS.get(capability),
-            name=out.name, device=out.entity, device_name=out.name,
-        ))
+        await self._bus.publish_state(
+            StateUpdate(  # type: ignore[union-attr]
+                entity_id=out.entity,
+                capability=capability,
+                value=value,  # type: ignore[arg-type]
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                unit=_UNITS.get(capability),
+                name=out.name,
+                device=out.entity,
+                device_name=out.name,
+            )
+        )
 
     async def _get(self, url: str, token: str, path: str) -> dict:
         async with self._session.get(f"{url}{path}", headers={TOKEN_HEADER: token}) as resp:  # type: ignore[union-attr]
@@ -169,7 +189,9 @@ class OpusAdapter:
             return await resp.json()
 
     async def _post(self, url: str, token: str, path: str, body: dict) -> None:
-        async with self._session.post(f"{url}{path}", json=body, headers={TOKEN_HEADER: token}) as resp:  # type: ignore[union-attr]
+        async with self._session.post(
+            f"{url}{path}", json=body, headers={TOKEN_HEADER: token}
+        ) as resp:  # type: ignore[union-attr]
             if resp.status >= 400:
                 said = (await resp.text())[:200]
                 raise RuntimeError(f"OPUS · Player answered {resp.status} to {path}: {said}")
@@ -186,16 +208,22 @@ class OpusAdapter:
         if not audio or len(audio) > ANNOUNCEMENT_MAX:
             raise CommandRejected("the announcement's sound is empty or not a sentence")
         async with self._session.post(  # type: ignore[union-attr]
-                f"{url}{out.base}/announce", data=audio,
-                headers={TOKEN_HEADER: token, "Content-Type": str(args.get("mime") or "audio/mpeg")}) as resp:
+            f"{url}{out.base}/announce",
+            data=audio,
+            headers={TOKEN_HEADER: token, "Content-Type": str(args.get("mime") or "audio/mpeg")},
+        ) as resp:
             if resp.status >= 400:
                 said = (await resp.text())[:200]
-                raise RuntimeError(f"OPUS · Player answered {resp.status} to {out.base}/announce: {said}")
+                raise RuntimeError(
+                    f"OPUS · Player answered {resp.status} to {out.base}/announce: {said}"
+                )
 
     async def handle_command(self, command: Command) -> None:
         out = self._outputs.get(command.entity_id)
         if out is None or command.capability != "media_transport":
-            raise CommandRejected(f"no OPUS output takes {command.capability} as {command.entity_id}")
+            raise CommandRejected(
+                f"no OPUS output takes {command.capability} as {command.entity_id}"
+            )
         url, token = await self._where()
         if not url or not token:
             raise CommandRejected("OPUS is not configured")
@@ -208,10 +236,14 @@ class OpusAdapter:
             await self._post(url, token, f"{out.base}/play", order)
         elif command.command == "play_media" and command.args.get("announce"):
             await self._speak(url, token, out, dict(command.args))
-        elif command.command == "play_media" and str(command.args.get("uri") or "").startswith("opus:"):
+        elif command.command == "play_media" and str(command.args.get("uri") or "").startswith(
+            "opus:"
+        ):
             asked = order_from_address(dict(command.args)) if out.entity == TV else None
             if asked is None:
-                raise CommandRejected(f"{command.args.get('uri')} is not something {out.entity} does")
+                raise CommandRejected(
+                    f"{command.args.get('uri')} is not something {out.entity} does"
+                )
             await self._post(url, token, f"{out.base}{asked[0]}", asked[1])
         elif command.command == "play_media":
             order = order_from_media(dict(command.args))

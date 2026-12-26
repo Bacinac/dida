@@ -7,6 +7,7 @@ The corpus is the /help articles (ui/src/lib/help/) plus the generated
 this guards what the assistant makes of them: a topic that renders empty, or a
 page nobody can ask about, is a hole in what it can explain.
 """
+
 import json
 
 from dida_api.help_docs import HELP_DIR, HELP_TOPIC_NAMES, help_index, help_text
@@ -14,9 +15,24 @@ from dida_api.help_docs import HELP_DIR, HELP_TOPIC_NAMES, help_index, help_text
 # Every named surface a user can stand on and ask the assistant about, so the
 # corpus must have something to say about each one.
 SURFACES = (
-    "floor plan", "cameras", "media", "automations", "schedules", "scenes", "helpers",
-    "history", "presence", "entry", "devices", "adapters", "users", "voice",
-    "notifications", "backup", "retention", "alerts",
+    "floor plan",
+    "cameras",
+    "media",
+    "automations",
+    "schedules",
+    "scenes",
+    "helpers",
+    "history",
+    "presence",
+    "entry",
+    "devices",
+    "adapters",
+    "users",
+    "voice",
+    "notifications",
+    "backup",
+    "retention",
+    "alerts",
 )
 
 
@@ -27,7 +43,8 @@ def test_every_topic_renders():
         # The generated vocabulary legitimately contains braces (a colour pattern
         # is `[0-9a-fA-F]{6}`), so only OUR placeholders may not survive.
         assert "{vocabulary}" not in text and "{readable}" not in text, (
-            f"{name} has an unsubstituted placeholder")
+            f"{name} has an unsubstituted placeholder"
+        )
 
 
 def test_capabilities_topic_is_generated_not_written():

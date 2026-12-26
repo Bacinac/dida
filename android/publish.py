@@ -40,7 +40,8 @@ def access_token(client: httpx.Client) -> str:
     # keystore/ holds more than one service account (the Firebase Admin key for
     # FCM lives here too) — select the Play publisher by its email, not by glob.
     keys = [
-        p for p in glob.glob(str(ROOT / "keystore" / "*.json"))
+        p
+        for p in glob.glob(str(ROOT / "keystore" / "*.json"))
         if (sa := json.loads(Path(p).read_text())).get("type") == "service_account"
         and sa.get("client_email", "").startswith("play-publisher@")
     ]
@@ -49,16 +50,27 @@ def access_token(client: httpx.Client) -> str:
     sa = json.loads(Path(keys[0]).read_text())
     now = int(time.time())
     header = _b64(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
-    claims = _b64(json.dumps({
-        "iss": sa["client_email"], "scope": SCOPE, "aud": sa["token_uri"],
-        "iat": now, "exp": now + 600,
-    }).encode())
+    claims = _b64(
+        json.dumps(
+            {
+                "iss": sa["client_email"],
+                "scope": SCOPE,
+                "aud": sa["token_uri"],
+                "iat": now,
+                "exp": now + 600,
+            }
+        ).encode()
+    )
     signing_input = f"{header}.{claims}".encode()
     key = serialization.load_pem_private_key(sa["private_key"].encode(), password=None)
     jwt = f"{header}.{claims}." + _b64(key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256()))
-    r = client.post(sa["token_uri"], data={
-        "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": jwt,
-    })
+    r = client.post(
+        sa["token_uri"],
+        data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+            "assertion": jwt,
+        },
+    )
     if r.status_code != 200:
         sys.exit(f"token exchange failed: {r.status_code} {r.text}")
     return r.json()["access_token"]
@@ -74,8 +86,10 @@ def publish(client: httpx.Client, headers: dict, module: str, pkg: str) -> None:
 
     r = client.post(f"{API}/{pkg}/edits", headers=headers)
     if r.status_code == 404:
-        sys.exit(f"{module}: app {pkg} not found on Play — create it in the Console "
-                 f"and grant the service account access to it first")
+        sys.exit(
+            f"{module}: app {pkg} not found on Play — create it in the Console "
+            f"and grant the service account access to it first"
+        )
     if r.status_code != 200:
         sys.exit(f"{module}: edit create failed: {r.status_code} {r.text}")
     edit = r.json()["id"]
@@ -95,8 +109,10 @@ def publish(client: httpx.Client, headers: dict, module: str, pkg: str) -> None:
     r = client.put(
         f"{API}/{pkg}/edits/{edit}/tracks/internal",
         headers=headers,
-        json={"track": "internal",
-              "releases": [{"name": name, "versionCodes": [str(code)], "status": "completed"}]},
+        json={
+            "track": "internal",
+            "releases": [{"name": name, "versionCodes": [str(code)], "status": "completed"}],
+        },
     )
     if r.status_code != 200:
         sys.exit(f"{module}: track update failed: {r.status_code} {r.text}")

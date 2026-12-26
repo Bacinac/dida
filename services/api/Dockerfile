@@ -1,10 +1,11 @@
 # API: thin layer on dida/base (which already has dida-core).
+# hadolint ignore=DL3007
 FROM dida/base:latest AS base
 
 # pg_dump / pg_restore for the backup+restore endpoints. The base is Debian trixie
 # (ships PG-client 17) but the server is Postgres 19, and pg_dump refuses a server
 # newer than itself — so pull client 19 from PGDG. Only the client tools, no server.
-USER root
+USER 0
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates \
  && install -d /usr/share/postgresql-common/pgdg \
@@ -14,7 +15,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends postgresql-client-19 \
  && apt-get purge -y curl && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
-USER dida
+USER 1000
 
 WORKDIR /app
 COPY services/api/ ./services/api/

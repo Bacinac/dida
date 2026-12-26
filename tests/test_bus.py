@@ -25,6 +25,7 @@ not unit-testable here.
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_bus.py"
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -143,8 +144,9 @@ def a_command(**kw) -> Command:
 
 def test_state_update_roundtrip_minimal():
     update = a_state()
-    assert _state_decoder.decode(_encoder.encode(update)) == update, \
+    assert _state_decoder.decode(_encoder.encode(update)) == update, (
         "a minimal StateUpdate survives encode→decode identically"
+    )
 
 
 def test_state_update_roundtrip_all_optionals():
@@ -205,7 +207,11 @@ async def test_publish_state_subject_and_payload():
     await bus.publish_state(update)
     assert len(fake.published) == 1
     subject, payload = fake.published[0]
-    assert subject == state_subject("mqtt", "mqtt:kitchen_light") == "dida.state.mqtt.mqtt:kitchen_light"
+    assert (
+        subject
+        == state_subject("mqtt", "mqtt:kitchen_light")
+        == "dida.state.mqtt.mqtt:kitchen_light"
+    )
     assert _state_decoder.decode(payload) == update, "payload is the encoded update"
 
 
@@ -214,17 +220,28 @@ async def test_publish_entity_subject_and_payload():
     info = EntityInfo(entity_id="mqtt:kitchen_light", adapter="mqtt", capabilities=["on_off"])
     await bus.publish_entity(info)
     subject, payload = fake.published[0]
-    assert subject == entity_subject("mqtt", "mqtt:kitchen_light") == "dida.entity.mqtt.mqtt:kitchen_light"
+    assert (
+        subject
+        == entity_subject("mqtt", "mqtt:kitchen_light")
+        == "dida.entity.mqtt.mqtt:kitchen_light"
+    )
     assert _entity_decoder.decode(payload) == info
 
 
 async def test_reannounce_repeats_the_latest_announcement_of_that_device_only():
     bus, fake = make_bus()
-    stale = EntityInfo(entity_id="mqtt:trv", adapter="mqtt", capabilities=["temperature"], device="trv")
-    full = EntityInfo(entity_id="mqtt:trv", adapter="mqtt",
-                      capabilities=["temperature", "battery"], device="trv")
-    facet = EntityInfo(entity_id="mqtt:trv:lock", adapter="mqtt", capabilities=["binary"], device="trv")
-    other = EntityInfo(entity_id="mqtt:lamp", adapter="mqtt", capabilities=["on_off"], device="lamp")
+    stale = EntityInfo(
+        entity_id="mqtt:trv", adapter="mqtt", capabilities=["temperature"], device="trv"
+    )
+    full = EntityInfo(
+        entity_id="mqtt:trv", adapter="mqtt", capabilities=["temperature", "battery"], device="trv"
+    )
+    facet = EntityInfo(
+        entity_id="mqtt:trv:lock", adapter="mqtt", capabilities=["binary"], device="trv"
+    )
+    other = EntityInfo(
+        entity_id="mqtt:lamp", adapter="mqtt", capabilities=["on_off"], device="lamp"
+    )
     lone = EntityInfo(entity_id="mqtt:lone", adapter="mqtt", capabilities=["on_off"])
     for info in (stale, full, facet, other, lone):
         await bus.publish_entity(info)
@@ -248,10 +265,17 @@ async def test_reannounce_repeats_the_latest_announcement_of_that_device_only():
 async def test_journal_reachability_and_logs_go_out_under_their_publisher():
     bus, fake = make_bus()
     await bus.publish_journal(JournalEvent(ts_ns=1, kind="online", source="adapter:mqtt"))
-    await bus.publish_reachability(ReachabilityEvent(ts_ns=1, device_key="d", adapter="mqtt", reachable=True))
-    await bus.publish_log(LogRecord(ts_ns=1, service="adapter:mqtt", level="INFO", logger="x", message="m"))
+    await bus.publish_reachability(
+        ReachabilityEvent(ts_ns=1, device_key="d", adapter="mqtt", reachable=True)
+    )
+    await bus.publish_log(
+        LogRecord(ts_ns=1, service="adapter:mqtt", level="INFO", logger="x", message="m")
+    )
     assert [subject for subject, _ in fake.published] == [
-        "dida.journal.mqtt", "dida.reachability.mqtt", "dida.logs.mqtt"]
+        "dida.journal.mqtt",
+        "dida.reachability.mqtt",
+        "dida.logs.mqtt",
+    ]
     assert _log_decoder.decode(fake.published[2][1]).message == "m"
 
 
@@ -297,7 +321,9 @@ async def test_a_reachability_verdict_in_another_adapters_name_is_dropped():
     assert heard == [forged]
 
 
-async def test_connect_logs_in_as_its_identity_with_the_keys_services_password(tmp_path, monkeypatch):
+async def test_connect_logs_in_as_its_identity_with_the_keys_services_password(
+    tmp_path, monkeypatch
+):
     (tmp_path / "nats").write_text("s3cret\n")
     monkeypatch.setenv("DIDA_NATS_PASSWORD_FILE", str(tmp_path / "nats"))
     seen: dict = {}
@@ -324,7 +350,9 @@ async def test_publish_command_subject_and_payload():
     cmd = a_command(source="user:alex")
     await bus.publish_command(cmd)
     subject, payload = fake.published[0]
-    assert subject == command_subject("mqtt:kitchen_light") == "dida.command.mqtt.mqtt:kitchen_light"
+    assert (
+        subject == command_subject("mqtt:kitchen_light") == "dida.command.mqtt.mqtt:kitchen_light"
+    )
     assert _command_decoder.decode(payload) == cmd
 
 
@@ -346,8 +374,9 @@ async def test_publish_command_preserves_explicit_source():
 async def test_publish_raw_is_passthrough():
     bus, fake = make_bus()
     await bus.publish_raw("dida.status.mqtt", b"opaque")
-    assert fake.published == [("dida.status.mqtt", b"opaque")], \
+    assert fake.published == [("dida.status.mqtt", b"opaque")], (
         "publish_raw forwards subject+bytes verbatim, no encoding"
+    )
 
 
 # --- subscribe wiring -------------------------------------------------------
@@ -396,7 +425,12 @@ async def test_a_command_for_another_namespace_never_reaches_the_adapter(caplog)
     _, cb = fake.subscriptions[0]
     foreign = a_command(entity_id="shelly:kitchen")
     await cb(FakeMsg("dida.command.mqtt.shelly:kitchen", _encoder.encode(foreign)))
-    await cb(FakeMsg("dida.command.mqtt.mqtt:hall", _encoder.encode(a_command(entity_id="mqtt:kitchen_light"))))
+    await cb(
+        FakeMsg(
+            "dida.command.mqtt.mqtt:hall",
+            _encoder.encode(a_command(entity_id="mqtt:kitchen_light")),
+        )
+    )
     own = a_command(entity_id="mqtt:hall")
     await cb(FakeMsg("dida.command.mqtt.mqtt:hall", _encoder.encode(own)))
     assert received == [own], "only the entity the subject names is handed over"
@@ -524,8 +558,9 @@ async def test_consume_stream_acks_on_success():
     msg = FakeJSMsg("dida.command.mqtt.mqtt:kitchen_light", _encoder.encode(cmd))
     js = await _run_consumer(bus, fake, decoder=_command_decoder, handler=handler, msgs=[msg])
 
-    assert js.pull_subscribe_args == ("dida.command.>", "audit", COMMANDS_STREAM), \
+    assert js.pull_subscribe_args == ("dida.command.>", "audit", COMMANDS_STREAM), (
         "the durable binds the requested subject/durable/stream"
+    )
     assert received == [cmd], "the decoded command reached the handler"
     assert msg.acked, "a handler that returns → ack (work committed)"
     assert msg.nak_delay is None and not msg.termed
@@ -539,12 +574,28 @@ async def test_consume_stream_stamps_when_the_bus_stored_a_state_update():
         received.append(obj)
 
     stored = datetime.datetime(2026, 9, 23, 12, 0, tzinfo=datetime.UTC)
-    fresh = FakeJSMsg("dida.state.peer", _encoder.encode(StateUpdate(
-        entity_id="peer:door", capability="contact", value=True, adapter="peer", ts_ns=1)))
+    fresh = FakeJSMsg(
+        "dida.state.peer",
+        _encoder.encode(
+            StateUpdate(
+                entity_id="peer:door", capability="contact", value=True, adapter="peer", ts_ns=1
+            )
+        ),
+    )
     fresh.metadata = SimpleNamespace(timestamp=stored)
-    relayed = FakeJSMsg("dida.events", _encoder.encode(StateUpdate(
-        entity_id="peer:door", capability="contact", value=False, adapter="peer", ts_ns=2,
-        received_ns=5)))
+    relayed = FakeJSMsg(
+        "dida.events",
+        _encoder.encode(
+            StateUpdate(
+                entity_id="peer:door",
+                capability="contact",
+                value=False,
+                adapter="peer",
+                ts_ns=2,
+                received_ns=5,
+            )
+        ),
+    )
     relayed.metadata = SimpleNamespace(timestamp=stored)
     await _run_consumer(bus, fake, decoder=_state_decoder, handler=handler, msgs=[fresh, relayed])
 
@@ -616,8 +667,9 @@ async def test_consume_state_stream_wrapper():
         [FakeJSMsg(state_subject(update.adapter, update.entity_id), _encoder.encode(update))],
     )
     assert js.pull_subscribe_args == ("dida.state.>", "engine", STATE_STREAM)
-    assert [msgspec.structs.replace(r, received_ns=None) for r in received] == [update], \
+    assert [msgspec.structs.replace(r, received_ns=None) for r in received] == [update], (
         "decoded via the StateUpdate decoder"
+    )
     assert received[0].received_ns is not None, "stamped with the bus's receipt time"
 
 
@@ -630,8 +682,9 @@ async def test_consume_entity_stream_wrapper():
         lambda: bus.consume_entity_stream(_collector(received), durable="engine"),
         [FakeJSMsg(entity_subject(info.adapter, info.entity_id), _encoder.encode(info))],
     )
-    assert js.pull_subscribe_args == ("dida.entity.>", "engine", STATE_STREAM), \
+    assert js.pull_subscribe_args == ("dida.entity.>", "engine", STATE_STREAM), (
         "entity stream shares the STATE stream but filters the dida.entity.> subject"
+    )
     assert received == [info], "decoded via the EntityInfo decoder"
 
 
@@ -640,11 +693,17 @@ async def test_a_state_published_under_another_name_is_terminated():
     # made by hand to pass for them, and must never reach the engine.
     bus, fake = make_bus()
     received: list[StateUpdate] = []
-    forged = StateUpdate(entity_id="shelly:x", capability="on_off", value=True, adapter="shelly", ts_ns=1)
+    forged = StateUpdate(
+        entity_id="shelly:x", capability="on_off", value=True, adapter="shelly", ts_ns=1
+    )
     honest = a_state()
-    msgs = [FakeJSMsg(state_subject("mqtt", forged.entity_id), _encoder.encode(forged)),
-            FakeJSMsg(state_subject(honest.adapter, honest.entity_id), _encoder.encode(honest))]
-    await _drive(fake, lambda: bus.consume_state_stream(_collector(received), durable="engine"), msgs)
+    msgs = [
+        FakeJSMsg(state_subject("mqtt", forged.entity_id), _encoder.encode(forged)),
+        FakeJSMsg(state_subject(honest.adapter, honest.entity_id), _encoder.encode(honest)),
+    ]
+    await _drive(
+        fake, lambda: bus.consume_state_stream(_collector(received), durable="engine"), msgs
+    )
     assert msgs[0].termed and not msgs[0].acked
     assert msgs[1].acked, "the honest twin in the same batch is delivered"
     assert [r.entity_id for r in received] == [honest.entity_id]
@@ -654,9 +713,13 @@ async def test_the_journal_consumer_drops_an_event_in_another_publishers_name():
     bus, fake = make_bus()
     received: list[JournalEvent] = []
     forged = JournalEvent(ts_ns=1, kind="offline", source="adapter:shelly")
-    msgs = [FakeJSMsg(journal_subject("adapter:mqtt"), _encoder.encode(forged)),
-            FakeJSMsg(journal_subject(forged.source), _encoder.encode(forged))]
-    js = await _drive(fake, lambda: bus.consume_journal_stream(_collector(received), durable="sink"), msgs)
+    msgs = [
+        FakeJSMsg(journal_subject("adapter:mqtt"), _encoder.encode(forged)),
+        FakeJSMsg(journal_subject(forged.source), _encoder.encode(forged)),
+    ]
+    js = await _drive(
+        fake, lambda: bus.consume_journal_stream(_collector(received), durable="sink"), msgs
+    )
     assert js.pull_subscribe_args == ("dida.journal.>", "sink", JOURNAL_STREAM)
     assert msgs[0].termed and msgs[1].acked
     assert _journal_decoder.decode(msgs[1].data) == received[0]
@@ -671,8 +734,10 @@ async def test_the_log_consumer_drops_a_line_in_another_services_name():
 
     forged = LogRecord(ts_ns=1, service="engine", level="ERROR", logger="x", message="fake")
     honest = LogRecord(ts_ns=1, service="adapter:mqtt", level="INFO", logger="x", message="real")
-    msgs = [FakeJSMsg(logs_subject("adapter:mqtt"), _encoder.encode(forged)),
-            FakeJSMsg(logs_subject(honest.service), _encoder.encode(honest))]
+    msgs = [
+        FakeJSMsg(logs_subject("adapter:mqtt"), _encoder.encode(forged)),
+        FakeJSMsg(logs_subject(honest.service), _encoder.encode(honest)),
+    ]
     js = await _drive(fake, lambda: bus.consume_log_stream(handler, durable="sink"), msgs)
     assert js.pull_subscribe_args == ("dida.logs.>", "sink", LOGS_STREAM)
     assert msgs[0].termed and msgs[1].acked
@@ -681,9 +746,12 @@ async def test_the_log_consumer_drops_a_line_in_another_services_name():
 
 async def test_a_durable_made_for_an_older_subject_shape_is_refiltered():
     from nats.js.api import ConsumerConfig
+
     bus, fake = make_bus()
     old = ConsumerConfig(durable_name="sink", filter_subject="dida.journal", max_deliver=8)
-    js = await _drive(fake, lambda: bus.consume_journal_stream(_collector([]), durable="sink"), [], existing=old)
+    js = await _drive(
+        fake, lambda: bus.consume_journal_stream(_collector([]), durable="sink"), [], existing=old
+    )
     assert js.refiltered is not None, "left alone it would filter for a subject nobody publishes"
     assert js.refiltered.filter_subject == "dida.journal.>"
     assert js.refiltered.max_deliver == 8, "only the filter changes"
@@ -691,9 +759,12 @@ async def test_a_durable_made_for_an_older_subject_shape_is_refiltered():
 
 async def test_a_durable_already_on_the_right_subject_is_left_alone():
     from nats.js.api import ConsumerConfig
+
     bus, fake = make_bus()
     cur = ConsumerConfig(durable_name="sink", filter_subject="dida.journal.>")
-    js = await _drive(fake, lambda: bus.consume_journal_stream(_collector([]), durable="sink"), [], existing=cur)
+    js = await _drive(
+        fake, lambda: bus.consume_journal_stream(_collector([]), durable="sink"), [], existing=cur
+    )
     assert js.refiltered is None
 
 
@@ -752,8 +823,10 @@ ALL_STREAMS = {STATE_STREAM, EVENTS_STREAM, COMMANDS_STREAM, JOURNAL_STREAM, LOG
 
 def test_every_configured_stream_is_named_in_this_suite():
     from dida_core.bus import _STREAMS
-    assert {name for name, _ in _STREAMS} == ALL_STREAMS, \
+
+    assert {name for name, _ in _STREAMS} == ALL_STREAMS, (
         "a new JetStream stream must be added to ALL_STREAMS, not left untested"
+    )
 
 
 async def test_ensure_streams_creates_them_all():
@@ -773,8 +846,7 @@ async def test_ensure_streams_aligns_existing_via_update():
     await bus.ensure_streams()
     assert not js.added
     names = {cfg.name for cfg in js.updated}
-    assert names == ALL_STREAMS, \
-        "a BadRequestError falls through to update_stream to align config"
+    assert names == ALL_STREAMS, "a BadRequestError falls through to update_stream to align config"
 
 
 async def test_pending_returns_backlog():

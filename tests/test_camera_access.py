@@ -38,13 +38,16 @@ class _Request:
 @pytest.fixture
 def guard(monkeypatch):
     """Drive `_guard` with scripted page-scope and hide answers."""
+
     async def run(entity_id, *, can_see=True, hidden=False):
         monkeypatch.setattr(mod, "can_see_page", lambda _user, _page: can_see)
 
         async def _is_hidden(_pool, _user, _eid):
             return hidden
+
         monkeypatch.setattr(mod, "is_hidden", _is_hidden)
         await mod._guard(_Request(), entity_id, object())
+
     return run
 
 
@@ -79,9 +82,18 @@ async def test_the_page_scope_is_checked_BEFORE_the_hide_rule(guard):
     assert e.value.status_code == 403
 
 
-@pytest.mark.parametrize("bad", [
-    "", "  ", "baba:gate/../etc", "baba gate", "a" * 129, "baba:gate?x=1", "baba:gate#f",
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "  ",
+        "baba:gate/../etc",
+        "baba gate",
+        "a" * 129,
+        "baba:gate?x=1",
+        "baba:gate#f",
+    ],
+)
 async def test_a_malformed_id_is_rejected_before_anything_is_read(bad, guard):
     """The id reaches a database lookup and a URL; anything outside the character
     set is refused at the door rather than sanitised further in."""
@@ -104,9 +116,16 @@ def test_only_http_urls_are_followed():
     assert _upstream({"snapshot": "https://host/x.jpg"}, "snapshot") == "https://host/x.jpg"
 
 
-@pytest.mark.parametrize("url", [
-    "file:///etc/passwd", "ftp://host/x", "//host/x", "/etc/passwd", "javascript:alert(1)",
-])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/passwd",
+        "ftp://host/x",
+        "//host/x",
+        "/etc/passwd",
+        "javascript:alert(1)",
+    ],
+)
 def test_a_non_http_scheme_is_refused(url):
     """A descriptor is data. Data that can name a scheme turns the proxy into a
     file reader — and the request would come from inside the container."""
@@ -132,6 +151,7 @@ def test_expired_snapshots_are_removed_and_fresh_ones_kept(tmp_path, monkeypatch
     old = tmp_path / "old.jpg"
     old.write_bytes(b"x")
     import os
+
     os.utime(old, (now - mod._SNAP_TTL_S - 60, now - mod._SNAP_TTL_S - 60))
 
     fresh = tmp_path / "fresh.jpg"
@@ -147,6 +167,7 @@ def test_the_gc_leaves_files_that_are_not_snapshots_alone(tmp_path, monkeypatch)
     other = tmp_path / "keepme.txt"
     other.write_bytes(b"x")
     import os
+
     os.utime(other, (0, 0))
     _snap_gc(time.time())
     assert other.exists()
@@ -158,6 +179,7 @@ def test_a_file_that_vanishes_mid_sweep_does_not_break_the_sweep(tmp_path, monke
     gone = tmp_path / "gone.jpg"
     gone.write_bytes(b"x")
     import os
+
     os.utime(gone, (0, 0))
     gone.unlink()
     _snap_gc(time.time())  # must not raise

@@ -83,8 +83,13 @@ def _suggest_roles(ids: list[str]) -> dict[str, str]:
         if any("import_energy" in _leaf(e) or "export_energy" in _leaf(e) for e in ents):
             for e in ents:
                 lf = _leaf(e)
-                out[e] = ("grid_import" if "import_energy" in lf
-                          else "grid_export" if "export_energy" in lf else "ignore")
+                out[e] = (
+                    "grid_import"
+                    if "import_energy" in lf
+                    else "grid_export"
+                    if "export_energy" in lf
+                    else "ignore"
+                )
             continue
         role = "solar" if dev.lower().startswith("solar:") else "submeter"
         primary = min(ents, key=_primary_rank)
@@ -105,7 +110,7 @@ async def load_roles(pool) -> dict:
         return {}
     try:
         d = json.loads(raw)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return {}
     return {k: v for k, v in d.items() if v in ROLES} if isinstance(d, dict) else {}
 
@@ -123,9 +128,7 @@ async def _energy_entities(ch) -> list[str]:
 
 
 async def _power_entities(ch) -> list[str]:
-    res = await ch.query(
-        "SELECT DISTINCT entity_id FROM state_history WHERE capability = 'power'"
-    )
+    res = await ch.query("SELECT DISTINCT entity_id FROM state_history WHERE capability = 'power'")
     return [r[0] for r in res.result_rows]
 
 
@@ -182,7 +185,9 @@ def _increase(seed: float | None, readings: list[float]) -> float | None:
     return total
 
 
-async def _power_daily(ch, pids: list[str], frm: int, tz: ZoneInfo) -> dict[str, dict[date, tuple[float, float]]]:
+async def _power_daily(
+    ch, pids: list[str], frm: int, tz: ZoneInfo
+) -> dict[str, dict[date, tuple[float, float]]]:
     """Per-entity, per-day (kWh, peak W) from the hourly power rollup. kWh(day) = Σ over
     the day's hourly buckets of avg_power_W / 1000 (each bucket is one hour, so the
     hour's average watt-value IS its watt-hours)."""
@@ -218,8 +223,12 @@ async def list_meters(ch, pool, saved: dict) -> list[dict]:
     }
     sugg = _suggest_roles(ids)
     return [
-        {"entity_id": e, "suggested": sugg.get(e, "ignore"), "role": _effective(e, saved, sugg),
-         "exposed": exposed[e]}
+        {
+            "entity_id": e,
+            "suggested": sugg.get(e, "ignore"),
+            "role": _effective(e, saved, sugg),
+            "exposed": exposed[e],
+        }
         for e in ids
         if e in exposed
     ]
@@ -279,7 +288,13 @@ async def query_energy_hourly(ch, saved: dict, frm: int, to: int) -> dict:
 
     imp_h, exp_h, sol_h = hourly(imp), hourly(exp), hourly(sol)
     hour_rows: list[dict] = []
-    tot = {"import": 0.0, "export": 0.0, "production": 0.0, "consumption": 0.0, "self_consumed": 0.0}
+    tot = {
+        "import": 0.0,
+        "export": 0.0,
+        "production": 0.0,
+        "consumption": 0.0,
+        "self_consumed": 0.0,
+    }
     for hs in sorted({h for m in (imp_h, exp_h, sol_h) for h in m if h >= frm}):
         i = round(imp_h.get(hs, 0.0), 3)
         x = round(exp_h.get(hs, 0.0), 3)
@@ -287,8 +302,16 @@ async def query_energy_hourly(ch, saved: dict, frm: int, to: int) -> dict:
         metered = hs in imp_h
         self_c = round(max(0.0, p - x), 3) if metered else None
         c = round(i - x + p, 3) if metered else None
-        hour_rows.append({"ts": hs * 1000, "import": i, "export": x, "production": p,
-                          "self_consumed": self_c, "consumption": c})
+        hour_rows.append(
+            {
+                "ts": hs * 1000,
+                "import": i,
+                "export": x,
+                "production": p,
+                "self_consumed": self_c,
+                "consumption": c,
+            }
+        )
         if metered:
             tot["import"] += i
             tot["export"] += x
@@ -298,7 +321,9 @@ async def query_energy_hourly(ch, saved: dict, frm: int, to: int) -> dict:
 
     totals = {k: round(v, 2) for k, v in tot.items()}
     totals["self_sufficiency"] = (
-        round(100 * tot["self_consumed"] / tot["consumption"], 1) if tot["consumption"] > 0 else None
+        round(100 * tot["self_consumed"] / tot["consumption"], 1)
+        if tot["consumption"] > 0
+        else None
     )
 
     # Per-device sub-meter breakdown for the day (counter, else power — see query_energy).
@@ -311,8 +336,13 @@ async def query_energy_hourly(ch, saved: dict, frm: int, to: int) -> dict:
     seed = await _counter_seed(ch, sub, frm)
     submeters = []
     for dev in sub_devs:
-        reads = [x for e in sub if _dev(e) == dev
-                 if (x := _increase(seed.get(e), [lv for hs, lv in per.get(e, []) if hs >= frm])) is not None]
+        reads = [
+            x
+            for e in sub
+            if _dev(e) == dev
+            if (x := _increase(seed.get(e), [lv for hs, lv in per.get(e, []) if hs >= frm]))
+            is not None
+        ]
         pids = power_by_dev.get(dev, [])
         kwh = _device_day_kwh(
             sum(reads) if reads else None,
@@ -339,10 +369,17 @@ def _daily(per: dict[str, list[tuple[date, float]]], entities: list[str]) -> dic
     return agg
 
 
-def _balance(imp_d: dict[date, float], exp_d: dict[date, float], sol_d: dict[date, float],
-             start: date) -> tuple[list[dict], dict, set[date]]:
+def _balance(
+    imp_d: dict[date, float], exp_d: dict[date, float], sol_d: dict[date, float], start: date
+) -> tuple[list[dict], dict, set[date]]:
     day_rows: list[dict] = []
-    tot = {"import": 0.0, "export": 0.0, "production": 0.0, "consumption": 0.0, "self_consumed": 0.0}
+    tot = {
+        "import": 0.0,
+        "export": 0.0,
+        "production": 0.0,
+        "consumption": 0.0,
+        "self_consumed": 0.0,
+    }
     metered_set: set[date] = set()
     for d in sorted({dd for m in (imp_d, exp_d, sol_d) for dd in m if dd >= start}):
         i = round(imp_d.get(d, 0.0), 2)
@@ -358,8 +395,14 @@ def _balance(imp_d: dict[date, float], exp_d: dict[date, float], sol_d: dict[dat
         self_c = round(max(0.0, p - x), 2) if metered else None
         c = round(i - x + p, 2) if metered else None
         day_rows.append(
-            {"date": d.isoformat(), "import": i, "export": x, "production": p,
-             "self_consumed": self_c, "consumption": c}
+            {
+                "date": d.isoformat(),
+                "import": i,
+                "export": x,
+                "production": p,
+                "self_consumed": self_c,
+                "consumption": c,
+            }
         )
         if metered:
             metered_set.add(d)
@@ -371,7 +414,9 @@ def _balance(imp_d: dict[date, float], exp_d: dict[date, float], sol_d: dict[dat
 
     totals = {k: round(v, 1) for k, v in tot.items()}
     totals["self_sufficiency"] = (
-        round(100 * tot["self_consumed"] / tot["consumption"], 1) if tot["consumption"] > 0 else None
+        round(100 * tot["self_consumed"] / tot["consumption"], 1)
+        if tot["consumption"] > 0
+        else None
     )
     metered_dates = sorted(d.isoformat() for d in metered_set)
     totals["balance_from"] = metered_dates[0] if metered_dates else None
@@ -379,8 +424,14 @@ def _balance(imp_d: dict[date, float], exp_d: dict[date, float], sol_d: dict[dat
     return day_rows, totals, metered_set
 
 
-async def _submeters(ch, sub: list[str], per: dict[str, list[tuple[date, float]]],
-                     metered_set: set[date], start: date, tz: ZoneInfo) -> list[dict]:
+async def _submeters(
+    ch,
+    sub: list[str],
+    per: dict[str, list[tuple[date, float]]],
+    metered_set: set[date],
+    start: date,
+    tz: ZoneInfo,
+) -> list[dict]:
     """Sub-meter breakdown, per DEVICE, over the same metered window so shares are
     comparable to consumption. Day by day, a counter read that day is the device's
     own integration and wins: the power sensor reports only on change, so its hourly
@@ -394,8 +445,9 @@ async def _submeters(ch, sub: list[str], per: dict[str, list[tuple[date, float]]
     for p in await _power_entities(ch):
         if _dev(p) in sub_devs:
             power_by_dev[_dev(p)].append(p)
-    pw = await _power_daily(ch, [p for ps in power_by_dev.values() for p in ps],
-                            _local_day_start(start, tz), tz)
+    pw = await _power_daily(
+        ch, [p for ps in power_by_dev.values() for p in ps], _local_day_start(start, tz), tz
+    )
     seed = await _counter_seed(ch, sub, _local_day_start(start - timedelta(days=1), tz))
 
     def counter_days(e: str) -> dict[date, float]:
@@ -416,8 +468,11 @@ async def _submeters(ch, sub: list[str], per: dict[str, list[tuple[date, float]]
         for d in metered_set:
             reads = [cnt[e][d] for e in ents if d in cnt[e]]
             day_pw = [pw[p][d] for p in pids if d in pw.get(p, {})]
-            kwh += _device_day_kwh(sum(reads) if reads else None,
-                                   sum(k for k, _ in day_pw), max((pk for _, pk in day_pw), default=0.0))
+            kwh += _device_day_kwh(
+                sum(reads) if reads else None,
+                sum(k for k, _ in day_pw),
+                max((pk for _, pk in day_pw), default=0.0),
+            )
         kwh = round(kwh, 2)
         if kwh > 0.01:
             submeters.append({"device": dev, "kwh": kwh})
@@ -446,7 +501,11 @@ async def query_energy(ch, days: int, saved: dict, tz: ZoneInfo) -> dict:
         "WHERE capability = 'energy' AND entity_id IN {ids:Array(String)} "
         "  AND bucket >= fromUnixTimestamp({frm:Int64}) "
         "GROUP BY d, entity_id ORDER BY entity_id, d",
-        parameters={"ids": all_ids, "frm": _local_day_start(start - timedelta(days=1), tz), "tz": tz.key},
+        parameters={
+            "ids": all_ids,
+            "frm": _local_day_start(start - timedelta(days=1), tz),
+            "tz": tz.key,
+        },
     )
     # per-entity ordered [(day, lifetime kWh)] — one extra leading day so the first
     # reported day still has a prior reading to diff against.
@@ -454,7 +513,9 @@ async def query_energy(ch, days: int, saved: dict, tz: ZoneInfo) -> dict:
     for d, e, lv in res.result_rows:
         per[e].append((d, float(lv)))
 
-    day_rows, totals, metered_set = _balance(_daily(per, imp), _daily(per, exp), _daily(per, sol), start)
+    day_rows, totals, metered_set = _balance(
+        _daily(per, imp), _daily(per, exp), _daily(per, sol), start
+    )
     return {
         "days": day_rows,
         "totals": totals,

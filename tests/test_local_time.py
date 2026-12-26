@@ -75,8 +75,9 @@ def test_a_naive_timestamp_is_read_as_utc():
     holds it; on a host whose clock is not UTC this one would start failing, which
     is the case it is really for."""
     assert local_str(datetime(2026, 8, 8, 19, 15), ZAGREB) == "2026-08-08 21:15"
-    assert local_str(datetime(2026, 8, 8, 19, 15), ZAGREB) == \
-        local_str(datetime(2026, 8, 8, 19, 15, tzinfo=UTC), ZAGREB)
+    assert local_str(datetime(2026, 8, 8, 19, 15), ZAGREB) == local_str(
+        datetime(2026, 8, 8, 19, 15, tzinfo=UTC), ZAGREB
+    )
 
 
 def test_the_naive_case_is_handled_explicitly_not_by_the_process_clock():
@@ -85,8 +86,8 @@ def test_the_naive_case_is_handled_explicitly_not_by_the_process_clock():
     — or a future container that stops pinning TZ — does not silently shift by its
     own offset."""
     src = pathlib.Path(local_str.__code__.co_filename).read_text()
-    body = src[src.index("def local_str"):]
-    body = body[:body.index("\n\n\n")] if "\n\n\n" in body else body
+    body = src[src.index("def local_str") :]
+    body = body[: body.index("\n\n\n")] if "\n\n\n" in body else body
     assert "tzinfo is None" in body
     assert "tzinfo=UTC" in body
 
@@ -154,8 +155,11 @@ def test_no_timestamp_reaches_the_model_as_raw_iso():
     """Structural, because this is a regression that reads as correct: an
     `isoformat()` here produces a perfectly well-formed timestamp naming the wrong
     hour, and nothing downstream can tell."""
-    offenders = [ln.strip() for ln in _src().splitlines()
-                 if "isoformat()" in ln and not ln.strip().startswith("#")]
+    offenders = [
+        ln.strip()
+        for ln in _src().splitlines()
+        if "isoformat()" in ln and not ln.strip().startswith("#")
+    ]
     assert not offenders, "raw UTC handed to the assistant: " + "; ".join(offenders)
 
 

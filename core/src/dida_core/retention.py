@@ -52,8 +52,10 @@ def _ttl_expr(tscol, field, classes, caps, overrides, fallback_days) -> str:
     branches: list[tuple[str, int]] = []
     for o in overrides:
         branches.append(
-            (f"(entity_id = {_q(o['entity_id'])} AND capability = {_q(o['capability'])})",
-             days_of(o["class_name"]))
+            (
+                f"(entity_id = {_q(o['entity_id'])} AND capability = {_q(o['capability'])})",
+                days_of(o["class_name"]),
+            )
         )
     by_class: dict[str, list[str]] = {}
     for row in caps:
@@ -82,20 +84,15 @@ async def apply_retention(ch, pool) -> None:
     first boot) — retention is best-effort and self-heals on the next call."""
     classes = {
         r["name"]: r
-        for r in await pool.fetch(
-            "SELECT name, days_raw, days_1h, days_1d FROM retention_class"
-        )
+        for r in await pool.fetch("SELECT name, days_raw, days_1h, days_1d FROM retention_class")
     }
     caps = await pool.fetch("SELECT capability, class_name FROM retention_capability")
-    overrides = await pool.fetch(
-        "SELECT entity_id, capability, class_name FROM retention_override"
-    )
+    overrides = await pool.fetch("SELECT entity_id, capability, class_name FROM retention_override")
     for table, tscol, field in _TIERS:
         expr = _ttl_expr(tscol, field, classes, caps, overrides, _DEFAULT_DAYS[field])
         try:
             await ch.command(
-                f"ALTER TABLE {table} MODIFY TTL {expr} "
-                "SETTINGS materialize_ttl_after_modify = 0"
+                f"ALTER TABLE {table} MODIFY TTL {expr} SETTINGS materialize_ttl_after_modify = 0"
             )
             log.info("retention: %s TTL synced", table)
         except Exception as exc:

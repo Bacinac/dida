@@ -48,15 +48,18 @@ def parse_sites(raw: str | None) -> list[dict]:
         if not str(d.get("username", "")).strip():
             continue
         patterns = d.get("entities")
-        out.append({
-            "name": name,
-            "api_url": api_url,
-            "watch": False,
-            "username": str(d.get("username", "")).strip(),
-            "password": str(d.get("password", "")),
-            "entities": [str(p).strip() for p in patterns if str(p).strip()]
-            if isinstance(patterns, list) else [],
-        })
+        out.append(
+            {
+                "name": name,
+                "api_url": api_url,
+                "watch": False,
+                "username": str(d.get("username", "")).strip(),
+                "password": str(d.get("password", "")),
+                "entities": [str(p).strip() for p in patterns if str(p).strip()]
+                if isinstance(patterns, list)
+                else [],
+            }
+        )
     return out
 
 
@@ -73,7 +76,7 @@ def local_id(key: str, remote_id: str, device_key: str | None = None) -> str:
     device grouping and the energy dashboard's per-device dedup read.
     """
     dev = (device_key or "").strip() or remote_id.rsplit(":", 1)[0]
-    facet = remote_id[len(dev):].lstrip(":") if remote_id.startswith(dev) else remote_id
+    facet = remote_id[len(dev) :].lstrip(":") if remote_id.startswith(dev) else remote_id
     return f"{NAMESPACE}:{key}_{slug(dev)}:{slug(facet, default='state')}"
 
 
@@ -127,7 +130,7 @@ class _Site:
         self.catalog: dict[str, dict] = {}
         self.devices: dict[str, str] = {}  # remote device_key -> display name
         self.remote_of: dict[str, str] = {}  # local entity_id -> remote entity_id
-        self.headers: dict[str, str] = {}    # the live session, for commands
+        self.headers: dict[str, str] = {}  # the live session, for commands
         # A rejected command is a CONFIGURATION fault (the peer user may not control
         # that entity), not a blip: it is held on the badge until something succeeds,
         # because the only other symptom is a control that silently does nothing.
@@ -206,8 +209,11 @@ class PeerAdapter:
         if not isinstance(arr, list):
             return ["sites must be a JSON list"]
         keep = {s["name"] for s in parse_sites(raw)}
-        return [str(d.get("name", "")).strip() or "(unnamed)"
-                for d in arr if isinstance(d, dict) and str(d.get("name", "")).strip() not in keep]
+        return [
+            str(d.get("name", "")).strip() or "(unnamed)"
+            for d in arr
+            if isinstance(d, dict) and str(d.get("name", "")).strip() not in keep
+        ]
 
     def _report(self) -> None:
         """One badge for every location — a location that is down names itself, since
@@ -219,8 +225,11 @@ class PeerAdapter:
         if not self._sites:
             self.status.idle("add a DIDA location in Settings → Adapters")
             return
-        broken = [f"{s.name}: {s.error or s.cmd_error}"
-                  for s in self._sites.values() if s.error or s.cmd_error]
+        broken = [
+            f"{s.name}: {s.error or s.cmd_error}"
+            for s in self._sites.values()
+            if s.error or s.cmd_error
+        ]
         if broken:
             self.status.error(" · ".join(broken))
             return
@@ -228,10 +237,14 @@ class PeerAdapter:
         if unselected:
             self.status.idle(" · ".join(f"{n}: no entities selected" for n in unselected))
             return
-        self.status.ok(" · ".join(
-            (f"{s.name}: {s.held}" if s.held else f"{s.name}: API answering") if s.watch
-            else f"{s.name}: {s.mirrored}/{s.available}"
-            for s in self._sites.values()))
+        self.status.ok(
+            " · ".join(
+                (f"{s.name}: {s.held}" if s.held else f"{s.name}: API answering")
+                if s.watch
+                else f"{s.name}: {s.mirrored}/{s.available}"
+                for s in self._sites.values()
+            )
+        )
 
     # ------------------------------------------------------------- supervision
 
@@ -240,8 +253,10 @@ class PeerAdapter:
         location removed from the config has its task cancelled AND its mirrored
         entities dropped — a retired house must not linger as fresh-looking readings."""
         while True:
-            configured = {site_key(c["name"]): c for c in parse_sites(
-                self._cfg.get("sites") if self._cfg else None)}
+            configured = {
+                site_key(c["name"]): c
+                for c in parse_sites(self._cfg.get("sites") if self._cfg else None)
+            }
             for key in list(self._sites):
                 if key not in configured:
                     self._stop_site(key)
@@ -324,12 +339,20 @@ class PeerAdapter:
         except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError, _HalfHeld) as exc:
             site.fails += 1
             if site.fails >= FAIL_THRESHOLD:
-                verdict = str(exc) if isinstance(exc, _HalfHeld) else f"API not answering ({_reason(exc)})"
+                verdict = (
+                    str(exc)
+                    if isinstance(exc, _HalfHeld)
+                    else f"API not answering ({_reason(exc)})"
+                )
                 if site.error != verdict:
                     log.warning("peer %s: %s", site.name, verdict)
                 site.error = verdict
-            log.info("peer %s: health probe failed (%d in a row): %s",
-                     site.name, site.fails, _reason(exc))
+            log.info(
+                "peer %s: health probe failed (%d in a row): %s",
+                site.name,
+                site.fails,
+                _reason(exc),
+            )
         else:
             if site.error:
                 log.warning("peer %s: API answering again", site.name)
@@ -346,7 +369,8 @@ class PeerAdapter:
         import aiohttp
 
         async with self._session.get(  # type: ignore[union-attr]
-            f"{site.api_url}/healthz", timeout=aiohttp.ClientTimeout(total=20),
+            f"{site.api_url}/healthz",
+            timeout=aiohttp.ClientTimeout(total=20),
             allow_redirects=False,
         ) as resp:
             if resp.status != 200:
@@ -374,7 +398,9 @@ class PeerAdapter:
         site.cmd_error = ""
         self._report()
 
-        ws_url = site.api_url.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/ws"
+        ws_url = (
+            site.api_url.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/ws"
+        )
         resync = self._cfg.int("resync_seconds", RESYNC_DEFAULT) if self._cfg else RESYNC_DEFAULT
         deadline = time.monotonic() + max(30, resync)
         async with self._session.ws_connect(  # type: ignore[union-attr]
@@ -393,8 +419,11 @@ class PeerAdapter:
                     return
                 if msg.type is aiohttp.WSMsgType.TEXT:
                     self._on_event(site, msg.data)
-                elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR,
-                                  aiohttp.WSMsgType.CLOSING):
+                elif msg.type in (
+                    aiohttp.WSMsgType.CLOSED,
+                    aiohttp.WSMsgType.ERROR,
+                    aiohttp.WSMsgType.CLOSING,
+                ):
                     raise RuntimeError("event stream closed")
 
     async def _login(self, site: _Site) -> dict[str, str]:
@@ -420,7 +449,8 @@ class PeerAdapter:
         import aiohttp
 
         async with self._session.get(  # type: ignore[union-attr]
-            f"{site.api_url}{path}", headers=headers,
+            f"{site.api_url}{path}",
+            headers=headers,
             timeout=aiohttp.ClientTimeout(total=20),
         ) as resp:
             resp.raise_for_status()
@@ -433,15 +463,25 @@ class PeerAdapter:
             raise RuntimeError("unexpected snapshot payload")
         devices = await self._get(site, "/devices", headers)
 
-        site.devices = {
-            str(d.get("device_key")): str(d.get("label") or d.get("name") or d.get("device_key"))
-            for d in devices if isinstance(d, dict) and d.get("device_key")
-        } if isinstance(devices, list) else {}
+        site.devices = (
+            {
+                str(d.get("device_key")): str(
+                    d.get("label") or d.get("name") or d.get("device_key")
+                )
+                for d in devices
+                if isinstance(d, dict) and d.get("device_key")
+            }
+            if isinstance(devices, list)
+            else {}
+        )
 
         site.available = len(entities)
         site.catalog = {
-            rid: e for e in entities if isinstance(e, dict)
-            and (rid := str(e.get("entity_id", ""))) and selected(rid, site.patterns)
+            rid: e
+            for e in entities
+            if isinstance(e, dict)
+            and (rid := str(e.get("entity_id", "")))
+            and selected(rid, site.patterns)
         }
         site.mirrored = len(site.catalog)
         site.remote_of = {
@@ -455,8 +495,14 @@ class PeerAdapter:
                 continue
             e = site.catalog.get(str(s.get("entity_id", "")))
             if e is not None:
-                self._publish(site, e, str(s.get("capability", "")), s.get("value"),
-                              s.get("unit"), _ts_ns(s.get("updated_at")))
+                self._publish(
+                    site,
+                    e,
+                    str(s.get("capability", "")),
+                    s.get("value"),
+                    s.get("unit"),
+                    _ts_ns(s.get("updated_at")),
+                )
 
     async def _announce(self, site: _Site, rid: str, e: dict) -> None:
         eid = local_id(site.key, rid, e.get("device_key"))
@@ -465,31 +511,45 @@ class PeerAdapter:
         self._announced.add(eid)
         caps = e.get("capabilities")
         remote_dev = str(e.get("device_key") or rid.rsplit(":", 1)[0])
-        await self._bus.publish_entity(EntityInfo(  # type: ignore[union-attr]
-            entity_id=eid, adapter=NAMESPACE,
-            capabilities=[str(c) for c in caps] if isinstance(caps, list) else [],
-            name=e.get("label") or e.get("name"),
-            device=device_id(site.key, rid, e.get("device_key")),
-            device_name=f"{site.name} · {site.devices.get(remote_dev, remote_dev)}",
-            device_type=e.get("device_type"),
-            site=site.name,
-            diagnostic=bool(e.get("diagnostic")),
-            category=str(e.get("category") or "control"),
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(  # type: ignore[union-attr]
+                entity_id=eid,
+                adapter=NAMESPACE,
+                capabilities=[str(c) for c in caps] if isinstance(caps, list) else [],
+                name=e.get("label") or e.get("name"),
+                device=device_id(site.key, rid, e.get("device_key")),
+                device_name=f"{site.name} · {site.devices.get(remote_dev, remote_dev)}",
+                device_type=e.get("device_type"),
+                site=site.name,
+                diagnostic=bool(e.get("diagnostic")),
+                category=str(e.get("category") or "control"),
+            )
+        )
 
-    def _publish(self, site: _Site, e: dict, capability: str,
-                 value: object, unit: object, ts_ns: int) -> None:
+    def _publish(
+        self, site: _Site, e: dict, capability: str, value: object, unit: object, ts_ns: int
+    ) -> None:
         if not capability or value is None:
             return
         rid = str(e.get("entity_id", ""))
         eid = local_id(site.key, rid, e.get("device_key"))
-        spawn(self._bus.publish_state(StateUpdate(  # type: ignore[union-attr]
-            entity_id=eid, capability=capability, value=value, adapter=NAMESPACE,
-            ts_ns=ts_ns, unit=str(unit) if unit else None,
-            name=e.get("label") or e.get("name"),
-            diagnostic=bool(e.get("diagnostic")),
-            device=device_id(site.key, rid, e.get("device_key")),
-        )), log=log, name=f"publish {eid}")
+        spawn(
+            self._bus.publish_state(
+                StateUpdate(  # type: ignore[union-attr]
+                    entity_id=eid,
+                    capability=capability,
+                    value=value,
+                    adapter=NAMESPACE,
+                    ts_ns=ts_ns,
+                    unit=str(unit) if unit else None,
+                    name=e.get("label") or e.get("name"),
+                    diagnostic=bool(e.get("diagnostic")),
+                    device=device_id(site.key, rid, e.get("device_key")),
+                )
+            ),
+            log=log,
+            name=f"publish {eid}",
+        )
 
     def _on_event(self, site: _Site, raw: str) -> None:
         try:
@@ -501,8 +561,14 @@ class PeerAdapter:
         e = site.catalog.get(str(ev.get("entity_id", "")))
         if e is None:
             return  # not mirrored, or new since the snapshot — the resync picks it up
-        self._publish(site, e, str(ev.get("capability", "")), ev.get("value"),
-                      ev.get("unit"), int(ev.get("ts_ns") or time.time_ns()))
+        self._publish(
+            site,
+            e,
+            str(ev.get("capability", "")),
+            ev.get("value"),
+            ev.get("unit"),
+            int(ev.get("ts_ns") or time.time_ns()),
+        )
 
     async def handle_command(self, command: Command) -> None:
         """Forward a command to the location that owns the entity.
@@ -536,21 +602,26 @@ class PeerAdapter:
     async def _post_command(self, site: _Site, remote_id: str, command: Command) -> None:
         import aiohttp
 
-        body = {"entity_id": remote_id, "capability": command.capability,
-                "command": command.command, "args": dict(command.args or {})}
+        body = {
+            "entity_id": remote_id,
+            "capability": command.capability,
+            "command": command.command,
+            "args": dict(command.args or {}),
+        }
         for attempt in (1, 2):
             if not site.headers:
                 site.headers = await self._login(site)
             async with self._session.post(  # type: ignore[union-attr]
-                f"{site.api_url}/command", json=body, headers=site.headers,
+                f"{site.api_url}/command",
+                json=body,
+                headers=site.headers,
                 timeout=aiohttp.ClientTimeout(total=20),
             ) as resp:
                 if resp.status == 401 and attempt == 1:
                     site.headers = {}  # session expired or revoked — sign in once more
                     continue
                 if resp.status == 403:
-                    raise RuntimeError(
-                        f"{remote_id}: the peer user may not control this device")
+                    raise RuntimeError(f"{remote_id}: the peer user may not control this device")
                 resp.raise_for_status()
                 return
 

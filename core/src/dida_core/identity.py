@@ -49,14 +49,48 @@ from dida_core.events import (
 )
 from dida_core.health import status_subject
 
-ADAPTERS: frozenset[str] = frozenset({
-    "androidtv", "announce", "astro", "baba", "broadlink", "calendar", "cast",
-    "cloudflare", "contacts", "denon", "dlna", "dreame", "ecowitt", "esphome",
-    "frigate", "govee", "harmony", "heos", "homekit", "iammeter", "landroid",
-    "midea", "mqtt", "notify", "opus", "panasonic", "peer", "presence", "roidmi",
-    "samsung", "samsungtv", "shelly", "smartthings", "solar", "tuya", "unifi", "virtual",
-    "volumio",
-})
+ADAPTERS: frozenset[str] = frozenset(
+    {
+        "androidtv",
+        "announce",
+        "astro",
+        "baba",
+        "broadlink",
+        "calendar",
+        "cast",
+        "cloudflare",
+        "contacts",
+        "denon",
+        "dlna",
+        "dreame",
+        "ecowitt",
+        "esphome",
+        "frigate",
+        "govee",
+        "harmony",
+        "heos",
+        "homekit",
+        "iammeter",
+        "landroid",
+        "midea",
+        "mqtt",
+        "notify",
+        "opus",
+        "panasonic",
+        "peer",
+        "presence",
+        "roidmi",
+        "samsung",
+        "samsungtv",
+        "shelly",
+        "smartthings",
+        "solar",
+        "tuya",
+        "unifi",
+        "virtual",
+        "volumio",
+    }
+)
 SERVICES: frozenset[str] = frozenset({"matter-bridge"})
 CLIENTS = ADAPTERS | SERVICES
 # On the bus but not the broker's: netmgr journals the VLANs it brings up.
@@ -109,6 +143,7 @@ def readable(name: str) -> frozenset[str]:
     """The entity namespaces (and adapters' configs) client `name` may read."""
     return frozenset({name}) | COMMANDS.get(name, frozenset()) | READS.get(name, frozenset())
 
+
 KEY_FILE = Path(os.environ.get("DIDA_KEY_FILE", "/run/dida-key/key"))
 
 _OWNER = 1000  # the `dida` user every image runs as (docker/base.Dockerfile)
@@ -120,7 +155,9 @@ def own_key() -> str:
     try:
         return KEY_FILE.read_text().strip()
     except OSError as exc:
-        raise RuntimeError(f"adapter key not readable at {KEY_FILE} — is the keys service up?") from exc
+        raise RuntimeError(
+            f"adapter key not readable at {KEY_FILE} — is the keys service up?"
+        ) from exc
 
 
 def permissions(name: str) -> dict:
@@ -128,30 +165,46 @@ def permissions(name: str) -> dict:
     name, requests to its broker, the commands `COMMANDS` grants; commands and
     requests addressed to it, and replies on its own inboxes."""
     publish = [
-        state_subject(name, ">"), entity_subject(name, ">"),
-        reachability_subject(name), heartbeat_subject(name),
-        journal_subject(f"adapter:{name}"), logs_subject(f"adapter:{name}"),
+        state_subject(name, ">"),
+        entity_subject(name, ">"),
+        reachability_subject(name),
+        heartbeat_subject(name),
+        journal_subject(f"adapter:{name}"),
+        logs_subject(f"adapter:{name}"),
         *([broker_subject(name)] if name in CLIENTS else []),
         *(namespace_commands(ns) for ns in sorted(COMMANDS.get(name, ()))),
         *(command_subject(e) for e in sorted(COMMAND_ENTITIES.get(name, ()))),
         *ASKS.get(name, ()),
     ]
     subscribe = [
-        namespace_commands(name), status_subject(name),
-        f"dida.discover.{name}", f"dida.{name}.ctl", f"_INBOX.{name}.>",
+        namespace_commands(name),
+        status_subject(name),
+        f"dida.discover.{name}",
+        f"dida.{name}.ctl",
+        f"_INBOX.{name}.>",
         reannounce_subject(name),
         *HEARS.get(name, ()),
     ]
-    return {"publish": {"allow": publish}, "subscribe": {"allow": subscribe},
-            "allow_responses": True}
+    return {
+        "publish": {"allow": publish},
+        "subscribe": {"allow": subscribe},
+        "allow_responses": True,
+    }
 
 
 def nats_users(secret: str) -> str:
     """The NATS server's user list (docker/nats.conf includes it)."""
-    users = [{"user": CORE, "password": bus_password(secret, CORE),
-              "permissions": {"publish": {"allow": [">"]}, "subscribe": {"allow": [">"]}}}]
-    users += [{"user": name, "password": bus_password(secret, name), "permissions": permissions(name)}
-              for name in sorted(BUS_CLIENTS)]
+    users = [
+        {
+            "user": CORE,
+            "password": bus_password(secret, CORE),
+            "permissions": {"publish": {"allow": [">"]}, "subscribe": {"allow": [">"]}},
+        }
+    ]
+    users += [
+        {"user": name, "password": bus_password(secret, name), "permissions": permissions(name)}
+        for name in sorted(BUS_CLIENTS)
+    ]
     return "authorization " + json.dumps({"users": users}, indent=2) + "\n"
 
 

@@ -12,9 +12,20 @@ KINDS: dict[str, frozenset[str]] = {
     # A bicycle is a vehicle for "something is on the driveway", as BABA folds it.
     "vehicle": frozenset({"bicycle", "car", "motorcycle", "motorbike", "bus", "truck"}),
     # COCO's animals, bird through giraffe — BABA's ANIMAL_GROUP.
-    "animal": frozenset({
-        "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe",
-    }),
+    "animal": frozenset(
+        {
+            "bird",
+            "cat",
+            "dog",
+            "horse",
+            "sheep",
+            "cow",
+            "elephant",
+            "bear",
+            "zebra",
+            "giraffe",
+        }
+    ),
 }
 
 

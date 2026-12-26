@@ -54,11 +54,15 @@ class VirtualAdapter:
     def __init__(self) -> None:
         self._bus: Bus | None = None
         self.broker = None
-        self._defs: dict[str, dict] = {}        # entity_id -> {name, capability, options}
-        self._values: dict[str, object] = {}    # entity_id -> current main value (toggle cache)
-        self._opts_pub: dict[str, str] = {}      # entity_id -> last published enum_options json
-        self._cat_pub: dict[str, str] = {}       # entity_id -> last published category (re-announce on change)
-        self._info_pub: dict[str, tuple] = {}    # entity_id -> last announced (name, category, capabilities)
+        self._defs: dict[str, dict] = {}  # entity_id -> {name, capability, options}
+        self._values: dict[str, object] = {}  # entity_id -> current main value (toggle cache)
+        self._opts_pub: dict[str, str] = {}  # entity_id -> last published enum_options json
+        self._cat_pub: dict[
+            str, str
+        ] = {}  # entity_id -> last published category (re-announce on change)
+        self._info_pub: dict[
+            str, tuple
+        ] = {}  # entity_id -> last announced (name, category, capabilities)
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
@@ -73,7 +77,9 @@ class VirtualAdapter:
                 raise
             except Exception as exc:
                 failures += 1
-                log.warning("virtual: reload failed (%d in a row): %s", failures, exc, exc_info=True)
+                log.warning(
+                    "virtual: reload failed (%d in a row): %s", failures, exc, exc_info=True
+                )
                 if failures >= 3:
                     self.status.error(str(exc) or "db unreachable")
             await asyncio.sleep(RELOAD_INTERVAL)
@@ -81,9 +87,13 @@ class VirtualAdapter:
     async def _reload(self) -> None:
         rows = await self.broker.call("virtual_entities")
         self._defs = {
-            r["entity_id"]: {"name": r["name"], "capability": r["capability"],
-                             "options": r["options"], "category": r["category"],
-                             "default": r["default_value"]}
+            r["entity_id"]: {
+                "name": r["name"],
+                "capability": r["capability"],
+                "options": r["options"],
+                "category": r["category"],
+                "default": r["default_value"],
+            }
             for r in rows
         }
         seeded = {
@@ -100,8 +110,13 @@ class VirtualAdapter:
                 # No state yet (new helper, or the seed raced the engine at boot
                 # and was lost) — (re)seed. Re-publishing the same initial value
                 # is idempotent, so this self-heals until it lands.
-                await self._publish(eid, cap, _initial_value(cap, d["options"], d.get("default")),
-                                    d["name"], d["category"])
+                await self._publish(
+                    eid,
+                    cap,
+                    _initial_value(cap, d["options"], d.get("default")),
+                    d["name"],
+                    d["category"],
+                )
             elif self._cat_pub.get(eid) != d["category"]:
                 # Value unchanged, but the CATEGORY did (a helper flipped control<->
                 # config in Settings). Re-announce once so the entity's grouping
@@ -135,14 +150,20 @@ class VirtualAdapter:
         sig = (d["name"], d["category"], tuple(caps))
         if self._bus is None or self._info_pub.get(entity_id) == sig:
             return
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=entity_id, adapter=NAMESPACE, capabilities=caps,
-            name=d["name"], category=d["category"],
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=entity_id,
+                adapter=NAMESPACE,
+                capabilities=caps,
+                name=d["name"],
+                category=d["category"],
+            )
+        )
         self._info_pub[entity_id] = sig
 
-    async def _publish(self, entity_id: str, capability: str, value, name: str | None,
-                       category: str = "control") -> None:
+    async def _publish(
+        self, entity_id: str, capability: str, value, name: str | None, category: str = "control"
+    ) -> None:
         if self._bus is None:
             return
         if capability not in ("enum_options", "number_options"):
@@ -150,8 +171,13 @@ class VirtualAdapter:
             self._cat_pub[entity_id] = category  # what the entity's category now IS on the bus
         await self._bus.publish_state(
             StateUpdate(
-                entity_id=entity_id, capability=capability, value=value,
-                adapter=NAMESPACE, ts_ns=time.time_ns(), name=name, category=category,
+                entity_id=entity_id,
+                capability=capability,
+                value=value,
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name=name,
+                category=category,
             )
         )
 
@@ -177,13 +203,17 @@ class VirtualAdapter:
             else:  # toggle
                 cur = self._values.get(command.entity_id)
                 if cur is None:
-                    rows = await self.broker.call("state", entity_ids=[command.entity_id], capabilities=[cap])
+                    rows = await self.broker.call(
+                        "state", entity_ids=[command.entity_id], capabilities=[cap]
+                    )
                     cur = rows[0]["value"] if rows else None
                 value = not bool(cur)
         elif cap == "enum":
             value = command.args.get("value")
             if value is None:
-                raise CommandRejected("set_option requires a value")  # never publish the literal string "None"
+                raise CommandRejected(
+                    "set_option requires a value"
+                )  # never publish the literal string "None"
             opts = d["options"] or []
             if opts and value not in opts:
                 raise CommandRejected(f"option {value!r} not in {opts}")
@@ -199,7 +229,9 @@ class VirtualAdapter:
             try:
                 value = int(command.args.get("value"))
             except (TypeError, ValueError) as exc:
-                raise CommandRejected(f"set_time needs minutes-since-midnight, got {command.args!r}") from exc
+                raise CommandRejected(
+                    f"set_time needs minutes-since-midnight, got {command.args!r}"
+                ) from exc
         else:
             raise CommandRejected(f"{cap} helpers take no commands")
 

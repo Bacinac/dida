@@ -19,6 +19,7 @@ Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import json
 
 import dida_api.app as appmod
@@ -65,7 +66,8 @@ async def test_automations_crud():
     await apply_migrations(pool, "db/migrations")
     await _cleanup(pool)
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('autoadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('autoadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
 
     bus = StubBus()
@@ -78,7 +80,9 @@ async def test_automations_crud():
         assert r.status_code == 200, "admin login"
 
         # create with an invalid definition (no actions) -> 400, boundary validation
-        r = await c.post("/automations", json={"name": "zztest_auto_bad", "definition": _INVALID_DEF})
+        r = await c.post(
+            "/automations", json={"name": "zztest_auto_bad", "definition": _INVALID_DEF}
+        )
         assert r.status_code == 400, "an automation with no actions is rejected at the boundary"
 
         # create -> 201, echoes the full row
@@ -86,14 +90,22 @@ async def test_automations_crud():
         assert r.status_code == 201, "admin creates an automation"
         row = r.json()
         aid = row["id"]
-        assert row["name"] == "zztest_auto1" and row["enabled"] is True, "create echoes name + default enabled"
-        assert row["definition"] == _VALID_DEF, "create echoes the definition verbatim (no msgspec normalisation)"
-        assert row["last_triggered_at"] is None and row["last_error"] is None, "a fresh rule has no run history"
+        assert row["name"] == "zztest_auto1" and row["enabled"] is True, (
+            "create echoes name + default enabled"
+        )
+        assert row["definition"] == _VALID_DEF, (
+            "create echoes the definition verbatim (no msgspec normalisation)"
+        )
+        assert row["last_triggered_at"] is None and row["last_error"] is None, (
+            "a fresh rule has no run history"
+        )
 
         # list contains the new rule (round-trip)
         r = await c.get("/automations")
         assert r.status_code == 200
-        assert any(a["id"] == aid and a["name"] == "zztest_auto1" for a in r.json()), "new rule appears in the list"
+        assert any(a["id"] == aid and a["name"] == "zztest_auto1" for a in r.json()), (
+            "new rule appears in the list"
+        )
 
         # seed a last_error as if the breaker had tripped, to prove PUT clears it
         # UNCONDITIONALLY (unlike the enable/disable patch below)
@@ -106,16 +118,23 @@ async def test_automations_crud():
         )
         assert r.status_code == 200
         updated = r.json()
-        assert updated["name"] == "zztest_auto1_renamed" and updated["enabled"] is False, "update persisted name + enabled"
+        assert updated["name"] == "zztest_auto1_renamed" and updated["enabled"] is False, (
+            "update persisted name + enabled"
+        )
         assert updated["definition"] == _UPDATED_DEF, "update persisted the new definition"
         assert updated["last_error"] is None, "PUT unconditionally clears last_error"
 
         # update with an invalid definition -> 400 (validation runs on update too)
-        r = await c.put(f"/automations/{aid}", json={"name": "x", "definition": _INVALID_DEF, "enabled": True})
+        r = await c.put(
+            f"/automations/{aid}", json={"name": "x", "definition": _INVALID_DEF, "enabled": True}
+        )
         assert r.status_code == 400, "update also rejects an invalid definition"
 
         # update a non-existent rule -> 404
-        r = await c.put("/automations/999999999", json={"name": "ghost", "definition": _VALID_DEF, "enabled": True})
+        r = await c.put(
+            "/automations/999999999",
+            json={"name": "ghost", "definition": _VALID_DEF, "enabled": True},
+        )
         assert r.status_code == 404, "updating a non-existent automation is 404"
 
         # run while disabled -> 409, nothing published
@@ -128,7 +147,9 @@ async def test_automations_crud():
         await pool.execute("UPDATE automations SET last_error = 'boom again' WHERE id = $1", aid)
         r = await c.patch(f"/automations/{aid}", json={"enabled": True})
         assert r.status_code == 200
-        assert r.json()["enabled"] is True and r.json()["last_error"] is None, "re-enabling clears a tripped breaker"
+        assert r.json()["enabled"] is True and r.json()["last_error"] is None, (
+            "re-enabling clears a tripped breaker"
+        )
 
         # run while enabled -> 200, publishes to the run subject with the id payload
         r = await c.post(f"/automations/{aid}/run")

@@ -28,7 +28,7 @@ def parse_sites(raw: str | None) -> list[dict]:
         return []
     try:
         arr = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         return []
     if not isinstance(arr, list):
         return []
@@ -40,19 +40,21 @@ def parse_sites(raw: str | None) -> list[dict]:
         if not url:
             continue
         name = str(d.get("name", "")).strip() or (urlsplit(url).hostname or url)
-        out.append({
-            "name": name,
-            "url": url,
-            "user": str(d.get("user", "")).strip(),
-            "password": str(d.get("password", "")).strip(),
-            "go2rtc": str(d.get("go2rtc", "")).strip(),
-            "mqtt_url": str(d.get("mqtt_url", "")).strip(),
-            "mqtt_user": str(d.get("mqtt_user", "")).strip(),
-            "mqtt_password": str(d.get("mqtt_password", "")).strip(),
-            "topic_prefix": str(d.get("topic_prefix", "")).strip() or "frigate",
-            "tls": bool(d.get("tls")),
-            "tls_insecure": bool(d.get("tls_insecure")),
-        })
+        out.append(
+            {
+                "name": name,
+                "url": url,
+                "user": str(d.get("user", "")).strip(),
+                "password": str(d.get("password", "")).strip(),
+                "go2rtc": str(d.get("go2rtc", "")).strip(),
+                "mqtt_url": str(d.get("mqtt_url", "")).strip(),
+                "mqtt_user": str(d.get("mqtt_user", "")).strip(),
+                "mqtt_password": str(d.get("mqtt_password", "")).strip(),
+                "topic_prefix": str(d.get("topic_prefix", "")).strip() or "frigate",
+                "tls": bool(d.get("tls")),
+                "tls_insecure": bool(d.get("tls_insecure")),
+            }
+        )
     keys = [site_key(site["name"]) for site in out]
     if len(set(keys)) != len(keys):
         raise ValueError("Frigate site names must have distinct identity keys")

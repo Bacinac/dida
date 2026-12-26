@@ -18,6 +18,7 @@ debugged for hours in the wrong place.
 
 Runs against the throwaway Postgres the runner spins up for the engine suite.
 """
+
 import msgspec
 from dida_core import EntityInfo, StateUpdate, apply_migrations, jsonb_init, pg_pool
 from dida_engine.__main__ import Engine
@@ -65,18 +66,21 @@ async def _clean(pool):
 
 
 def _state(entity_id, cap="on_off", value=True, ts=1000, device=None):
-    return StateUpdate(entity_id=entity_id, capability=cap, value=value,
-                       adapter="zzlife", ts_ns=ts, device=device)
+    return StateUpdate(
+        entity_id=entity_id, capability=cap, value=value, adapter="zzlife", ts_ns=ts, device=device
+    )
 
 
 # --- load_removed -------------------------------------------------------------
+
 
 async def test_load_removed_rebuilds_the_tombstone_set_from_the_database():
     """The set is in MEMORY; the DB is the truth. A restart must not resurrect
     every device the user ever deleted."""
     pool, _bus, eng = await _fresh()
-    await pool.execute("INSERT INTO removed_devices (key) VALUES ($1), ($2)",
-                       PREFIX + "gone_a", PREFIX + "gone_b")
+    await pool.execute(
+        "INSERT INTO removed_devices (key) VALUES ($1), ($2)", PREFIX + "gone_a", PREFIX + "gone_b"
+    )
 
     assert eng._removed == set(), "starts empty before load"
     await eng.load_removed()
@@ -94,16 +98,24 @@ async def test_load_removed_rebuilds_the_tombstone_set_from_the_database():
 
 # --- on_forget ----------------------------------------------------------------
 
+
 async def test_forget_blocks_the_key_and_deletes_the_rows():
     pool, bus, eng = await _fresh()
     await eng.on_state(_state(PREFIX + "lamp"))
-    assert await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id=$1", PREFIX + "lamp") == 1
+    assert (
+        await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id=$1", PREFIX + "lamp")
+        == 1
+    )
 
     await eng.on_forget(PREFIX + "lamp")
 
     assert PREFIX + "lamp" in eng._removed, "the key is blocked in memory"
-    assert await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id=$1", PREFIX + "lamp") == 0, \
+    assert (
+        await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id=$1", PREFIX + "lamp")
+        == 0
+    ), (
         "and its rows are gone — a state message already past the check can otherwise re-insert an orphan"
+    )
     assert [e.kind for e in bus.journal] == ["removed"], "the removal is journalled, not silent"
 
     await _clean(pool)
@@ -122,7 +134,10 @@ async def test_a_forgotten_device_cannot_re_insert_itself():
     await eng.on_state(_state(PREFIX + "lamp", ts=3000))
 
     assert eng._accepted == before, "re-publishes after removal are dropped"
-    assert await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id=$1", PREFIX + "lamp") == 0
+    assert (
+        await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id=$1", PREFIX + "lamp")
+        == 0
+    )
 
     await _clean(pool)
     await pool.close()
@@ -132,11 +147,15 @@ async def test_forgetting_a_DEVICE_key_blocks_every_entity_grouped_under_it():
     # A device is keyed by its grouping key; deleting "the TRV" must not leave its
     # nine entities streaming in.
     pool, _bus, eng = await _fresh()
-    await eng.on_state(_state(PREFIX + "trv:temp", cap="temperature", value=21.0, device=PREFIX + "trv"))
+    await eng.on_state(
+        _state(PREFIX + "trv:temp", cap="temperature", value=21.0, device=PREFIX + "trv")
+    )
     await eng.on_forget(PREFIX + "trv")
 
     before = eng._accepted
-    await eng.on_state(_state(PREFIX + "trv:temp", cap="temperature", value=22.0, ts=2000, device=PREFIX + "trv"))
+    await eng.on_state(
+        _state(PREFIX + "trv:temp", cap="temperature", value=22.0, ts=2000, device=PREFIX + "trv")
+    )
     assert eng._accepted == before, "an entity whose DEVICE key is blocked is blocked too"
 
     await _clean(pool)
@@ -144,6 +163,7 @@ async def test_forgetting_a_DEVICE_key_blocks_every_entity_grouped_under_it():
 
 
 # --- on_restore ---------------------------------------------------------------
+
 
 async def test_restore_unblocks_the_key_so_the_device_can_come_back():
     """Dropping the tombstone ROW is not enough: the block is this in-memory set,
@@ -157,8 +177,10 @@ async def test_restore_unblocks_the_key_so_the_device_can_come_back():
     assert PREFIX + "lamp" not in eng._removed
 
     await eng.on_state(_state(PREFIX + "lamp", ts=5000))
-    assert await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id=$1", PREFIX + "lamp") == 1, \
-        "the device is heard again the moment it publishes"
+    assert (
+        await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id=$1", PREFIX + "lamp")
+        == 1
+    ), "the device is heard again the moment it publishes"
     assert [e.kind for e in bus.journal] == ["removed", "restored"]
 
     await _clean(pool)
@@ -198,23 +220,34 @@ async def test_restoring_a_key_that_was_never_removed_is_a_no_op():
 
 # --- on_entity_info -----------------------------------------------------------
 
+
 async def test_announce_registers_an_entity_that_has_no_state_yet():
     """A write-only button has no value to report, so only this path can put it in
     the registry. Without it the device's field list is missing exactly the fields
     you cannot see any other way."""
     pool, _bus, eng = await _fresh()
-    await eng.on_entity_info(EntityInfo(
-        entity_id=PREFIX + "button", name="Laser", adapter="zzlife",
-        capabilities=["press"], device=PREFIX + "panel", device_name="Panel"))
+    await eng.on_entity_info(
+        EntityInfo(
+            entity_id=PREFIX + "button",
+            name="Laser",
+            adapter="zzlife",
+            capabilities=["press"],
+            device=PREFIX + "panel",
+            device_name="Panel",
+        )
+    )
 
     row = await pool.fetchrow(
         "SELECT name, adapter, device_key, device_type, capabilities FROM entities WHERE entity_id=$1",
-        PREFIX + "button")
+        PREFIX + "button",
+    )
     assert row is not None and row["name"] == "Laser"
     assert row["device_key"] == PREFIX + "panel"
     assert row["device_type"] is not None, "every entity gets a concrete canonical type"
-    assert await pool.fetchval("SELECT name FROM devices WHERE device_key=$1", PREFIX + "panel") == "Panel", \
-        "the friendly name lives once, on the device"
+    assert (
+        await pool.fetchval("SELECT name FROM devices WHERE device_key=$1", PREFIX + "panel")
+        == "Panel"
+    ), "the friendly name lives once, on the device"
 
     await _clean(pool)
     await pool.close()
@@ -225,15 +258,23 @@ async def test_a_re_announce_never_overwrites_the_canonical_type():
     change what it thinks a device is; DIDA's type does not follow it — otherwise
     a user's explicit choice is undone by the next reconnect."""
     pool, _bus, eng = await _fresh()
-    await eng.on_entity_info(EntityInfo(entity_id=PREFIX + "x", adapter="zzlife",
-                                        capabilities=["on_off"], device_type="light"))
+    await eng.on_entity_info(
+        EntityInfo(
+            entity_id=PREFIX + "x", adapter="zzlife", capabilities=["on_off"], device_type="light"
+        )
+    )
     await pool.execute("UPDATE entities SET device_type='fan' WHERE entity_id=$1", PREFIX + "x")
 
-    await eng.on_entity_info(EntityInfo(entity_id=PREFIX + "x", adapter="zzlife",
-                                        capabilities=["on_off"], device_type="light"))
+    await eng.on_entity_info(
+        EntityInfo(
+            entity_id=PREFIX + "x", adapter="zzlife", capabilities=["on_off"], device_type="light"
+        )
+    )
 
-    assert await pool.fetchval("SELECT device_type FROM entities WHERE entity_id=$1", PREFIX + "x") == "fan", \
-        "the stored type survives a re-announce"
+    assert (
+        await pool.fetchval("SELECT device_type FROM entities WHERE entity_id=$1", PREFIX + "x")
+        == "fan"
+    ), "the stored type survives a re-announce"
 
     await _clean(pool)
     await pool.close()
@@ -243,10 +284,12 @@ async def test_announce_capabilities_are_AUTHORITATIVE_unlike_the_state_path():
     # The state path UNIONS capabilities (it only ever sees one at a time); an
     # announce carries the device's whole field set, so it replaces.
     pool, _bus, eng = await _fresh()
-    await eng.on_entity_info(EntityInfo(entity_id=PREFIX + "m", adapter="zzlife",
-                                        capabilities=["on_off", "brightness"]))
-    await eng.on_entity_info(EntityInfo(entity_id=PREFIX + "m", adapter="zzlife",
-                                        capabilities=["on_off"]))
+    await eng.on_entity_info(
+        EntityInfo(entity_id=PREFIX + "m", adapter="zzlife", capabilities=["on_off", "brightness"])
+    )
+    await eng.on_entity_info(
+        EntityInfo(entity_id=PREFIX + "m", adapter="zzlife", capabilities=["on_off"])
+    )
 
     caps = await pool.fetchval("SELECT capabilities FROM entities WHERE entity_id=$1", PREFIX + "m")
     caps = msgspec.json.decode(caps) if isinstance(caps, str | bytes) else caps
@@ -259,24 +302,36 @@ async def test_announce_capabilities_are_AUTHORITATIVE_unlike_the_state_path():
 async def test_announce_is_dropped_for_a_forgotten_device():
     pool, _bus, eng = await _fresh()
     await eng.on_forget(PREFIX + "dead")
-    await eng.on_entity_info(EntityInfo(entity_id=PREFIX + "dead", adapter="zzlife", capabilities=["on_off"]))
-    assert await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id=$1", PREFIX + "dead") == 0, \
-        "removal blocks the announce path too, not only state"
+    await eng.on_entity_info(
+        EntityInfo(entity_id=PREFIX + "dead", adapter="zzlife", capabilities=["on_off"])
+    )
+    assert (
+        await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id=$1", PREFIX + "dead")
+        == 0
+    ), "removal blocks the announce path too, not only state"
     await _clean(pool)
     await pool.close()
 
 
 async def test_announce_with_oversized_metadata_is_rejected_at_the_boundary():
     pool, _bus, eng = await _fresh()
-    await eng.on_entity_info(EntityInfo(entity_id=PREFIX + "big", adapter="zzlife",
-                                        name="x" * 5000, capabilities=["on_off"]))
-    assert await pool.fetchval("SELECT count(*) FROM entities WHERE entity_id LIKE $1", PREFIX + "big%") == 0, \
-        "a multi-MB metadata string never reaches the unbounded TEXT column"
+    await eng.on_entity_info(
+        EntityInfo(
+            entity_id=PREFIX + "big", adapter="zzlife", name="x" * 5000, capabilities=["on_off"]
+        )
+    )
+    assert (
+        await pool.fetchval(
+            "SELECT count(*) FROM entities WHERE entity_id LIKE $1", PREFIX + "big%"
+        )
+        == 0
+    ), "a multi-MB metadata string never reaches the unbounded TEXT column"
     await _clean(pool)
     await pool.close()
 
 
 # --- seed_missing_types -------------------------------------------------------
+
 
 async def test_seed_missing_types_fills_nulls_and_leaves_everything_else_alone():
     pool, _bus, eng = await _fresh()
@@ -284,14 +339,22 @@ async def test_seed_missing_types_fills_nulls_and_leaves_everything_else_alone()
         "INSERT INTO entities (entity_id, adapter, capabilities, device_type) "
         "VALUES ($1, 'test', '[\"on_off\",\"brightness\"]'::jsonb, NULL), "
         "       ($2, 'test', '[\"on_off\"]'::jsonb, 'fan')",
-        PREFIX + "untyped", PREFIX + "typed")
+        PREFIX + "untyped",
+        PREFIX + "typed",
+    )
 
     await eng.seed_missing_types()
 
-    assert await pool.fetchval("SELECT device_type FROM entities WHERE entity_id=$1", PREFIX + "untyped") is not None, \
-        "a type-less entity is classified from its capabilities"
-    assert await pool.fetchval("SELECT device_type FROM entities WHERE entity_id=$1", PREFIX + "typed") == "fan", \
-        "an entity that already has a type — seeded or user-chosen — is untouched"
+    assert (
+        await pool.fetchval(
+            "SELECT device_type FROM entities WHERE entity_id=$1", PREFIX + "untyped"
+        )
+        is not None
+    ), "a type-less entity is classified from its capabilities"
+    assert (
+        await pool.fetchval("SELECT device_type FROM entities WHERE entity_id=$1", PREFIX + "typed")
+        == "fan"
+    ), "an entity that already has a type — seeded or user-chosen — is untouched"
 
     await _clean(pool)
     await pool.close()
@@ -303,16 +366,25 @@ async def test_seed_missing_types_converges_to_a_no_op():
     pool, _bus, eng = await _fresh()
     await pool.execute(
         "INSERT INTO entities (entity_id, adapter, capabilities, device_type) "
-        "VALUES ($1, 'test', '[\"on_off\"]'::jsonb, NULL)", PREFIX + "u")
+        "VALUES ($1, 'test', '[\"on_off\"]'::jsonb, NULL)",
+        PREFIX + "u",
+    )
 
     await eng.seed_missing_types()
     first = await pool.fetchval("SELECT device_type FROM entities WHERE entity_id=$1", PREFIX + "u")
     await eng.seed_missing_types()
-    second = await pool.fetchval("SELECT device_type FROM entities WHERE entity_id=$1", PREFIX + "u")
+    second = await pool.fetchval(
+        "SELECT device_type FROM entities WHERE entity_id=$1", PREFIX + "u"
+    )
 
     assert first == second
-    assert await pool.fetchval("SELECT count(*) FROM entities WHERE device_type IS NULL AND entity_id LIKE $1",
-                               PREFIX + "%") == 0
+    assert (
+        await pool.fetchval(
+            "SELECT count(*) FROM entities WHERE device_type IS NULL AND entity_id LIKE $1",
+            PREFIX + "%",
+        )
+        == 0
+    )
 
     await _clean(pool)
     await pool.close()

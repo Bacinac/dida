@@ -5,6 +5,7 @@ them from there instead of keeping a copy that would drift from the hub. The
 runner (tests/run.sh) extracts them from dida-remote's pushed main and names the
 folder in DIDA_REMOTE_FIXTURES. Without it the test fails; it never skips.
 """
+
 from __future__ import annotations
 
 import json
@@ -17,7 +18,9 @@ ENV = "DIDA_REMOTE_FIXTURES"
 def folder() -> Path:
     raw = os.environ.get(ENV, "").strip()
     if not raw:
-        raise RuntimeError(f"{ENV} is not set: tests/run.sh extracts dida-remote's tests/fixtures/dida and names it")
+        raise RuntimeError(
+            f"{ENV} is not set: tests/run.sh extracts dida-remote's tests/fixtures/dida and names it"
+        )
     path = Path(raw)
     if not (path / "status.json").is_file():
         raise RuntimeError(f"{ENV}={raw} holds no dida-remote fixtures (no status.json)")

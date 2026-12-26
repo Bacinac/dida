@@ -11,6 +11,7 @@ logic runs deterministically.
     docker run --rm -v /mnt/docker/dida:/w -w /w --entrypoint sh dida/api:latest \
       -c "python -m pytest tests/test_discovery.py"
 """
+
 from __future__ import annotations
 
 import socket
@@ -114,8 +115,9 @@ async def test_local_ip_prefers_the_declared_lan_ip(monkeypatch):
     # multi-homed host is the IoT VLAN, not the LAN the renderers are on.
     fake = _install_socket(monkeypatch, FakeUDP(sockname=("203.0.113.11", 51234)))
     db = FakeDB("198.51.100.100")
-    assert await discovery.local_ip(db) == "198.51.100.100", \
+    assert await discovery.local_ip(db) == "198.51.100.100", (
         "the declared LAN IP wins over the default route's leg"
+    )
     assert fake.connect_addr is None, "the route is not even resolved when the LAN IP is declared"
 
 
@@ -123,15 +125,17 @@ async def test_local_ip_prefers_the_declared_lan_ip(monkeypatch):
 async def test_local_ip_ignores_a_non_ip_value(monkeypatch):
     # A host name rather than an IP literal cannot name a NIC → fall back.
     _install_socket(monkeypatch, FakeUDP(sockname=("192.0.2.7", 51234)))
-    assert await discovery.local_ip(FakeDB("dida.local")) == "192.0.2.7", \
+    assert await discovery.local_ip(FakeDB("dida.local")) == "192.0.2.7", (
         "a DNS name is not a NIC → route fallback"
+    )
 
 
 @pytest.mark.asyncio
 async def test_local_ip_returns_route_source_ip(monkeypatch):
     fake = _install_socket(monkeypatch, FakeUDP(sockname=("192.0.2.7", 51234)))
-    assert await discovery.local_ip(FakeDB(None)) == "192.0.2.7", \
+    assert await discovery.local_ip(FakeDB(None)) == "192.0.2.7", (
         "returns the local end of the connected UDP socket (the LAN route source)"
+    )
     assert fake.connect_addr == ("8.8.8.8", 9), "connects to a public addr to resolve the route"
     assert fake.closed is True, "socket is always closed (finally), even on the happy path"
 
@@ -139,7 +143,9 @@ async def test_local_ip_returns_route_source_ip(monkeypatch):
 @pytest.mark.asyncio
 async def test_local_ip_falls_back_to_zero_on_oserror(monkeypatch):
     fake = _install_socket(monkeypatch, FakeUDP(connect_error=True))
-    assert await discovery.local_ip(FakeDB(None)) == "0.0.0.0", "an unreachable route resolves to 0.0.0.0, not a raise"
+    assert await discovery.local_ip(FakeDB(None)) == "0.0.0.0", (
+        "an unreachable route resolves to 0.0.0.0, not a raise"
+    )
     assert fake.closed is True, "socket is closed in finally even when connect() raised"
 
 
@@ -154,29 +160,35 @@ def test_ssdp_msearch_sends_each_target_twice_with_correct_headers(monkeypatch):
     out = discovery.ssdp_msearch("198.51.100.10", targets, timeout=0.0)
     assert out == [], "no replies scripted -> empty result"
     assert len(fake.sent) == 4, "one M-SEARCH per target, each sent twice (UDP is lossy)"
-    assert all(addr == ("239.255.255.250", 1900) for _, addr in fake.sent), \
+    assert all(addr == ("239.255.255.250", 1900) for _, addr in fake.sent), (
         "every datagram goes to the SSDP multicast group"
+    )
     msg0 = fake.sent[0][0]
     assert b"M-SEARCH * HTTP/1.1" in msg0 and b'MAN: "ssdp:discover"' in msg0
-    assert b"ST: urn:schemas-upnp-org:device:MediaServer:1\r\n" in fake.sent[0][0], \
+    assert b"ST: urn:schemas-upnp-org:device:MediaServer:1\r\n" in fake.sent[0][0], (
         "first pair carries the first target's ST header"
-    assert b"ST: roku:ecp\r\n" in fake.sent[2][0], "second pair carries the second target's ST header"
+    )
+    assert b"ST: roku:ecp\r\n" in fake.sent[2][0], (
+        "second pair carries the second target's ST header"
+    )
 
 
 def test_ssdp_msearch_stop_on_first_returns_first_reply(monkeypatch):
     reply = (b"HTTP/1.1 200 OK\r\nLOCATION: http://x\r\n\r\n", ("198.51.100.20", 1900))
     fake = _install_socket(monkeypatch, FakeUDP(recv_script=[reply]))
     out = discovery.ssdp_msearch("198.51.100.10", ["ssdp:all"], stop_on_first=True)
-    assert out == [("198.51.100.20", b"HTTP/1.1 200 OK\r\nLOCATION: http://x\r\n\r\n")], \
+    assert out == [("198.51.100.20", b"HTTP/1.1 200 OK\r\nLOCATION: http://x\r\n\r\n")], (
         "result pairs (sender_ip, raw_response); stop_on_first returns after the first reply"
+    )
     assert fake.closed is True, "socket closed before returning"
 
 
 def test_ssdp_msearch_binds_to_iface_then_falls_back_on_oserror(monkeypatch):
     fake = _install_socket(monkeypatch, FakeUDP(fail_multicast_if=True))
     discovery.ssdp_msearch("198.51.100.10", ["ssdp:all"], timeout=0.0)
-    assert fake.binds == [("", 0)], \
+    assert fake.binds == [("", 0)], (
         "when setting the multicast interface fails, bind falls back to the wildcard address"
+    )
 
 
 def test_ssdp_msearch_binds_to_iface_when_multicast_ok(monkeypatch):
@@ -194,8 +206,9 @@ def test_ssdp_msearch_collects_replies_until_deadline(monkeypatch):
     seq = iter([0.0, 1.0, 2.0, 3.0, 100.0, 100.0, 100.0])
     monkeypatch.setattr(discovery.time, "monotonic", lambda: next(seq))
     out = discovery.ssdp_msearch("198.51.100.10", ["ssdp:all"], timeout=10.0)
-    assert out == [("198.51.100.20", b"resp-one"), ("198.51.100.21", b"resp-two")], \
+    assert out == [("198.51.100.20", b"resp-one"), ("198.51.100.21", b"resp-two")], (
         "collects every reply until the deadline; a mid-loop timeout is skipped, not fatal"
+    )
 
 
 # --- mdns_browse ----------------------------------------------------------
@@ -232,12 +245,20 @@ def fake_zeroconf(monkeypatch):
             state["browsers"].append(self)
             for name in state["discovered"]:
                 for h in handlers:
-                    h(zeroconf=zc, service_type=service_type, name=name,
-                      state_change=ServiceStateChange.Added)
+                    h(
+                        zeroconf=zc,
+                        service_type=service_type,
+                        name=name,
+                        state_change=ServiceStateChange.Added,
+                    )
             for name in state["updated"]:
                 for h in handlers:
-                    h(zeroconf=zc, service_type=service_type, name=name,
-                      state_change=ServiceStateChange.Updated)
+                    h(
+                        zeroconf=zc,
+                        service_type=service_type,
+                        name=name,
+                        state_change=ServiceStateChange.Updated,
+                    )
 
         async def async_cancel(self):
             self.cancelled = True
@@ -270,9 +291,9 @@ async def test_mdns_browse_dedupes_and_filters_ipv4(fake_zeroconf):
     fake_zeroconf["discovered"] = [
         "Shelly-A._http._tcp.local.",
         "Shelly-B._http._tcp.local.",
-        "Shelly-Dup._http._tcp.local.",   # same IPv4 as A -> deduped away
+        "Shelly-Dup._http._tcp.local.",  # same IPv4 as A -> deduped away
         "Shelly-Miss._http._tcp.local.",  # async_request False -> dropped
-        "Shelly-V6._http._tcp.local.",    # only IPv6 -> dropped (no IPv4)
+        "Shelly-V6._http._tcp.local.",  # only IPv6 -> dropped (no IPv4)
     ]
     fake_zeroconf["info"] = {
         "Shelly-A._http._tcp.local.": {"ok": True, "addrs": ["198.51.100.21"]},
@@ -282,8 +303,9 @@ async def test_mdns_browse_dedupes_and_filters_ipv4(fake_zeroconf):
         "Shelly-V6._http._tcp.local.": {"ok": True, "addrs": ["fe80::2"]},
     }
     out = await discovery.mdns_browse("_http._tcp.local.", seconds=0.0)
-    assert out == [("Shelly-A", "198.51.100.21"), ("Shelly-B", "198.51.100.22")], \
+    assert out == [("Shelly-A", "198.51.100.21"), ("Shelly-B", "198.51.100.22")], (
         "label is the leading name segment; IPv6 filtered, duplicate IP + resolve-miss dropped"
+    )
 
 
 async def test_mdns_browse_resolve_exception_is_skipped(fake_zeroconf):
@@ -293,8 +315,9 @@ async def test_mdns_browse_resolve_exception_is_skipped(fake_zeroconf):
         "Good._http._tcp.local.": {"ok": True, "addrs": ["198.51.100.30"]},
     }
     out = await discovery.mdns_browse("_http._tcp.local.", seconds=0.0)
-    assert out == [("Good", "198.51.100.30")], \
+    assert out == [("Good", "198.51.100.30")], (
         "a resolve that raises is best-effort skipped, never fatal to the whole scan"
+    )
 
 
 async def test_mdns_browse_ignores_non_added_events(fake_zeroconf):
@@ -318,11 +341,14 @@ def test_subnet_hosts_lists_every_host_once_in_order():
     assert hosts == ["192.168.20.1", "192.168.20.2", "10.0.0.4", "10.0.0.5"]
 
 
-@pytest.mark.parametrize("subnets, message", [
-    (["10.0.0.0/16"], "65536 addresses"),
-    (["192.168.0.0/22", "192.168.20.0/24"], "1280 addresses"),
-    (["192.168.1.0/24", "not-a-net"], "not a subnet: 'not-a-net'"),
-])
+@pytest.mark.parametrize(
+    "subnets, message",
+    [
+        (["10.0.0.0/16"], "65536 addresses"),
+        (["192.168.0.0/22", "192.168.20.0/24"], "1280 addresses"),
+        (["192.168.1.0/24", "not-a-net"], "not a subnet: 'not-a-net'"),
+    ],
+)
 def test_subnet_hosts_refuses_rather_than_cuts(subnets, message):
     """A /16 used to be cut to its first 1024 addresses and the rest never scanned,
     with "found none" for everything past the cut."""
@@ -348,5 +374,9 @@ async def test_probe_hosts_keeps_the_answers_in_host_order_within_the_limit():
         return ip if ip.endswith(("3", "7")) else None
 
     hosts = discovery.subnet_hosts(["10.0.0.0/28"])
-    assert await discovery.probe_hosts(hosts, probe, concurrency=4) == ["10.0.0.3", "10.0.0.7", "10.0.0.13"]
+    assert await discovery.probe_hosts(hosts, probe, concurrency=4) == [
+        "10.0.0.3",
+        "10.0.0.7",
+        "10.0.0.13",
+    ]
     assert peak == 4

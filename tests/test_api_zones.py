@@ -7,6 +7,7 @@ Runs in the api image (dida_api + httpx); the runner supplies the ephemeral
 Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import dida_api.app as appmod
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from home_core.auth import hash_password
@@ -27,7 +28,8 @@ async def test_zones_crud():
     await pool.execute("DELETE FROM zones WHERE name LIKE 'zztest_zone%'")
     await pool.execute("DELETE FROM users WHERE username = 'zoneadmin'")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('zoneadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('zoneadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
 
     appmod.app.state.pool = pool
@@ -39,7 +41,13 @@ async def test_zones_crud():
         assert r.status_code == 200, "admin login"
 
         # create → 201, echoes the full zone row
-        body = {"name": "zztest_zone1", "latitude": 43.5, "longitude": 16.25, "radius_m": 50, "is_home": False}
+        body = {
+            "name": "zztest_zone1",
+            "latitude": 43.5,
+            "longitude": 16.25,
+            "radius_m": 50,
+            "is_home": False,
+        }
         r = await c.post("/zones", json=body)
         assert r.status_code == 201, "admin creates a zone"
         z1 = r.json()
@@ -51,15 +59,21 @@ async def test_zones_crud():
         # list contains the new zone (round-trip)
         r = await c.get("/zones")
         assert r.status_code == 200
-        assert any(z["id"] == zid1 and z["name"] == "zztest_zone1" for z in r.json()), "new zone appears in the list"
+        assert any(z["id"] == zid1 and z["name"] == "zztest_zone1" for z in r.json()), (
+            "new zone appears in the list"
+        )
 
         # patch: rename + resize → 200, reflected on GET
         r = await c.patch(f"/zones/{zid1}", json={"name": "zztest_zone1_renamed", "radius_m": 250})
         assert r.status_code == 200
-        assert r.json()["name"] == "zztest_zone1_renamed" and r.json()["radius_m"] == 250, "patch echoes the update"
+        assert r.json()["name"] == "zztest_zone1_renamed" and r.json()["radius_m"] == 250, (
+            "patch echoes the update"
+        )
         r = await c.get("/zones")
         renamed = next(z for z in r.json() if z["id"] == zid1)
-        assert renamed["name"] == "zztest_zone1_renamed" and renamed["radius_m"] == 250, "patch persisted"
+        assert renamed["name"] == "zztest_zone1_renamed" and renamed["radius_m"] == 250, (
+            "patch persisted"
+        )
 
         # patch with an empty body → 400
         r = await c.patch(f"/zones/{zid1}", json={})
@@ -76,7 +90,9 @@ async def test_zones_crud():
 
         body2 = {"name": "zztest_zone2", "latitude": 44.0, "longitude": 15.0, "is_home": True}
         r = await c.post("/zones", json=body2)
-        assert r.status_code == 201 and r.json()["is_home"] is True, "zone2 created as the new home zone"
+        assert r.status_code == 201 and r.json()["is_home"] is True, (
+            "zone2 created as the new home zone"
+        )
         zid2 = r.json()["id"]
         assert r.json()["radius_m"] == 100, "radius_m defaults to 100 when omitted"
 
@@ -99,7 +115,9 @@ async def test_zones_crud():
 
         # deleting an already-gone zone is a no-op 204 (the route has no existence check)
         r = await c.delete(f"/zones/{zid1}")
-        assert r.status_code == 204, "deleting a non-existent zone is still 204 (unconditional DELETE)"
+        assert r.status_code == 204, (
+            "deleting a non-existent zone is still 204 (unconditional DELETE)"
+        )
 
     await pool.execute("DELETE FROM zones WHERE name LIKE 'zztest_zone%'")
     await pool.execute("DELETE FROM users WHERE username = 'zoneadmin'")

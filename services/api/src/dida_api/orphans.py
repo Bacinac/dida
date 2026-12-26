@@ -42,6 +42,7 @@ router = APIRouter(tags=["system"])
 # working automation as broken.
 API_RELAYS = frozenset({radio_tuner.TUNER})
 
+
 async def known_entity_ids(pool) -> set[str]:
     """Everything a reference is allowed to point at."""
     known = set(API_RELAYS)
@@ -66,12 +67,19 @@ async def find_orphans(pool) -> list[dict]:
             report(table, row["id"], row["name"], entity_references(row["body"]))
 
     for row in await pool.fetch(f"SELECT id, name, {', '.join(AREA_REFERENCES)} FROM areas"):  # noqa: S608
-        report("areas", row["id"], row["name"], set().union(
-            *(path_references(row[col], paths) for col, paths in AREA_REFERENCES.items())))
+        report(
+            "areas",
+            row["id"],
+            row["name"],
+            set().union(
+                *(path_references(row[col], paths) for col, paths in AREA_REFERENCES.items())
+            ),
+        )
 
     for row in await pool.fetch(
-            "SELECT key, value FROM app_settings WHERE key = ANY($1::text[])",
-            [key for key, paths in SETTING_REFERENCES.items() if paths]):
+        "SELECT key, value FROM app_settings WHERE key = ANY($1::text[])",
+        [key for key, paths in SETTING_REFERENCES.items() if paths],
+    ):
         report("settings", row["key"], row["key"], setting_references(row["key"], row["value"]))
 
     return out

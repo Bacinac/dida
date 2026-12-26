@@ -97,7 +97,7 @@ def _entries(raw: str | None) -> list[dict]:
         return []
     try:
         arr = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         return []
     return [d for d in arr if isinstance(d, dict)] if isinstance(arr, list) else []
 
@@ -119,8 +119,11 @@ def parse_sites(raw: str | None) -> list[BabaSite]:
 
 def incomplete_sites(raw: str | None) -> list[str]:
     """Names of stored locations that `parse_sites` drops for want of a NATS URL."""
-    return [str(d.get("name") or d.get("api_url") or "?")
-            for d in _entries(raw) if not str(d.get("nats_url", "")).strip()]
+    return [
+        str(d.get("name") or d.get("api_url") or "?")
+        for d in _entries(raw)
+        if not str(d.get("nats_url", "")).strip()
+    ]
 
 
 def site_of(sites: list[BabaSite], name: str) -> BabaSite | None:

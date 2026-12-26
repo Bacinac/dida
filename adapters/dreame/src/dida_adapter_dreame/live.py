@@ -20,9 +20,9 @@ import struct
 import zlib
 from dataclasses import dataclass, field
 
-MAP_PROPERTY = (6, 1)          # the live map frame
+MAP_PROPERTY = (6, 1)  # the live map frame
 _TRACK_POINT = re.compile(r"([-\d]+),([-\d]+)")
-_MAX_TRACK = 2000              # points; a long job is a few hundred
+_MAX_TRACK = 2000  # points; a long job is a few hundred
 
 
 @dataclass
@@ -70,7 +70,7 @@ def apply_frame(live: Live, payload: bytes) -> bool:
         body = json.loads(payload)
         data = body.get("data") if isinstance(body, dict) else None
         params = (data.get("params") if isinstance(data, dict) else None) or []
-    except (json.JSONDecodeError, TypeError, AttributeError):
+    except json.JSONDecodeError, TypeError, AttributeError:
         return False
 
     changed = False
@@ -85,7 +85,7 @@ def apply_frame(live: Live, payload: bytes) -> bool:
             continue
         try:
             raw = zlib.decompress(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
-        except (ValueError, zlib.error):
+        except ValueError, zlib.error:
             continue
         if len(raw) < 27:
             continue
@@ -98,10 +98,10 @@ def apply_frame(live: Live, payload: bytes) -> bool:
         live.charger = (i16(11), i16(13))
         width, height = i16(19), i16(21)
 
-        tail = raw[27 + max(0, width) * max(0, height):]
+        tail = raw[27 + max(0, width) * max(0, height) :]
         try:
             text = tail.decode("utf-8", "replace")
-            extra = json.loads(text[text.index("{"):text.rindex("}") + 1])
+            extra = json.loads(text[text.index("{") : text.rindex("}") + 1])
         except ValueError:
             extra = {}
         live.at_ms = int(extra.get("timestamp_ms") or live.at_ms)
@@ -114,6 +114,6 @@ def apply_frame(live: Live, payload: bytes) -> bool:
             if not live.track or live.track[-1] != point:
                 live.track.append(point)
         if len(live.track) > _MAX_TRACK:
-            del live.track[:len(live.track) - _MAX_TRACK]
+            del live.track[: len(live.track) - _MAX_TRACK]
         changed = True
     return changed

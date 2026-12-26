@@ -39,7 +39,7 @@ async def test_an_unreachable_verdict_carries_its_reason():
 
 
 async def test_a_reachable_verdict_never_carries_a_detail():
-    """"reachable" plus a leftover reason reads as a half-failure. The helper drops
+    """ "reachable" plus a leftover reason reads as a half-failure. The helper drops
     the detail on the reachable side so the two can't contradict."""
     bus = _Bus()
     await set_reachable(bus, "n", "esphome", True, detail="was: MQTT offline")

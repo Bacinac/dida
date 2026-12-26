@@ -29,7 +29,11 @@ async def journal_connection(manager: NetManager, stop: asyncio.Event) -> None:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            log.warning("journal connection failed (%s); retrying without blocking network management", exc, exc_info=True)
+            log.warning(
+                "journal connection failed (%s); retrying without blocking network management",
+                exc,
+                exc_info=True,
+            )
         finally:
             manager.set_journal_bus(None)
             if handler is not None:

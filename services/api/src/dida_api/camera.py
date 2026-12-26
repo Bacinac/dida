@@ -72,7 +72,9 @@ def _within(url: str, base: str) -> bool:
     return not any(seg in (".", "..") for seg in unquote(urlsplit(url).path).split("/"))
 
 
-async def _allowed_bases(pool, entity_id: str, desc: dict, *, refresh: bool = False) -> tuple[str, ...]:
+async def _allowed_bases(
+    pool, entity_id: str, desc: dict, *, refresh: bool = False
+) -> tuple[str, ...]:
     """Where this camera's pixels and archive may be fetched from: the bases the
     admin configured for the location its descriptor names, in the adapter that
     owns the entity. Nothing else — a descriptor is a bus message, and a bus
@@ -95,8 +97,11 @@ async def _confine(pool, entity_id: str, desc: dict) -> dict:
     either a misconfiguration or someone else's message. The config is re-read
     once before refusing, so a location added a moment ago is not refused for a
     minute."""
-    urls = {k: v for k, v in desc.items()
-            if isinstance(v, str) and v.startswith(("http://", "https://"))}
+    urls = {
+        k: v
+        for k, v in desc.items()
+        if isinstance(v, str) and v.startswith(("http://", "https://"))
+    }
     if not urls:
         return desc
     bases = await _allowed_bases(pool, entity_id, desc)
@@ -104,8 +109,11 @@ async def _confine(pool, entity_id: str, desc: dict) -> dict:
         bases = await _allowed_bases(pool, entity_id, desc, refresh=True)
     refused = [k for k, u in urls.items() if not any(_within(u, b) for b in bases)]
     if refused:
-        log.warning("camera %s: %s outside its location's configured hosts — not proxied",
-                    entity_id, ", ".join(sorted(refused)))
+        log.warning(
+            "camera %s: %s outside its location's configured hosts — not proxied",
+            entity_id,
+            ", ".join(sorted(refused)),
+        )
     return {k: v for k, v in desc.items() if k not in refused}
 
 
@@ -118,7 +126,7 @@ async def _load_descriptor(pool, entity_id: str) -> dict | None:
         return None
     try:
         desc = json.loads(row)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return None
     return await _confine(pool, entity_id, desc) if isinstance(desc, dict) else None
 
@@ -276,11 +284,11 @@ async def get_layout(request: Request, _user: AuthUser = Depends(current_user)) 
     spans_row = await pool.fetchval("SELECT value FROM app_settings WHERE key = 'camera_spans'")
     try:
         order = json.loads(row) if row else []
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         order = []
     try:
         spans = json.loads(spans_row) if spans_row else {}
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         spans = {}
     return {
         "order": order if isinstance(order, list) else [],
@@ -460,8 +468,11 @@ async def serve_snapshot(name: str) -> Response:
     if time.time() - st.st_mtime > _SNAP_TTL_S:
         path.unlink(missing_ok=True)
         raise Refusal(404, "camera.no_frame")
-    return Response(content=path.read_bytes(), media_type="image/jpeg",
-                    headers={"cache-control": "private, max-age=3600"})
+    return Response(
+        content=path.read_bytes(),
+        media_type="image/jpeg",
+        headers={"cache-control": "private, max-age=3600"},
+    )
 
 
 def _next_frame_url(url: str, after: int, wait: float) -> str:
@@ -470,7 +481,9 @@ def _next_frame_url(url: str, after: int, wait: float) -> str:
 
 @router.get("/camera/{entity_id}/snapshot")
 async def camera_snapshot(
-    entity_id: str, request: Request, user: AuthUser = Depends(current_user),
+    entity_id: str,
+    request: Request,
+    user: AuthUser = Depends(current_user),
     w: int | None = Query(None, ge=160, le=1920),
     after: int | None = Query(None, ge=-1),
     wait: float = Query(0.0, ge=0.0, le=_WAIT_MAX_S),
@@ -510,8 +523,9 @@ async def camera_snapshot(
     headers.update({k: r.headers[k] for k in _FRAME_HEADERS if k in r.headers})
     if r.status_code == 204:
         return Response(status_code=204, headers=headers)
-    return Response(content=r.content, media_type=r.headers.get("content-type", "image/jpeg"),
-                    headers=headers)
+    return Response(
+        content=r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers=headers
+    )
 
 
 # An identity in the archive (BABA's global_id, the tail of a DIDA person entity
@@ -520,8 +534,9 @@ _IDENTITY_RE = re.compile(r"^[0-9a-fA-F-]{32,36}$")
 EventKind = Literal["", "person", "vehicle", "animal"]
 
 
-def _baba_event_params(desc: dict, labels: list[str], person: str, since: float | None,
-                       until: float | None, limit: int) -> list[tuple[str, str | int]]:
+def _baba_event_params(
+    desc: dict, labels: list[str], person: str, since: float | None, until: float | None, limit: int
+) -> list[tuple[str, str | int]]:
     """Visits, as BABA's own Activity feed shows them: tracks of one thing
     clustered, each with its crop, class, identity and recording window."""
     params: list[tuple[str, str | int]] = [("camera_id", desc["baba_id"]), ("limit", limit)]
@@ -535,8 +550,9 @@ def _baba_event_params(desc: dict, labels: list[str], person: str, since: float 
     return params
 
 
-def _frigate_event_params(desc: dict, labels: list[str], person: str, since: float | None,
-                          until: float | None, limit: int) -> list[tuple[str, str | int | float]]:
+def _frigate_event_params(
+    desc: dict, labels: list[str], person: str, since: float | None, until: float | None, limit: int
+) -> list[tuple[str, str | int | float]]:
     params: list[tuple[str, str | int | float]] = [("camera", desc["stream"]), ("limit", limit)]
     if labels:
         params.append(("labels", ",".join(labels)))
@@ -549,9 +565,13 @@ def _frigate_event_params(desc: dict, labels: list[str], person: str, since: flo
 
 @router.get("/camera/{entity_id}/events")
 async def camera_events(
-    entity_id: str, request: Request, user: AuthUser = Depends(current_user),
-    kind: EventKind = "", person: str = "",
-    since: float | None = Query(None, ge=0), until: float | None = Query(None, ge=0),
+    entity_id: str,
+    request: Request,
+    user: AuthUser = Depends(current_user),
+    kind: EventKind = "",
+    person: str = "",
+    since: float | None = Query(None, ge=0),
+    until: float | None = Query(None, ge=0),
     limit: int = Query(60, ge=1, le=200),
 ) -> dict:
     """Recorded detections of a camera, newest first, in an epoch window — the
@@ -572,7 +592,8 @@ async def camera_events(
         raise Refusal(400, "camera.no_identities")
     labels = sorted(KINDS[kind]) if kind else []
     params = (_baba_event_params if baba else _frigate_event_params)(
-        desc, labels, person, since, until, limit)
+        desc, labels, person, since, until, limit
+    )
     pool = request.app.state.pool
     headers = await _auth_headers(desc, base, pool)
     async with httpx.AsyncClient(timeout=httpx.Timeout(8.0)) as client:
@@ -593,8 +614,17 @@ async def camera_events(
         raise Refusal(502, "camera.source_unavailable") from None
     if baba:
         return {"events": _map_baba_sightings(raw, desc)}
-    keep = ("id", "camera", "label", "sub_label", "start_time", "end_time",
-            "has_snapshot", "has_clip", "top_score")
+    keep = (
+        "id",
+        "camera",
+        "label",
+        "sub_label",
+        "start_time",
+        "end_time",
+        "has_snapshot",
+        "has_clip",
+        "top_score",
+    )
     events = [
         {k: e[k] for k in keep if k in e}
         for e in (raw if isinstance(raw, list) else [])
@@ -639,30 +669,35 @@ def _map_baba_sightings(raw: object, desc: dict) -> list[dict]:
         end = _iso_epoch(rec.get("end_at")) or _iso_epoch(e.get("ended_at")) or start
         thumb = _thumb_name(e.get("thumbnail_path"))
         who = e.get("identity") if isinstance(e.get("identity"), dict) else {}
-        out.append({
-            "id": str(e["id"]),
-            "camera": desc.get("stream"),
-            "label": str(e.get("class_name") or ""),
-            "sub_label": str(who.get("name") or "") or None,
-            "start_time": start,
-            "end_time": end,
-            "has_snapshot": bool(thumb),
-            "thumb": thumb,
-            "has_clip": bool(rec),
-            "clip_start": (start - 3.0) if rec else None,
-            # Capped: a long-lived visit (a car parked in view for 35 minutes)
-            # would otherwise ask for its WHOLE span, trip the /clip window clamp
-            # and play nothing at all. The evidence is the beginning — the moment
-            # the thing arrived — so the clip is the first two minutes, not none.
-            "clip_end": min(end + 2.0, start - 3.0 + _CLIP_CAP_S) if rec else None,
-        })
+        out.append(
+            {
+                "id": str(e["id"]),
+                "camera": desc.get("stream"),
+                "label": str(e.get("class_name") or ""),
+                "sub_label": str(who.get("name") or "") or None,
+                "start_time": start,
+                "end_time": end,
+                "has_snapshot": bool(thumb),
+                "thumb": thumb,
+                "has_clip": bool(rec),
+                "clip_start": (start - 3.0) if rec else None,
+                # Capped: a long-lived visit (a car parked in view for 35 minutes)
+                # would otherwise ask for its WHOLE span, trip the /clip window clamp
+                # and play nothing at all. The evidence is the beginning — the moment
+                # the thing arrived — so the clip is the first two minutes, not none.
+                "clip_end": min(end + 2.0, start - 3.0 + _CLIP_CAP_S) if rec else None,
+            }
+        )
     return out
 
 
 @router.get("/camera/{entity_id}/event/{event_id}/snapshot")
 async def camera_event_snapshot(
-    entity_id: str, event_id: str, request: Request,
-    user: AuthUser = Depends(current_user), thumb: bool = False,
+    entity_id: str,
+    event_id: str,
+    request: Request,
+    user: AuthUser = Depends(current_user),
+    thumb: bool = False,
 ) -> Response:
     """A recorded event's frame — the image that tripped the detection. `thumb=1`
     proxies Frigate's tiny thumbnail (~5 KB, for the filmstrip); otherwise the full
@@ -677,8 +712,12 @@ async def camera_event_snapshot(
     if not base:
         raise Refusal(404, "camera.no_events")
     variant = "thumbnail.jpg" if thumb else "snapshot.jpg"
-    return await _proxy_image(desc, f"{base}/{event_id}/{variant}", request.app.state.pool,
-                              timeout_s=8.0 if thumb else 20.0)
+    return await _proxy_image(
+        desc,
+        f"{base}/{event_id}/{variant}",
+        request.app.state.pool,
+        timeout_s=8.0 if thumb else 20.0,
+    )
 
 
 @router.get("/camera/{entity_id}/thumb/{name}")
@@ -701,7 +740,10 @@ async def camera_thumb(
 
 @router.get("/camera/{entity_id}/clip")
 async def camera_clip(
-    entity_id: str, request: Request, start: float, end: float,
+    entity_id: str,
+    request: Request,
+    start: float,
+    end: float,
     user: AuthUser = Depends(current_user),
 ) -> StreamingResponse:
     """A recorded clip for an absolute time window — the moving evidence behind an
@@ -731,7 +773,9 @@ async def camera_clip(
             if rng:
                 headers["range"] = rng
             upstream = await client.send(
-                client.build_request("GET", base, params={"start": start, "end": end}, headers=headers),
+                client.build_request(
+                    "GET", base, params={"start": start, "end": end}, headers=headers
+                ),
                 stream=True,
             )
     except Exception:
@@ -752,7 +796,8 @@ async def camera_clip(
             await client.aclose()
 
     passthrough = {
-        k: v for k, v in upstream.headers.items()
+        k: v
+        for k, v in upstream.headers.items()
         if k.lower() in ("content-type", "content-length", "content-range", "accept-ranges")
     }
     passthrough["cache-control"] = "no-store"
@@ -787,7 +832,9 @@ async def stream_mp4(pool, desc: dict, url: str) -> StreamingResponse:
         if upstream.status_code in (401, 403) and desc.get("auth"):
             await upstream.aclose()
             headers = await _auth_headers(desc, url, pool, refresh=True)
-            upstream = await client.send(client.build_request("GET", url, headers=headers), stream=True)
+            upstream = await client.send(
+                client.build_request("GET", url, headers=headers), stream=True
+            )
     except Exception:
         log.warning("camera: mp4 stream failed", exc_info=True)
         await client.aclose()

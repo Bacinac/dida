@@ -29,19 +29,25 @@ class AreaIn(BaseModel):
 
 class EntityPatch(BaseModel):
     area_id: int | None = None
-    label: str | None = Field(default=None, max_length=128)  # user name override (null → adapter name)
+    label: str | None = Field(
+        default=None, max_length=128
+    )  # user name override (null → adapter name)
     device_type: str | None = None  # canonical DIDA type for this entity/gang (DIDA's truth)
     exposed: bool | None = None
-    voice_exposed: bool | None = None      # push this entity to the voice assistant (Google/Matter)
-    hidden_caps: list[str] | None = None   # capabilities the user hid from Devices
+    voice_exposed: bool | None = None  # push this entity to the voice assistant (Google/Matter)
+    hidden_caps: list[str] | None = None  # capabilities the user hid from Devices
     fp_floor: str | None = Field(default=None, max_length=32)
     fp_x: float | None = None
     fp_y: float | None = None
-    fp_motion_floor: str | None = Field(default=None, max_length=32)  # motion marker, placed apart from the value label
+    fp_motion_floor: str | None = Field(
+        default=None, max_length=32
+    )  # motion marker, placed apart from the value label
     fp_motion_x: float | None = None
     fp_motion_y: float | None = None
-    fp_glow: dict | None = None            # floor-plan illumination override ({r} radius), null → area fallback
-    fp_style: dict | None = None           # floor-plan marker style ({icon, scale}), null → auto
+    fp_glow: dict | None = (
+        None  # floor-plan illumination override ({r} radius), null → area fallback
+    )
+    fp_style: dict | None = None  # floor-plan marker style ({icon, scale}), null → auto
 
 
 class AreaPatch(BaseModel):
@@ -50,9 +56,9 @@ class AreaPatch(BaseModel):
     fp_floor: str | None = Field(default=None, max_length=32)
     fp_x: float | None = None
     fp_y: float | None = None
-    fp_poly: list | None = None            # floor-plan room polygon [[x,y],…] (% coords)
-    sensor_config: dict | None = None      # room sensor-label config {hidden, excluded, primary}
-    media_config: dict | None = None       # room media-source registry {sources:[…]} (MediaHub)
+    fp_poly: list | None = None  # floor-plan room polygon [[x,y],…] (% coords)
+    sensor_config: dict | None = None  # room sensor-label config {hidden, excluded, primary}
+    media_config: dict | None = None  # room media-source registry {sources:[…]} (MediaHub)
 
 
 @router.get("/entities")
@@ -78,8 +84,9 @@ async def entities(request: Request, user: AuthUser = Depends(current_user)) -> 
 
 
 @router.get("/entities/{entity_id:path}/detail")
-async def entity_detail(entity_id: str, request: Request,
-                        user: AuthUser = Depends(current_user)) -> dict:
+async def entity_detail(
+    entity_id: str, request: Request, user: AuthUser = Depends(current_user)
+) -> dict:
     """Everything about ONE entity, in one call — the backend half of "click a
     device and see all of it".
 
@@ -98,27 +105,37 @@ async def entity_detail(entity_id: str, request: Request,
     row = await pool.fetchrow(
         "SELECT entity_id, name, label, adapter, device_type, area_id, diagnostic, category, "
         "       exposed, voice_exposed, voice_effective, hidden_caps, device_key, capabilities, fp_style, "
-        "       last_seen FROM entities WHERE entity_id = $1", entity_id)
+        "       last_seen FROM entities WHERE entity_id = $1",
+        entity_id,
+    )
     if row is None:
         raise Refusal(404, "entity.not_found")
     detail: dict = dict(row)
 
     # Live values, with age — a stale reading is a fact about the device, so the
     # surface can grey it out instead of showing a number that stopped being true.
-    detail["state"] = [dict(r) for r in await pool.fetch(
-        "SELECT capability, value, unit, updated_at, changed_at, "
-        "       EXTRACT(EPOCH FROM (now() - updated_at))::int AS age_s "
-        "FROM current_state WHERE entity_id = $1 ORDER BY capability", entity_id)]
+    detail["state"] = [
+        dict(r)
+        for r in await pool.fetch(
+            "SELECT capability, value, unit, updated_at, changed_at, "
+            "       EXTRACT(EPOCH FROM (now() - updated_at))::int AS age_s "
+            "FROM current_state WHERE entity_id = $1 ORDER BY capability",
+            entity_id,
+        )
+    ]
 
     # The rest of the physical device. A TRV is nine entities; knowing which ones
     # are siblings is what turns a list of ids back into one thing.
     hidden = await hidden_for(pool, user)
     if row["device_key"]:
         sibs = [
-            dict(r) for r in await pool.fetch(
+            dict(r)
+            for r in await pool.fetch(
                 "SELECT entity_id, name, label, category, diagnostic FROM entities "
                 "WHERE device_key = $1 AND entity_id <> $2 ORDER BY entity_id",
-                row["device_key"], entity_id)
+                row["device_key"],
+                entity_id,
+            )
             if r["entity_id"] not in hidden
         ]
         # …and their VALUES. A device is often several entities (a meter is five:
@@ -133,7 +150,8 @@ async def entity_detail(entity_id: str, request: Request,
             [s["entity_id"] for s in sibs],
         ):
             by_entity.setdefault(r["entity_id"], []).append(
-                {k: v for k, v in dict(r).items() if k != "entity_id"})
+                {k: v for k, v in dict(r).items() if k != "entity_id"}
+            )
         for sib in sibs:
             sib["state"] = by_entity.get(sib["entity_id"], [])
         detail["siblings"] = sibs
@@ -144,9 +162,14 @@ async def entity_detail(entity_id: str, request: Request,
     # jsonb and the shape varies by layer (typed vs Starlark), so match on the id
     # appearing anywhere in the definition rather than teaching this route the
     # whole rule grammar. Cheap: a house has tens of rules, not thousands.
-    detail["automations"] = [dict(r) for r in await pool.fetch(
-        "SELECT id, name, enabled, last_triggered_at FROM automations "
-        "WHERE definition::text LIKE '%' || $1 || '%' ORDER BY name", entity_id)]
+    detail["automations"] = [
+        dict(r)
+        for r in await pool.fetch(
+            "SELECT id, name, enabled, last_triggered_at FROM automations "
+            "WHERE definition::text LIKE '%' || $1 || '%' ORDER BY name",
+            entity_id,
+        )
+    ]
 
     # Who recently told it what. ADMIN ONLY, matching /history/commands: `source`
     # names the person or rule behind each command, so showing it to a non-admin
@@ -180,11 +203,22 @@ async def entity_detail(entity_id: str, request: Request,
                 # bridge that died under it, which is the question it exists for.
                 "       OR (entity_id = '' AND device_key = '' AND source = {src:String})) "
                 "  AND ts > now() - toIntervalHour(168) ORDER BY ts DESC LIMIT 50",
-                parameters={"ids": ids, "dk": row["device_key"] or "",
-                            "src": f"adapter:{row['adapter']}"})
+                parameters={
+                    "ids": ids,
+                    "dk": row["device_key"] or "",
+                    "src": f"adapter:{row['adapter']}",
+                },
+            )
             detail["events"] = [
-                {"ms": r[0], "entity_id": r[1], "source": r[2], "kind": r[3],
-                 "severity": r[4], "message": r[5], "data": r[6]}
+                {
+                    "ms": r[0],
+                    "entity_id": r[1],
+                    "source": r[2],
+                    "kind": r[3],
+                    "severity": r[4],
+                    "message": r[5],
+                    "data": r[6],
+                }
                 for r in res.result_rows
             ]
         except Exception:
@@ -199,7 +233,8 @@ async def entity_detail(entity_id: str, request: Request,
                 "SELECT toUnixTimestamp64Milli(ts) AS ms, capability, command, source, args "
                 "FROM command_history WHERE entity_id = {e:String} "
                 "  AND ts > now() - toIntervalHour(168) ORDER BY ts DESC LIMIT 20",
-                parameters={"e": entity_id})
+                parameters={"e": entity_id},
+            )
             detail["commands"] = [
                 {"ms": r[0], "capability": r[1], "command": r[2], "source": r[3], "args": r[4]}
                 for r in res.result_rows
@@ -213,8 +248,9 @@ async def entity_detail(entity_id: str, request: Request,
 
 
 @router.get("/entities/{entity_id:path}/stats")
-async def entity_stats_route(entity_id: str, request: Request, days: int = 30,
-                             user: AuthUser = Depends(current_user)) -> dict:
+async def entity_stats_route(
+    entity_id: str, request: Request, days: int = 30, user: AuthUser = Depends(current_user)
+) -> dict:
     """How much and how often — kWh drawn, hours on, cycles — over `days`.
 
     Same visibility rule as the rest of the panel: an entity this user may not see
@@ -235,8 +271,9 @@ async def entity_stats_route(entity_id: str, request: Request, days: int = 30,
 
 
 @router.patch("/entities/{entity_id:path}")
-async def patch_entity(entity_id: str, body: EntityPatch, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> dict:
+async def patch_entity(
+    entity_id: str, body: EntityPatch, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Assign an entity to a room, rename it, set its canonical type, or place it."""
     fields = body.model_dump(exclude_unset=True)
     if not fields:
@@ -250,7 +287,8 @@ async def patch_entity(entity_id: str, body: EntityPatch, request: Request,
         f"UPDATE entities SET {sets} WHERE entity_id = $1 "  # noqa: S608
         "RETURNING entity_id, name, label, adapter, device_type, area_id, exposed, voice_exposed, voice_effective, "
         "          hidden_caps, fp_floor, fp_x, fp_y, fp_motion_floor, fp_motion_x, fp_motion_y, fp_glow, fp_style",
-        entity_id, *fields.values(),
+        entity_id,
+        *fields.values(),
     )
     if row is None:
         raise Refusal(404, "entity.not_found")
@@ -272,37 +310,60 @@ async def list_areas(request: Request, _user: AuthUser = Depends(current_user)) 
     area_ids = set(visible.values())
     occupied = {r["area_id"] for r in registry}
     scoped = await page_allowed_ids(pool, _user) is not None
-    hidden_areas = {r["ref"] for r in await pool.fetch(
-        "SELECT ref FROM user_access_rules WHERE user_id = $1 AND kind = 'view' AND scope = 'area'", _user.id)}
+    hidden_areas = {
+        r["ref"]
+        for r in await pool.fetch(
+            "SELECT ref FROM user_access_rules WHERE user_id = $1 AND kind = 'view' AND scope = 'area'",
+            _user.id,
+        )
+    }
     result = []
     for row in rows:
-        if str(row["id"]) in hidden_areas or (row["id"] not in area_ids and (scoped or row["id"] in occupied)):
+        if str(row["id"]) in hidden_areas or (
+            row["id"] not in area_ids and (scoped or row["id"] in occupied)
+        ):
             continue
         area = dict(row)
         if not can_see_page(_user, "floorplan"):
             for key in ("fp_floor", "fp_x", "fp_y", "fp_poly", "sensor_config"):
                 area[key] = None
         elif isinstance(area["sensor_config"], dict):
-            cfg = {key: value for key, value in area["sensor_config"].items()
-                   if key in {"hidden", "excluded", "included", "order", "off"}}
+            cfg = {
+                key: value
+                for key, value in area["sensor_config"].items()
+                if key in {"hidden", "excluded", "included", "order", "off"}
+            }
             for key in ("excluded", "included"):
                 if isinstance(cfg.get(key), list):
-                    cfg[key] = [ref for ref in cfg[key] if isinstance(ref, str) and ref.rsplit(":", 1)[0] in visible]
+                    cfg[key] = [
+                        ref
+                        for ref in cfg[key]
+                        if isinstance(ref, str) and ref.rsplit(":", 1)[0] in visible
+                    ]
             area["sensor_config"] = cfg
         if not can_see_page(_user, "floorplan", "media"):
             area["media_config"] = None
         elif isinstance(area["media_config"], dict):
             sources = area["media_config"].get("sources", [])
-            area["media_config"] = {"sources": [s for s in sources if isinstance(s, dict) and all(
-                not s.get(key) or s[key] in visible
-                for key in ("remote", "avr", "nowplaying", "player", "zone"))]}
+            area["media_config"] = {
+                "sources": [
+                    s
+                    for s in sources
+                    if isinstance(s, dict)
+                    and all(
+                        not s.get(key) or s[key] in visible
+                        for key in ("remote", "avr", "nowplaying", "player", "zone")
+                    )
+                ]
+            }
         result.append(area)
     return result
 
 
 @router.patch("/areas/{area_id}")
-async def patch_area(area_id: int, body: AreaPatch, request: Request,
-                     _admin: AuthUser = Depends(require_admin)) -> dict:
+async def patch_area(
+    area_id: int, body: AreaPatch, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     """Rename, retype (kind), place, and/or trace an area (room) on the floorplan.
     fp_poly is jsonb — asyncpg's codec encodes the list from the column type."""
     fields = body.model_dump(exclude_unset=True)
@@ -312,7 +373,8 @@ async def patch_area(area_id: int, body: AreaPatch, request: Request,
     row = await request.app.state.pool.fetchrow(
         f"UPDATE areas SET {sets} WHERE id = $1 "  # noqa: S608
         "RETURNING id, name, kind, fp_floor, fp_x, fp_y, fp_poly, sensor_config, media_config",
-        area_id, *fields.values(),
+        area_id,
+        *fields.values(),
     )
     if row is None:
         raise Refusal(404, "area.not_found")
@@ -320,16 +382,21 @@ async def patch_area(area_id: int, body: AreaPatch, request: Request,
 
 
 @router.post("/areas", status_code=201)
-async def create_area(body: AreaIn, request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def create_area(
+    body: AreaIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     # Manually-created rooms carry a user name; kind is optional (set later).
     row = await request.app.state.pool.fetchrow(
-        "INSERT INTO areas (name) VALUES ($1) RETURNING id, name, kind", body.name.strip(),
+        "INSERT INTO areas (name) VALUES ($1) RETURNING id, name, kind",
+        body.name.strip(),
     )
     return dict(row)
 
 
 @router.delete("/areas/{area_id}", status_code=204)
-async def delete_area(area_id: int, request: Request, _admin: AuthUser = Depends(require_admin)) -> None:
+async def delete_area(
+    area_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> None:
     # entities.area_id is ON DELETE SET NULL, so members just become unassigned.
     await request.app.state.pool.execute("DELETE FROM areas WHERE id = $1", area_id)
 
@@ -338,14 +405,27 @@ async def delete_area(area_id: int, request: Request, _admin: AuthUser = Depends
 # `kind` is translated in the UI (room.kind.*); `name` is set only for rooms
 # that are proper names (the kids' rooms) rather than a type.
 _ROOM_KEYWORDS: list[tuple[str, str, str | None]] = [
-    ("ada", "bedroom", "Ada"), ("bea", "bedroom", "Bea"), ("cleo", "bedroom", "Cleo"),
-    ("bedroom", "bedroom", None), ("bathroom", "bathroom", None), ("kitchen", "kitchen", None),
-    ("living", "living", None), ("dining", "dining", None), ("toilet", "toilet", None),
-    ("downstairs", "downstairs", None), ("upstairs", "upstairs", None), ("midstairs", "stairs", None),
-    ("entrance", "entrance", None), ("backdoor", "backdoor", None), ("gate", "gate", None),
-    ("patio", "patio", None), ("outside", "outdoor", None), ("garage", "garage", None),
+    ("ada", "bedroom", "Ada"),
+    ("bea", "bedroom", "Bea"),
+    ("cleo", "bedroom", "Cleo"),
+    ("bedroom", "bedroom", None),
+    ("bathroom", "bathroom", None),
+    ("kitchen", "kitchen", None),
+    ("living", "living", None),
+    ("dining", "dining", None),
+    ("toilet", "toilet", None),
+    ("downstairs", "downstairs", None),
+    ("upstairs", "upstairs", None),
+    ("midstairs", "stairs", None),
+    ("entrance", "entrance", None),
+    ("backdoor", "backdoor", None),
+    ("gate", "gate", None),
+    ("patio", "patio", None),
+    ("outside", "outdoor", None),
+    ("garage", "garage", None),
     ("barrack", "utility", None),
-    ("fridge", "kitchen", None), ("dryer", "kitchen", None),
+    ("fridge", "kitchen", None),
+    ("dryer", "kitchen", None),
     # NB: functional groupings (irrigation / reflectors / appliances via plug/ups)
     # are deliberately NOT auto-roomed — they are device functions, not spaces, and
     # only cluttered the room list. Such devices stay unassigned for manual placing.
@@ -386,6 +466,8 @@ async def auto_assign_areas(request: Request, _admin: AuthUser = Depends(require
                 "INSERT INTO areas (name, kind) VALUES ($1, $2) RETURNING id", name, kind
             )
             cache[key] = area_id
-        await pool.execute("UPDATE entities SET area_id = $2 WHERE entity_id = $1", r["entity_id"], area_id)
+        await pool.execute(
+            "UPDATE entities SET area_id = $2 WHERE entity_id = $1", r["entity_id"], area_id
+        )
         assigned += 1
     return {"assigned": assigned, "rooms": len(cache)}

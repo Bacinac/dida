@@ -40,11 +40,13 @@ def new_tunnel_secret() -> str:
 def credentials_json(account_id: str, tunnel_id: str, secret: str) -> str:
     """The credentials file a locally-managed connector authenticates with —
     exactly the fields cloudflared writes, nothing more."""
-    return json.dumps({
-        "AccountTag": account_id,
-        "TunnelSecret": secret,
-        "TunnelID": tunnel_id,
-    })
+    return json.dumps(
+        {
+            "AccountTag": account_id,
+            "TunnelSecret": secret,
+            "TunnelID": tunnel_id,
+        }
+    )
 
 
 class CfError(RuntimeError):
@@ -53,7 +55,10 @@ class CfError(RuntimeError):
 
 def _result(payload: dict, what: str) -> dict | list:
     if not payload.get("success"):
-        errs = "; ".join(str(e.get("message", e)) for e in payload.get("errors", [])) or "unknown error"
+        errs = (
+            "; ".join(str(e.get("message", e)) for e in payload.get("errors", []))
+            or "unknown error"
+        )
         raise CfError(f"{what}: {errs}")
     return payload.get("result")
 
@@ -65,7 +70,8 @@ class CfApi:
         import httpx
 
         self._client = httpx.AsyncClient(
-            base_url=_API, timeout=20.0,
+            base_url=_API,
+            timeout=20.0,
             headers={"Authorization": f"Bearer {token}"},
         )
 
@@ -76,7 +82,9 @@ class CfApi:
         r = await self._client.get("/accounts", params={"per_page": 1})
         accounts = _result(r.json(), "list accounts")
         if not accounts:
-            raise CfError("the token can see no account — scope it Account → Cloudflare Tunnel:Edit")
+            raise CfError(
+                "the token can see no account — scope it Account → Cloudflare Tunnel:Edit"
+            )
         return accounts[0]["id"]
 
     async def create_tunnel(self, account_id: str, name: str, secret: str) -> str:
@@ -90,7 +98,9 @@ class CfApi:
         r = await self._client.get("/zones", params={"name": zone})
         zones = _result(r.json(), "find zone")
         if not zones:
-            raise CfError(f"zone {zone!r} is not on this account — scope the token Zone → DNS:Edit for it")
+            raise CfError(
+                f"zone {zone!r} is not on this account — scope the token Zone → DNS:Edit for it"
+            )
         return zones[0]["id"]
 
     async def ensure_dns(self, zone_id: str, hostname: str, tunnel_id: str) -> None:
@@ -98,7 +108,8 @@ class CfApi:
         record pointing elsewhere is updated, a matching one left alone."""
         target = f"{tunnel_id}.cfargotunnel.com"
         r = await self._client.get(
-            f"/zones/{zone_id}/dns_records", params={"name": hostname, "type": "CNAME"})
+            f"/zones/{zone_id}/dns_records", params={"name": hostname, "type": "CNAME"}
+        )
         existing = _result(r.json(), "read dns")
         body = {"type": "CNAME", "name": hostname, "content": target, "proxied": True, "ttl": 1}
         if existing:

@@ -25,10 +25,12 @@ import json
 from dida_api.camera import _origin, _scaled, _site_creds, _within
 from dida_core.baba_sites import BabaSite, site_of
 
-SITES = json.dumps([
-    {"url": "http://192.168.1.20:5000", "user": "home", "password": "home-pw"},
-    {"url": "https://seaside.example.net", "user": "seaside", "password": "seaside-pw"},
-])
+SITES = json.dumps(
+    [
+        {"url": "http://192.168.1.20:5000", "user": "home", "password": "home-pw"},
+        {"url": "https://seaside.example.net", "user": "seaside", "password": "seaside-pw"},
+    ]
+)
 
 
 # --- credentials --------------------------------------------------------------
@@ -78,8 +80,13 @@ def test_the_origin_ignores_the_path_and_query():
 
 
 def _site(name, key):
-    return BabaSite(name=name, nats_url=f"nats://{key}:4222", peer_key=key,
-                    go2rtc_user=f"u-{key}", go2rtc_password=f"p-{key}")
+    return BabaSite(
+        name=name,
+        nats_url=f"nats://{key}:4222",
+        peer_key=key,
+        go2rtc_user=f"u-{key}",
+        go2rtc_password=f"p-{key}",
+    )
 
 
 def test_baba_credentials_are_matched_on_the_cameras_SITE():
@@ -138,16 +145,24 @@ def test_a_url_we_do_not_know_how_to_resize_is_fetched_AS_PUBLISHED():
 
 
 def test_the_plane_is_told_by_the_configured_base():
-    lan = BabaSite(name="Kuća", nats_url="nats://host:4222",
-                   go2rtc="http://host:1984", api_url="http://host:8080")
+    lan = BabaSite(
+        name="Kuća",
+        nats_url="nats://host:4222",
+        go2rtc="http://host:1984",
+        api_url="http://host:8080",
+    )
     assert lan.plane("http://host:1984/api/frame.jpeg?src=cam") == "media"
     assert lan.plane("http://host:8080/events") == "archive"
     assert lan.plane("http://host:19840/api/frame.jpeg") is None
 
 
 def test_a_path_mounted_base_behind_a_tunnel_is_told_apart_too():
-    far = BabaSite(name="Cabin", nats_url="wss://x.example",
-                   go2rtc="https://x.example/go2rtc/", api_url="https://x.example/api")
+    far = BabaSite(
+        name="Cabin",
+        nats_url="wss://x.example",
+        go2rtc="https://x.example/go2rtc/",
+        api_url="https://x.example/api",
+    )
     assert far.plane("https://x.example/go2rtc/api/frame.jpeg?src=cam") == "media"
     assert far.plane("https://x.example/api/events") == "archive"
     assert far.plane("https://x.example/admin") is None

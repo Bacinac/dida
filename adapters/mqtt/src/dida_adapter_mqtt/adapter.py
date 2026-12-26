@@ -105,11 +105,15 @@ class MqttAdapter:
         # dev_slug -> {field: Expose}, learned from bridge/devices — types the
         # generic (non-semantic) facets and labels them.
         self._exposes: dict[str, dict[str, Expose]] = {}
-        self._announced: set[str] = set()          # generic entity_ids already announced
-        self._facet_bool: dict[str, bool] = {}      # feid -> last boolean-facet value (for `toggle`)
-        self._dev_caps: dict[str, tuple[str, ...]] = {}  # dev_slug -> last-announced primary cap set
-        self._dev_type: dict[str, str | None] = {}  # dev_slug -> z2m physical type (light/switch/cover/lock)
-        self._typed: set[str] = set()               # dev_slugs whose main entity was announced WITH a type
+        self._announced: set[str] = set()  # generic entity_ids already announced
+        self._facet_bool: dict[str, bool] = {}  # feid -> last boolean-facet value (for `toggle`)
+        self._dev_caps: dict[
+            str, tuple[str, ...]
+        ] = {}  # dev_slug -> last-announced primary cap set
+        self._dev_type: dict[
+            str, str | None
+        ] = {}  # dev_slug -> z2m physical type (light/switch/cover/lock)
+        self._typed: set[str] = set()  # dev_slugs whose main entity was announced WITH a type
         self._active_key: tuple | None = None
         self._consume_task: asyncio.Task | None = None
         # dev_slug -> last reachability we published, so a device going quiet is
@@ -196,7 +200,10 @@ class MqttAdapter:
         host, port, username, password, prefix = key
         self.status.connecting(f"{host}:{port}")
         client = aiomqtt.Client(
-            hostname=host, port=port, username=username, password=password,
+            hostname=host,
+            port=port,
+            username=username,
+            password=password,
         )
         try:
             await client.__aenter__()
@@ -205,7 +212,9 @@ class MqttAdapter:
             with contextlib.suppress(Exception):
                 await client.__aexit__(None, None, None)
             self.status.error(f"connect failed: {exc}" if str(exc) else "connect failed")
-            log.warning("mqtt: connect to %s:%d failed: %s (will retry)", host, port, exc, exc_info=True)
+            log.warning(
+                "mqtt: connect to %s:%d failed: %s (will retry)", host, port, exc, exc_info=True
+            )
             return
         # Connected — commit the new connection state.
         self._client = client
@@ -224,7 +233,7 @@ class MqttAdapter:
         is the refresh: reconnect and the catalog is rebuilt immediately."""
         try:
             devs = json.loads(raw)  # type: ignore[arg-type]
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             log.debug("mqtt: undecodable bridge/devices payload")
             return
         if not isinstance(devs, list) or self._bus is None:
@@ -273,16 +282,32 @@ class MqttAdapter:
                 # default); settings & diagnostics start hidden, opt-in per field.
                 diag = category != "control"
                 caps = [cap] + ([options_cap] if options_cap else [])
-                await self._bus.publish_entity(EntityInfo(
-                    entity_id=feid, adapter=NAMESPACE, capabilities=caps,
-                    name=name, device=ds, device_name=fn, diagnostic=diag, category=category,
-                ))
+                await self._bus.publish_entity(
+                    EntityInfo(
+                        entity_id=feid,
+                        adapter=NAMESPACE,
+                        capabilities=caps,
+                        name=name,
+                        device=ds,
+                        device_name=fn,
+                        diagnostic=diag,
+                        category=category,
+                    )
+                )
                 if options_cap:  # static control metadata (option list / bounds)
-                    await self._bus.publish_state(StateUpdate(
-                        entity_id=feid, capability=options_cap, value=options_val,
-                        adapter=NAMESPACE, ts_ns=ts, name=name, diagnostic=diag,
-                        category=category, device=ds,
-                    ))
+                    await self._bus.publish_state(
+                        StateUpdate(
+                            entity_id=feid,
+                            capability=options_cap,
+                            value=options_val,
+                            adapter=NAMESPACE,
+                            ts_ns=ts,
+                            name=name,
+                            diagnostic=diag,
+                            category=category,
+                            device=ds,
+                        )
+                    )
 
     async def _ingest_log(self, raw: object) -> None:
         """Turn zigbee2mqtt's own error log into an event on the device it names.
@@ -292,7 +317,7 @@ class MqttAdapter:
         device's timeline."""
         try:
             entry = json.loads(raw)
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(entry, dict) or entry.get("level") != "error":
             return
@@ -308,8 +333,12 @@ class MqttAdapter:
         reason = _failure_reason(tail)
         log.warning("mqtt: %s: command failed — %s", friendly, reason)
         await emit_journal(
-            self._bus, "command_failed", entity_id=entity_id, device_key=dev_slug,
-            source=f"adapter:{NAMESPACE}", severity="error",
+            self._bus,
+            "command_failed",
+            entity_id=entity_id,
+            device_key=dev_slug,
+            source=f"adapter:{NAMESPACE}",
+            severity="error",
             message=f"{friendly}: {reason}",
         )
 
@@ -354,7 +383,7 @@ class MqttAdapter:
         just whether availability is on, so the UI can show + toggle it."""
         try:
             info = json.loads(raw)  # type: ignore[arg-type]
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(info, dict):
             return
@@ -368,7 +397,7 @@ class MqttAdapter:
     def _resolve_response(self, raw: object) -> None:
         try:
             resp = json.loads(raw)  # type: ignore[arg-type]
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(resp, dict):
             return
@@ -384,7 +413,7 @@ class MqttAdapter:
         one z2m bridge request; the reply carries z2m's own status or a loud error."""
         try:
             req = json.loads(msg.data) if msg.data else {}
-        except (json.JSONDecodeError, TypeError):
+        except json.JSONDecodeError, TypeError:
             req = {}
         action = req.get("action")
         result: dict = {"error": "unknown action"}
@@ -397,7 +426,9 @@ class MqttAdapter:
                 if req.get("refresh") and not scanning:
                     self._netmap_task = spawn(
                         self._scan_netmap(bool(req.get("routes"))),
-                        log=log, name="zigbee networkmap")
+                        log=log,
+                        name="zigbee networkmap",
+                    )
                     scanning = True
                 result = {
                     "scanning": scanning,
@@ -407,16 +438,19 @@ class MqttAdapter:
                 }
             elif action == "rename":
                 result = await self._zreq(
-                    "device/rename", {"from": req["from"], "to": req["to"]}, 15)
+                    "device/rename", {"from": req["from"], "to": req["to"]}, 15
+                )
             elif action == "remove":
                 result = await self._zreq(
-                    "device/remove", {"id": req["id"], "force": bool(req.get("force"))}, 30)
+                    "device/remove", {"id": req["id"], "force": bool(req.get("force"))}, 30
+                )
             elif action == "availability":
                 result = {"enabled": self._z_avail}
             elif action == "set_availability":
                 enabled = bool(req.get("enabled"))
                 result = await self._zreq(
-                    "options", {"options": {"availability": {"enabled": enabled}}}, 20)
+                    "options", {"options": {"availability": {"enabled": enabled}}}, 20
+                )
                 if result.get("status") != "error":
                     self._z_avail = enabled
         except TimeoutError:
@@ -432,7 +466,7 @@ class MqttAdapter:
         console — the whole point of onboarding from here."""
         try:
             evt = json.loads(raw)  # type: ignore[arg-type]
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(evt, dict) or self._bus is None:
             return
@@ -451,11 +485,18 @@ class MqttAdapter:
             if status == "started":
                 message = f"{friendly}: interview started"
             elif status == "successful":
-                model = ((data.get("definition") or {}).get("model")
-                         if isinstance(data.get("definition"), dict) else None)
+                model = (
+                    (data.get("definition") or {}).get("model")
+                    if isinstance(data.get("definition"), dict)
+                    else None
+                )
                 message = f"{friendly}: paired{f' — {model}' if model else ''}"
             elif status == "failed":
-                kind, severity, message = "pairing_failed", "warning", f"{friendly}: interview failed"
+                kind, severity, message = (
+                    "pairing_failed",
+                    "warning",
+                    f"{friendly}: interview failed",
+                )
             else:
                 return
         elif etype == "device_leave":
@@ -463,8 +504,13 @@ class MqttAdapter:
         else:
             return
         await emit_journal(
-            self._bus, kind, entity_id=entity_id, device_key=dev_slug,
-            source=f"adapter:{NAMESPACE}", severity=severity, message=message,
+            self._bus,
+            kind,
+            entity_id=entity_id,
+            device_key=dev_slug,
+            source=f"adapter:{NAMESPACE}",
+            severity=severity,
+            message=message,
         )
 
     async def _ingest_availability(self, friendly: str, raw: object) -> None:
@@ -478,15 +524,22 @@ class MqttAdapter:
         try:
             payload = json.loads(raw)  # type: ignore[arg-type]
             state = payload.get("state") if isinstance(payload, dict) else payload
-        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
-            state = raw.decode(errors="replace") if isinstance(raw, bytes) else raw  # legacy plain string
+        except json.JSONDecodeError, TypeError, UnicodeDecodeError:
+            state = (
+                raw.decode(errors="replace") if isinstance(raw, bytes) else raw
+            )  # legacy plain string
         reachable = str(state).strip().lower() == "online"
         dev_slug = slug(friendly, default="dev")
         if self._reach.get(dev_slug) == reachable:
             return
         self._reach[dev_slug] = reachable
-        await set_reachable(self._bus, dev_slug, NAMESPACE, reachable,
-                            detail="" if reachable else "zigbee2mqtt: unavailable")
+        await set_reachable(
+            self._bus,
+            dev_slug,
+            NAMESPACE,
+            reachable,
+            detail="" if reachable else "zigbee2mqtt: unavailable",
+        )
 
     async def _announce_main(self, dev_slug: str, cap_key: tuple[str, ...]) -> None:
         """(Re)announce a device's primary entity — its cap set plus its physical
@@ -498,12 +551,19 @@ class MqttAdapter:
         if dtype is not None:
             self._typed.add(dev_slug)
         friendly = self._friendly.get(dev_slug, dev_slug)
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=entity_id, adapter=NAMESPACE, capabilities=list(cap_key),
-            name=friendly, device=dev_slug, device_name=friendly,
-            device_type=dtype, diagnostic=entity_id not in self._curated,
-            native_key=self._native.get(dev_slug),
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=entity_id,
+                adapter=NAMESPACE,
+                capabilities=list(cap_key),
+                name=friendly,
+                device=dev_slug,
+                device_name=friendly,
+                device_type=dtype,
+                diagnostic=entity_id not in self._curated,
+                native_key=self._native.get(dev_slug),
+            )
+        )
 
     async def _consume(self) -> None:
         assert self._client is not None and self._bus is not None
@@ -520,7 +580,7 @@ class MqttAdapter:
             topic = str(message.topic)
             if not topic.startswith(self._prefix + "/"):
                 continue
-            remainder = topic[len(self._prefix) + 1:]
+            remainder = topic[len(self._prefix) + 1 :]
             if await self._ingest_bridge(remainder, message.payload):
                 continue
             # Only device state topics: exactly <prefix>/<friendly>. Skip bridge
@@ -529,7 +589,7 @@ class MqttAdapter:
                 continue
             try:
                 payload = json.loads(message.payload)
-            except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+            except json.JSONDecodeError, TypeError, UnicodeDecodeError:
                 continue
             if isinstance(payload, dict):
                 await self._ingest_state(remainder, payload)
@@ -578,9 +638,15 @@ class MqttAdapter:
         for capability, value, unit in readings:
             await self._bus.publish_state(
                 StateUpdate(
-                    entity_id=entity_id, capability=capability, value=value,
-                    adapter=NAMESPACE, ts_ns=ts, unit=unit, name=friendly,
-                    diagnostic=entity_diag, device=dev_slug,
+                    entity_id=entity_id,
+                    capability=capability,
+                    value=value,
+                    adapter=NAMESPACE,
+                    ts_ns=ts,
+                    unit=unit,
+                    name=friendly,
+                    diagnostic=entity_diag,
+                    device=dev_slug,
                 )
             )
         await self._publish_facets(dev_slug, friendly, payload, ts)
@@ -596,29 +662,53 @@ class MqttAdapter:
             fdiag = f.category != "control"  # settings/diagnostics hidden by default
             if feid not in self._announced:
                 self._announced.add(feid)
-                await self._bus.publish_entity(EntityInfo(
-                    entity_id=feid, adapter=NAMESPACE, capabilities=caps,
-                    name=f.name, device=dev_slug, device_name=friendly,
-                    diagnostic=fdiag, category=f.category,
-                ))
+                await self._bus.publish_entity(
+                    EntityInfo(
+                        entity_id=feid,
+                        adapter=NAMESPACE,
+                        capabilities=caps,
+                        name=f.name,
+                        device=dev_slug,
+                        device_name=friendly,
+                        diagnostic=fdiag,
+                        category=f.category,
+                    )
+                )
             if isinstance(f.value, bool):
                 self._facet_bool[feid] = f.value  # remember for a later `toggle`
-            await self._bus.publish_state(StateUpdate(
-                entity_id=feid, capability=f.cap, value=f.value, adapter=NAMESPACE,
-                ts_ns=ts, unit=f.unit, name=f.name, diagnostic=fdiag,
-                category=f.category, device=dev_slug,
-            ))
+            await self._bus.publish_state(
+                StateUpdate(
+                    entity_id=feid,
+                    capability=f.cap,
+                    value=f.value,
+                    adapter=NAMESPACE,
+                    ts_ns=ts,
+                    unit=f.unit,
+                    name=f.name,
+                    diagnostic=fdiag,
+                    category=f.category,
+                    device=dev_slug,
+                )
+            )
             if f.options_cap:  # ENUM_OPTIONS / NUMBER_OPTIONS — the control's metadata
-                await self._bus.publish_state(StateUpdate(
-                    entity_id=feid, capability=f.options_cap, value=f.options_val,
-                    adapter=NAMESPACE, ts_ns=ts, name=f.name, diagnostic=fdiag,
-                    category=f.category, device=dev_slug,
-                ))
+                await self._bus.publish_state(
+                    StateUpdate(
+                        entity_id=feid,
+                        capability=f.options_cap,
+                        value=f.options_val,
+                        adapter=NAMESPACE,
+                        ts_ns=ts,
+                        name=f.name,
+                        diagnostic=fdiag,
+                        category=f.category,
+                        device=dev_slug,
+                    )
+                )
 
     async def handle_command(self, command: Command) -> None:
         if self._client is None:
             raise CommandRejected("broker not connected")
-        rest = command.entity_id[len(NAMESPACE) + 1:]  # "<device>" or "<device>:<field>"
+        rest = command.entity_id[len(NAMESPACE) + 1 :]  # "<device>" or "<device>:<field>"
         try:
             validate_command(command.capability, command.command)
             if ":" in rest:
@@ -628,12 +718,22 @@ class MqttAdapter:
                 # missing state raises → rejected below, never a silent no-op).
                 dev_slug, field = rest.split(":", 1)
                 expose = self._exposes.get(dev_slug, {}).get(field)
-                payload = generic_command(field, command.capability, command.command, command.args, expose,
-                                          current=self._facet_bool.get(command.entity_id))
+                payload = generic_command(
+                    field,
+                    command.capability,
+                    command.command,
+                    command.args,
+                    expose,
+                    current=self._facet_bool.get(command.entity_id),
+                )
             else:
                 dev_slug = rest
-                payload = command_to_mqtt(command.capability, command.command, command.args,
-                                          self._exposes.get(dev_slug, {}))
+                payload = command_to_mqtt(
+                    command.capability,
+                    command.command,
+                    command.args,
+                    self._exposes.get(dev_slug, {}),
+                )
         except (CapabilityError, KeyError, ValueError) as exc:
             raise CommandRejected(f"bad command: {exc}") from exc
         friendly = self._friendly.get(dev_slug, dev_slug)

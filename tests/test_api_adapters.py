@@ -11,6 +11,7 @@ Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. DIDA_SECRET_KEY is set in the gate env (adapter secrets are
 Fernet-encrypted against it). rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
+
 import json
 import os
 from types import SimpleNamespace
@@ -31,7 +32,9 @@ class _StubNC:
 
     async def request(self, subject, payload=b"", *, timeout=None):
         if subject == status_subject("mqtt"):
-            return SimpleNamespace(data=json.dumps({"state": "ok", "detail": "", "since": 0}).encode())
+            return SimpleNamespace(
+                data=json.dumps({"state": "ok", "detail": "", "since": 0}).encode()
+            )
         raise TimeoutError("no responder")
 
 
@@ -63,7 +66,8 @@ async def test_adapter_config_crud():
     await apply_migrations(pool, "db/migrations")
     await _cleanup(pool)
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('adpadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('adpadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
 
     appmod.app.state.pool = pool
@@ -81,13 +85,19 @@ async def test_adapter_config_crud():
         rows = {row["adapter"]: row for row in r.json()}
         assert "mqtt" in rows, "mqtt is in the config schema"
         mqtt_fields = {f["key"]: f for f in rows["mqtt"]["fields"]}
-        assert mqtt_fields["mqtt_url"]["value"] == "" and not mqtt_fields["mqtt_url"]["configured"], (
-            "unconfigured plain field starts blank"
-        )
+        assert (
+            mqtt_fields["mqtt_url"]["value"] == "" and not mqtt_fields["mqtt_url"]["configured"]
+        ), "unconfigured plain field starts blank"
         assert mqtt_fields["password"]["secret"] is True
-        assert mqtt_fields["password"]["value"] == "", "a secret field's value never leaves the server"
-        assert rows["mqtt"]["status"] == {"state": "ok", "detail": "", "since": 0}, "mqtt answered its status subject"
-        assert rows["ecowitt"]["status"] is None, "an adapter that doesn't respond reports no status, not a guess"
+        assert mqtt_fields["password"]["value"] == "", (
+            "a secret field's value never leaves the server"
+        )
+        assert rows["mqtt"]["status"] == {"state": "ok", "detail": "", "since": 0}, (
+            "mqtt answered its status subject"
+        )
+        assert rows["ecowitt"]["status"] is None, (
+            "an adapter that doesn't respond reports no status, not a guess"
+        )
 
         # put config: plain + secret fields together
         r = await c.put(
@@ -104,12 +114,18 @@ async def test_adapter_config_crud():
         assert r.status_code == 204
 
         r = await c.get("/adapters")
-        mqtt_fields = {f["key"]: f for f in next(row for row in r.json() if row["adapter"] == "mqtt")["fields"]}
-        assert mqtt_fields["mqtt_url"]["value"] == "mqtt://test-broker:1883", "plain field value is reflected back"
+        mqtt_fields = {
+            f["key"]: f for f in next(row for row in r.json() if row["adapter"] == "mqtt")["fields"]
+        }
+        assert mqtt_fields["mqtt_url"]["value"] == "mqtt://test-broker:1883", (
+            "plain field value is reflected back"
+        )
         assert mqtt_fields["mqtt_url"]["configured"] is True
         assert mqtt_fields["topic_prefix"]["value"] == "zztest"
         assert mqtt_fields["password"]["configured"] is True, "secret is marked configured"
-        assert mqtt_fields["password"]["value"] == "", "…but still never shown, even after being set"
+        assert mqtt_fields["password"]["value"] == "", (
+            "…but still never shown, even after being set"
+        )
         stored = await pool.fetchval(
             "SELECT value FROM adapter_config WHERE adapter = 'mqtt' AND key = 'password'"
         )
@@ -127,7 +143,9 @@ async def test_adapter_config_crud():
         r = await c.put("/adapters/mqtt/config", json={"values": {"mqtt_url": ""}})
         assert r.status_code == 204
         r = await c.get("/adapters")
-        mqtt_fields = {f["key"]: f for f in next(row for row in r.json() if row["adapter"] == "mqtt")["fields"]}
+        mqtt_fields = {
+            f["key"]: f for f in next(row for row in r.json() if row["adapter"] == "mqtt")["fields"]
+        }
         assert mqtt_fields["mqtt_url"]["configured"] is False, "a blank plain field clears it"
         assert mqtt_fields["mqtt_url"]["value"] == "", "…and falls back to the field default"
 
@@ -171,21 +189,35 @@ async def test_baba_location_crud_and_camera_cleanup():
         r = await c.post("/auth/login", json={"username": "babaadmin", "password": "adminpw12"})
         assert r.status_code == 200
 
-        for name, host, key in (("Kuća", "198.51.100.11", "HOMEKEY"), ("Cabin", "cabin.example", "FARKEY")):
+        for name, host, key in (
+            ("Kuća", "198.51.100.11", "HOMEKEY"),
+            ("Cabin", "cabin.example", "FARKEY"),
+        ):
             r = await c.put(
                 f"/adapters/baba/records/sites/{name}",
-                json={"values": {"name": name, "nats_url": f"nats://{host}:4222",
-                                 "go2rtc": f"http://{host}:11984", "go2rtc_user": "baba",
-                                 "go2rtc_password": "g2pw", "api_url": f"http://{host}:8080",
-                                 "peer_key": key}},
+                json={
+                    "values": {
+                        "name": name,
+                        "nats_url": f"nats://{host}:4222",
+                        "go2rtc": f"http://{host}:11984",
+                        "go2rtc_user": "baba",
+                        "go2rtc_password": "g2pw",
+                        "api_url": f"http://{host}:8080",
+                        "peer_key": key,
+                    }
+                },
             )
             assert r.status_code == 200, f"added {name}"
 
         sites = {s["values"]["name"]: s for s in await _records(c, "baba", "sites")}
         assert set(sites) == {"Kuća", "Cabin"}
         assert {"peer_key", "go2rtc_password"} <= set(sites["Cabin"]["set"])
-        assert "peer_key" not in sites["Cabin"]["values"], "a secret never leaves the server, not even to an admin"
-        stored = await pool.fetchval("SELECT value FROM adapter_config WHERE adapter='baba' AND key='sites'")
+        assert "peer_key" not in sites["Cabin"]["values"], (
+            "a secret never leaves the server, not even to an admin"
+        )
+        stored = await pool.fetchval(
+            "SELECT value FROM adapter_config WHERE adapter='baba' AND key='sites'"
+        )
         assert "FARKEY" not in stored, "the location list is encrypted at rest"
 
         # one camera per location, published the way the adapter publishes them:
@@ -193,12 +225,16 @@ async def test_baba_location_crud_and_camera_cleanup():
         for eid, site in (("baba:loc-home-cam", "Kuća"), ("baba:loc-far-cam", "Cabin")):
             await pool.execute(
                 "INSERT INTO entities (entity_id, adapter, device_key) VALUES ($1, 'baba', $1) "
-                "ON CONFLICT (entity_id) DO NOTHING", eid)
+                "ON CONFLICT (entity_id) DO NOTHING",
+                eid,
+            )
             await pool.execute(
                 "INSERT INTO current_state (entity_id, capability, value, updated_at) "
                 "VALUES ($1, 'camera', to_jsonb($2::text), now()) "
                 "ON CONFLICT (entity_id, capability) DO UPDATE SET value = EXCLUDED.value",
-                eid, json.dumps({"stream": "x", "site": site}))
+                eid,
+                json.dumps({"stream": "x", "site": site}),
+            )
 
         r = await c.delete("/adapters/baba/records/sites/cabin")
         assert r.status_code == 200
@@ -206,8 +242,12 @@ async def test_baba_location_crud_and_camera_cleanup():
 
         left = [row["values"]["name"] for row in await _records(c, "baba", "sites")]
         assert left == ["Kuća"]
-        survivors = [r["entity_id"] for r in await pool.fetch(
-            "SELECT entity_id FROM entities WHERE entity_id LIKE 'baba:loc-%'")]
+        survivors = [
+            r["entity_id"]
+            for r in await pool.fetch(
+                "SELECT entity_id FROM entities WHERE entity_id LIKE 'baba:loc-%'"
+            )
+        ]
         assert survivors == ["baba:loc-home-cam"], "the other location's camera is untouched"
 
     await clean()
@@ -242,20 +282,39 @@ async def test_baba_nats_credentials_have_their_own_masked_fields():
         r = await c.post("/auth/login", json={"username": "natsadmin", "password": "adminpw12"})
         assert r.status_code == 200
 
-        r = await c.put("/adapters/baba/records/sites/new",
-                        json={"values": {"nats_url": "nats://dida:S3CRET@198.51.100.11:4222"}})
+        r = await c.put(
+            "/adapters/baba/records/sites/new",
+            json={"values": {"nats_url": "nats://dida:S3CRET@198.51.100.11:4222"}},
+        )
         assert r.status_code == 400
 
-        r = await c.put("/adapters/baba/records/sites/new", json={"values": {
-            "nats_url": "nats://198.51.100.11:4222", "nats_user": "dida", "nats_password": "S3CRET"}})
+        r = await c.put(
+            "/adapters/baba/records/sites/new",
+            json={
+                "values": {
+                    "nats_url": "nats://198.51.100.11:4222",
+                    "nats_user": "dida",
+                    "nats_password": "S3CRET",
+                }
+            },
+        )
         assert r.status_code == 200
         [site] = await _records(c, "baba", "sites")
         assert site["values"]["name"] == "198.51.100.11"
         assert site["values"]["nats_user"] == "dida" and "nats_password" in site["set"]
         assert "S3CRET" not in json.dumps(site)
 
-        r = await c.put(f"/adapters/baba/records/sites/{site['key']}", json={"values": {
-            "name": "Kuća", "nats_url": "nats://198.51.100.11:4222", "nats_user": "dida", "nats_password": ""}})
+        r = await c.put(
+            f"/adapters/baba/records/sites/{site['key']}",
+            json={
+                "values": {
+                    "name": "Kuća",
+                    "nats_url": "nats://198.51.100.11:4222",
+                    "nats_user": "dida",
+                    "nats_password": "",
+                }
+            },
+        )
         assert r.status_code == 200
         [site] = await _records(c, "baba", "sites")
         assert "nats_password" in site["set"], "a blank password on edit keeps the stored one"
@@ -264,11 +323,18 @@ async def test_baba_nats_credentials_have_their_own_masked_fields():
     legacy = [{"name": "Cabin", "nats_url": "wss://dida:p%40ss@cabin.example/nats"}]
     await pool.execute(
         "UPDATE adapter_config SET value = $1 WHERE adapter = 'baba' AND key = 'sites'",
-        encrypt_secret(key, json.dumps(legacy)))
+        encrypt_secret(key, json.dumps(legacy)),
+    )
     await lift_baba_nats_credentials(pool)
     await lift_baba_nats_credentials(pool)
-    [lifted] = json.loads(decrypt_secret(key, await pool.fetchval(
-        "SELECT value FROM adapter_config WHERE adapter = 'baba' AND key = 'sites'")))
+    [lifted] = json.loads(
+        decrypt_secret(
+            key,
+            await pool.fetchval(
+                "SELECT value FROM adapter_config WHERE adapter = 'baba' AND key = 'sites'"
+            ),
+        )
+    )
     assert lifted["nats_url"] == "wss://cabin.example/nats"
     assert (lifted["nats_user"], lifted["nats_password"]) == ("dida", "p%40ss")
 
@@ -342,12 +408,15 @@ async def test_records_never_send_a_secret_back():
         r = await c.put("/adapters/frigate/config", json={"values": {"sites": "[]"}})
         assert r.status_code == 400 and r.json()["detail"] == "record.one_by_one"
 
-        r = await c.put("/adapters/esphome/records/config/new", json={"values": {"name": "No address"}})
+        r = await c.put(
+            "/adapters/esphome/records/config/new", json={"values": {"name": "No address"}}
+        )
         assert r.status_code == 400 and r.json()["detail"] == "record.address_required"
 
         # a removed node takes its fields with it
         await pool.execute(
-            "INSERT INTO entities (entity_id, adapter, device_key) VALUES ('esphome:hall-node', 'esphome', 'hall_node')")
+            "INSERT INTO entities (entity_id, adapter, device_key) VALUES ('esphome:hall-node', 'esphome', 'hall_node')"
+        )
         r = await c.delete("/adapters/esphome/records/config/hall_node")
         assert r.json() == {"removed": 1, "removed_entities": 1}
         assert await _records(c, "esphome", "config") == []
@@ -386,11 +455,15 @@ async def test_cloudflare_route_removal_takes_its_entity():
     for eid in ("cloudflare:cftest_example_com", "cloudflare:cftest2_example_com"):
         await pool.execute(
             "INSERT INTO entities (entity_id, adapter, device_key) VALUES ($1, 'cloudflare', $1) "
-            "ON CONFLICT (entity_id) DO NOTHING", eid)
+            "ON CONFLICT (entity_id) DO NOTHING",
+            eid,
+        )
         await pool.execute(
             "INSERT INTO current_state (entity_id, capability, value, updated_at) "
             "VALUES ($1, 'text', to_jsonb('http://198.51.100.7:80'::text), now()) "
-            "ON CONFLICT (entity_id, capability) DO UPDATE SET value = EXCLUDED.value", eid)
+            "ON CONFLICT (entity_id, capability) DO UPDATE SET value = EXCLUDED.value",
+            eid,
+        )
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
         r = await c.post("/auth/login", json={"username": "cfadmin", "password": "adminpw12"})
@@ -399,15 +472,27 @@ async def test_cloudflare_route_removal_takes_its_entity():
         r = await c.delete("/adapters/cloudflare/routes/cftest.example.com")
         assert r.status_code == 200
 
-        left = [row["entity_id"] for row in await pool.fetch(
-            "SELECT entity_id FROM entities WHERE entity_id LIKE 'cloudflare:cftest%' ORDER BY 1")]
-        assert left == ["cloudflare:cftest2_example_com"], "the removed route's entity is gone, the other stays"
-        assert await pool.fetchval(
-            "SELECT count(*) FROM current_state WHERE entity_id = 'cloudflare:cftest_example_com'"
-        ) == 0, "its state row goes too"
-        assert await pool.fetchval(
-            "SELECT count(*) FROM removed_devices WHERE key = 'cloudflare:cftest_example_com'"
-        ) == 0, "no tombstone — re-adding the same hostname must work"
+        left = [
+            row["entity_id"]
+            for row in await pool.fetch(
+                "SELECT entity_id FROM entities WHERE entity_id LIKE 'cloudflare:cftest%' ORDER BY 1"
+            )
+        ]
+        assert left == ["cloudflare:cftest2_example_com"], (
+            "the removed route's entity is gone, the other stays"
+        )
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM current_state WHERE entity_id = 'cloudflare:cftest_example_com'"
+            )
+            == 0
+        ), "its state row goes too"
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM removed_devices WHERE key = 'cloudflare:cftest_example_com'"
+            )
+            == 0
+        ), "no tombstone — re-adding the same hostname must work"
 
     await clean()
     await pool.close()
@@ -425,13 +510,24 @@ class _DiscoverNC:
 
     async def request(self, subject, payload=b"", *, timeout=None):
         if subject == "dida.runner.ctl":
-            profiles = {a: {"enabled": a != "baba"} for a in ("shelly", "broadlink", "esphome", "baba")}
+            profiles = {
+                a: {"enabled": a != "baba"} for a in ("shelly", "broadlink", "esphome", "baba")
+            }
             return SimpleNamespace(data=json.dumps({"profiles": profiles}).encode())
         self.asked.append(subject)
         if subject == "dida.discover.shelly":
-            return SimpleNamespace(data=json.dumps(
-                {"devices": [{"label": "shelly1 (198.51.100.9)", "appendCsv": {"hosts": "198.51.100.9"}}]}
-            ).encode())
+            return SimpleNamespace(
+                data=json.dumps(
+                    {
+                        "devices": [
+                            {
+                                "label": "shelly1 (198.51.100.9)",
+                                "appendCsv": {"hosts": "198.51.100.9"},
+                            }
+                        ]
+                    }
+                ).encode()
+            )
         if subject == "dida.discover.broadlink":
             return SimpleNamespace(data=json.dumps({"error": "bind failed"}).encode())
         raise TimeoutError("nats: timeout")

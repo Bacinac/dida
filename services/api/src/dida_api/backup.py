@@ -22,6 +22,7 @@ different beasts:
 Admin-only. Both restores are destructive; the UI gates them behind a typed
 confirmation. Config restore requires a stack restart.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -55,8 +56,8 @@ log = logging.getLogger("dida.api.backup")
 
 router = APIRouter(tags=["backup"])
 
-_MAX_RESTORE_BYTES = 512 * 1024 * 1024        # 512 MB — a config DB is tiny; cap abuse
-_MAX_HISTORY_BYTES = 4 * 1024 * 1024 * 1024   # 4 GB — history is bigger but retention-bounded
+_MAX_RESTORE_BYTES = 512 * 1024 * 1024  # 512 MB — a config DB is tiny; cap abuse
+_MAX_HISTORY_BYTES = 4 * 1024 * 1024 * 1024  # 4 GB — history is bigger but retention-bounded
 
 # The history tables (raw + rollups + command audit) and the materialized views
 # that feed the rollups. Restore detaches the MVs so a raw re-insert doesn't
@@ -76,7 +77,10 @@ def _pg() -> tuple[str, str, str, dict[str, str]]:
 
 async def _run(*argv: str, env: dict[str, str]) -> tuple[int, bytes, bytes]:
     proc = await asyncio.create_subprocess_exec(
-        *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
+        *argv,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
     )
     out, err = await proc.communicate()
     return proc.returncode or 0, out, err
@@ -86,8 +90,21 @@ async def _pg_dump_to(path: str) -> None:
     """pg_dump -Fc the whole config database to `path`. Raises RuntimeError on fail.
     Shared by the download endpoint and the scheduled-backup writer."""
     host, user, db, env = _pg()
-    rc, _out, err = await _run("pg_dump", "-h", host, "-U", user, "-d", db,
-                               "-Fc", "--no-owner", "--no-acl", "-f", path, env=env)
+    rc, _out, err = await _run(
+        "pg_dump",
+        "-h",
+        host,
+        "-U",
+        user,
+        "-d",
+        db,
+        "-Fc",
+        "--no-owner",
+        "--no-acl",
+        "-f",
+        path,
+        env=env,
+    )
     if rc != 0:
         raise RuntimeError(f"pg_dump failed (rc={rc}): {err.decode(errors='replace')[:300]}")
 
@@ -102,7 +119,9 @@ def _stamp(now: datetime) -> str:
 
 
 @router.get("/system/backup")
-async def download_backup(request: Request, _admin: AuthUser = Depends(require_admin)) -> StreamingResponse:
+async def download_backup(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> StreamingResponse:
     """Stream a `pg_dump -Fc` archive of the whole database as a file download.
 
     Dumped to a temp file first (not piped) so a pg_dump failure is a clean 500
@@ -165,16 +184,28 @@ async def restore_backup(request: Request, _admin: AuthUser = Depends(require_ad
         await pool.execute(
             "SELECT pg_terminate_backend(a.pid) FROM pg_stat_activity a "
             "JOIN pg_roles r ON r.oid = a.usesysid "
-            "WHERE a.datname = $1 AND a.pid <> pg_backend_pid() AND NOT r.rolsuper", db,
+            "WHERE a.datname = $1 AND a.pid <> pg_backend_pid() AND NOT r.rolsuper",
+            db,
         )
 
         # 3) Restore atomically. --clean --if-exists drops each object first (no error
         #    if absent); --single-transaction rolls the whole thing back on any error,
         #    so a failed restore never leaves a half-wiped database.
         rc, _out, err = await _run(
-            "pg_restore", "-h", host, "-U", user, "-d", db,
-            "--clean", "--if-exists", "--no-owner", "--no-acl", "--single-transaction",
-            path, env=env,
+            "pg_restore",
+            "-h",
+            host,
+            "-U",
+            user,
+            "-d",
+            db,
+            "--clean",
+            "--if-exists",
+            "--no-owner",
+            "--no-acl",
+            "--single-transaction",
+            path,
+            env=env,
         )
         if rc != 0:
             log.error("pg_restore failed (rc=%s): %s", rc, err.decode(errors="replace")[:1000])
@@ -194,6 +225,7 @@ def _cleanup(path: str) -> None:
 
 # ── ClickHouse history backup / restore ──────────────────────────────────────
 
+
 def _ch() -> tuple[str, dict[str, str], str]:
     """(base_url, auth-headers, db) for the ClickHouse HTTP interface (:8123)."""
     host = os.environ.get("CLICKHOUSE_HOST", "clickhouse")
@@ -206,11 +238,17 @@ def _ch() -> tuple[str, dict[str, str], str]:
     return f"http://{host}:{port}/", headers, db
 
 
-async def _ch_export(client: httpx.AsyncClient, base: str, headers: dict, query: str, path: str) -> None:
+async def _ch_export(
+    client: httpx.AsyncClient, base: str, headers: dict, query: str, path: str
+) -> None:
     """Stream a `... FORMAT Native` query result into a file (no in-memory buffering)."""
     async with client.stream("POST", base, headers=headers, content=query.encode()) as r:
         if r.status_code != 200:
-            raise Refusal(500, "backup.history_export_failed", detail=(await r.aread()).decode(errors="replace")[:300])
+            raise Refusal(
+                500,
+                "backup.history_export_failed",
+                detail=(await r.aread()).decode(errors="replace")[:300],
+            )
         f = await asyncio.to_thread(open, path, "wb")
         try:
             async for chunk in r.aiter_bytes(256 * 1024):
@@ -228,9 +266,15 @@ async def _file_chunks(path: str):
         await asyncio.to_thread(f.close)
 
 
-async def _ch_import_native(client: httpx.AsyncClient, base: str, headers: dict, table: str, path: str) -> None:
-    r = await client.post(base, headers=headers,
-                          params={"query": f"INSERT INTO {table} FORMAT Native"}, content=_file_chunks(path))
+async def _ch_import_native(
+    client: httpx.AsyncClient, base: str, headers: dict, table: str, path: str
+) -> None:
+    r = await client.post(
+        base,
+        headers=headers,
+        params={"query": f"INSERT INTO {table} FORMAT Native"},
+        content=_file_chunks(path),
+    )
     if r.status_code != 200:
         raise Refusal(500, "backup.history_insert_failed", table=table, detail=r.text[:300])
 
@@ -241,8 +285,10 @@ async def history_info(request: Request, _admin: AuthUser = Depends(require_admi
     will weigh before the operator clicks download."""
     base, headers, db = _ch()
     tables_in = ", ".join(f"'{t}'" for t in _HISTORY_TABLES)
-    q = (f"SELECT sum(rows), sum(bytes_on_disk) FROM system.parts "  # noqa: S608
-         f"WHERE database='{db}' AND active AND table IN ({tables_in}) FORMAT TSV")
+    q = (
+        f"SELECT sum(rows), sum(bytes_on_disk) FROM system.parts "  # noqa: S608
+        f"WHERE database='{db}' AND active AND table IN ({tables_in}) FORMAT TSV"
+    )
     async with httpx.AsyncClient(timeout=httpx.Timeout(15.0)) as client:
         r = await client.post(base, headers=headers, content=q.encode())
         if r.status_code != 200:
@@ -250,7 +296,9 @@ async def history_info(request: Request, _admin: AuthUser = Depends(require_admi
         parts = r.text.strip().split("\t")
     rows = parts[0] if parts and parts[0] else "0"
     byts = parts[1] if len(parts) > 1 and parts[1] else "0"
-    recovery = await request.app.state.pool.fetchval("SELECT value FROM app_settings WHERE key = $1", RECOVERY_KEY)
+    recovery = await request.app.state.pool.fetchval(
+        "SELECT value FROM app_settings WHERE key = $1", RECOVERY_KEY
+    )
     return {"rows": int(rows), "bytes": int(byts), "recovery_required": bool(recovery)}
 
 
@@ -262,10 +310,19 @@ async def _ch_tar_to(path: str) -> None:
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(None)) as client:
             for tbl in _HISTORY_TABLES:
-                await _ch_export(client, base, headers, f"SELECT * FROM {db}.{tbl} FORMAT Native",  # noqa: S608
-                                 os.path.join(tmpdir, f"{tbl}.native"))
-        manifest = {"created_at": datetime.now(UTC).isoformat(), "db": db,
-                    "tables": list(_HISTORY_TABLES), "format": "Native"}
+                await _ch_export(
+                    client,
+                    base,
+                    headers,
+                    f"SELECT * FROM {db}.{tbl} FORMAT Native",  # noqa: S608
+                    os.path.join(tmpdir, f"{tbl}.native"),
+                )
+        manifest = {
+            "created_at": datetime.now(UTC).isoformat(),
+            "db": db,
+            "tables": list(_HISTORY_TABLES),
+            "format": "Native",
+        }
         await asyncio.to_thread(_pack_history, tmpdir, path, manifest)
     finally:
         await asyncio.to_thread(shutil.rmtree, tmpdir, ignore_errors=True)
@@ -307,7 +364,9 @@ def _unpack_history(archive: str, tmpdir: str) -> list[str]:
 
 
 @router.get("/system/backup/history")
-async def download_history_backup(request: Request, _admin: AuthUser = Depends(require_admin)) -> StreamingResponse:
+async def download_history_backup(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> StreamingResponse:
     """A `.tar.gz` of a FORMAT Native dump of all three history tables + a manifest."""
     fd, archive = tempfile.mkstemp(prefix="dida-hist-", suffix=".tar.gz")
     os.close(fd)
@@ -332,7 +391,9 @@ async def download_history_backup(request: Request, _admin: AuthUser = Depends(r
 
 
 @router.post("/system/restore/history")
-async def restore_history_backup(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def restore_history_backup(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     base, headers, db = _ch()
     tmpdir = tempfile.mkdtemp(prefix="dida-hist-restore-")
     try:
@@ -356,8 +417,13 @@ async def restore_history_backup(request: Request, _admin: AuthUser = Depends(re
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(None)) as client:
             query, insert = _restore_transport(client, base, headers, db)
-            await restore_history(request.app.state.pool, query, insert,
-                                  {table: os.path.join(tmpdir, f"{table}.native") for table in tables}, db)
+            await restore_history(
+                request.app.state.pool,
+                query,
+                insert,
+                {table: os.path.join(tmpdir, f"{table}.native") for table in tables},
+                db,
+            )
     except (HistoryBusyError, HistoryRecoveryRequiredError, HistoryRollbackError) as exc:
         raise Refusal(409, "backup.history_conflict", detail=str(exc)) from exc
     finally:
@@ -369,7 +435,9 @@ async def restore_history_backup(request: Request, _admin: AuthUser = Depends(re
 
 def _restore_transport(client: httpx.AsyncClient, base: str, headers: dict, database: str):
     async def query(sql):
-        response = await client.post(base, headers=headers, params={"default_format": "TSVRaw"}, content=sql.encode())
+        response = await client.post(
+            base, headers=headers, params={"default_format": "TSVRaw"}, content=sql.encode()
+        )
         if response.status_code != 200:
             raise Refusal(500, "backup.history_restore_failed", detail=response.text[:300])
         return response.text
@@ -381,7 +449,9 @@ def _restore_transport(client: httpx.AsyncClient, base: str, headers: dict, data
 
 
 @router.post("/system/restore/history/recover")
-async def recover_history_backup(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def recover_history_backup(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     base, headers, db = _ch()
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(None)) as client:
@@ -407,7 +477,7 @@ _KINDS = ("config", "history")
 _SUFFIX = {"config": ".dump", "history": ".tar.gz"}
 _DEFAULT_JOB = {"enabled": False, "freq": "daily", "time": "03:00", "weekday": 0, "keep": 7}
 _DEFAULT_SCHEDULE = {
-    "config":  {**_DEFAULT_JOB, "keep": 14},
+    "config": {**_DEFAULT_JOB, "keep": 14},
     "history": {**_DEFAULT_JOB, "keep": 3},
 }
 # Filenames the scheduler writes / the file endpoints serve. Anchored + no slashes,
@@ -436,14 +506,24 @@ async def _load_schedule(pool) -> dict:
     # Old flat format had booleans config/history + one freq/time/keep_* — split it
     # into two jobs, ANDing the old global `enabled` with each old target flag.
     if loaded and not isinstance(loaded.get("config"), dict):
-        base = {"freq": loaded.get("freq", "daily"), "time": loaded.get("time", "03:00"),
-                "weekday": loaded.get("weekday", 0), "last_run": loaded.get("last_run")}
+        base = {
+            "freq": loaded.get("freq", "daily"),
+            "time": loaded.get("time", "03:00"),
+            "weekday": loaded.get("weekday", 0),
+            "last_run": loaded.get("last_run"),
+        }
         en = bool(loaded.get("enabled"))
         loaded = {
-            "config":  {**base, "enabled": en and bool(loaded.get("config", True)),
-                        "keep": int(loaded.get("keep_config", loaded.get("keep", 14)))},
-            "history": {**base, "enabled": en and bool(loaded.get("history", False)),
-                        "keep": int(loaded.get("keep_history", loaded.get("keep", 3)))},
+            "config": {
+                **base,
+                "enabled": en and bool(loaded.get("config", True)),
+                "keep": int(loaded.get("keep_config", loaded.get("keep", 14))),
+            },
+            "history": {
+                **base,
+                "enabled": en and bool(loaded.get("history", False)),
+                "keep": int(loaded.get("keep_history", loaded.get("keep", 3))),
+            },
         }
     return {kind: _job(loaded.get(kind), kind) for kind in _KINDS}
 
@@ -461,12 +541,12 @@ def _due_slot(job: dict, now: datetime) -> datetime:
     try:
         hh, mm = (int(x) for x in str(job.get("time", "03:00")).split(":"))
         slot = now.replace(hour=hh, minute=mm, second=0, microsecond=0, fold=0)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         slot = now.replace(hour=3, minute=0, second=0, microsecond=0, fold=0)
     if job.get("freq") == "weekly":
         try:
             wd = int(job.get("weekday", 0)) % 7
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             wd = 0
         slot -= timedelta(days=(now.weekday() - wd) % 7)
         if slot > now:
@@ -489,8 +569,6 @@ def _prune_kind(kind: str, keep: int) -> None:
             os.unlink(os.path.join(_BACKUP_DIR, n))
         except OSError:
             log.warning("backup: old %s not pruned", n, exc_info=True)
-
-
 
 
 async def _run_kind(kind: str, keep: int, now: datetime) -> str:
@@ -519,8 +597,14 @@ def _list_files() -> list[dict]:
             continue
         with contextlib.suppress(OSError):
             st = os.stat(os.path.join(_BACKUP_DIR, n))
-            out.append({"name": n, "kind": m.group(1), "bytes": st.st_size,
-                        "mtime": datetime.fromtimestamp(st.st_mtime, UTC).isoformat()})
+            out.append(
+                {
+                    "name": n,
+                    "kind": m.group(1),
+                    "bytes": st.st_size,
+                    "mtime": datetime.fromtimestamp(st.st_mtime, UTC).isoformat(),
+                }
+            )
     return sorted(out, key=lambda x: x["name"], reverse=True)
 
 
@@ -570,7 +654,7 @@ class JobIn(BaseModel):
     enabled: bool = False
     freq: str = Field("daily", pattern="^(daily|weekly)$")
     time: str = Field("03:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
-    weekday: int = Field(0, ge=0, le=6)   # 0 = Monday
+    weekday: int = Field(0, ge=0, le=6)  # 0 = Monday
     keep: int = Field(7, ge=1, le=365)
 
 
@@ -597,8 +681,9 @@ async def get_schedule(request: Request, _admin: AuthUser = Depends(require_admi
 
 
 @router.put("/system/backup/schedule")
-async def put_schedule(body: ScheduleIn, request: Request,
-                       _admin: AuthUser = Depends(require_admin)) -> dict:
+async def put_schedule(
+    body: ScheduleIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict:
     pool = request.app.state.pool
     prev = await _load_schedule(pool)
     sched: dict = {}
@@ -640,8 +725,9 @@ def download_backup_file(name: str, _admin: AuthUser = Depends(require_admin)) -
             while chunk := f.read(256 * 1024):
                 yield chunk
 
-    return StreamingResponse(_iter(), media_type=media,
-                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return StreamingResponse(
+        _iter(), media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'}
+    )
 
 
 @router.delete("/system/backup/file/{name}", status_code=204)

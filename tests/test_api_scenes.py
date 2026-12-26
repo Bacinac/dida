@@ -10,6 +10,7 @@ directly — the routes read app.state.pool/.secret_key/.bus. StubBus captures
 published commands so recall can be asserted against the bus, not just the
 response body.
 """
+
 import dida_api.app as appmod
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from home_core.auth import hash_password
@@ -35,9 +36,12 @@ async def test_scenes_save_recall_list_delete():
     await pool.execute("DELETE FROM entities WHERE entity_id = 'mqtt:zzscnlamp'")
     await pool.execute("DELETE FROM users WHERE username = 'scnadmin'")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('scnadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('scnadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
-    await pool.execute("INSERT INTO entities (entity_id, adapter) VALUES ('mqtt:zzscnlamp', 'mqtt')")
+    await pool.execute(
+        "INSERT INTO entities (entity_id, adapter) VALUES ('mqtt:zzscnlamp', 'mqtt')"
+    )
     # A settable on_off row — create_scene only captures states setter_command()
     # recognises (sensors/momentary verbs are skipped), so the scene needs a real,
     # actionable capability. Native bool, no pre-dump/cast — the pool's jsonb
@@ -61,7 +65,9 @@ async def test_scenes_save_recall_list_delete():
         assert r.status_code == 201, "admin saves a scene"
         body = r.json()
         scene_id = body["id"]
-        assert body["name"] == "zztest_scene" and body["count"] == 1, "scene captured the one settable state"
+        assert body["name"] == "zztest_scene" and body["count"] == 1, (
+            "scene captured the one settable state"
+        )
 
         # duplicate name (case-insensitive unique index) → 409
         r = await c.post("/scenes", json={"name": "ZZTEST_SCENE", "entity_ids": ["mqtt:zzscnlamp"]})
@@ -76,14 +82,20 @@ async def test_scenes_save_recall_list_delete():
         # recall → republishes a command for the captured state via the bus
         r = await c.post(f"/scenes/{scene_id}/recall")
         assert r.status_code == 200
-        assert r.json() == {"applied": 1, "skipped": 0}, "the one captured state was applied, none skipped"
+        assert r.json() == {"applied": 1, "skipped": 0}, (
+            "the one captured state was applied, none skipped"
+        )
         assert len(bus.commands) == 1, "recall published exactly one command to the bus"
         cmd = bus.commands[0]
         assert cmd.entity_id == "mqtt:zzscnlamp"
         assert cmd.capability == "on_off"
-        assert cmd.command == "turn_on", "captured value True round-trips through setter_command to turn_on"
+        assert cmd.command == "turn_on", (
+            "captured value True round-trips through setter_command to turn_on"
+        )
         assert cmd.args == {}
-        assert cmd.source == f"user:scnadmin:scene:{scene_id}", "audit trail names the initiating scene"
+        assert cmd.source == f"user:scnadmin:scene:{scene_id}", (
+            "audit trail names the initiating scene"
+        )
 
         # recalling a non-existent scene → 404
         r = await c.post("/scenes/999999999/recall")
@@ -126,15 +138,23 @@ async def test_scene_inspect_edit_and_scoped_capture():
     # A control lamp and a CONFIG entity. An unscoped capture must take the first
     # and leave the second: config is device tuning, not "how the room looks".
     await pool.execute(
-        "INSERT INTO entities (entity_id, adapter, category) VALUES ('mqtt:zzeditlamp', 'mqtt', 'control')")
+        "INSERT INTO entities (entity_id, adapter, category) VALUES ('mqtt:zzeditlamp', 'mqtt', 'control')"
+    )
     await pool.execute(
-        "INSERT INTO entities (entity_id, adapter, category) VALUES ('mqtt:zzeditcfg', 'mqtt', 'config')")
+        "INSERT INTO entities (entity_id, adapter, category) VALUES ('mqtt:zzeditcfg', 'mqtt', 'config')"
+    )
     await pool.execute(
-        "INSERT INTO current_state (entity_id, capability, value) VALUES ('mqtt:zzeditlamp', 'on_off', $1)", True)
+        "INSERT INTO current_state (entity_id, capability, value) VALUES ('mqtt:zzeditlamp', 'on_off', $1)",
+        True,
+    )
     await pool.execute(
-        "INSERT INTO current_state (entity_id, capability, value) VALUES ('mqtt:zzeditlamp', 'brightness', $1)", 40)
+        "INSERT INTO current_state (entity_id, capability, value) VALUES ('mqtt:zzeditlamp', 'brightness', $1)",
+        40,
+    )
     await pool.execute(
-        "INSERT INTO current_state (entity_id, capability, value) VALUES ('mqtt:zzeditcfg', 'number', $1)", 7)
+        "INSERT INTO current_state (entity_id, capability, value) VALUES ('mqtt:zzeditcfg', 'number', $1)",
+        7,
+    )
 
     bus = StubBus()
     appmod.app.state.pool = pool
@@ -142,50 +162,68 @@ async def test_scene_inspect_edit_and_scoped_capture():
     appmod.app.state.bus = bus
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login",
-                             json={"username": "scneditor", "password": "adminpw12"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "scneditor", "password": "adminpw12"})
+        ).status_code == 200
 
         # Unscoped capture skips the config entity.
         r = await c.post("/scenes", json={"name": "zzedit_all"})
         assert r.status_code == 201
-        got = {(s["entity_id"], s["capability"])
-               for s in (await c.get(f"/scenes/{r.json()['id']}")).json()["states"]}
+        got = {
+            (s["entity_id"], s["capability"])
+            for s in (await c.get(f"/scenes/{r.json()['id']}")).json()["states"]
+        }
         assert ("mqtt:zzeditlamp", "on_off") in got
         assert ("mqtt:zzeditcfg", "number") not in got, "config is not part of a scene"
 
         # Scoped capture takes exactly what was asked for.
-        r = await c.post("/scenes", json={"name": "zzedit_one",
-                                          "entity_ids": ["mqtt:zzeditlamp"]})
+        r = await c.post("/scenes", json={"name": "zzedit_one", "entity_ids": ["mqtt:zzeditlamp"]})
         sid = r.json()["id"]
         detail = (await c.get(f"/scenes/{sid}")).json()
         assert detail["name"] == "zzedit_one"
         assert {s["capability"] for s in detail["states"]} == {"on_off", "brightness"}
 
         # Edit: rename, drop a row, change a value.
-        r = await c.put(f"/scenes/{sid}", json={
-            "name": "zzedit_renamed",
-            "states": [{"entity_id": "mqtt:zzeditlamp", "capability": "brightness", "value": 15}],
-        })
+        r = await c.put(
+            f"/scenes/{sid}",
+            json={
+                "name": "zzedit_renamed",
+                "states": [
+                    {"entity_id": "mqtt:zzeditlamp", "capability": "brightness", "value": 15}
+                ],
+            },
+        )
         assert r.status_code == 200 and r.json()["count"] == 1
         detail = (await c.get(f"/scenes/{sid}")).json()
         assert detail["name"] == "zzedit_renamed"
         assert detail["states"] == [
-            {"entity_id": "mqtt:zzeditlamp", "capability": "brightness", "value": 15}]
+            {"entity_id": "mqtt:zzeditlamp", "capability": "brightness", "value": 15}
+        ]
 
         # An edited value is validated exactly like a captured one — brightness is
         # 0..100, so an out-of-range edit is refused rather than stored and later
         # dropped at recall time.
-        r = await c.put(f"/scenes/{sid}", json={
-            "name": "zzedit_renamed",
-            "states": [{"entity_id": "mqtt:zzeditlamp", "capability": "brightness", "value": 900}],
-        })
+        r = await c.put(
+            f"/scenes/{sid}",
+            json={
+                "name": "zzedit_renamed",
+                "states": [
+                    {"entity_id": "mqtt:zzeditlamp", "capability": "brightness", "value": 900}
+                ],
+            },
+        )
         assert r.status_code == 400, "an out-of-range value cannot be stored"
 
         # A capability with nothing settable can't be put in a scene either.
-        r = await c.put(f"/scenes/{sid}", json={
-            "name": "zzedit_renamed",
-            "states": [{"entity_id": "mqtt:zzeditlamp", "capability": "temperature", "value": 21}],
-        })
+        r = await c.put(
+            f"/scenes/{sid}",
+            json={
+                "name": "zzedit_renamed",
+                "states": [
+                    {"entity_id": "mqtt:zzeditlamp", "capability": "temperature", "value": 21}
+                ],
+            },
+        )
         assert r.status_code == 400, "a sensor reading is not a scene entry"
 
         # The rejected edits left the stored scene untouched.
@@ -199,8 +237,9 @@ async def test_scene_inspect_edit_and_scoped_capture():
         assert bus.commands[0].command == "set_brightness"
         assert bus.commands[0].args == {"value": 15}
 
-        assert (await c.put("/scenes/999999999",
-                            json={"name": "ghost", "states": []})).status_code == 404
+        assert (
+            await c.put("/scenes/999999999", json={"name": "ghost", "states": []})
+        ).status_code == 404
         assert (await c.get("/scenes/999999999")).status_code == 404
 
     await pool.execute("DELETE FROM scenes WHERE lower(name) LIKE 'zzedit%'")

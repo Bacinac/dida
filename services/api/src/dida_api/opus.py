@@ -70,7 +70,9 @@ async def house_token(pool) -> str:
         raise OpusAway("OPUS is not reachable from the emergency install")
     token = await stored_api_key(pool, "opus_token") or ""
     if not await base(pool) or not token:
-        raise OpusUnavailable("OPUS is not configured — set the player's address and token in Settings → Network")
+        raise OpusUnavailable(
+            "OPUS is not configured — set the player's address and token in Settings → Network"
+        )
     return token
 
 
@@ -82,8 +84,9 @@ async def _http(pool) -> httpx.AsyncClient:
     if _client is None or _client_for != (url, token):
         if _client is not None:
             await _client.aclose()
-        _client = httpx.AsyncClient(base_url=f"{url}/api", headers={TOKEN_HEADER: token},
-                                    timeout=_TIMEOUT)
+        _client = httpx.AsyncClient(
+            base_url=f"{url}/api", headers={TOKEN_HEADER: token}, timeout=_TIMEOUT
+        )
         _client_for = (url, token)
     return _client
 
@@ -132,7 +135,9 @@ async def post(pool, path: str, body: dict) -> dict:
             detail = str(resp.json().get("detail") or "")
         except ValueError:
             detail = ""
-        raise OpusRefused(resp.status_code, detail or f"OPUS answered {resp.status_code} for {path}")
+        raise OpusRefused(
+            resp.status_code, detail or f"OPUS answered {resp.status_code} for {path}"
+        )
     return resp.json() if resp.content else {}
 
 
@@ -204,14 +209,24 @@ async def station(pool, station_id: int) -> dict:
 
 
 def _artist(a: dict) -> dict:
-    return {"id": a["id"], "name": a.get("title") or "", "image": a.get("image"),
-            "held": a.get("held") or 0, "begin_year": a.get("year"),
-            "country": a.get("country")}
+    return {
+        "id": a["id"],
+        "name": a.get("title") or "",
+        "image": a.get("image"),
+        "held": a.get("held") or 0,
+        "begin_year": a.get("year"),
+        "country": a.get("country"),
+    }
 
 
 def _station(s: dict) -> dict:
-    return {"id": s["id"], "name": s.get("title") or "", "genre": s.get("subtitle") or "",
-            "url": s.get("url") or "", "logo": s.get("image")}
+    return {
+        "id": s["id"],
+        "name": s.get("title") or "",
+        "genre": s.get("subtitle") or "",
+        "url": s.get("url") or "",
+        "logo": s.get("image"),
+    }
 
 
 _PICTURE = re.compile(r"^/api/pictures/(\d+)$")

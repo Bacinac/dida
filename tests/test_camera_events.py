@@ -19,7 +19,12 @@ from dida_core.object_classes import KINDS, object_class
 from fastapi import HTTPException
 
 GID = "0b6f3c1e-8a4d-4f5e-9c2b-7d1e2f3a4b5c"
-BABA = {"stream": "west", "baba_id": "cam-uuid", "events": "http://b:8080/sightings", "auth": "baba"}
+BABA = {
+    "stream": "west",
+    "baba_id": "cam-uuid",
+    "events": "http://b:8080/sightings",
+    "auth": "baba",
+}
 FRIGATE = {"stream": "terrace", "events": "http://nvr.local/api/events"}
 
 
@@ -61,6 +66,7 @@ def archive(monkeypatch):
         monkeypatch.setattr(mod, "_auth_headers", _headers)
         monkeypatch.setattr(mod.httpx, "AsyncClient", client)
         return client
+
     return use
 
 
@@ -120,10 +126,18 @@ async def test_a_visit_becomes_one_tile_with_its_person_its_crop_and_a_playable_
         "started_at": "2026-12-18T09:00:00+00:00",
         "ended_at": "2026-12-18T09:40:00+00:00",
         "thumbnail_path": "thumbnails/9cfc.jpg",
-        "recording": {"start_at": "2026-12-18T09:00:00+00:00", "end_at": "2026-12-18T09:40:00+00:00"},
+        "recording": {
+            "start_at": "2026-12-18T09:00:00+00:00",
+            "end_at": "2026-12-18T09:40:00+00:00",
+        },
     }
-    crop_only = {**visit, "id": "sighting:2", "identity": None, "thumbnail_path": "crops/01ef.jpg",
-                 "recording": None}
+    crop_only = {
+        **visit,
+        "id": "sighting:2",
+        "identity": None,
+        "thumbnail_path": "crops/01ef.jpg",
+        "recording": None,
+    }
     archive(BABA, [visit, crop_only])
     a, b = (await _events("baba:west"))["events"]
     start = datetime(2026, 12, 18, 9, 0, tzinfo=UTC).timestamp()

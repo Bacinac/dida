@@ -84,23 +84,34 @@ FEED_DELTA, FEED_S = 0.2, 1800.0
 # A valve's own facets the controller reads. Window detection is `window_detection`
 # on a Tuya head and `open_window` on a Sonoff one.
 WINDOW_DETECTION = ("window_detection", "open_window")
-VALVE_FACETS = ("window_open", "preset", "system_mode", *WINDOW_DETECTION,
-                "min_temperature", "max_temperature", "heating_valve_position",
-                "smart_temperature_control", "temperature_sensor_select",
-                "external_temperature_input", "fault_status")
+VALVE_FACETS = (
+    "window_open",
+    "preset",
+    "system_mode",
+    *WINDOW_DETECTION,
+    "min_temperature",
+    "max_temperature",
+    "heating_valve_position",
+    "smart_temperature_control",
+    "temperature_sensor_select",
+    "external_temperature_input",
+    "fault_status",
+)
 
 # Room status, published as the room entity's `text`. One vocabulary, English like
 # every other adapter descriptor — the UI translates it.
-ST_OFF = "off"            # heating disabled, house-wide or for this room
-ST_SUMMER = "summer"      # outdoor temperature above the cutoff
-ST_WINDOW = "window"      # a window is open here
-ST_STALE = "stale"        # no fresh room reading — refusing to heat blind
+ST_OFF = "off"  # heating disabled, house-wide or for this room
+ST_SUMMER = "summer"  # outdoor temperature above the cutoff
+ST_WINDOW = "window"  # a window is open here
+ST_STALE = "stale"  # no fresh room reading — refusing to heat blind
 ST_NO_SENSOR = "no_sensor"
 ST_VALVE_ERROR = "valve_error"  # a valve won't take a setting, or reports a fault of its own
 ST_HEATING = "heating"
-ST_WAITING = "waiting"    # calls for heat, but the boiler is not running (resting, no quorum, or not its call)
-ST_PREHEAT = "preheat"    # climbing early so it ARRIVES at the scheduled temperature
-ST_VACANT = "vacant"      # nobody has been in it, so comfort is running as eco
+ST_WAITING = (
+    "waiting"  # calls for heat, but the boiler is not running (resting, no quorum, or not its call)
+)
+ST_PREHEAT = "preheat"  # climbing early so it ARRIVES at the scheduled temperature
+ST_VACANT = "vacant"  # nobody has been in it, so comfort is running as eco
 ST_IDLE = "idle"
 # Statuses that hold the room at a real target, as opposed to parking it at frost.
 REGULATING = frozenset({ST_HEATING, ST_PREHEAT, ST_VACANT, ST_IDLE})
@@ -112,8 +123,20 @@ class Room:
     `sensors`/`valves` are what the room actually contains (its assigned entities),
     overridden by the config only where the config says so."""
 
-    __slots__ = ("area_id", "cfg", "contacts", "demand", "name", "presence", "profile", "sensors",
-                 "status", "target", "temperature", "valves")
+    __slots__ = (
+        "area_id",
+        "cfg",
+        "contacts",
+        "demand",
+        "name",
+        "presence",
+        "profile",
+        "sensors",
+        "status",
+        "target",
+        "temperature",
+        "valves",
+    )
 
     def __init__(self, area_id: int, name: str, cfg: RoomHeating, contains: RoomEntities) -> None:
         self.area_id = area_id
@@ -131,7 +154,9 @@ class Room:
 
 
 class HeatingController:
-    def __init__(self, bus: Bus, pool: asyncpg.Pool, unreachable: Callable[[], frozenset[str]]) -> None:
+    def __init__(
+        self, bus: Bus, pool: asyncpg.Pool, unreachable: Callable[[], frozenset[str]]
+    ) -> None:
         self._bus = bus
         self._pool = pool
         # The automation engine's view of which entities sit on an unreachable device.
@@ -196,7 +221,9 @@ class HeatingController:
         # adding it. Its config is an overlay on that, and a room that never got one
         # runs the defaults rather than being left out in the cold.
         contains, _orphans = await derive_rooms(self._pool)
-        rows = await self._pool.fetch("SELECT id, name, kind, heating_config FROM areas ORDER BY id")
+        rows = await self._pool.fetch(
+            "SELECT id, name, kind, heating_config FROM areas ORDER BY id"
+        )
         rooms: list[Room] = []
         for r in rows:
             here = contains.get(r["id"], RoomEntities([], [], [], []))
@@ -206,7 +233,7 @@ class HeatingController:
             try:
                 cfg = validate_room(raw) if raw is not None else RoomHeating()
             except Exception as exc:
-                log.debug("heating config of room %s invalid", r['id'], exc_info=True)
+                log.debug("heating config of room %s invalid", r["id"], exc_info=True)
                 self._log_invalid(r["id"], f"room {r['id']} heating config invalid: {exc}")
                 continue
             self._invalid_logged.pop(r["id"], None)
@@ -219,7 +246,9 @@ class HeatingController:
             name = self._astro_cfg.get("tz", "") or "Europe/Zagreb"
             self._tz = ZoneInfo(name)
         except Exception as exc:
-            log.warning("heating: could not resolve timezone (%s); keeping %s", exc, self._tz, exc_info=True)
+            log.warning(
+                "heating: could not resolve timezone (%s); keeping %s", exc, self._tz, exc_info=True
+            )
 
     def _log_invalid(self, key: int | str, message: str) -> None:
         if self._invalid_logged.get(key) != message:
@@ -237,24 +266,32 @@ class HeatingController:
         now = time.time() if now is None else now
         local = datetime.fromtimestamp(now, self._tz)
         helper = self._settings.away_helper
-        away = helper != "" and house_away(state.readings(helper, ("boolean",)), now, self._settings)
+        away = helper != "" and house_away(
+            state.readings(helper, ("boolean",)), now, self._settings
+        )
         outdoor = self._outdoor(state)
         summer = outdoor is not None and outdoor > self._settings.summer_cutoff
         frost = frost_for(self._settings, outdoor)
 
         for room in self._rooms:
-            self._resolve(room, state, local, away=away, summer=summer, frost=frost,
-                          outdoor=outdoor, now=now)
+            self._resolve(
+                room, state, local, away=away, summer=summer, frost=frost, outdoor=outdoor, now=now
+            )
         for room in self._rooms:
             await self._drive_valves(room, state)
             self._seen_open.update(
-                v for v in room.valves
+                v
+                for v in room.valves
                 if isinstance(p := state.value(v, "open_close"), int | float) and p > 0
             )
 
-        is_on = state.value(self._settings.boiler, "on_off") is True if self._settings.boiler else False
+        is_on = (
+            state.value(self._settings.boiler, "on_off") is True if self._settings.boiler else False
+        )
         want = boiler_demand(
-            sum(1 for r in self._rooms if r.demand and r.cfg.can_call_boiler), is_on, self._settings,
+            sum(1 for r in self._rooms if r.demand and r.cfg.can_call_boiler),
+            is_on,
+            self._settings,
         )
         await self._drive_boiler(want, state, now)
         # "Heating" is a claim about hot water reaching the radiator, so it is read off
@@ -277,7 +314,9 @@ class HeatingController:
         # at frost all winter, with the status giving no hint the input is dead. A
         # stale reading is treated as no reading — which falls back to "carry on
         # heating", the safe winter default.
-        val = state.value(self._settings.outdoor, "temperature", max_age=self._settings.stale_after_s)
+        val = state.value(
+            self._settings.outdoor, "temperature", max_age=self._settings.stale_after_s
+        )
         return float(val) if isinstance(val, int | float) else None
 
     def _track(self, room: Room, now: float) -> None:
@@ -290,17 +329,38 @@ class HeatingController:
         cutoff = now - self._settings.window_minutes * 60
         self._trace[room.area_id] = [s for s in trace if s[0] >= cutoff]
 
-    def _resolve(self, room: Room, state: _State, local: datetime, *,
-                 away: bool, summer: bool, frost: float, outdoor: float | None, now: float) -> None:
+    def _resolve(
+        self,
+        room: Room,
+        state: _State,
+        local: datetime,
+        *,
+        away: bool,
+        summer: bool,
+        frost: float,
+        outdoor: float | None,
+        now: float,
+    ) -> None:
         """Resolve one room, then carry its demand latch forward. The latch read/write
         is wrapped here (not inside `_decide`) so it survives every early-return branch
         AND the per-tick reload() that rebuilds the Room."""
-        self._decide(room, state, local, away=away, summer=summer, frost=frost,
-                     outdoor=outdoor, now=now)
+        self._decide(
+            room, state, local, away=away, summer=summer, frost=frost, outdoor=outdoor, now=now
+        )
         self._demand[room.area_id] = room.demand
 
-    def _decide(self, room: Room, state: _State, local: datetime, *,
-                away: bool, summer: bool, frost: float, outdoor: float | None, now: float) -> None:
+    def _decide(
+        self,
+        room: Room,
+        state: _State,
+        local: datetime,
+        *,
+        away: bool,
+        summer: bool,
+        frost: float,
+        outdoor: float | None,
+        now: float,
+    ) -> None:
         cfg = room.cfg
         was_demanding = self._demand.get(room.area_id)
         if was_demanding is None:
@@ -309,8 +369,13 @@ class HeatingController:
         self._track(room, now)  # the trace our own window detection reads, kept current
         vacant = self._vacant(room, state, now)
         room.target, room.profile = target_for(
-            cfg, self._settings, local.weekday(), local.hour * 60 + local.minute,
-            away=away, vacant=vacant, now=now,
+            cfg,
+            self._settings,
+            local.weekday(),
+            local.hour * 60 + local.minute,
+            away=away,
+            vacant=vacant,
+            now=now,
         )
         if not self._settings.enabled:
             # Master off: hands off. The resolved target is still published (it is
@@ -351,7 +416,9 @@ class HeatingController:
             room.status = ST_PREHEAT if room.demand else ST_IDLE
             return
         room.demand = demands_heat(was_demanding, room.temperature, room.target, self._settings)
-        room.status = ST_HEATING if room.demand else ST_VACANT if room.profile == VACANT else ST_IDLE
+        room.status = (
+            ST_HEATING if room.demand else ST_VACANT if room.profile == VACANT else ST_IDLE
+        )
 
     def _vacant(self, room: Room, state: _State, now: float) -> bool:
         """Nobody in the room for the configured hold, by every presence sensor in
@@ -361,8 +428,16 @@ class HeatingController:
             readings.extend(state.readings(eid, PRESENCE_CAPS) or [(None, 0.0)])
         return room_vacant(readings, now, self._settings)
 
-    def _preheat(self, room: Room, local: datetime, outdoor: float | None,
-                 now: float, *, away: bool, vacant: bool) -> float | None:
+    def _preheat(
+        self,
+        room: Room,
+        local: datetime,
+        outdoor: float | None,
+        now: float,
+        *,
+        away: bool,
+        vacant: bool,
+    ) -> float | None:
         """The setpoint of the NEXT scheduled step, if the room has to start climbing
         now to reach it on time. A schedule that says 21 at 06:30 means the room is
         warm at half six, not that the boiler lights then — which is the whole
@@ -378,14 +453,19 @@ class HeatingController:
             return None
         if room.cfg.override_target is not None and (room.cfg.override_until or 0) > now:
             return None
-        step = next_step(room.cfg.schedule or settings.schedule, local.weekday(),
-                         local.hour * 60 + local.minute)
+        step = next_step(
+            room.cfg.schedule or settings.schedule, local.weekday(), local.hour * 60 + local.minute
+        )
         if step is None or step[0] == OFF:
             return None
         upcoming, _ = profile_setpoint(room.cfg, settings, step[0], vacant=vacant)
         if upcoming <= room.temperature:
             return None
-        return upcoming if step[1] <= preheat_minutes(room.temperature, upcoming, outdoor, settings) else None
+        return (
+            upcoming
+            if step[1] <= preheat_minutes(room.temperature, upcoming, outdoor, settings)
+            else None
+        )
 
     def _room_temperature(self, room: Room, state: _State) -> float | None:
         """The room's temperature: the mean of its thermometers — the ones assigned to
@@ -397,15 +477,19 @@ class HeatingController:
         return own if own is not None else self._mean_temperature(room.valves, state)
 
     def _mean_temperature(self, sources: list[str], state: _State) -> float | None:
-        vals = [state.value(s, "temperature", max_age=self._settings.stale_after_s) for s in sources]
+        vals = [
+            state.value(s, "temperature", max_age=self._settings.stale_after_s) for s in sources
+        ]
         nums = [float(v) for v in vals if isinstance(v, int | float)]
         return sum(nums) / len(nums) if nums else None
 
     def _has_stale_source(self, room: Room, state: _State) -> bool:
         """True when the room HAS a temperature source that has simply gone quiet
         (as opposed to never having had one at all)."""
-        return any(state.value(s, "temperature") is not None or state.unreachable(s)
-                   for s in room.sensors + room.valves)
+        return any(
+            state.value(s, "temperature") is not None or state.unreachable(s)
+            for s in room.sensors + room.valves
+        )
 
     def _window_open(self, room: Room, state: _State, now: float) -> bool:
         """Open on any of three witnesses, best first: a contact sensor in the room,
@@ -449,26 +533,41 @@ class HeatingController:
             # deciding is a radiator nobody regulates, so it gets the room's target.
             for valve in room.valves:
                 if state.value(valve, "target_temperature") in self._drive_setpoints(valve, state):
-                    await self._converge(room, valve, "target_temperature", "set_temperature",
-                                         self._clamp(valve, target, state), state)
+                    await self._converge(
+                        room,
+                        valve,
+                        "target_temperature",
+                        "set_temperature",
+                        self._clamp(valve, target, state),
+                        state,
+                    )
             return
         # The room's own thermometer decides and the valve only opens and shuts: the
         # valve's thermometer sits on the radiator and reads degrees off the room.
         # Without a thermometer of the room's own, or parked at frost, the valve
         # regulates by itself on the room's target.
-        drive = room.status in REGULATING and self._mean_temperature(room.sensors, state) is not None
+        drive = (
+            room.status in REGULATING and self._mean_temperature(room.sensors, state) is not None
+        )
         for valve in room.valves:
             want = (OPEN_SETPOINT if room.demand else SHUT_SETPOINT) if drive else target
-            await self._converge(room, valve, "target_temperature", "set_temperature",
-                                 self._clamp(valve, want, state), state)
+            await self._converge(
+                room,
+                valve,
+                "target_temperature",
+                "set_temperature",
+                self._clamp(valve, want, state),
+                state,
+            )
             await self._hold_manual(valve, state, room)
             await self._hold_valve_limits(valve, state, room)
             await self._feed_temperature(valve, state, room)
             await self._sync_window_detection(valve, state, room)
             self._check_fault(valve, state, room)
 
-    async def _converge(self, room: Room, entity_id: str, capability: str, command: str,
-                        want: object, state: _State) -> None:
+    async def _converge(
+        self, room: Room, entity_id: str, capability: str, command: str, want: object, state: _State
+    ) -> None:
         """Bring one valve setting to `want` and see that it took: written on a change,
         sent again every RESEND_S while unechoed, and once VERIFY_S has passed reported
         as a faulty valve (once) and retried at that slower pace from then on, or as
@@ -482,15 +581,21 @@ class HeatingController:
         if entity_id in self._valve_errors:
             room.status = ST_VALVE_ERROR
         if written == want and now - since < VERIFY_S:
-            if now - self._sent.get(entity_id, 0.0) >= self._resend_after(entity_id, capability, state, now):
+            if now - self._sent.get(entity_id, 0.0) >= self._resend_after(
+                entity_id, capability, state, now
+            ):
                 await self._send(room, entity_id, capability, command, want)
             return
         if written == want:
             room.status = ST_VALVE_ERROR
             if entity_id not in self._valve_errors:
                 self._valve_errors.add(entity_id)
-                log.error("heating: %s did not take %s (reports %r) — check battery/pairing",
-                          entity_id, want, reported)
+                log.error(
+                    "heating: %s did not take %s (reports %r) — check battery/pairing",
+                    entity_id,
+                    want,
+                    reported,
+                )
         else:
             log.info("heating: %s → %s (%s, %s)", entity_id, want, room.name, room.profile)
         self._written[entity_id] = (want, now)
@@ -504,10 +609,17 @@ class HeatingController:
         heard = state.age(entity_id, capability) < now - self._sent.get(entity_id, 0.0)
         return RESEND_S if heard else VERIFY_S
 
-    async def _send(self, room: Room, entity_id: str, capability: str, command: str, want: object) -> None:
+    async def _send(
+        self, room: Room, entity_id: str, capability: str, command: str, want: object
+    ) -> None:
         self._sent[entity_id] = time.monotonic()
-        await self._command(entity_id, capability, command,
-                            {"value": want} if command.startswith("set_") else {}, room)
+        await self._command(
+            entity_id,
+            capability,
+            command,
+            {"value": want} if command.startswith("set_") else {},
+            room,
+        )
 
     def _drive_setpoints(self, valve: str, state: _State) -> tuple[float, float]:
         return self._clamp(valve, OPEN_SETPOINT, state), self._clamp(valve, SHUT_SETPOINT, state)
@@ -537,10 +649,14 @@ class HeatingController:
                 if isinstance(options, str) and "manual" not in options:
                     return
                 log.info("heating: %s preset %r → manual", valve, preset)
-                await self._command(f"{valve}:preset", "enum", "set_option", {"value": "manual"}, room)
+                await self._command(
+                    f"{valve}:preset", "enum", "set_option", {"value": "manual"}, room
+                )
             return
         mode = f"{valve}:system_mode"
-        if isinstance(state.value(mode, "enum"), str) and "heat" in (_options(state, mode, "enum") or ()):
+        if isinstance(state.value(mode, "enum"), str) and "heat" in (
+            _options(state, mode, "enum") or ()
+        ):
             await self._converge(room, mode, "enum", "set_option", "heat", state)
 
     async def _hold_valve_limits(self, valve: str, state: _State, room: Room) -> None:
@@ -549,7 +665,9 @@ class HeatingController:
         Held fully open, PID off — the PID ignores the opening limit altogether."""
         position = f"{valve}:heating_valve_position"
         if _options(state, position, "number") is not None:
-            await self._converge(room, position, "number", "set_value", HEATING_VALVE_POSITION, state)
+            await self._converge(
+                room, position, "number", "set_value", HEATING_VALVE_POSITION, state
+            )
         smart = f"{valve}:smart_temperature_control"
         if isinstance(state.value(smart, "boolean"), bool):
             await self._converge(room, smart, "boolean", "turn_off", False, state)
@@ -566,8 +684,12 @@ class HeatingController:
             return
         temperature = self._mean_temperature(room.sensors, state)
         if temperature is not None:
-            want = round(min(max(temperature, limits.get("min", temperature)),
-                             limits.get("max", temperature)), 1)
+            want = round(
+                min(
+                    max(temperature, limits.get("min", temperature)), limits.get("max", temperature)
+                ),
+                1,
+            )
             await self._feed(room, feed, want, state)
         source = "remote_temperature" if temperature is not None else "local_temperature"
         if source not in _options(state, select, "enum"):
@@ -595,7 +717,9 @@ class HeatingController:
         missed = feed in self._written
         if missed and now - self._written[feed][1] >= VERIFY_S and feed not in self._valve_errors:
             self._valve_errors.add(feed)
-            log.error("heating: %s did not take %s (reports %r) — check battery/pairing", feed, want, fed)
+            log.error(
+                "heating: %s did not take %s (reports %r) — check battery/pairing", feed, want, fed
+            )
         if feed in self._valve_errors:
             room.status = ST_VALVE_ERROR
         if since_sent >= self._resend_after(feed, "number", state, now):
@@ -626,9 +750,15 @@ class HeatingController:
         for field in WINDOW_DETECTION:
             current = state.value(f"{valve}:{field}", "boolean")
             if isinstance(current, bool) and current is not want:
-                log.info("heating: %s window detection → %s (%s)", valve, "on" if want else "off", room.name)
-                await self._command(f"{valve}:{field}", "boolean",
-                                    "turn_on" if want else "turn_off", {}, room)
+                log.info(
+                    "heating: %s window detection → %s (%s)",
+                    valve,
+                    "on" if want else "off",
+                    room.name,
+                )
+                await self._command(
+                    f"{valve}:{field}", "boolean", "turn_on" if want else "turn_off", {}, room
+                )
 
     async def _drive_boiler(self, want: bool, state: _State, now: float) -> None:
         settings = self._settings
@@ -640,8 +770,10 @@ class HeatingController:
             # reporting, and the anti-cycling clock would restart on a guess.
             if not self._boiler_unknown_logged:
                 self._boiler_unknown_logged = True
-                log.error("heating: boiler %s state unknown — no boiler decision until it reports",
-                          settings.boiler)
+                log.error(
+                    "heating: boiler %s state unknown — no boiler decision until it reports",
+                    settings.boiler,
+                )
             self._boiler_on = None
             return
         self._boiler_unknown_logged = False
@@ -683,22 +815,31 @@ class HeatingController:
         decision = boiler_decision(want, is_on, now - self._boiler_since, settings)
         if decision is None:
             return
-        log.info("heating: boiler %s (%d room(s) calling)", "on" if decision else "off",
-                 sum(1 for r in self._rooms if r.demand))
-        await self._command(settings.boiler, "on_off", "turn_on" if decision else "turn_off", {}, None)
+        log.info(
+            "heating: boiler %s (%d room(s) calling)",
+            "on" if decision else "off",
+            sum(1 for r in self._rooms if r.demand),
+        )
+        await self._command(
+            settings.boiler, "on_off", "turn_on" if decision else "turn_off", {}, None
+        )
 
     def _all_valves_shut(self, state: _State) -> bool:
         valves = [v for room in self._rooms if room.cfg.enabled for v in room.valves]
         return bool(valves) and all(
-            v in self._seen_open and isinstance(p := state.value(v, "open_close"), int | float) and p <= 0
+            v in self._seen_open
+            and isinstance(p := state.value(v, "open_close"), int | float)
+            and p <= 0
             for v in valves
         )
 
-    async def _command(self, entity_id: str, capability: str, command: str,
-                       args: dict, room: Room | None) -> None:
+    async def _command(
+        self, entity_id: str, capability: str, command: str, args: dict, room: Room | None
+    ) -> None:
         source = f"heating:{room.name}" if room is not None else "heating"
-        await self._bus.publish_command(await prepare_command(
-            self._pool, entity_id, capability, command, args, source=source))
+        await self._bus.publish_command(
+            await prepare_command(self._pool, entity_id, capability, command, args, source=source)
+        )
 
     # --- publishing ------------------------------------------------------------
 
@@ -713,8 +854,12 @@ class HeatingController:
                 await self._emit(eid, "target_temperature", room.target, room.name)
         calling = sum(1 for r in self._rooms if r.demand)
         await self._emit("heating:system", "number", float(calling), "Heating")
-        await self._emit("heating:system", "text",
-                         "off" if not self._settings.enabled else self._settings.mode, "Heating")
+        await self._emit(
+            "heating:system",
+            "text",
+            "off" if not self._settings.enabled else self._settings.mode,
+            "Heating",
+        )
         boiler = state.value(self._settings.boiler, "on_off") if self._settings.boiler else None
         if boiler is not None:
             await self._emit("heating:system", "binary", boiler is True, "Heating")
@@ -726,12 +871,17 @@ class HeatingController:
         if self._published.get(key) == value:
             return
         self._published[key] = value
-        await self._bus.publish_state(StateUpdate(
-            entity_id=entity_id, capability=capability, value=value,  # type: ignore[arg-type]
-            adapter="heating", ts_ns=time.time_ns(),
-            name=f"Heating {name}" if entity_id != "heating:system" else "Heating",
-            device="heating",
-        ))
+        await self._bus.publish_state(
+            StateUpdate(
+                entity_id=entity_id,
+                capability=capability,
+                value=value,  # type: ignore[arg-type]
+                adapter="heating",
+                ts_ns=time.time_ns(),
+                name=f"Heating {name}" if entity_id != "heating:system" else "Heating",
+                device="heating",
+            )
+        )
 
     # --- state -----------------------------------------------------------------
 
@@ -776,7 +926,9 @@ class _State:
             self._at[key] = r["updated_at"].timestamp()
             self._changed[key] = r["changed_at"].timestamp()
 
-    def value(self, entity_id: str, capability: str = "", *, max_age: float | None = None) -> object:
+    def value(
+        self, entity_id: str, capability: str = "", *, max_age: float | None = None
+    ) -> object:
         """A value, or None when absent — or, with `max_age`, when it is too old to
         act on. A blank capability means "whatever single capability this entity has",
         which is how a helper (`boolean`) or a plain sensor is read without the caller
@@ -810,7 +962,8 @@ class _State:
         the first time it said so."""
         return [
             (None if entity_id in self._down else self._val[key], self._changed[key])
-            for cap in capabilities if (key := (entity_id, cap)) in self._val
+            for cap in capabilities
+            if (key := (entity_id, cap)) in self._val
         ]
 
     def unreachable(self, entity_id: str) -> bool:

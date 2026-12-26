@@ -104,24 +104,24 @@ class DreameAdapter:
         self._cfg: AdapterConfig | None = None
         self._bus: Bus | None = None
         self._cloud: DreameCloud | None = None
-        self._key: tuple | None = None      # (email, password, country) the client was built for
+        self._key: tuple | None = None  # (email, password, country) the client was built for
         self._entity_id = f"{NAMESPACE}:vacuum"
         self._name = "Dreame"
         self._model = ""
         self._last: dict[str, object] = {}  # cap -> last published (dedupe)
         self._fails = 0
         self._announced = False
-        self._fault: str | None = None      # last reported device fault (log on transitions)
-        self._reach: bool | None = None     # last reachability we published (edge-trigger)
+        self._fault: str | None = None  # last reported device fault (log on transitions)
+        self._reach: bool | None = None  # last reachability we published (edge-trigger)
         self._devices_at = 0.0
         self._rooms_at = 0.0
-        self._last_frame = None    # the map the fit is computed against
-        self._map_key = ""         # the map the robot is standing on, by name
-        self._map_cache: dict | None = None   # the rendered maps, and the stamp they were drawn from
+        self._last_frame = None  # the map the fit is computed against
+        self._map_key = ""  # the map the robot is standing on, by name
+        self._map_cache: dict | None = None  # the rendered maps, and the stamp they were drawn from
         self._map_stamp = ""
-        self._live = Live()        # what their broker has pushed while it works
+        self._live = Live()  # what their broker has pushed while it works
         self._live_task = None
-        self._packed_mode: int | None = None   # cleaning_mode as stored: a write edits it
+        self._packed_mode: int | None = None  # cleaning_mode as stored: a write edits it
 
     def _conn_key(self) -> tuple | None:
         if self._cfg is None:
@@ -169,7 +169,8 @@ class DreameAdapter:
         try:
             await self._refresh_device()
             results = await asyncio.to_thread(
-                self._cloud.get_properties, PROPS + EXTRA_PROPS + [_MODE_PROP])
+                self._cloud.get_properties, PROPS + EXTRA_PROPS + [_MODE_PROP]
+            )
         except DreameCloudError as exc:
             self._fails += 1
             if self._fails >= _FAILS_BEFORE_ERROR:
@@ -230,9 +231,12 @@ class DreameAdapter:
     async def _publish_rooms(self, frame) -> None:
         """The robot's own partition, published so the house can offer it: the rooms
         are what a person points at when they link the two maps."""
-        await self._set("text", json.dumps(
-            [{"id": r.id, "name": r.name, "m2": r.area_m2} for r in frame.rooms]),
-            entity=_ROOMS_ENTITY, entity_name="Rooms")
+        await self._set(
+            "text",
+            json.dumps([{"id": r.id, "name": r.name, "m2": r.area_m2} for r in frame.rooms]),
+            entity=_ROOMS_ENTITY,
+            entity_name="Rooms",
+        )
 
     async def _publish_link(self) -> None:
         """Whether a tap on the floor plan can mean anything yet. Published as state
@@ -241,15 +245,23 @@ class DreameAdapter:
         missing button."""
         linked = False
         with contextlib.suppress(MapError):
-            linked = Placement.load(self._cfg.get("placement") if self._cfg else "",
-                                    self._map_key) is not None
+            linked = (
+                Placement.load(self._cfg.get("placement") if self._cfg else "", self._map_key)
+                is not None
+            )
         await self._set("boolean", linked, entity=_LINK_ENTITY, entity_name="Plan calibration")
 
     async def _publish_mode(self, results: list[dict]) -> None:
         """The packed cleaning mode: keep the raw value (a write edits it in place)
         and publish the part of it that names what the robot does to the floor."""
-        raw = next((r.get("value") for r in results
-                    if r.get("did") == "cleaning_mode" and r.get("code") == 0), None)
+        raw = next(
+            (
+                r.get("value")
+                for r in results
+                if r.get("did") == "cleaning_mode" and r.get("code") == 0
+            ),
+            None,
+        )
         name = cleaning_mode_name(raw)
         if name is None:
             return
@@ -272,7 +284,9 @@ class DreameAdapter:
             raise DreameCloudError("account has no Dreame vacuum bound")
         record = vacuums[0]
         if len(vacuums) > 1:
-            log.warning("dreame: account has %d vacuums, using %r", len(vacuums), record.get("customName"))
+            log.warning(
+                "dreame: account has %d vacuums, using %r", len(vacuums), record.get("customName")
+            )
         if record.get("did") and str(record["did"]) != self._cloud.device_id:
             self._cloud.bind(record)
             self._model = str(record.get("model") or "")
@@ -292,51 +306,87 @@ class DreameAdapter:
 
     async def _announce(self) -> None:
         assert self._bus is not None and self._cloud is not None
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=self._entity_id, adapter=NAMESPACE, name=self._name,
-            device=self._cloud.device_id, device_name=self._name, capabilities=_CAPS,
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=self._entity_id,
+                adapter=NAMESPACE,
+                name=self._name,
+                device=self._cloud.device_id,
+                device_name=self._name,
+                capabilities=_CAPS,
+            )
+        )
         await self._set("enum_options", json.dumps(SUCTION_OPTIONS))
         for extra in EXTRAS:
             caps = ["enum", "enum_options"] if extra.capability == "enum" else [extra.capability]
-            await self._bus.publish_entity(EntityInfo(
-                entity_id=f"{NAMESPACE}:{extra.entity}", adapter=NAMESPACE, name=extra.name,
-                device=self._cloud.device_id, device_name=self._name, capabilities=caps,
-                diagnostic=extra.diagnostic,
-            ))
+            await self._bus.publish_entity(
+                EntityInfo(
+                    entity_id=f"{NAMESPACE}:{extra.entity}",
+                    adapter=NAMESPACE,
+                    name=extra.name,
+                    device=self._cloud.device_id,
+                    device_name=self._name,
+                    capabilities=caps,
+                    diagnostic=extra.diagnostic,
+                )
+            )
             if extra.capability == "enum":
                 await self._set("enum_options", json.dumps(extra_options(extra)), extra=extra)
         await self._set("vacuum_mode_options", json.dumps(CLEANING_MODES))
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=f"{NAMESPACE}:{_LINK_ENTITY}", adapter=NAMESPACE, name="Plan calibration",
-            device=self._cloud.device_id, device_name=self._name,
-            capabilities=["boolean"], diagnostic=True,
-        ))
-        await self._bus.publish_entity(EntityInfo(
-            entity_id=f"{NAMESPACE}:{_ROOMS_ENTITY}", adapter=NAMESPACE, name="Rooms",
-            device=self._cloud.device_id, device_name=self._name,
-            capabilities=["text"], diagnostic=True,
-        ))
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=f"{NAMESPACE}:{_LINK_ENTITY}",
+                adapter=NAMESPACE,
+                name="Plan calibration",
+                device=self._cloud.device_id,
+                device_name=self._name,
+                capabilities=["boolean"],
+                diagnostic=True,
+            )
+        )
+        await self._bus.publish_entity(
+            EntityInfo(
+                entity_id=f"{NAMESPACE}:{_ROOMS_ENTITY}",
+                adapter=NAMESPACE,
+                name="Rooms",
+                device=self._cloud.device_id,
+                device_name=self._name,
+                capabilities=["text"],
+                diagnostic=True,
+            )
+        )
         self._announced = True
         log.info("dreame vacuum %r (%s) → %s", self._name, self._model or "?", self._entity_id)
 
-    async def _set(self, capability: str, value: object, *, extra=None,
-                   entity: str = "", entity_name: str = "") -> None:
-        entity_id = f"{NAMESPACE}:{extra.entity if extra else entity}" if (extra or entity) \
+    async def _set(
+        self, capability: str, value: object, *, extra=None, entity: str = "", entity_name: str = ""
+    ) -> None:
+        entity_id = (
+            f"{NAMESPACE}:{extra.entity if extra else entity}"
+            if (extra or entity)
             else self._entity_id
+        )
         key = (entity_id, capability)
         if self._last.get(key) == value:
             return
         self._last[key] = value
         assert self._bus is not None and self._cloud is not None
-        await self._bus.publish_state(StateUpdate(
-            entity_id=entity_id, capability=capability, value=value,  # type: ignore[arg-type]
-            adapter=NAMESPACE, ts_ns=time.time_ns(),
-            name=(extra.name if extra else (entity_name or self._name)),
-            device=self._cloud.device_id, device_name=self._name,
-            diagnostic=bool((extra and extra.diagnostic) or entity in (_LINK_ENTITY, _ROOMS_ENTITY)),
-            unit=(extra.unit if extra else ("%" if capability == "battery" else None)),
-        ))
+        await self._bus.publish_state(
+            StateUpdate(
+                entity_id=entity_id,
+                capability=capability,
+                value=value,  # type: ignore[arg-type]
+                adapter=NAMESPACE,
+                ts_ns=time.time_ns(),
+                name=(extra.name if extra else (entity_name or self._name)),
+                device=self._cloud.device_id,
+                device_name=self._name,
+                diagnostic=bool(
+                    (extra and extra.diagnostic) or entity in (_LINK_ENTITY, _ROOMS_ENTITY)
+                ),
+                unit=(extra.unit if extra else ("%" if capability == "battery" else None)),
+            )
+        )
 
     async def handle_command(self, command: Command) -> None:
         if command.entity_id == f"{NAMESPACE}:water_volume":
@@ -358,16 +408,22 @@ class DreameAdapter:
                 await self._set_cleaning_mode(command)
                 return
             if command.capability == "vacuum":
-                siid, aiid = {"start": ACTION_START, "pause": ACTION_PAUSE, "dock": ACTION_DOCK}[command.command]
+                siid, aiid = {"start": ACTION_START, "pause": ACTION_PAUSE, "dock": ACTION_DOCK}[
+                    command.command
+                ]
                 await asyncio.to_thread(self._cloud.action, siid, aiid)
             elif command.capability == "enum" and command.command == "set_option":
                 option = str(command.args.get("value", ""))
                 level = suction_id(option)
                 if level is None:
-                    raise CommandRejected(f"unknown suction option {option!r} (one of {SUCTION_OPTIONS})")
+                    raise CommandRejected(
+                        f"unknown suction option {option!r} (one of {SUCTION_OPTIONS})"
+                    )
                 await asyncio.to_thread(self._cloud.set_property, *PROP_SUCTION, level)
             else:
-                raise CommandRejected(f"{command.capability}/{command.command} is not a vacuum command")
+                raise CommandRejected(
+                    f"{command.capability}/{command.command} is not a vacuum command"
+                )
         except DreameCloudError as exc:
             self.status.error(f"{command.command} failed: {exc}")
             raise CommandRejected(f"cloud refused: {exc}") from exc
@@ -397,30 +453,50 @@ class DreameAdapter:
             self._map_key = key
             placement = Placement.load(self._cfg.get("placement"), key)
             if placement is None:
-                raise MapError("this map has not been laid over a floor plan yet — show it "
-                               "on the plan of that storey and drag it into place")
+                raise MapError(
+                    "this map has not been laid over a floor plan yet — show it "
+                    "on the plan of that storey and drag it into place"
+                )
             zone = zone_for(placement, frame, corner_a, corner_b)
             left, top = frame.origin
-            if not (left <= zone[0] and zone[2] <= left + frame.width * frame.grid_mm
-                    and top <= zone[1] and zone[3] <= top + frame.height * frame.grid_mm):
-                raise MapError("that spot falls outside the robot's map — either it has never "
-                               "been there, or the map is not laid over the plan correctly")
+            if not (
+                left <= zone[0]
+                and zone[2] <= left + frame.width * frame.grid_mm
+                and top <= zone[1]
+                and zone[3] <= top + frame.height * frame.grid_mm
+            ):
+                raise MapError(
+                    "that spot falls outside the robot's map — either it has never "
+                    "been there, or the map is not laid over the plan correctly"
+                )
             # One pass, the suction the house already uses, and the WETTEST setting:
             # a spot job is asked for because something was spilled, not to tidy up.
             suction = suction_id(str(self._last.get((self._entity_id, "enum"), ""))) or 1
             job = {"areas": [[*zone, 1, suction, _WATER_HIGH]]}
             await asyncio.to_thread(
-                self._cloud.action, *_ACTION_START_CUSTOM,
-                [{"piid": _PIID_STATUS, "value": _STATUS_ZONE_CLEANING},
-                 {"piid": _PIID_CLEANING_PROPERTIES,
-                  "value": json.dumps(job, separators=(",", ":"))}])
+                self._cloud.action,
+                *_ACTION_START_CUSTOM,
+                [
+                    {"piid": _PIID_STATUS, "value": _STATUS_ZONE_CLEANING},
+                    {
+                        "piid": _PIID_CLEANING_PROPERTIES,
+                        "value": json.dumps(job, separators=(",", ":")),
+                    },
+                ],
+            )
             self._live.clear_track()
-            log.info("dreame: cleaning %.1f×%.1f m drawn on the plan (map %s)",
-                     (zone[2] - zone[0]) / 1000, (zone[3] - zone[1]) / 1000, zone)
+            log.info(
+                "dreame: cleaning %.1f×%.1f m drawn on the plan (map %s)",
+                (zone[2] - zone[0]) / 1000,
+                (zone[3] - zone[1]) / 1000,
+                zone,
+            )
         except (MapError, DreameCloudError) as exc:
             self.status.error(f"{command.command}: {exc}")
             if isinstance(exc, MapError) and "remapped" in str(exc):
-                await self._set("boolean", False, entity=_LINK_ENTITY, entity_name="Plan calibration")
+                await self._set(
+                    "boolean", False, entity=_LINK_ENTITY, entity_name="Plan calibration"
+                )
             raise CommandRejected(str(exc)) from exc
         await asyncio.sleep(2)
         with contextlib.suppress(Exception):
@@ -445,10 +521,15 @@ class DreameAdapter:
                 token = await asyncio.to_thread(_read_token, cloud)
                 topic = f"/status/{cloud.device_id}/{cloud.uid}/{cloud.model}/{cloud._country}/"
                 async with aiomqtt.Client(
-                    hostname=host, port=port, username=cloud.uid, password=token,
+                    hostname=host,
+                    port=port,
+                    username=cloud.uid,
+                    password=token,
                     identifier=client_id(cloud.uid, host, agent),
-                    protocol=aiomqtt.ProtocolVersion.V311, clean_session=True,
-                    tls_context=tls_context(), timeout=20,
+                    protocol=aiomqtt.ProtocolVersion.V311,
+                    clean_session=True,
+                    tls_context=tls_context(),
+                    timeout=20,
                 ) as client:
                     log.info("dreame: listening for live frames on %s", host)
                     await client.subscribe(topic)
@@ -482,15 +563,28 @@ class DreameAdapter:
         maps = []
         for key, entry in await asyncio.to_thread(all_maps, blob):
             png, frame = await asyncio.to_thread(render_entry, entry)
-            maps.append({
-                "map_id": key, "map_name": entry.get("name") or "",
-                "png": base64.b64encode(png).decode(),
-                "grid_mm": frame.grid_mm, "width": frame.width, "height": frame.height,
-                "origin": list(frame.origin), "charger": list(frame.charger),
-                "rooms": [{"id": r.id, "name": r.name, "m2": r.area_m2,
-                           "centre": [round(r.centre[0]), round(r.centre[1])]} for r in frame.rooms],
-                "_frame": frame,
-            })
+            maps.append(
+                {
+                    "map_id": key,
+                    "map_name": entry.get("name") or "",
+                    "png": base64.b64encode(png).decode(),
+                    "grid_mm": frame.grid_mm,
+                    "width": frame.width,
+                    "height": frame.height,
+                    "origin": list(frame.origin),
+                    "charger": list(frame.charger),
+                    "rooms": [
+                        {
+                            "id": r.id,
+                            "name": r.name,
+                            "m2": r.area_m2,
+                            "centre": [round(r.centre[0]), round(r.centre[1])],
+                        }
+                        for r in frame.rooms
+                    ],
+                    "_frame": frame,
+                }
+            )
         self._map_cache = {"blob": blob, "maps": maps}
         self._map_stamp = stamp
         log.info("dreame: map redrawn (%d storey(s), stamp %s)", len(maps), stamp[:8] or "?")
@@ -519,7 +613,6 @@ class DreameAdapter:
             reply = {"ok": False, "error": str(exc)}
         with contextlib.suppress(Exception):
             await msg.respond(json.dumps(reply).encode())
-
 
     async def _set_cleaning_mode(self, command: Command) -> None:
         """Vacuum, mop, or both. The reading is packed, so the write edits the mode

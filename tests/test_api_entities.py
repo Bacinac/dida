@@ -36,10 +36,12 @@ async def test_entities_management():
     await pool.execute("DELETE FROM areas WHERE name LIKE 'zztest_ent_area%'")
     await pool.execute("DELETE FROM users WHERE username IN ('entadmin', 'entuser')")
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('entadmin', $1, 'admin')", await hash_password("adminpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('entadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
     )
     await pool.execute(
-        "INSERT INTO users (username, password_hash, role) VALUES ('entuser', $1, 'user')", await hash_password("userpw12")
+        "INSERT INTO users (username, password_hash, role) VALUES ('entuser', $1, 'user')",
+        await hash_password("userpw12"),
     )
     await pool.execute(
         "INSERT INTO entities (entity_id, name, adapter, device_type, capabilities) "
@@ -58,8 +60,20 @@ async def test_entities_management():
         r = await c.get("/entities")
         assert r.status_code == 200
         ent = next(e for e in r.json() if e["entity_id"] == "zztest:ent_light")
-        assert {"entity_id", "name", "label", "adapter", "device_type", "area_id", "exposed",
-                "voice_exposed", "hidden_caps", "capabilities", "fp_floor", "last_seen"} <= set(ent), "documented columns present"
+        assert {
+            "entity_id",
+            "name",
+            "label",
+            "adapter",
+            "device_type",
+            "area_id",
+            "exposed",
+            "voice_exposed",
+            "hidden_caps",
+            "capabilities",
+            "fp_floor",
+            "last_seen",
+        } <= set(ent), "documented columns present"
         assert ent["adapter"] == "mqtt" and ent["device_type"] == "light"
         assert ent["exposed"] is True and ent["label"] is None, "defaults: exposed, no user label"
         assert ent["capabilities"] == ["on_off", "brightness"], "jsonb caps decoded to a list"
@@ -92,14 +106,21 @@ async def test_entities_management():
         patched = r.json()
         assert patched["label"] == "Kitchen Light" and patched["device_type"] == "switch"
         assert patched["exposed"] is False and patched["hidden_caps"] == ["brightness"]
-        assert patched["voice_exposed"] is True, "voice_exposed round-trips (its own axis, distinct from exposed)"
-        assert patched["fp_floor"] == "ground" and patched["fp_x"] == 10.5 and patched["fp_y"] == 20.25
+        assert patched["voice_exposed"] is True, (
+            "voice_exposed round-trips (its own axis, distinct from exposed)"
+        )
+        assert (
+            patched["fp_floor"] == "ground" and patched["fp_x"] == 10.5 and patched["fp_y"] == 20.25
+        )
 
         # reflected on a fresh GET
         r = await c.get("/entities")
         ent = next(e for e in r.json() if e["entity_id"] == "zztest:ent_light")
-        assert ent["label"] == "Kitchen Light" and ent["device_type"] == "switch" and ent["exposed"] is False, \
-            "the patch persisted"
+        assert (
+            ent["label"] == "Kitchen Light"
+            and ent["device_type"] == "switch"
+            and ent["exposed"] is False
+        ), "the patch persisted"
 
         # assigning an area round-trips (area_id FK)
         r = await c.post("/areas", json={"name": "zztest_ent_area1"})
@@ -116,8 +137,9 @@ async def test_entities_management():
         assert r.status_code == 403, "a non-admin cannot patch an entity"
         # but a non-admin CAN read the list (no view rules → sees everything)
         r = await c2.get("/entities")
-        assert r.status_code == 200 and any(e["entity_id"] == "zztest:ent_light" for e in r.json()), \
-            "an unrestricted non-admin still sees the entity"
+        assert r.status_code == 200 and any(
+            e["entity_id"] == "zztest:ent_light" for e in r.json()
+        ), "an unrestricted non-admin still sees the entity"
         await c2.aclose()
 
     await pool.execute("DELETE FROM entities WHERE entity_id LIKE 'zztest:%'")
@@ -148,14 +170,20 @@ async def test_auto_assign_areas():
     before = {r["id"] for r in await pool.fetch("SELECT id FROM areas")}
     created: set[int] = set()
     try:
-        async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-            r = await c.post("/auth/login", json={"username": "assignadmin", "password": "adminpw12"})
+        async with AsyncClient(
+            transport=ASGITransport(app=appmod.app), base_url="http://itest"
+        ) as c:
+            r = await c.post(
+                "/auth/login", json={"username": "assignadmin", "password": "adminpw12"}
+            )
             assert r.status_code == 200, "admin login"
 
             r = await c.post("/areas/auto-assign")
             assert r.status_code == 200
             body = r.json()
-            assert body["assigned"] == 2, "the two keyword entities were assigned; the no-match one skipped"
+            assert body["assigned"] == 2, (
+                "the two keyword entities were assigned; the no-match one skipped"
+            )
             assert body["rooms"] >= 2, "at least the two derived rooms are in the cache"
 
             # each keyword entity now points at a room of the derived kind/name
@@ -168,7 +196,9 @@ async def test_auto_assign_areas():
                 "SELECT a.kind, a.name FROM entities e JOIN areas a ON a.id = e.area_id "
                 "WHERE e.entity_id = 'zztest:ada_lamp'"
             )
-            assert ada["name"] == "Ada" and ada["kind"] == "bedroom", "the ada lamp got the named bedroom"
+            assert ada["name"] == "Ada" and ada["kind"] == "bedroom", (
+                "the ada lamp got the named bedroom"
+            )
 
             # the keyword-less entity stayed unassigned
             unmatched = await pool.fetchval(
@@ -201,13 +231,19 @@ async def test_voice_exposure_follows_the_rule_with_overrides():
         await pool.execute(
             "INSERT INTO entities (entity_id, adapter, device_type, capabilities, "
             "category, diagnostic, voice_exposed) VALUES ($1,'mqtt',$2,$3,$4,$5,$6)",
-            eid, dtype, caps, category, diagnostic, override)
+            eid,
+            dtype,
+            caps,
+            category,
+            diagnostic,
+            override,
+        )
 
     await add("mqtt:zzvoicelamp", "light", ["on_off"])
     await add("mqtt:zzvoicecover", "cover", ["on_off"])
-    await add("mqtt:zzvoicebutton", "button", ["press"])       # nothing to voice
+    await add("mqtt:zzvoicebutton", "button", ["press"])  # nothing to voice
     await add("mqtt:zzvoicesensor", "sensor", ["temperature"])  # nothing to voice
-    await add("mqtt:zzvoicelock", "lock", ["lock"])             # deliberately outside
+    await add("mqtt:zzvoicelock", "lock", ["lock"])  # deliberately outside
     await add("mqtt:zzvoicecfg", "switch", ["on_off"], category="config")
     await add("mqtt:zzvoicediag", "switch", ["on_off"], diagnostic=True)
     # Overrides in both directions.
@@ -234,9 +270,14 @@ async def test_voice_exposure_follows_the_rule_with_overrides():
     # Clearing the override hands the entity back to the rule — which is what a
     # brand-new device gets, and the whole point of the change.
     await pool.execute(
-        "UPDATE entities SET voice_exposed = NULL WHERE entity_id = 'mqtt:zzvoiceoff'")
-    assert await pool.fetchval(
-        "SELECT voice_effective FROM entities WHERE entity_id = 'mqtt:zzvoiceoff'") is True
+        "UPDATE entities SET voice_exposed = NULL WHERE entity_id = 'mqtt:zzvoiceoff'"
+    )
+    assert (
+        await pool.fetchval(
+            "SELECT voice_effective FROM entities WHERE entity_id = 'mqtt:zzvoiceoff'"
+        )
+        is True
+    )
 
     await pool.execute("DELETE FROM entities WHERE entity_id LIKE 'mqtt:zzvoice%'")
     await pool.close()
@@ -251,21 +292,30 @@ async def test_entity_detail_gathers_the_whole_device():
     await pool.execute("DELETE FROM automations WHERE name LIKE 'zzdetail%'")
     await pool.execute("DELETE FROM entities WHERE entity_id LIKE 'zzdet:%'")
     await pool.execute("DELETE FROM users WHERE username IN ('detadmin', 'detuser')")
-    await pool.execute("INSERT INTO users (username, password_hash, role) VALUES ('detadmin', $1, 'admin')",
-                       await hash_password("adminpw12"))
-    await pool.execute("INSERT INTO users (username, password_hash, role) VALUES ('detuser', $1, 'user')",
-                       await hash_password("userpw12"))
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('detadmin', $1, 'admin')",
+        await hash_password("adminpw12"),
+    )
+    await pool.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES ('detuser', $1, 'user')",
+        await hash_password("userpw12"),
+    )
     # one physical device, two entities on it
     for eid, name in (("zzdet:trv", "Valve"), ("zzdet:trv:battery", "Valve battery")):
         await pool.execute(
             "INSERT INTO entities (entity_id, name, adapter, device_type, device_key, capabilities) "
-            "VALUES ($1, $2, 'mqtt', 'thermostat', 'zzdet_dev', '[\"target_temperature\"]'::jsonb)", eid, name)
+            "VALUES ($1, $2, 'mqtt', 'thermostat', 'zzdet_dev', '[\"target_temperature\"]'::jsonb)",
+            eid,
+            name,
+        )
     await pool.execute(
         "INSERT INTO current_state (entity_id, capability, value, unit, ts_ns) "
-        "VALUES ('zzdet:trv', 'target_temperature', '21.5'::jsonb, '°C', 1)")
+        "VALUES ('zzdet:trv', 'target_temperature', '21.5'::jsonb, '°C', 1)"
+    )
     await pool.execute(
         "INSERT INTO automations (name, enabled, definition) VALUES ('zzdetail rule', true, $1::jsonb)",
-        '{"triggers":[{"entity_id":"zzdet:trv","capability":"target_temperature"}],"actions":[]}')
+        '{"triggers":[{"entity_id":"zzdet:trv","capability":"target_temperature"}],"actions":[]}',
+    )
 
     appmod.app.state.pool = pool
     appmod.app.state.secret_key = "entities-detail-test-secret-0123456789abcd"
@@ -287,39 +337,61 @@ async def test_entity_detail_gathers_the_whole_device():
         async def query(self, sql, parameters=None, **_k):
             self.seen.append(dict(parameters or {}))
             if "device_events" in sql:
-                return _Res([[1700000001000, "", "adapter:mqtt", "offline", "error",
-                              "broker refused auth", '{"adapter":"mqtt"}']])
+                return _Res(
+                    [
+                        [
+                            1700000001000,
+                            "",
+                            "adapter:mqtt",
+                            "offline",
+                            "error",
+                            "broker refused auth",
+                            '{"adapter":"mqtt"}',
+                        ]
+                    ]
+                )
             return _Res([[1700000000000, "on_off", "turn_on", "user:marko", "{}"]])
 
     stub_ch = _StubCH()
     appmod.app.state.ch = stub_ch
 
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c:
-        assert (await c.post("/auth/login", json={"username": "detadmin", "password": "adminpw12"})).status_code == 200
+        assert (
+            await c.post("/auth/login", json={"username": "detadmin", "password": "adminpw12"})
+        ).status_code == 200
         r = await c.get("/entities/zzdet:trv/detail")
         assert r.status_code == 200, r.text
         d = r.json()
         assert d["entity_id"] == "zzdet:trv" and d["device_key"] == "zzdet_dev"
-        assert [s_["capability"] for s_ in d["state"]] == ["target_temperature"], "live values are included"
-        assert d["state"][0]["age_s"] is not None, "…with their age, so a stale reading can be greyed out"
-        assert [x["entity_id"] for x in d["siblings"]] == ["zzdet:trv:battery"], \
+        assert [s_["capability"] for s_ in d["state"]] == ["target_temperature"], (
+            "live values are included"
+        )
+        assert d["state"][0]["age_s"] is not None, (
+            "…with their age, so a stale reading can be greyed out"
+        )
+        assert [x["entity_id"] for x in d["siblings"]] == ["zzdet:trv:battery"], (
             "the rest of the physical device, and not the entity itself"
+        )
         # A device is usually several entities; the panel shows the WHOLE group's
         # values, so each sibling carries its own state (empty list, not absent,
         # when it has never reported).
         assert d["siblings"][0]["state"] == [], "a sibling with no readings carries an empty list"
         assert [a["name"] for a in d["automations"]] == ["zzdetail rule"], "rules that reference it"
-        assert d["commands"] and d["commands"][0]["source"] == "user:marko", \
+        assert d["commands"] and d["commands"][0]["source"] == "user:marko", (
             "an admin sees who commanded it"
+        )
         # The journal: WHAT HAPPENED to it, next to what was asked of it.
-        assert d["events"] and d["events"][0]["kind"] == "offline", \
+        assert d["events"] and d["events"][0]["kind"] == "offline", (
             "the device timeline carries journal events, not just commands"
+        )
         assert d["events"][0]["severity"] == "error"
         ev_params = next(p for p in stub_ch.seen if "src" in p)
-        assert ev_params["ids"] == ["zzdet:trv", "zzdet:trv:battery"], \
+        assert ev_params["ids"] == ["zzdet:trv", "zzdet:trv:battery"], (
             "an event about one entity of a device is an event about the device"
-        assert ev_params["src"] == "adapter:mqtt", \
+        )
+        assert ev_params["src"] == "adapter:mqtt", (
             "…and so is its adapter going offline, which carries no entity of its own"
+        )
 
         r = await c.get("/entities/zzdet:nonexistent/detail")
         assert r.status_code == 404, "an unknown entity is a 404, not an empty shell"
@@ -336,12 +408,15 @@ async def test_entity_detail_gathers_the_whole_device():
 
     # a non-admin gets the device but NOT the command audit (source names people)
     async with AsyncClient(transport=ASGITransport(app=appmod.app), base_url="http://itest") as c2:
-        assert (await c2.post("/auth/login", json={"username": "detuser", "password": "userpw12"})).status_code == 200
+        assert (
+            await c2.post("/auth/login", json={"username": "detuser", "password": "userpw12"})
+        ).status_code == 200
         d = (await c2.get("/entities/zzdet:trv/detail")).json()
         assert d["entity_id"] == "zzdet:trv", "a normal user still sees the device"
         assert "commands" not in d, "…but never the audit trail, which names who did what"
-        assert d["events"] and d["events"][0]["kind"] == "offline", \
+        assert d["events"] and d["events"][0]["kind"] == "offline", (
             "events name services and rules, never people — everyone sees why a device went quiet"
+        )
 
     await pool.execute("DELETE FROM automations WHERE name LIKE 'zzdetail%'")
     await pool.execute("DELETE FROM current_state WHERE entity_id LIKE 'zzdet:%'")

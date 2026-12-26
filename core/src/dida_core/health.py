@@ -63,10 +63,14 @@ class StatusReporter:
             from home_core.tasks import spawn
 
             from dida_core.journal import emit_journal
+
             coro = emit_journal(
-                self._bus, kind, source=f"adapter:{self._adapter}",
+                self._bus,
+                kind,
+                source=f"adapter:{self._adapter}",
                 severity="error" if state == "error" else "info",
-                message=detail, data={"adapter": self._adapter},
+                message=detail,
+                data={"adapter": self._adapter},
             )
             try:
                 spawn(coro, log=log, name=f"journal {kind} {self._adapter}")

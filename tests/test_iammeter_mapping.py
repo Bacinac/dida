@@ -11,15 +11,19 @@ per-phase counter would silently double the house total.
 
 Pure — no bus, no aiohttp. Runs in the api image via the working-tree path.
 """
+
 from dida_adapter_iammeter.adapter import CATALOG, _facets, _mains, _rows
 from dida_api.energy import _suggest_roles
 
 SINGLE = {"SN": "1E979533", "Data": [231.65, 9.12, -2034.0, 15845.55, 4817.85, 49.96, 0.96]}
-THREE = {"SN": "35D32E5E", "Datas": [
-    [234.1, 0.120, 21.0, 1769.745, 0.112, 49.97, 0.70],
-    [234.3, 0.360, 79.0, 2543.820, 0.000, 49.97, 0.93],
-    [234.4, 0.690, 124.0, 3853.698, 0.495, 49.97, 0.76],
-]}
+THREE = {
+    "SN": "35D32E5E",
+    "Datas": [
+        [234.1, 0.120, 21.0, 1769.745, 0.112, 49.97, 0.70],
+        [234.3, 0.360, 79.0, 2543.820, 0.000, 49.97, 0.93],
+        [234.4, 0.690, 124.0, 3853.698, 0.495, 49.97, 0.76],
+    ],
+}
 
 
 def _values(payload):
@@ -33,8 +37,15 @@ def test_both_meter_shapes_are_recognised():
 
 def test_unrecognised_payload_yields_nothing():
     """No rows is what makes the adapter fail LOUD instead of publishing zeros."""
-    for payload in ({}, {"Data": [1.0, 2.0]}, {"Datas": []}, {"Datas": [[1.0, 2.0]]},
-                    {"Datas": "nope"}, [1, 2, 3], None):
+    for payload in (
+        {},
+        {"Data": [1.0, 2.0]},
+        {"Datas": []},
+        {"Datas": [[1.0, 2.0]]},
+        {"Datas": "nope"},
+        [1, 2, 3],
+        None,
+    ):
         assert _rows(payload) == [], payload
 
 

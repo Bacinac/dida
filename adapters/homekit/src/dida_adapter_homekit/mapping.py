@@ -25,7 +25,7 @@ Value = bool | int | float | str
 def unit_for(capability: str) -> str | None:
     try:
         return CAPABILITIES[CapabilityKind(capability)].unit
-    except (ValueError, KeyError):
+    except ValueError, KeyError:
         return None
 
 
@@ -51,7 +51,11 @@ def _bool(v: object) -> bool | None:
 # Readable characteristic UUID -> (capability, decoder, diagnostic)
 READ_MAP: dict[str, tuple[str, Callable[[object], Value | None], bool]] = {
     C.ON: (CapabilityKind.ON_OFF.value, _bool, False),
-    C.BRIGHTNESS: (CapabilityKind.BRIGHTNESS.value, lambda v: max(0, min(100, int(v))) if _num(v) is not None else None, False),
+    C.BRIGHTNESS: (
+        CapabilityKind.BRIGHTNESS.value,
+        lambda v: max(0, min(100, int(v))) if _num(v) is not None else None,
+        False,
+    ),
     C.OCCUPANCY_DETECTED: (CapabilityKind.OCCUPANCY.value, _bool, False),
     C.MOTION_DETECTED: (CapabilityKind.MOTION.value, _bool, False),
     # HAP ContactSensorState: 0 = detected (closed), 1 = not detected (open).
@@ -61,8 +65,16 @@ READ_MAP: dict[str, tuple[str, Callable[[object], Value | None], bool]] = {
     C.LIGHT_LEVEL_CURRENT: (CapabilityKind.ILLUMINANCE.value, _num, False),
     C.BATTERY_LEVEL: (CapabilityKind.BATTERY.value, _num, True),
     # HAP LockCurrentState: 1 = secured; 0/2/3 = unsecured/jammed/unknown; None on error.
-    C.LOCK_MECHANISM_CURRENT_STATE: (CapabilityKind.LOCK.value, lambda v: (v == 1) if isinstance(v, int) else None, False),
-    C.POSITION_CURRENT: (CapabilityKind.OPEN_CLOSE.value, lambda v: max(0, min(100, int(v))) if _num(v) is not None else None, False),
+    C.LOCK_MECHANISM_CURRENT_STATE: (
+        CapabilityKind.LOCK.value,
+        lambda v: (v == 1) if isinstance(v, int) else None,
+        False,
+    ),
+    C.POSITION_CURRENT: (
+        CapabilityKind.OPEN_CLOSE.value,
+        lambda v: max(0, min(100, int(v))) if _num(v) is not None else None,
+        False,
+    ),
 }
 
 # Writable target characteristic per capability (for actuators).

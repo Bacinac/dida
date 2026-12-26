@@ -44,9 +44,8 @@ class EntityPatch(BaseModel):
     )  # motion marker, placed apart from the value label
     fp_motion_x: float | None = None
     fp_motion_y: float | None = None
-    fp_glow: dict | None = (
-        None  # floor-plan illumination override ({r} radius), null → area fallback
-    )
+    # floor-plan illumination override ({r} radius), null → area fallback
+    fp_glow: dict | None = None
     fp_style: dict | None = None  # floor-plan marker style ({icon, scale}), null → auto
 
 

@@ -151,12 +151,10 @@ class CapabilityKind(StrEnum):
     MEDIA_QUEUE = "media_queue"  # JSON {items:[{title,artist,art}], current:int} — the play queue
     MEDIA_DURATION = "media_duration"  # seconds (0/absent → live stream)
     MEDIA_POSITION = "media_position"  # seconds; published sparsely, UI extrapolates
-    MEDIA_FAVORITES = (
-        "media_favorites"  # JSON list of presets [{name,image,preset}] (runtime metadata)
-    )
-    MEDIA_DISPLAY = (
-        "media_display"  # true → this player has a screen (can show video / the wall panel).
-    )
+    # JSON list of presets [{name,image,preset}] (runtime metadata)
+    MEDIA_FAVORITES = "media_favorites"
+    # true → this player has a screen (can show video / the wall panel).
+    MEDIA_DISPLAY = "media_display"
     # Static device property, not a live reading (a speaker never reports it). Lets the
     # UI offer only screen-capable players where a display is required (e.g. the wall panel).
     # --- selectable input (AV receiver source, etc.) ---

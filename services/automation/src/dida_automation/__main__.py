@@ -53,9 +53,8 @@ ACTION_TIMEOUT = 5.0  # per-firing wall-clock cap (conditions + actions)
 STARLARK_WORKERS = 3  # warm sandbox worker processes
 STARLARK_TIMEOUT = 2.0  # per-evaluation wall-clock cap (real: overrun → SIGKILL)
 RUN_SUBJECT = "dida.automation.run"  # API → engine: force-run a rule's actions now
-CHECK_SUBJECT = (
-    "dida.automation.check"  # API → engine: compile + dry-run a Starlark script (request/reply)
-)
+# API → engine: compile + dry-run a Starlark script (request/reply)
+CHECK_SUBJECT = "dida.automation.check"
 BREAKER_THRESHOLD = 5  # consecutive errors before a rule is auto-disabled
 # JetStream replays events missed while we were down (at-least-once). Replay is
 # wanted for the last-value CACHE (converge on reality) but NOT for actions: a

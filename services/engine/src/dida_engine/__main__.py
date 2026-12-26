@@ -168,9 +168,8 @@ _MAX_META = 512  # bound on identifier/label strings (entity_id, name, unit, dev
 _MAX_FUTURE_NS = 5 * 60 * 1_000_000_000  # reject a ts_ns more than 5 min ahead of now (clock skew)
 # Four missed heartbeats: one lost message or a slow reconnect is not a death.
 ADAPTER_SILENCE_S = 4 * HEARTBEAT_S
-_JOURNAL_THROTTLE_S = (
-    60.0  # per (kind, entity/capability): one journal row a minute, not per message
-)
+# per (kind, entity/capability): one journal row a minute, not per message
+_JOURNAL_THROTTLE_S = 60.0
 
 
 def _oversized_meta(obj) -> str | None:
@@ -285,9 +284,8 @@ class Engine:
         self._history = history
         self._accepted = 0
         self._rejected = 0
-        self._stale = (
-            0  # updates dropped as out-of-order or duplicate (ts_ns not newer than stored)
-        )
+        # updates dropped as out-of-order or duplicate (ts_ns not newer than stored)
+        self._stale = 0
         self._removed: set[str] = set()  # user-removed device/entity keys (drop their updates)
         # Journal throttle: (kind, key) -> [next_allowed_monotonic, suppressed_count].
         self._journal_gate: dict[tuple[str, str], list] = {}

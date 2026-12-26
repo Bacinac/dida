@@ -50,9 +50,8 @@ class GoveeAdapter:
         # Bridge lifecycle.
         self._cfg: AdapterConfig | None = None
         self._applied: tuple[str, str, str] | None = None  # last creds written
-        self._bridge_error: str | None = (
-            None  # last bridge cred-apply failure (surfaced on the badge)
-        )
+        # last bridge cred-apply failure (surfaced on the badge)
+        self._bridge_error: str | None = None
         # MQTT ingest.
         self._bus: Bus | None = None
         self._client = None

@@ -256,9 +256,8 @@ class HeatingSettings(msgspec.Struct, frozen=True):
     window_drop: float = 1.2  # °C lost inside the window below = someone opened something
     window_minutes: int = 10  # how far back the drop is measured
     window_recover: float = 0.3  # °C back up from the low = it's shut again
-    window_max_pause_s: int = (
-        1800  # give up and heat anyway after this (a cold snap is not a window)
-    )
+    # give up and heat anyway after this (a cold snap is not a window)
+    window_max_pause_s: int = 1800
     # Optimum start: begin early enough to ARRIVE at the scheduled temperature, rather
     # than to start heating at it. How much earlier depends on how far the room has to
     # climb and on how cold it is outside — a house loses heat to the outdoors while

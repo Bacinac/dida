@@ -107,9 +107,8 @@ ST_STALE = "stale"  # no fresh room reading — refusing to heat blind
 ST_NO_SENSOR = "no_sensor"
 ST_VALVE_ERROR = "valve_error"  # a valve won't take a setting, or reports a fault of its own
 ST_HEATING = "heating"
-ST_WAITING = (
-    "waiting"  # calls for heat, but the boiler is not running (resting, no quorum, or not its call)
-)
+# calls for heat, but the boiler is not running (resting, no quorum, or not its call)
+ST_WAITING = "waiting"
 ST_PREHEAT = "preheat"  # climbing early so it ARRIVES at the scheduled temperature
 ST_VACANT = "vacant"  # nobody has been in it, so comfort is running as eco
 ST_IDLE = "idle"

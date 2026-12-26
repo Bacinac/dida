@@ -90,9 +90,8 @@ class Player:
         self.name = name
         self.host = host
         self.last: dict[str, object] = {}  # cap -> last published (dedupe)
-        self.pos_base: tuple[int, float] | None = (
-            None  # (position_s, monotonic) the UI extrapolates from
-        )
+        # (position_s, monotonic) the UI extrapolates from
+        self.pos_base: tuple[int, float] | None = None
         self.cast_active = False  # True while DIDA owns the metadata
         self.cast_title = ""  # title WE cast — detects external switches
         self.queue: list[dict] = []  # DIDA-cast queue (for media_queue view)
@@ -104,9 +103,8 @@ class Player:
         self.live_elapsed: float | None = None  # last MPD `status` elapsed sample (decode liveness)
         self.live_at = 0.0  # monotonic when elapsed last CHANGED (= last proven decode)
         self.stalled = False  # wedge declared: MPD claims play with elapsed frozen
-        self.stopped_at: float | None = (
-            None  # monotonic since MPD reports stop while Volumio claims play
-        )
+        # monotonic since MPD reports stop while Volumio claims play
+        self.stopped_at: float | None = None
         self.recast_at = 0.0  # monotonic of the last watchdog re-cast (paces the retry)
         self.probe_warned = False  # MPD liveness probe failing (warn once, not per poll)
 

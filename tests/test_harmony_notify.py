@@ -266,9 +266,8 @@ async def test_the_frame_is_fetched_from_the_apis_own_snap_route(monkeypatch):
         harmony.httpx, "AsyncClient", lambda **kw: real(**kw, transport=httpx.MockTransport(api))
     )
     a._api_url = "http://api:8090"
-    image = (
-        f"/api/snap/{secrets.token_urlsafe(24)}.jpg"  # as dida_api.camera.mint_snapshot returns it
-    )
+    # as dida_api.camera.mint_snapshot returns it
+    image = f"/api/snap/{secrets.token_urlsafe(24)}.jpg"
     frame = await a._notify_frame(image)
     assert asked == [image.removeprefix("/api")]
     assert frame is not None and len(frame) > 0 and len(frame) <= NOTIFY_FRAME_MAX

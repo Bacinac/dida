@@ -113,9 +113,8 @@ class CastAdapter:
         self._zconf = None
         self.broker = None  # set by the runner
         self._cfg: AdapterConfig | None = None
-        self._panel_unreachable = (
-            False  # edge-logged so a wedged panel isn't a traceback every cycle
-        )
+        # edge-logged so a wedged panel isn't a traceback every cycle
+        self._panel_unreachable = False
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus

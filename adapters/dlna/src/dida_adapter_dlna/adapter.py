@@ -102,16 +102,14 @@ class Renderer:
         self.dmr = dmr
         self.location = location
         self.last: dict[str, object] = {}  # cap -> last published value (dedupe)
-        self.pos_base: tuple[int, float] | None = (
-            None  # (position_s, monotonic) the UI extrapolates from
-        )
+        # (position_s, monotonic) the UI extrapolates from
+        self.pos_base: tuple[int, float] | None = None
         self.queue: list[dict] = []  # DIDA-managed playlist (gapless via SetNextAVTransportURI)
         self.qpos: int = -1  # index of the currently-playing queue track
         self.prev_transport: str | None = None  # for end-of-track detection
         self.switching: bool = False  # True while we change the URI (suppress auto-advance race)
-        self.cast_title: str | None = (
-            None  # title of what WE cast — detects renderer-initiated switches
-        )
+        # title of what WE cast — detects renderer-initiated switches
+        self.cast_title: str | None = None
         self.radio: dict | None = None  # {url, station} while playing internet radio
         self.icy_task: object | None = None  # bg task polling the stream's ICY now-playing
         self.radio_idle: int = 0  # consecutive stopped/idle polls while in radio mode

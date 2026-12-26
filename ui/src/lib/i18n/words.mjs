@@ -77,7 +77,7 @@ const families = {
 		where: 'WALKED_COLUMNS in core/src/dida_core/references.py and the reports in services/api/src/dida_api/orphans.py',
 		members: () => [
 			...[...block('core/src/dida_core/references.py', /WALKED_COLUMNS = \(([\s\S]*?)\n\)/).matchAll(/\("(\w+)",/g)].map((m) => m[1]),
-			...all('services/api/src/dida_api/orphans.py', /report\("(\w+)"/g)
+			...all('services/api/src/dida_api/orphans.py', /report\(\s*"(\w+)"/g)
 		]
 	},
 	role: {

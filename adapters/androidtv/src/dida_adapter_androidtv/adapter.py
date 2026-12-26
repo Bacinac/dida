@@ -243,9 +243,8 @@ class AndroidTVAdapter:
                     await self._on_connected()
                     await self._poll_until_disconnect()
                     await self._close_atv()
-                    delay = (
-                        5  # a live link dropped — the key is already accepted, reconnect is silent
-                    )
+                    # a live link dropped — the key is already accepted, reconnect is silent
+                    delay = 5
                 else:
                     delay = 30  # auth not completed yet — WAIT, don't spam the on-TV "Allow debugging?" prompt
             except asyncio.CancelledError:

@@ -43,17 +43,17 @@ const num = (d: Device | undefined, cap: string): number | null => {
 
 export function roomLive(byId: Record<string, Device>, areaId: number): RoomLive {
   const d = byId[`heating:room:${areaId}`];
-  const status = d?.caps["text"]?.value;
+  const status = d?.caps.text?.value;
   return {
     status: typeof status === "string" ? status : "",
-    demand: d?.caps["binary"]?.value === true,
+    demand: d?.caps.binary?.value === true,
     temperature: num(d, "temperature"),
     target: num(d, "target_temperature"),
   };
 }
 
 export function boilerRunning(byId: Record<string, Device>): boolean {
-  return byId["heating:system"]?.caps["binary"]?.value === true;
+  return byId["heating:system"]?.caps.binary?.value === true;
 }
 
 export function roomHeating(byId: Record<string, Device>, areaId: number): boolean {
@@ -84,8 +84,8 @@ export function valveLive(byId: Record<string, Device>, valve: string): ValveLiv
   return {
     setpoint: num(head, "target_temperature"),
     position: num(head, "open_close"),
-    batteryLow: byId[`${valve}:battery_low`]?.caps["binary"]?.value === true,
-    windowOpen: byId[`${valve}:window_open`]?.caps["binary"]?.value === true,
+    batteryLow: byId[`${valve}:battery_low`]?.caps.binary?.value === true,
+    windowOpen: byId[`${valve}:window_open`]?.caps.binary?.value === true,
     reporting: head ? "target_temperature" in head.caps : false,
   };
 }

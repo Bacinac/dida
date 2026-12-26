@@ -28,7 +28,7 @@
   }
 
   function onkey(e: KeyboardEvent): void {
-    if (e.key === " ") { e.preventDefault(); replay.playing ? replay.pause() : replay.play(); }
+    if (e.key === " ") { e.preventDefault(); if (replay.playing) replay.pause(); else replay.play(); }
     else if (e.key === "ArrowLeft") replay.seek(replay.cursor - replay.hold);
     else if (e.key === "ArrowRight") replay.seek(replay.cursor + replay.hold);
     else if (e.key === "Escape") onclose();
@@ -67,7 +67,7 @@
   <div class="flex items-center gap-2">
     <Button tone="primary"
       size="small" disabled={replay.loading}
-      onclick={() => (replay.playing ? replay.pause() : replay.play())}
+      onclick={() => { if (replay.playing) replay.pause(); else replay.play(); }}
       label={replay.playing ? t("replay.pause") : t("replay.play")}
     ><Icon name={replay.playing ? "pause" : "play"} /></Button>
     <input

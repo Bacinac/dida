@@ -68,7 +68,7 @@
     let action: Promise<unknown> | null = null;
     if (TRANSPORT.has(k) && canTransport && player) action = transportCmd(k, player);
     else if (VOLUME.has(k) && volumeDevice) action = volumeCmd(k, volumeDevice);
-    else if (buttons[k]) action = pressKey(buttons[k]!);
+    else if (buttons[k]) action = pressKey(buttons[k]);
     if (!action) return;
     busy = true;
     try {

@@ -10,7 +10,7 @@
   import { t } from "#lib/i18n/index.js";
   import AdapterDevice from "./AdapterDevice.svelte";
   import RecordForm from "./RecordForm.svelte";
-  import { adapterDevices, deviceArea, suggestAreaId, type DeviceGroup } from "./adapterDevices.js";
+  import { adapterDevices, deviceArea, suggestAreaId } from "./adapterDevices.js";
 
   let { field, onchange }: { field: AdapterField; onchange: () => Promise<void> } = $props();
 
@@ -25,16 +25,16 @@
   }
   onMount(() => {
     void poll();
-    const id = setInterval(poll, 5000);
-    return () => clearInterval(id);
+    const id = setInterval(() => void poll(), 5000);
+    return () => { clearInterval(id); };
   });
 
   const groups = $derived(adapterDevices("esphome"));
   const nodes = $derived(
     (field.records ?? []).map((r) => {
       const g = groups.find((x) => x.key === r.key);
-      const name = devices.deviceLabel(r.key) ?? g?.name ?? (r.values.name || r.values.host);
-      return { record: r, group: { key: r.key, name, fields: g?.fields ?? [] } as DeviceGroup };
+      const name = devices.deviceLabel(r.key) ?? g?.name ?? (r.values.name || r.values.host || r.key);
+      return { record: r, group: { key: r.key, name, fields: g?.fields ?? [] } };
     }).sort((a, b) => a.group.name.localeCompare(b.group.name, "hr", { sensitivity: "base" })),
   );
   const strays = $derived(groups.filter((g) => !(field.records ?? []).some((r) => r.key === g.key)));
@@ -55,7 +55,7 @@
 
   let openKey = $state<string | null>(null);
   const toggle = (key: string) => (o: boolean) => (openKey = o ? key : null);
-  const fail = (e: unknown) => toasts.error(errMsg(e));
+  const fail = (e: unknown) => { toasts.error(errMsg(e)); };
   async function saved() {
     await onchange();
     await poll();
@@ -63,7 +63,7 @@
 </script>
 
 {#each nodes as { record, group } (record.key)}
-  {@const link = links[record.key]}
+  {const link = $derived(links[record.key])}
   <AdapterDevice adapter="esphome" {group} open={openKey === record.key} ontoggle={toggle(record.key)}
     onremove={async () => { await api.removeRecord("esphome", field.key, record.key); await onchange(); }}>
     {#snippet mark()}

@@ -133,18 +133,20 @@ class Replay {
     let idx = -1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      if (t.ts[mid] <= at) { idx = mid; lo = mid + 1; } else { hi = mid - 1; }
+      const stamp = t.ts[mid];
+      if (stamp !== undefined && stamp <= at) { idx = mid; lo = mid + 1; } else { hi = mid - 1; }
     }
     if (idx < 0) return t.at;
     // Hold a momentary pulse for its frame (see HOLD_STEPS): scan back over the
     // step for an active edge the exact-value lookup would have stepped over.
     if (t.step) {
       const floor = at - this.hold;
-      for (let i = idx; i >= 0 && t.ts[i] > floor; i--) {
-        if (t.vals[i] === true || t.vals[i] === 1) return t.vals[i];
+      for (let i = idx; i >= 0 && (t.ts[i] ?? -Infinity) > floor; i--) {
+        const held = t.vals[i];
+        if (held === true || held === 1) return held;
       }
     }
-    return t.vals[idx];
+    return t.vals[idx] ?? null;
   }
 
   #push(force = false): void {

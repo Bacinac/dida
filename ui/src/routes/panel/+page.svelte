@@ -21,10 +21,12 @@
   // logged server-side via /panel/event, so the Hub's behaviour — including
   // whether DashCast delivers touch at all — is verifiable from the api logs.
   import { onMount, onDestroy } from "svelte";
+  import { on } from "svelte/events";
   import { clock, longDate, longDay } from "#lib/dt.js";
   import { t } from "#lib/i18n/index.js";
   import { Icon, i18n } from "#lib/kit/index.js";
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { auth } from "#lib/auth.svelte.js";
   import { api, Unauthorized, type Floor, type PanelConfig, type SlideshowPhoto } from "#lib/api.js";
   import { Refused } from "#lib/errors.js";
@@ -66,7 +68,7 @@
         // That must never take the panel down: proven on the Hub, where the page
         // authenticated and then sat on "denied" while a desktop browser
         // running the same build booted fine.
-        await goto("/panel", { shallow: true, replace: true }).catch(() => {
+        await goto(resolve("/panel"), { shallow: true, replace: true }).catch(() => {
           /* router not ready yet — the token stays in a URL bar nobody sees */
         });
       }
@@ -100,7 +102,7 @@
   let camOrder = $state<string[]>([]);
   const cameras = $derived.by(() => {
     const cams = devices.list
-      .filter((d) => typeof d.caps["camera"]?.value === "string")
+      .filter((d) => typeof d.caps.camera?.value === "string")
       .sort((a, b) => a.name.localeCompare(b.name, "hr"));
     if (!camOrder.length) return cams;
     const idx = new Map(camOrder.map((id, i) => [id, i]));
@@ -135,9 +137,11 @@
   // The secondary weather rows, in display order; absent caps simply don't render.
   const SAVER_ROWS = ["humidity", "wind_speed", "rain_rate", "rain_daily", "uv_index", "pressure"];
   const saverRows = $derived(
-    SAVER_ROWS.filter((c) => outdoor[c] != null)
+    SAVER_ROWS.flatMap((c) => {
+      const cs = outdoor[c];
       // a dry day's 0.0 mm/h rain rate is noise — show the rate only while raining
-      .filter((c) => c !== "rain_rate" || (outdoor[c].value as number) > 0),
+      return cs && (c !== "rain_rate" || (cs.value as number) > 0) ? [{ c, cs }] : [];
+    }),
   );
 
   // ── screensaver photos (OPUS through the DIDA proxy) ──
@@ -186,11 +190,12 @@
     if (!photosConfigured || attempts > 8) return null;
     if (photoPos >= photoQueue.length && !(await refill())) return null;
     const meta = photoQueue[photoPos++];
+    if (!meta) return null;
     const url = api.photoPreviewUrl(meta.id);
     const ok = await new Promise<boolean>((resolve) => {
       const img = new Image();
-      img.onload = () => resolve(true);
-      img.onerror = () => resolve(false); // real skip — the comment used to lie
+      img.onload = () => { resolve(true); };
+      img.onerror = () => { resolve(false); }; // real skip — the comment used to lie
       img.src = url;
     });
     return ok ? { url, meta } : loadNext(attempts + 1); // a bad asset is skipped immediately
@@ -217,7 +222,7 @@
       if (p) swapIn(p);
       // On success pace at the configured interval; on trouble retry soon so a
       // blip clears in seconds, not a whole photo interval.
-      timer = setTimeout(tick, (p ? PHOTO_S : PHOTO_ERR_RETRY_S) * 1000);
+      timer = setTimeout(() => void tick(), (p ? PHOTO_S : PHOTO_ERR_RETRY_S) * 1000);
     };
     void tick();
     return () => { alive = false; clearTimeout(timer); };
@@ -246,12 +251,12 @@
 
   // ── bell interrupt: any `…:bell` button press → that camera, live, fullscreen ──
   let bellCam = $state<string | null>(null);
-  let bellSeen: Record<string, number> = {};
+  const bellSeen: Record<string, number> = {};
   let bellTimer: ReturnType<typeof setTimeout> | null = null;
   $effect(() => {
     for (const d of devices.list) {
       if (!d.entityId.endsWith(":bell")) continue;
-      const cs = d.caps["button"];
+      const cs = d.caps.button;
       if (!cs) continue;
       const prev = bellSeen[d.entityId];
       bellSeen[d.entityId] = cs.updatedAt;
@@ -261,7 +266,7 @@
   });
   function onBell(bellId: string) {
     const camId = bellId.slice(0, -":bell".length);
-    if (!devices.byId[camId]?.caps["camera"]) return; // a bell with no camera sibling
+    if (!devices.byId[camId]?.caps.camera) return; // a bell with no camera sibling
     bellCam = camId;
     mode = "bell";
     void api.panelEvent("bell");
@@ -281,7 +286,7 @@
     if (status !== "ready") return;
     void api.panelAlive();
     const t = setInterval(() => void api.panelAlive(), ALIVE_S * 1000);
-    return () => clearInterval(t);
+    return () => { clearInterval(t); };
   });
 
   // ── self-update: a kiosk has no user to tap the layout's "reload" banner.
@@ -326,9 +331,9 @@
     if (!cfg.presence_entity) return true;
     const d = devices.byId[cfg.presence_entity];
     if (!d) return true;
-    return d.caps["occupancy"]?.value === true
-      || d.caps["motion"]?.value === true
-      || (typeof d.caps["person_count"]?.value === "number" && (d.caps["person_count"].value as number) > 0);
+    return d.caps.occupancy?.value === true
+      || d.caps.motion?.value === true
+      || (typeof d.caps.person_count?.value === "number" && (d.caps.person_count.value) > 0);
   });
   let lastPresence = Date.now();
   $effect(() => {
@@ -341,6 +346,7 @@
 
   // ── idle / wake ──
   let lastActivity = Date.now();
+  let offPointer: (() => void) | undefined;
   function onPointer() {
     lastActivity = Date.now();
     if (mode === "saver" || mode === "asleep") { mode = "active"; void api.panelEvent("wake"); }
@@ -365,13 +371,13 @@
       }
     }, 5000);
     // Capture phase: markers/labels below may stopPropagation, the wake must not care.
-    window.addEventListener("pointerdown", onPointer, true);
+    offPointer = on(window, "pointerdown", onPointer, { capture: true });
   });
   onDestroy(() => {
     clearInterval(tick);
     clearInterval(idler);
     if (bellTimer) clearTimeout(bellTimer);
-    window.removeEventListener("pointerdown", onPointer, true);
+    offPointer?.();
   });
 
   const hhmm = $derived(clock(now));
@@ -437,12 +443,12 @@
           {#if blurFill}
             <!-- Blurred, dimmed copy fills the letterbox so a portrait reads as a
                  soft fill, not hard black bars. Same src → decoded once. -->
-            <img src={src} alt="" aria-hidden="true" draggable="false"
+            <img {src} alt="" aria-hidden="true" draggable="false"
               class="absolute inset-0 h-full w-full scale-110 object-cover blur-2xl brightness-[0.45]" />
           {/if}
           <!-- The whole photo (object-contain), unless "cover" (fill + crop). -->
-          <img src={src} alt="" draggable="false"
-            class="absolute inset-0 h-full w-full {objectFit} {kenburns ? 'kenburns' : ''}" />
+          <img {src} alt="" draggable="false"
+            class="absolute inset-0 h-full w-full {objectFit}" class:kenburns />
         {/key}
       {/snippet}
 
@@ -450,10 +456,10 @@
         <!-- Two persistent layers crossfade via opacity; the inner imgs are keyed
              on src so the Ken Burns zoom restarts per photo without breaking the
              outer layer's fade. -->
-        <div class="absolute inset-0" style="opacity:{photoShowB ? 0 : 1}; transition:opacity {fadeMs}ms ease-in-out">
+        <div class="absolute inset-0" style:opacity="{photoShowB ? 0 : 1}" style:transition="opacity {fadeMs}ms ease-in-out">
           {#if photoA}{@render photoLayer(photoA)}{/if}
         </div>
-        <div class="absolute inset-0" style="opacity:{photoShowB ? 1 : 0}; transition:opacity {fadeMs}ms ease-in-out">
+        <div class="absolute inset-0" style:opacity="{photoShowB ? 1 : 0}" style:transition="opacity {fadeMs}ms ease-in-out">
           {#if photoB}{@render photoLayer(photoB)}{/if}
         </div>
 
@@ -461,15 +467,13 @@
              fades into the photo, so the white text stays legible over ANY photo
              (bright, busy, pale) without a hard box. Pure CSS gradient — no blur
              filter, safe on the Cast device. -->
-        <div class="pointer-events-none absolute inset-0" style="background:
-          radial-gradient(68% 70% at 0% 0%, rgba(0,0,0,0.66), transparent 74%),
-          radial-gradient(62% 52% at 100% 100%, rgba(0,0,0,0.64), transparent 72%)"></div>
+        <div class="pointer-events-none absolute inset-0" style:background="radial-gradient(68% 70% at 0% 0%, rgba(0,0,0,0.66), transparent 74%), radial-gradient(62% 52% at 100% 100%, rgba(0,0,0,0.64), transparent 72%)"></div>
 
         <!-- Clock + weather: fixed TOP-LEFT (the Hub is LCD — no burn-in — so it
              stays put rather than drifting). A text-shadow keeps it legible over
              any photo without darkening the frame. -->
         <div class="pointer-events-none absolute left-10 top-8 flex flex-col gap-5"
-          style="text-shadow:0 2px 12px rgba(0,0,0,0.75)">
+          style:text-shadow="0 2px 12px rgba(0,0,0,0.75)">
           <div>
             <div class="text-8xl font-semibold leading-none tabular-nums tracking-tight text-white">{hhmm}</div>
             <div class="mt-2 text-2xl capitalize text-white/85">{dateStr}</div>
@@ -479,10 +483,10 @@
               <div class="text-6xl font-semibold leading-none tabular-nums">{formatValue("temperature", outdoor.temperature.value as number)}°</div>
             {/if}
             <div class="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-2xl tabular-nums text-white/90">
-              {#each saverRows as c (c)}
+              {#each saverRows as { c, cs } (c)}
                 <span>
                   {#if c === "uv_index"}<span class="text-white/65">UV </span>{/if}
-                  {formatValue(c, outdoor[c].value as number)}<span class="text-white/65"> {unitOf(c, outdoor[c])}</span>
+                  {formatValue(c, cs.value as number)}<span class="text-white/65"> {unitOf(c, cs)}</span>
                 </span>
               {/each}
             </div>
@@ -495,7 +499,7 @@
         <!-- The current photo's when/where (EXIF) — BOTTOM-RIGHT, big and clear. -->
         {#if photoCaption}
           <div class="pointer-events-none absolute bottom-8 right-10 flex flex-col items-end text-right text-white"
-            style="text-shadow:0 2px 16px rgba(0,0,0,0.9)">
+            style:text-shadow="0 2px 16px rgba(0,0,0,0.9)">
             {#if photoPlace}
               <div class="flex items-center gap-2.5 text-4xl font-semibold leading-tight">
                 <span class="inline-flex shrink-0 opacity-80"><Icon name="pin" size={28} /></span>

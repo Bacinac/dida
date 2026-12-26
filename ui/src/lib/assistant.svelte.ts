@@ -1,10 +1,11 @@
 import { api, Unauthorized, type AssistantTurn } from "#lib/api.js";
 import { errMsg } from "#lib/errors.js";
+import { record } from "#lib/json.js";
 import { t, type MessageKey } from "#lib/i18n/index.js";
 import { ui } from "#lib/shell.svelte.js";
 import { speech } from "#lib/speech.svelte.js";
 
-type Message = { role: "user" | "assistant"; content: string; actions?: { type: string }[] };
+interface Message { role: "user" | "assistant"; content: string; actions?: { type: string }[] }
 
 const STORE_KEY = "dida.assistant.chat";
 const ACTING = new Set(["send_command", "recall_scene", "set_automation_enabled", "run_automation"]);
@@ -31,7 +32,7 @@ class AssistantStore {
   setIdentity(userId: string | null): void {
     try {
       sessionStorage.removeItem(STORE_KEY);
-    } catch {}
+    } catch { /* storage is closed to this page; there is nothing to clear */ }
     if (userId !== null && userId === this.#userId) return;
     this.clear();
     ui.assistantOpen = false;
@@ -43,21 +44,21 @@ class AssistantStore {
       const saved = sessionStorage.getItem(key);
       if (!saved) return;
       const messages: unknown = JSON.parse(saved);
-      if (!Array.isArray(messages) || !messages.every((message) =>
-        message && (message.role === "user" || message.role === "assistant") &&
-        typeof message.content === "string" &&
-        (message.actions === undefined || (Array.isArray(message.actions) &&
-          message.actions.every((action: unknown) => action && typeof action === "object" &&
-            "type" in action && typeof action.type === "string"))),
-      )) {
+      if (!Array.isArray(messages) || !messages.every((entry: unknown) => {
+        const message = record(entry);
+        return message && (message.role === "user" || message.role === "assistant") &&
+          typeof message.content === "string" &&
+          (message.actions === undefined || (Array.isArray(message.actions) &&
+            message.actions.every((action: unknown) => typeof record(action)?.type === "string")));
+      })) {
         sessionStorage.removeItem(key);
         return;
       }
-      this.messages = messages;
+      this.messages = messages as Message[];
     } catch {
       try {
         sessionStorage.removeItem(key);
-      } catch {}
+      } catch { /* storage is closed to this page; the unreadable copy stays unread */ }
     }
   }
 
@@ -67,7 +68,7 @@ class AssistantStore {
     try {
       if (this.messages.length) sessionStorage.setItem(key, JSON.stringify(this.messages));
       else sessionStorage.removeItem(key);
-    } catch {}
+    } catch { /* storage is full or closed; the conversation lives on in memory */ }
   }
 
   clear(): void {

@@ -10,20 +10,20 @@
 
   const byName = (a: HubDevice, b: HubDevice) => a.name.localeCompare(b.name, "hr", { sensitivity: "base" });
   const ordered = $derived([
-    ...devices.filter((d) => own.includes(String(d.id))).sort(byName),
-    ...devices.filter((d) => !own.includes(String(d.id))).sort(byName),
+    ...devices.filter((d) => own.includes(d.id)).sort(byName),
+    ...devices.filter((d) => !own.includes(d.id)).sort(byName),
   ]);
-  const device = $derived(devices.find((d) => String(d.id) === String(action.deviceId)));
+  const device = $derived(devices.find((d) => d.id === action.deviceId));
   const commands = $derived(commandNames(device));
-  const deviceOptions = $derived<Option[]>(ordered.map((d) => ({ value: String(d.id), label: d.name })));
+  const deviceOptions = $derived<Option[]>(ordered.map((d) => ({ value: d.id, label: d.name })));
   const commandOptions = $derived<Option[]>(commands.map((c) => ({ value: c, label: c })));
 
   function pickDevice(id: string) {
     action.deviceId = id;
-    const names = commandNames(devices.find((d) => String(d.id) === id));
+    const names = commandNames(devices.find((d) => d.id === id));
     if (!names.includes(action.command ?? "")) action.command = names[0] ?? "";
   }
 </script>
 
-<Select value={String(action.deviceId ?? "")} options={deviceOptions} label={t("remote.keys.device")} onchange={pickDevice} />
+<Select value={action.deviceId ?? ""} options={deviceOptions} label={t("remote.keys.device")} onchange={pickDevice} />
 <Select bind:value={() => action.command ?? "", (v) => (action.command = v)} options={commandOptions} label={t("remote.keys.command")} />

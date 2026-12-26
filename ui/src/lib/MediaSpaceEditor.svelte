@@ -56,12 +56,12 @@
 
   const savedOf = (id: number): MediaSource[] => {
     const a = devices.areas.find((x) => x.id === id);
-    return a?.media_config?.sources ? JSON.parse(JSON.stringify(a.media_config.sources)) : [];
+    return $state.snapshot(a?.media_config?.sources ?? []);
   };
 
   // One draft per space so switching spaces keeps unsaved edits. `drafts` is read
   // via untrack so seeding it doesn't re-trigger this effect (no update-depth loop).
-  let drafts = $state<Record<number, MediaSource[]>>({});
+  const drafts = $state<Record<number, MediaSource[]>>({});
   $effect(() => {
     const id = areaId;
     if (id === null) return;
@@ -94,7 +94,10 @@
     const l = [...(drafts[areaId] ?? [])];
     const j = i + dir;
     if (j < 0 || j >= l.length) return;
-    [l[i], l[j]] = [l[j], l[i]];
+    const from = l[i], to = l[j];
+    if (!from || !to) return;
+    l[i] = to;
+    l[j] = from;
     drafts[areaId] = l;
   }
   function toggleBrowse(s: MediaSource, b: string): void {
@@ -145,7 +148,7 @@
 
   <div class="space-y-3">
     {#each list as s, i (s.key)}
-      <div class="rounded-lg border border-dida-border bg-dida-panel-2 p-3 transition-opacity {s.enabled === false ? 'opacity-60' : ''}">
+      <div class="rounded-lg border border-dida-border bg-dida-panel-2 p-3 transition-opacity" class:opacity-60={s.enabled === false}>
         <!-- Row 1: show/hide toggle · rename (Naziv) · reorder/delete -->
         <div class="flex items-center gap-2">
           <Toggle size="small" checked={s.enabled !== false}
@@ -157,8 +160,8 @@
             <span class="min-w-0 flex-1"><Input bind:value={s.label} placeholder={t("media.sourceLabel")} wide /></span>
           </label>
           <div class="flex shrink-0 items-center gap-0.5">
-            <Button size="small" label={t("common.moveUp")} title={t("common.moveUp")} disabled={i === 0} onclick={() => move(i, -1)}><Icon name="up" /></Button>
-            <Button size="small" label={t("common.moveDown")} title={t("common.moveDown")} disabled={i === list.length - 1} onclick={() => move(i, 1)}><Icon name="down" /></Button>
+            <Button size="small" label={t("common.moveUp")} title={t("common.moveUp")} disabled={i === 0} onclick={() => { move(i, -1); }}><Icon name="up" /></Button>
+            <Button size="small" label={t("common.moveDown")} title={t("common.moveDown")} disabled={i === list.length - 1} onclick={() => { move(i, 1); }}><Icon name="down" /></Button>
           </div>
         </div>
         <!-- Row 2: icon · kind -->
@@ -219,7 +222,7 @@
             <span class="text-s text-dida-text-muted">{t("media.browseTabs")}</span>
             <div class="mt-1 flex flex-wrap gap-1.5">
               {#each BROWSE as b (b)}
-                <Button size="small" selected={(s.browse ?? []).includes(b)} onclick={() => toggleBrowse(s, b)}>{browseLabel(b)}</Button>
+                <Button size="small" selected={(s.browse ?? []).includes(b)} onclick={() => { toggleBrowse(s, b); }}>{browseLabel(b)}</Button>
               {/each}
             </div>
           </div>

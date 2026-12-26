@@ -48,10 +48,10 @@
   let timer: ReturnType<typeof setInterval>;
   let zoneTimer: ReturnType<typeof setInterval>;
   onMount(() => {
-    loadLastZones();
-    loadHidden();
+    void loadLastZones();
+    void loadHidden();
     timer = setInterval(() => (now = Date.now()), 30_000);
-    zoneTimer = setInterval(loadLastZones, 60_000); // a new zone arriving rarely — refresh gently
+    zoneTimer = setInterval(() => void loadLastZones(), 60_000); // a new zone arriving rarely — refresh gently
   });
   onDestroy(() => { clearInterval(timer); clearInterval(zoneTimer); });
 
@@ -69,7 +69,7 @@
   {#if faces}
   <section class="{cls} flex items-center gap-1" aria-label={t("presence.title")}>
     {#each people as p (p.entityId)}
-      {@const st = presenceStatus(p, lastZones[p.entityId], now)}
+      {const st = $derived(presenceStatus(p, lastZones[p.entityId], now))}
       <button type="button" title="{p.name} · {st.text}" onclick={() => (mapPerson = p)}
         class="grid size-7 place-items-center rounded-full border-2 bg-black/40 text-s font-semibold backdrop-blur
           {st.tone === 'present' ? 'border-dida-ok text-white' : st.tone === 'lastKnown' ? 'border-dida-warn text-white/80' : 'border-white/20 text-white/50'}">
@@ -81,13 +81,13 @@
   <section class="{cls} flex items-center gap-1.5" aria-label={t("presence.title")}>
     <div class="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
       {#each shown as p (p.entityId)}
-        {@const st = presenceStatus(p, lastZones[p.entityId], now)}
-        {@const isHidden = hidden.has(p.entityId)}
+        {const st = $derived(presenceStatus(p, lastZones[p.entityId], now))}
+        {const isHidden = $derived(hidden.has(p.entityId))}
 <span class="shrink-0">        <Button size="small" selected={editing && !isHidden}
           title={editing ? t(isHidden ? "presence.hiddenTag" : "presence.shown") : `${p.name} · ${st.text}`}
           onclick={() => (editing ? toggleHidden(p.entityId) : (mapPerson = p))}>
-          <span class="whitespace-nowrap"><span class="font-semibold">{p.name}</span><span class="text-dida-text-faint">{" · "}</span><span
-              class={presenceToneClass[st.tone]} style={st.colorStyle}>{st.place}</span></span>
+          <span class="whitespace-nowrap"><span class="font-semibold">{p.name}</span><span class="text-dida-text-faint">&nbsp;·&nbsp;</span><span
+              class={presenceToneClass[st.tone]} style:color={st.color}>{st.place}</span></span>
         </Button></span>
       {:else}
         <p class="text-s text-dida-text-faint">{t("presence.allHidden")}</p>

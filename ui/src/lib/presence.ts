@@ -95,9 +95,9 @@ export interface PresenceStatus {
   /** Clock time of a last-known fix, "" when the place is current. */
   at: string;
   tone: PresenceTone;
-  /** Inline `color:…` for the age-graded last-known amber; "" for present/away
-   *  (those take their colour from presenceToneClass). */
-  colorStyle: string;
+  /** The age-graded last-known amber; none for present/away (those take their
+   *  colour from presenceToneClass). */
+  color?: string;
 }
 
 /** A "cooling ember" for the AGE of a last-known fix: fresh = a bright gold-amber;
@@ -128,7 +128,7 @@ export function presenceStatus(p: Person, last: LastZone | undefined, now: numbe
   const atLiveZone = !p.stale && p.location !== "" && p.location !== "away";
   if (atLiveZone) {
     const place = locationLabel(p.location);
-    return { text: place, place, at: "", tone: "present", colorStyle: "" };
+    return { text: place, place, at: "", tone: "present" };
   }
   if (last && now - last.ts <= LAST_ZONE_MAX_MS) {
     const at = atTimeLabel(last.ts, now);
@@ -137,15 +137,15 @@ export function presenceStatus(p: Person, last: LastZone | undefined, now: numbe
       place: last.zone,
       at,
       tone: "lastKnown",
-      colorStyle: `color:${lastKnownColor(now - last.ts)}`,
+      color: lastKnownColor(now - last.ts),
     };
   }
   const unknown = t("presence.unknown");
-  return { text: unknown, place: unknown, at: "", tone: "unknown", colorStyle: "" };
+  return { text: unknown, place: unknown, at: "", tone: "unknown" };
 }
 
 /** Tone → text colour for the static tones; lastKnown is "" (its colour is the
- *  inline age gradient in colorStyle). Shared by the track and the map header. */
+ *  inline age gradient in `color`). Shared by the track and the map header. */
 export const presenceToneClass: Record<PresenceTone, string> = {
   present: "text-dida-ok",
   lastKnown: "",

@@ -192,7 +192,8 @@ export interface MediaSource {
   channels?: string[];          // ordered channel names; number = index + 1
 }
 export interface MediaConfig {
-  sources: MediaSource[];
+  // A room's registry is stored as it was written; one written without a list has none.
+  sources?: MediaSource[];
 }
 
 // Heating. The house-wide half is one settings row; the per-room half hangs off
@@ -388,7 +389,7 @@ export interface LiveEvent {
   source: string;
   kind: string;
   severity: "debug" | "info" | "notice" | "warning" | "error";
-  message: string;
+  message: string | null;
 }
 
 export interface CommandIn {
@@ -439,7 +440,7 @@ export interface Condition {
   entity_id: string;
   capability: string;
   op: string;
-  value: Scalar;
+  value?: Scalar; // a group compares nothing
   kind?: string; // "" = leaf; "and" | "or" | "not" = group over `conditions`
   conditions?: Condition[];
 }
@@ -452,8 +453,9 @@ export interface Action {
 }
 export interface AutomationDef {
   triggers?: Trigger[]; // one or more triggers — any fires the rule
-  conditions: Condition[];
-  actions: Action[];
+  // The server leaves an empty list out of its answer.
+  conditions?: Condition[];
+  actions?: Action[];
   script?: string; // Layer 2: non-empty selects a Starlark automation
   cooldown_seconds?: number | null; // silence repeat firings for this long after one
   run_mode?: "single" | "queued"; // a fire landing mid-run: dropped, or run once the run ends
@@ -473,7 +475,7 @@ export interface AutomationRun {
   id: number;
   automation_id: number;
   name: string;
-  outcome: "fired" | "error" | "stale";
+  outcome: "fired" | "error" | "stale" | "held";
   detail: string | null;
   fired_at: string;
 }
@@ -549,116 +551,121 @@ async function ok(r: Response): Promise<Response> {
   throw await refused(r);
 }
 
-async function jsonOrThrow(r: Response) {
+async function jsonOrThrow<T>(r: Response): Promise<T> {
   await ok(r);
-  if (r.status === 204) return null;
-  return r.json();
+  if (r.status === 204) return null as T;
+  return (await r.json()) as T;
+}
+
+/** The body of a request, as the type its caller declares. */
+async function answer<T>(path: string, init: Sending = {}): Promise<T> {
+  return jsonOrThrow(await request(path, init));
 }
 
 export const api = {
   health: (): Promise<{ ok: boolean }> =>
-    request(`/healthz`).then(jsonOrThrow),
+    answer(`/healthz`),
 
   version: (): Promise<Revision> =>
-    request(`/version`).then(jsonOrThrow),
+    answer(`/version`),
 
   // --- auth ---
   me: (): Promise<Me> =>
-    request(`/auth/me`).then(jsonOrThrow),
+    answer(`/auth/me`),
 
   login: (username: string, password: string): Promise<Me> =>
-    request(`/auth/login`, {
+    answer(`/auth/login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ username, password }),
-    }).then(jsonOrThrow),
+    }),
 
   logout: (): Promise<null> =>
-    request(`/auth/logout`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/auth/logout`, { method: "POST" }),
 
   // Wall-panel auto-login: exchange the panel token (from the cast URL's ?k=)
   // for a normal session cookie for the `wallpanel` user.
   panelAuth: (k: string): Promise<Me> =>
-    request(`/auth/panel`, {
+    answer(`/auth/panel`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ k }),
-    }).then(jsonOrThrow),
+    }),
 
   // Wall-panel telemetry: state transitions logged server-side (docker logs
   // dida-api) so a headless display's behaviour — tap delivery included — is
   // verifiable without standing in front of it. Fire-and-forget.
   panelEvent: (kind: "boot" | "tap" | "wake" | "saver" | "bell" | "sleep"): Promise<null> =>
-    request(`/panel/event`, {
+    answer(`/panel/event`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ kind }),
-    }).then(jsonOrThrow),
+    }),
 
   // Wall-panel liveness beat. Unlogged, and watched by the cast adapter: a panel
   // that stops beating gets re-cast, because a dead page keeps the Cast receiver
   // busy and so looks perfectly healthy over the protocol. Fire-and-forget.
   panelAlive: (): Promise<null> =>
-    request(`/panel/alive`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/panel/alive`, { method: "POST" }),
 
   // OPUS slideshow (wall-panel screensaver): a batch of random photo ids,
   // pixels fetched per-id via photoPreviewUrl so the next photo can preload.
   photosRandom: (count = 30): Promise<{ photos: SlideshowPhoto[] }> =>
-    request(`/photos/random?count=${count}`).then(jsonOrThrow),
+    answer(`/photos/random?count=${count}`),
   photoPreviewUrl: (id: string): string => `${API}/photos/${encodeURIComponent(id)}/preview`,
 
   // Wall-panel display config (idle timeout, slideshow interval + effects).
   panelConfig: (): Promise<PanelConfig> =>
-    request(`/panel/config`).then(jsonOrThrow),
+    answer(`/panel/config`),
   updatePanelConfig: (body: Partial<PanelConfig>): Promise<null> =>
-    request(`/panel/config`, {
+    answer(`/panel/config`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
 
   // Global AVR volume presets (Quiet/Normal/Loud …) shown on each zone's volume row.
   getVolumePresets: (): Promise<VolumePreset[]> =>
-    request(`/media/volume-presets`).then(jsonOrThrow),
+    answer(`/media/volume-presets`),
   setVolumePresets: (presets: VolumePreset[]): Promise<VolumePreset[]> =>
-    request(`/media/volume-presets`, {
+    answer(`/media/volume-presets`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ presets }),
-    }).then(jsonOrThrow),
+    }),
 
   changePassword: (old_password: string, new_password: string): Promise<null> =>
-    request(`/auth/change-password`, {
+    answer(`/auth/change-password`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ old_password, new_password }),
-    }).then(jsonOrThrow),
+    }),
 
   // Persist the signed-in user's UI preferences (theme + language) to their
   // profile so a choice follows them across devices. Partial — send only what changed.
   setPrefs: (body: { theme?: Theme; locale?: Locale }): Promise<null> =>
-    request(`/auth/prefs`, {
+    answer(`/auth/prefs`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
 
   // Everything the plan's entities held across a past window, in one bundle —
   // the caller scrubs locally, so dragging the timeline costs no round-trip.
   replayBundle: (frm: number, to: number, entities: string[], signal?: AbortSignal): Promise<ReplayBundle> =>
-    request(`/history/replay`, {
+    answer(`/history/replay`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ frm, to, entities }),
       signal,
-    }).then(jsonOrThrow),
+    }),
 
   // --- devices ---
   listEntities: (): Promise<Entity[]> =>
-    request(`/entities`).then(jsonOrThrow),
+    answer(`/entities`),
 
   listState: (): Promise<StateRow[]> =>
-    request(`/state`).then(jsonOrThrow),
+    answer(`/state`),
 
   // Everything about ONE entity in one call — registry row, live values with their
   // age, the siblings on the same physical device, the rules that act on it, and
@@ -666,79 +673,79 @@ export const api = {
   // Thumbnail series for MANY entities at once — a page of device cards asks in one
   // round trip instead of one request per card.
   sparklines: (pairs: [string, string][], hours = 24): Promise<Record<string, number[]>> =>
-    request(`/history/sparklines`, {
+    answer(`/history/sparklines`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ pairs, hours }),
-    }).then(jsonOrThrow),
+    }),
 
   appLogs: (p: { service?: string; level?: string; q?: string; hours?: number; limit?: number }):
     Promise<{ logs: AppLogLine[] }> => {
     const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== "") qs.set(k, String(v));
-    return request(`/logs?${qs}`).then(jsonOrThrow);
+    const given: [string, string | number | undefined][] = Object.entries(p);
+    for (const [k, v] of given) if (v !== undefined && v !== "") qs.set(k, String(v));
+    return answer(`/logs?${qs}`);
   },
 
   appLogServices: (): Promise<{ services: { service: string; count: number }[] }> =>
-    request(`/logs/services`).then(jsonOrThrow),
+    answer(`/logs/services`),
 
   entityStats: (entityId: string, days = 30): Promise<EntityStats> =>
-    request(`/entities/${encodeURIComponent(entityId)}/stats?days=${days}`)
-      .then(jsonOrThrow),
+    answer(`/entities/${encodeURIComponent(entityId)}/stats?days=${days}`),
 
   entityDetail: (entityId: string): Promise<EntityDetail> =>
-    request(`/entities/${encodeURIComponent(entityId)}/detail`).then(jsonOrThrow),
+    answer(`/entities/${encodeURIComponent(entityId)}/detail`),
 
   // The robot's own map, as a picture plus the geometry that scales it, and where
   // that picture has been laid over the floor plan.
   vacuumMap: (): Promise<VacuumMap> =>
-    request(`/vacuum/map`).then(jsonOrThrow),
+    answer(`/vacuum/map`),
 
   vacuumLive: (): Promise<VacuumLive> =>
-    request(`/vacuum/live`).then(jsonOrThrow),
+    answer(`/vacuum/live`),
 
   setVacuumPlacement: (body: VacuumPlacement): Promise<{ ok: boolean }> =>
-    request(`/vacuum/map/placement`, {
+    answer(`/vacuum/map/placement`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
 
   sendCommand: (body: CommandIn): Promise<{ ok: boolean }> =>
-    request(`/command`, {
+    answer(`/command`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
 
   // --- entry surface (/entry) ---
   entryConfig: (): Promise<EntryConfig> =>
-    request(`/entry/config`).then(jsonOrThrow),
+    answer(`/entry/config`),
 
   entryAction: (slot: EntrySlot["slot"]): Promise<{ ok: boolean }> =>
-    request(`/entry/action`, {
+    answer(`/entry/action`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ slot }),
-    }).then(jsonOrThrow),
+    }),
 
   setEntryConfig: (body: EntryConfigIn): Promise<null> =>
-    request(`/entry/config`, {
+    answer(`/entry/config`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
 
   // --- camera wall layout (shared tile order + per-tile grid spans) ---
   cameraLayout: (): Promise<{ order: string[]; spans: Record<string, { c: number; r: number }> }> =>
-    request(`/camera/layout`).then(jsonOrThrow),
+    answer(`/camera/layout`),
 
   setCameraLayout: (order: string[], spans: Record<string, { c: number; r: number }>): Promise<null> =>
-    request(`/camera/layout`, {
+    answer(`/camera/layout`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ order, spans }),
-    }).then(jsonOrThrow),
+    }),
 
   // Recent recorded detections behind a camera's live badge (newest first). A
   // camera without an events feed just returns []. `label` filters by object class.
@@ -752,317 +759,316 @@ export const api = {
     if (f.kind) q.set("kind", f.kind);
     if (f.person) q.set("person", f.person);
     if (f.until != null) q.set("until", String(f.until));
-    return request(`/camera/${encodeURIComponent(entityId)}/events?${q}`).then(jsonOrThrow);
+    return answer(`/camera/${encodeURIComponent(entityId)}/events?${q}`);
   },
 
   // --- automations ---
   listAutomations: (): Promise<Automation[]> =>
-    request(`/automations`).then(jsonOrThrow),
+    answer(`/automations`),
 
   // Recent run log (newest first). Optional automationId filters to one rule.
   automationRuns: (automationId?: number, limit = 100): Promise<AutomationRun[]> =>
-    request(`/automations/runs?limit=${limit}${automationId != null ? `&automation_id=${automationId}` : ""}`)
-      .then(jsonOrThrow),
+    answer(`/automations/runs?limit=${limit}${automationId != null ? `&automation_id=${automationId}` : ""}`),
 
   // AI draft: NL description → validated (but unsaved) definition for review.
   // mode 'starlark' returns a sandbox-checked Layer-2 script instead of a typed rule.
   synthesizeAutomation: (description: string, mode: "typed" | "starlark" = "typed"): Promise<{ definition: AutomationDef }> =>
-    request(`/automations/synthesize`, {
+    answer(`/automations/synthesize`, {
       method: "POST", deadlineMs: MODEL_MS,
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ description, mode }),
-    }).then(jsonOrThrow),
+    }),
 
   // AI explanation + "would it fire now / why not" diagnosis for one rule.
   explainAutomation: (id: number): Promise<{ explanation: string }> =>
-    request(`/automations/${id}/explain`, { method: "POST", deadlineMs: MODEL_MS }).then(jsonOrThrow),
+    answer(`/automations/${id}/explain`, { method: "POST", deadlineMs: MODEL_MS }),
 
   // Compile + dry-run a Starlark script before saving: {ok, error?, commands?}.
   checkScript: (script: string, trigger?: { entity_id: string; capability: string }): Promise<ScriptCheck> =>
-    request(`/automations/check-script`, {
+    answer(`/automations/check-script`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ script, trigger }),
-    }).then(jsonOrThrow),
+    }),
 
   // Force-run a rule's actions now (skips trigger + conditions). Drives devices.
   runAutomation: (id: number): Promise<{ ok: boolean }> =>
-    request(`/automations/${id}/run`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/automations/${id}/run`, { method: "POST" }),
 
   createAutomation: (name: string, definition: AutomationDef, enabled = true): Promise<Automation> =>
-    request(`/automations`, {
+    answer(`/automations`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, definition, enabled }),
-    }).then(jsonOrThrow),
+    }),
 
   updateAutomation: (id: number, name: string, definition: AutomationDef, enabled: boolean): Promise<Automation> =>
-    request(`/automations/${id}`, {
+    answer(`/automations/${id}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, definition, enabled }),
-    }).then(jsonOrThrow),
+    }),
 
   setAutomationEnabled: (id: number, enabled: boolean): Promise<Automation> =>
-    request(`/automations/${id}`, {
+    answer(`/automations/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ enabled }),
-    }).then(jsonOrThrow),
+    }),
 
   deleteAutomation: (id: number): Promise<null> =>
-    request(`/automations/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/automations/${id}`, { method: "DELETE" }),
 
   // --- areas / rooms ---
   listAreas: (): Promise<Area[]> =>
-    request(`/areas`).then(jsonOrThrow),
+    answer(`/areas`),
 
   createArea: (name: string): Promise<Area> =>
-    request(`/areas`, {
+    answer(`/areas`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name }),
-    }).then(jsonOrThrow),
+    }),
 
   // Rename (name) and/or retype (kind) a room. null clears the field.
   updateArea: (id: number, patch: { name?: string | null; kind?: string | null }): Promise<Area> =>
-    request(`/areas/${id}`, {
+    answer(`/areas/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
-    }).then(jsonOrThrow),
+    }),
 
   deleteArea: (id: number): Promise<null> =>
-    request(`/areas/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/areas/${id}`, { method: "DELETE" }),
 
   // --- heating ---
   getHeating: (): Promise<HeatingView> =>
-    request(`/heating`).then(jsonOrThrow),
+    answer(`/heating`),
 
   setHeatingSettings: (settings: HeatingSettings): Promise<HeatingSettings> =>
-    request(`/heating/settings`, {
+    answer(`/heating/settings`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(settings),
-    }).then(jsonOrThrow),
+    }),
 
   setHeatingRoom: (areaId: number, config: RoomHeatingConfig): Promise<{ config: RoomHeatingConfig }> =>
-    request(`/heating/rooms/${areaId}`, {
+    answer(`/heating/rooms/${areaId}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(config),
-    }).then(jsonOrThrow),
+    }),
 
   deleteHeatingRoom: (areaId: number): Promise<null> =>
-    request(`/heating/rooms/${areaId}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/heating/rooms/${areaId}`, { method: "DELETE" }),
 
   // Hold a room at a temperature for a while; the schedule takes over after that.
   boostHeatingRoom: (areaId: number, target: number, minutes: number): Promise<{ config: RoomHeatingConfig }> =>
-    request(`/heating/rooms/${areaId}/boost`, {
+    answer(`/heating/rooms/${areaId}/boost`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ target, minutes }),
-    }).then(jsonOrThrow),
+    }),
 
   clearHeatingBoost: (areaId: number): Promise<{ config: RoomHeatingConfig }> =>
-    request(`/heating/rooms/${areaId}/boost`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/heating/rooms/${areaId}/boost`, { method: "DELETE" }),
 
   placeArea: (
     id: number, fp_floor: string | null, fp_x: number | null, fp_y: number | null,
   ): Promise<Area> =>
-    request(`/areas/${id}`, {
+    answer(`/areas/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ fp_floor, fp_x, fp_y }),
-    }).then(jsonOrThrow),
+    }),
 
   // Trace (or clear, with null) a room's illumination polygon on the floor plan.
   setAreaPoly: (id: number, fp_poly: FloorPoly | null): Promise<Area> =>
-    request(`/areas/${id}`, {
+    answer(`/areas/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ fp_poly }),
-    }).then(jsonOrThrow),
+    }),
 
   // Persist a room's aggregated sensor-label config (hidden caps, excluded means, primary).
   setAreaSensorConfig: (id: number, sensor_config: SensorConfig | null): Promise<Area> =>
-    request(`/areas/${id}`, {
+    answer(`/areas/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ sensor_config }),
-    }).then(jsonOrThrow),
+    }),
 
   // Persist a room's media-source registry (the MediaHub picker's sources).
   setAreaMediaConfig: (id: number, media_config: MediaConfig | null): Promise<Area> =>
-    request(`/areas/${id}`, {
+    answer(`/areas/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ media_config }),
-    }).then(jsonOrThrow),
+    }),
 
   setEntityArea: (entityId: string, area_id: number | null): Promise<unknown> =>
-    request(`/entities/${encodeURIComponent(entityId)}`, {
+    answer(`/entities/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ area_id }),
-    }).then(jsonOrThrow),
+    }),
 
   // Override ONE entity's (gang's) type. null → clear back to auto.
   // Set ONE entity's (gang's) canonical type. DIDA's truth from here on.
   setEntityDeviceType: (entityId: string, device_type: string): Promise<unknown> =>
-    request(`/entities/${encodeURIComponent(entityId)}`, {
+    answer(`/entities/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ device_type }),
-    }).then(jsonOrThrow),
+    }),
 
   // Rename ONE entity (gang). Empty/null clears back to the adapter's own name.
   renameEntity: (entityId: string, label: string | null): Promise<unknown> =>
-    request(`/entities/${encodeURIComponent(entityId)}`, {
+    answer(`/entities/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ label }),
-    }).then(jsonOrThrow),
+    }),
 
   setEntityExposed: (entityId: string, exposed: boolean): Promise<unknown> =>
-    request(`/entities/${encodeURIComponent(entityId)}`, {
+    answer(`/entities/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ exposed }),
-    }).then(jsonOrThrow),
+    }),
 
   // Push this entity to the voice assistant (Google/Matter) — a separate axis
   // from `exposed` (which is DIDA-app visibility). The Matter bridge filters on it.
   setEntityVoiceExposed: (entityId: string, voice_exposed: boolean): Promise<unknown> =>
-    request(`/entities/${encodeURIComponent(entityId)}`, {
+    answer(`/entities/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ voice_exposed }),
-    }).then(jsonOrThrow),
+    }),
 
   // Hide/show individual capabilities of a device; `exposed` (whole-entity) is
   // derived by the caller (false when every cap is hidden → adapter can stop reading).
   setEntityHidden: (entityId: string, hidden_caps: string[], exposed: boolean): Promise<unknown> =>
-    request(`/entities/${encodeURIComponent(entityId)}`, {
+    answer(`/entities/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ hidden_caps, exposed }),
-    }).then(jsonOrThrow),
+    }),
 
   autoAssignAreas: (): Promise<{ assigned: number; rooms: number }> =>
-    request(`/areas/auto-assign`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/areas/auto-assign`, { method: "POST" }),
 
   // --- floors (home levels + their scaffold plan image) ---
   listFloors: (): Promise<Floor[]> =>
-    request(`/floors`).then(jsonOrThrow),
+    answer(`/floors`),
 
   createFloor: (name: string): Promise<Floor> =>
-    request(`/floors`, {
+    answer(`/floors`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name }),
-    }).then(jsonOrThrow),
+    }),
 
   updateFloor: (id: number, patch: { name?: string; sort_order?: number; switch_x?: number; switch_y?: number; marker_scale?: number }): Promise<Floor> =>
-    request(`/floors/${id}`, {
+    answer(`/floors/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
-    }).then(jsonOrThrow),
+    }),
 
   deleteFloor: (id: number): Promise<null> =>
-    request(`/floors/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/floors/${id}`, { method: "DELETE" }),
 
   // Upload/replace a floor's scaffold image. Raw bytes; w/h are the natural px
   // dims (the browser already has them from decoding for preview).
   uploadFloorImage: (id: number, file: Blob, w: number, h: number): Promise<Floor> =>
-    request(`/floors/${id}/image?w=${w}&h=${h}`, {
+    answer(`/floors/${id}/image?w=${w}&h=${h}`, {
       method: "PUT",
       headers: { "content-type": file.type },
       body: file,
-    }).then(jsonOrThrow),
+    }),
 
   // Auto-detect the border skeleton as editable [x,y,w,h] % rects (not persisted).
   detectBorders: (key: string): Promise<{ borders: Border[] }> =>
-    request(`/floors/${encodeURIComponent(key)}/detect-borders`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/floors/${encodeURIComponent(key)}/detect-borders`, { method: "POST" }),
 
   // Persist the user's confirmed/edited border set.
   saveFloorBorders: (id: number, borders: Border[]): Promise<Floor> =>
-    request(`/floors/${id}/borders`, {
+    answer(`/floors/${id}/borders`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ borders }),
-    }).then(jsonOrThrow),
+    }),
 
   // Enclosed room polygons from a border set (the current edit, or the saved one).
   roomsFromBorders: (key: string, borders?: Border[]): Promise<{ rooms: FloorPoly[] }> =>
-    request(`/floors/${encodeURIComponent(key)}/rooms-from-borders`, {
+    answer(`/floors/${encodeURIComponent(key)}/rooms-from-borders`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(borders ? { borders } : {}),
-    }).then(jsonOrThrow),
+    }),
 
   // Merge two adjacent areas by ERASING the border between them (borders are the source
   // of truth). Returns the thinned set + the erased pieces for the red preview;
   // removed == [] means the two areas are not adjacent.
   eraseBorder: (key: string, borders: Border[], polys: FloorPoly[]): Promise<{ borders: Border[]; removed: Border[] }> =>
-    request(`/floors/${encodeURIComponent(key)}/erase-border`, {
+    answer(`/floors/${encodeURIComponent(key)}/erase-border`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ borders, polys }),
-    }).then(jsonOrThrow),
+    }),
 
   // --- zones (presence geofence regions) ---
   listZones: (): Promise<Zone[]> =>
-    request(`/zones`).then(jsonOrThrow),
+    answer(`/zones`),
 
   createZone: (z: Omit<Zone, "id">): Promise<Zone> =>
-    request(`/zones`, {
+    answer(`/zones`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(z),
-    }).then(jsonOrThrow),
+    }),
 
   updateZone: (id: number, patch: Partial<Omit<Zone, "id">>): Promise<Zone> =>
-    request(`/zones/${id}`, {
+    answer(`/zones/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
-    }).then(jsonOrThrow),
+    }),
 
   deleteZone: (id: number): Promise<null> =>
-    request(`/zones/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/zones/${id}`, { method: "DELETE" }),
 
   // --- presence (this device reports its own location while the app is open) ---
   reportPresence: (
     latitude: number, longitude: number, tst: number, accuracy?: number, battery?: number,
   ): Promise<{ accepted: boolean; zone?: string; reason?: string }> =>
-    request(`/presence/report`, {
+    answer(`/presence/report`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ latitude, longitude, accuracy, battery, tst }),
-    }).then(jsonOrThrow),
+    }),
 
   // Last known real zone (not the network "away") + when, per presence entity —
   // for showing "was at Island House · 2h ago" once the live signal lapses.
   presenceLastLocations: (): Promise<Record<string, { zone: string; ts: number }>> =>
-    request(`/presence/last-locations`).then(jsonOrThrow),
+    answer(`/presence/last-locations`),
 
   // Which presence people are curated OUT of the panel (global display choice).
   presenceHidden: (): Promise<{ hidden: string[] }> =>
-    request(`/presence/hidden`).then(jsonOrThrow),
+    answer(`/presence/hidden`),
 
   // Admin: set the hidden-from-presence list (presence:* entity_ids).
   setPresenceHidden: (hidden: string[]): Promise<{ hidden: string[] }> =>
-    request(`/presence/hidden`, {
+    answer(`/presence/hidden`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ hidden }),
-    }).then(jsonOrThrow),
+    }),
 
   // --- web push (this device receives notifications while the app is closed) ---
   pushVapidKey: (): Promise<{ key: string }> =>
-    request(`/push/vapid-key`).then(jsonOrThrow),
+    answer(`/push/vapid-key`),
 
   // "foreign": the endpoint is already stored for another user (409), not an error.
   pushSubscribe: (sub: { endpoint: string; keys: { p256dh: string; auth: string } }): Promise<"stored" | "foreign"> =>
@@ -1073,91 +1079,91 @@ export const api = {
     }).then(async (r) => (r.status === 409 ? "foreign" : (await ok(r), "stored"))),
 
   pushOwner: (endpoint: string): Promise<{ owner: "self" | "other" | "none" }> =>
-    request(`/push/owner`, {
+    answer(`/push/owner`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ endpoint }),
-    }).then(jsonOrThrow),
+    }),
 
   pushUnsubscribe: (endpoint: string): Promise<null> =>
-    request(`/push/unsubscribe`, {
+    answer(`/push/unsubscribe`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ endpoint }),
-    }).then(jsonOrThrow),
+    }),
 
   pushTest: (message?: string): Promise<{ ok: boolean; subscriptions: number }> =>
-    request(`/push/test`, {
+    answer(`/push/test`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ message }),
-    }).then(jsonOrThrow),
+    }),
 
   // Notification targets for the automations builder — notify:* entities are
   // write-only (never in /state), so this directory is how the UI learns them.
   notifyTargets: (): Promise<{ entity_id: string; label: string }[]> =>
-    request(`/notify/targets`).then(jsonOrThrow),
+    answer(`/notify/targets`),
 
   // --- floorplan placement ---
   placeEntity: (
     entityId: string, fp_floor: string | null, fp_x: number | null, fp_y: number | null,
   ): Promise<unknown> =>
-    request(`/entities/${encodeURIComponent(entityId)}`, {
+    answer(`/entities/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ fp_floor, fp_x, fp_y }),
-    }).then(jsonOrThrow),
+    }),
 
   // Place (or clear) a sensor's MOTION marker — its own slot, apart from the value label.
   placeEntityMotion: (
     entityId: string, fp_motion_floor: string | null, fp_motion_x: number | null, fp_motion_y: number | null,
   ): Promise<unknown> =>
-    request(`/entities/${encodeURIComponent(entityId)}`, {
+    answer(`/entities/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ fp_motion_floor, fp_motion_x, fp_motion_y }),
-    }).then(jsonOrThrow),
+    }),
 
   // Set (or clear, with null) a light's illumination radius override on the plan.
   setEntityGlow: (entityId: string, fp_glow: GlowShape | null): Promise<unknown> =>
-    request(`/entities/${encodeURIComponent(entityId)}`, {
+    answer(`/entities/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ fp_glow }),
-    }).then(jsonOrThrow),
+    }),
 
   // Set (or clear, with null) a device's floor-plan marker style (icon + size).
   setEntityStyle: (entityId: string, fp_style: MarkerStyle | null): Promise<unknown> =>
-    request(`/entities/${encodeURIComponent(entityId)}`, {
+    answer(`/entities/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ fp_style }),
-    }).then(jsonOrThrow),
+    }),
 
   // --- history (ClickHouse firehose + rollups) ---
   // Multi-series: one entity, N capabilities, one time window. The tier
   // (raw / hourly / daily) is chosen server-side by range.
   history: (entityId: string, capabilities: string[], hours: number): Promise<HistoryResponse> =>
-    request(
+    answer(
       `/history?entity_id=${encodeURIComponent(entityId)}` +
         `&capabilities=${encodeURIComponent(capabilities.join(","))}&hours=${hours}`,
-    ).then(jsonOrThrow),
+    ),
 
   // The last value a capability HELD and when it stopped — for a reading whose
   // empty state says nothing (a parking place with no car standing in it).
   lastNonEmpty: (entityId: string, capability: string): Promise<LastNonEmpty> =>
-    request(
+    answer(
       `/history/last-nonempty?entity_id=${encodeURIComponent(entityId)}` +
         `&capability=${encodeURIComponent(capability)}`,
-    ).then(jsonOrThrow),
+    ),
 
   // Cumulative house-energy balance over the last `days` days (History dashboard).
   energyHistory: (days: number): Promise<EnergyResponse> =>
-    request(`/history/energy?days=${days}`).then(jsonOrThrow),
+    answer(`/history/energy?days=${days}`),
 
   // Per-hour energy balance for one day (unix-second [frm,to) local-day window).
   energyHourly: (frm: number, to: number): Promise<EnergyHourly> =>
-    request(`/history/energy/hourly?frm=${frm}&to=${to}`).then(jsonOrThrow),
+    answer(`/history/energy/hourly?frm=${frm}&to=${to}`),
 
   // Command audit trail (admin): who told which entity what, newest first.
   commandHistory: (opts: { entityId?: string; source?: string; hours?: number; limit?: number } = {}): Promise<{ commands: CommandLogEntry[] }> => {
@@ -1166,74 +1172,74 @@ export const api = {
     if (opts.source) q.set("source", opts.source);
     if (opts.hours) q.set("hours", String(opts.hours));
     if (opts.limit) q.set("limit", String(opts.limit));
-    return request(`/history/commands?${q}`).then(jsonOrThrow);
+    return answer(`/history/commands?${q}`);
   },
 
   // Energy-meter role config: every metering entity + its assigned/suggested role.
   energyConfig: (): Promise<EnergyConfig> =>
-    request(`/history/energy/config`).then(jsonOrThrow),
+    answer(`/history/energy/config`),
   saveEnergyConfig: (roles: Record<string, string>): Promise<null> =>
-    request(`/history/energy/config`, {
+    answer(`/history/energy/config`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ roles }),
-    }).then(jsonOrThrow),
+    }),
 
   // --- retention policy (admin) ---
   getRetention: (): Promise<RetentionPolicy> =>
-    request(`/retention`).then(jsonOrThrow),
+    answer(`/retention`),
 
   saveRetention: (body: {
     classes: RetentionClass[];
     capabilities: Record<string, string>;
     overrides: RetentionOverride[];
   }): Promise<{ ok: boolean }> =>
-    request(`/retention`, {
+    answer(`/retention`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
 
   // --- OPUS · Player: the shelf and the stations, read through the house's door ---
   opusStatus: (): Promise<OpusStatus> =>
-    request(`/opus/status`).then(jsonOrThrow),
+    answer(`/opus/status`),
   opusArtists: (): Promise<OpusArtist[]> =>
-    request(`/opus/artists`).then(jsonOrThrow),
+    answer(`/opus/artists`),
   opusArtist: (id: number): Promise<OpusArtistDetail> =>
-    request(`/opus/artist/${id}`).then(jsonOrThrow),
+    answer(`/opus/artist/${id}`),
   opusRelease: (id: number): Promise<OpusRelease> =>
-    request(`/opus/release/${id}`).then(jsonOrThrow),
+    answer(`/opus/release/${id}`),
   opusStations: (): Promise<OpusStation[]> =>
-    request(`/opus/radio/stations`).then(jsonOrThrow),
+    answer(`/opus/radio/stations`),
   // A picture through the player's own picture route (the browser never meets OPUS).
   opusArt: (u: string | null | undefined, w = 320): string | null =>
     u ? `${API}/opus/art?u=${encodeURIComponent(u)}&w=${w}` : null,
   // The OPUS app on the television: its places, what is in them, and opening one.
   opusTvLinks: (): Promise<OpusTvLink[]> =>
-    request(`/opus/tv/links`).then(jsonOrThrow),
+    answer(`/opus/tv/links`),
   opusTvItems: (key: string, lang: string): Promise<OpusTvItem[]> =>
-    request(`/opus/tv/items/${encodeURIComponent(key)}?lang=${lang}`).then(jsonOrThrow),
+    answer(`/opus/tv/items/${encodeURIComponent(key)}?lang=${lang}`),
   opusTvOpen: (body: { link: string } | { kind: string; id: number; lang: string }): Promise<{ ok: boolean }> =>
-    request(`/opus/tv/open`, {
+    answer(`/opus/tv/open`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
   // Put a record, a song or a station on a device in the house.
   opusPlay: (body: { player_id: string; kind: "release" | "track" | "station"; id: number; start?: number }): Promise<{ ok: boolean; title: string }> =>
-    request(`/opus/play`, {
+    answer(`/opus/play`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
 
   // Audio signal-path for a renderer (source → speaker, measured per stage).
   mediaPipeline: (entityId: string): Promise<Pipeline> =>
-    request(`/media/pipeline/${encodeURIComponent(entityId)}`).then(jsonOrThrow),
+    answer(`/media/pipeline/${encodeURIComponent(entityId)}`),
 
   // Lyrics for whatever a renderer is playing — uniform; the API dispatches by source.
   mediaLyrics: (entityId: string): Promise<{ text: string | null; subtitles: string | null }> =>
-    request(`/media/lyrics/${encodeURIComponent(entityId)}`).then(jsonOrThrow),
+    answer(`/media/lyrics/${encodeURIComponent(entityId)}`),
 
   // --- assistant (Claude) ---
   // Server-sent events, not JSON: a turn that touches several tools runs for tens of
@@ -1276,10 +1282,15 @@ export const api = {
       for (const frame of frames) {
         const line = frame.split("\n").find((l) => l.startsWith("data:"));
         if (!line) continue;
-        const event = JSON.parse(line.slice(5).trim());
-        if (event.type === "tool") onTool?.(event.name);
-        else if (event.type === "done") done = { reply: event.reply, actions: event.actions };
-        else if (event.type === "error") throw new Error(tr(event.detail ?? "") || t("assistant.failed"));
+        const event = JSON.parse(line.slice(5).trim()) as
+          | { type: "tool"; name: string }
+          | ({ type: "done" } & AssistantReply)
+          | { type: "error"; detail?: string };
+        switch (event.type) {
+          case "tool": onTool?.(event.name); break;
+          case "done": done = { reply: event.reply, actions: event.actions }; break;
+          case "error": throw new Error(tr(event.detail ?? "") || t("assistant.failed"));
+        }
       }
     }
     if (!done) throw new Error(t("assistant.cutOff"));
@@ -1288,229 +1299,231 @@ export const api = {
 
   // --- settings (admin) ---
   getTranslations: (lang: string): Promise<Record<string, string>> =>
-    request(`/translations?lang=${encodeURIComponent(lang)}`).then(jsonOrThrow),
+    answer(`/translations?lang=${encodeURIComponent(lang)}`),
 
   listTranslatableKeys: (): Promise<{ key: string; langs: Record<string, string> }[]> =>
-    request(`/translations/keys`).then(jsonOrThrow),
+    answer(`/translations/keys`),
 
   putTranslation: (key: string, lang: string, value: string): Promise<{ ok: boolean }> =>
-    request(`/translations`, {
+    answer(`/translations`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ key, lang, value }),
-    }).then(jsonOrThrow),
+    }),
 
   // Machine-translate every still-missing descriptor for `lang` via the assistant
   // LLM. Fills only empty rows; curated rows are left untouched.
   autofillTranslations: (lang: string): Promise<{ requested: number; filled: number; errors: number }> =>
-    request(`/translations/autofill?lang=${encodeURIComponent(lang)}`, {
+    answer(`/translations/autofill?lang=${encodeURIComponent(lang)}`, {
       method: "POST", deadlineMs: MODEL_MS,
-    }).then(jsonOrThrow),
+    }),
 
   // Asked for only when the admin presses "copy token" — a secret has no business
   // riding in the settings payload every page fetches.
   zigbeeToken: (): Promise<{ token: string }> =>
-    request(`/settings/zigbee-token`).then(jsonOrThrow),
+    answer(`/settings/zigbee-token`),
   getSettings: (): Promise<Settings> =>
-    request(`/settings`).then(jsonOrThrow),
+    answer(`/settings`),
 
   updateSettings: (body: { owntracks_secret?: string; announce_lang?: string; lan_ip?: string; opus_url?: string; opus_token?: string; radio_player?: string; app_url?: string; net_parent?: string; discovery_subnets?: string; managed_vlans?: string; vlan_config?: Record<string, { mac?: string; hostname?: string }> }): Promise<null> =>
-    request(`/settings`, {
+    answer(`/settings`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
 
   testSettings: (provider: "opus" | "owntracks", api_key?: string, url?: string): Promise<SettingCheck> =>
-    request(`/settings/test`, {
+    answer<SettingCheck>(`/settings/test`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ provider, api_key, url }),
     })
-      .then(jsonOrThrow)
-      .then((r: SettingCheck) => ({ ...r, detail: tr(r.detail) })),
+      .then((r) => ({ ...r, detail: tr(r.detail) })),
 
   // Settings → AI: home-core's /ai routes. `ai` is the request the kit's
   // AiProviderCard is handed; a model list or a test waits on the provider.
   getAiSettings: (): Promise<AiSettings> =>
-    request(`/ai/settings`).then(jsonOrThrow),
+    answer(`/ai/settings`),
   ai: <T>(path: string, init: RequestInit = {}): Promise<T> =>
-    request(path, { ...init, deadlineMs: MODEL_MS }).then(jsonOrThrow),
+    answer(path, { ...init, deadlineMs: MODEL_MS }),
 
   // --- adapter config (UI-editable, secrets encrypted server-side) ---
   listAdapters: (): Promise<AdapterCfg[]> =>
-    request(`/adapters`).then(jsonOrThrow),
+    answer(`/adapters`),
 
   adapterRuntime: (): Promise<RuntimeState> =>
-    request(`/adapters/runtime`).then(jsonOrThrow),
+    answer(`/adapters/runtime`),
 
   setAdapterRuntime: (profile: string, enabled: boolean): Promise<{ ok: boolean; applying?: boolean }> =>
-    request(`/adapters/runtime/${profile}`, {
+    answer(`/adapters/runtime/${profile}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ enabled }),
-    }).then(jsonOrThrow),
+    }),
 
   updateAdapterConfig: (adapter: string, values: Record<string, string>): Promise<null> =>
-    request(`/adapters/${adapter}/config`, {
+    answer(`/adapters/${adapter}/config`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ values }),
-    }).then(jsonOrThrow),
+    }),
 
   setAdapterName: (adapter: string, label: string): Promise<null> =>
-    request(`/adapters/${adapter}/label`, {
+    answer(`/adapters/${adapter}/label`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ label }),
-    }).then(jsonOrThrow),
+    }),
 
   // --- HomeKit pairing (interactive: discover on the LAN, pair by setup code) ---
-  homekitDiscovered: (): Promise<{ devices: HomekitDevice[] }> =>
-    request(`/adapters/homekit/discovered`).then(jsonOrThrow),
+  // The adapter's own answer, passed through: an adapter in trouble sends no list.
+  homekitDiscovered: (): Promise<{ devices?: HomekitDevice[] }> =>
+    answer(`/adapters/homekit/discovered`),
 
   homekitPair: (device_id: string, pin: string, name: string): Promise<{ ok: boolean; alias: string; name: string }> =>
-    request(`/adapters/homekit/pair`, {
+    answer(`/adapters/homekit/pair`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ device_id, pin, name }),
-    }).then(jsonOrThrow),
+    }),
 
   // Scan the LAN for an adapter's devices (Shelly/Broadlink/ESPHome/Harmony).
-  discoverAdapter: (adapter: string): Promise<{ devices: DiscoveredDevice[]; error?: string }> =>
-    request(`/adapters/${adapter}/discover`).then(jsonOrThrow),
+  // The adapter's own reply, passed on as it came: one that only reports an error
+  // carries no list.
+  discoverAdapter: (adapter: string): Promise<{ devices?: DiscoveredDevice[]; error?: string }> =>
+    answer(`/adapters/${adapter}/discover`),
 
   // First-run sweep: scan every enabled discoverable adapter at once → devices per
   // adapter, and why each adapter whose scan did not complete failed.
   discoverAll: (): Promise<{ found: Record<string, DiscoveredDevice[]>; failed: Record<string, string>; subnets: string[] }> =>
-    request(`/adapters/discover-all`).then(jsonOrThrow),
+    answer(`/adapters/discover-all`),
 
   // Apply one found device to its adapter's config — server-side append, so many
   // scanned devices accumulate into an encrypted field without clobbering.
   applyDiscovered: (adapter: string, d: DiscoveredDevice): Promise<{ ok: boolean }> =>
-    request(`/adapters/${adapter}/discovered`, {
+    answer(`/adapters/${adapter}/discovered`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ set: d.set ?? {}, appendCsv: d.appendCsv ?? {}, appendJson: d.appendJson ?? {} }),
-    }).then(jsonOrThrow),
+    }),
 
   // One record of a list field (Frigate and BABA locations, ESPHome nodes): a part
   // left out keeps what is stored, and so does a blank secret.
   saveRecord: (adapter: string, field: string, key: string, values: Record<string, string>): Promise<{ key: string }> =>
-    request(`/adapters/${adapter}/records/${field}/${encodeURIComponent(key)}`, {
+    answer(`/adapters/${adapter}/records/${field}/${encodeURIComponent(key)}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ values }),
-    }).then(jsonOrThrow),
+    }),
   // Removing a location drops its cameras and a node its fields — the only path
   // that does, since an adapter's roster prune never crosses locations.
   removeRecord: (adapter: string, field: string, key: string): Promise<{ removed: number; removed_entities: number }> =>
-    request(`/adapters/${adapter}/records/${field}/${encodeURIComponent(key)}`, {
+    answer(`/adapters/${adapter}/records/${field}/${encodeURIComponent(key)}`, {
       method: "DELETE",
-    }).then(jsonOrThrow),
+    }),
   // Each ESPHome node's live connection, by its key.
   esphomeNodes: (): Promise<{ nodes: Record<string, NodeLink>; adapter_up: boolean }> =>
-    request(`/adapters/esphome/nodes`).then(jsonOrThrow),
+    answer(`/adapters/esphome/nodes`),
 
   // Cloudflare tunnel ingress: the locally-managed config.yml is the source of
   // truth; every write is validated + backed up + hot-reloaded adapter-side.
   cloudflareRoutes: (): Promise<{ routes: CloudflareRoute[]; source_path: string; apply: CloudflareApply }> =>
-    request(`/adapters/cloudflare/routes`).then(jsonOrThrow),
+    answer(`/adapters/cloudflare/routes`),
   cloudflareAddRoute: (body: CloudflareRouteEdit): Promise<{ ok: boolean; hostname: string; applied?: boolean; error?: string; steps?: string[] }> =>
-    request(`/adapters/cloudflare/routes`, {
+    answer(`/adapters/cloudflare/routes`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
   cloudflareEditRoute: (hostname: string, body: CloudflareRouteEdit): Promise<{ ok: boolean; hostname: string; applied?: boolean; error?: string; steps?: string[] }> =>
-    request(`/adapters/cloudflare/routes/${encodeURIComponent(hostname)}`, {
+    answer(`/adapters/cloudflare/routes/${encodeURIComponent(hostname)}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
   cloudflareRemoveRoute: (hostname: string): Promise<{ ok: boolean; hostname: string; applied?: boolean; error?: string; steps?: string[] }> =>
-    request(`/adapters/cloudflare/routes/${encodeURIComponent(hostname)}`, {
+    answer(`/adapters/cloudflare/routes/${encodeURIComponent(hostname)}`, {
       method: "DELETE",
-    }).then(jsonOrThrow),
+    }),
 
   // Tuya cloud onboarding: pull devices (+ local keys) from the Tuya cloud and
   // locate them on the LAN; add the chosen ones. Keys never reach the browser.
   tuyaCloudDevices: (): Promise<{ devices: TuyaCloudDevice[] }> =>
-    request(`/adapters/tuya/cloud-devices`).then(jsonOrThrow),
+    answer(`/adapters/tuya/cloud-devices`),
   tuyaCloudAdd: (ids: string[]): Promise<{ ok: boolean; added: number }> =>
-    request(`/adapters/tuya/cloud-add`, {
+    answer(`/adapters/tuya/cloud-add`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ids }),
-    }).then(jsonOrThrow),
+    }),
   tuyaRemoveDevice: (key: string): Promise<{ ok: boolean; removed: number }> =>
-    request(`/adapters/tuya/devices/${encodeURIComponent(key)}`, {
+    answer(`/adapters/tuya/devices/${encodeURIComponent(key)}`, {
       method: "DELETE",
-    }).then(jsonOrThrow),
+    }),
   tuyaDeviceOptions: (): Promise<{ devices: Record<string, { restore: boolean }> }> =>
-    request(`/adapters/tuya/device-options`).then(jsonOrThrow),
+    answer(`/adapters/tuya/device-options`),
   tuyaSetRestore: (key: string, on: boolean): Promise<{ ok: boolean }> =>
-    request(`/adapters/tuya/devices/${encodeURIComponent(key)}/restore`, {
+    answer(`/adapters/tuya/devices/${encodeURIComponent(key)}/restore`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ on }),
-    }).then(jsonOrThrow),
+    }),
 
   // Zigbee onboarding + mesh diagnostics, driven through the MQTT adapter's
   // zigbee2mqtt bridge — pair/map/rename/remove without the z2m console.
   zigbeePermitJoin: (on: boolean, seconds = 254): Promise<{ status?: string }> =>
-    request(`/adapters/zigbee/permit-join`, {
+    answer(`/adapters/zigbee/permit-join`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ on, seconds }),
-    }).then(jsonOrThrow),
+    }),
   zigbeeMap: (): Promise<ZigbeeMap> =>
-    request(`/adapters/zigbee/network-map`).then(jsonOrThrow),
+    answer(`/adapters/zigbee/network-map`),
   zigbeeScan: (): Promise<ZigbeeMap> =>
-    request(`/adapters/zigbee/network-map`, {
+    answer(`/adapters/zigbee/network-map`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ routes: false }),
-    }).then(jsonOrThrow),
+    }),
   cloudflareTunnelState: (): Promise<CfTunnelState> =>
-    request(`/adapters/cloudflare/tunnel`).then(jsonOrThrow),
+    answer(`/adapters/cloudflare/tunnel`),
   cloudflareTunnelCreate: (name: string): Promise<{ ok?: boolean; tunnel_id?: string }> =>
-    request(`/adapters/cloudflare/tunnel`, {
+    answer(`/adapters/cloudflare/tunnel`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name }),
-    }).then(jsonOrThrow),
+    }),
   zigbeeAvailability: (): Promise<{ enabled: boolean | null }> =>
-    request(`/adapters/zigbee/availability`).then(jsonOrThrow),
+    answer(`/adapters/zigbee/availability`),
   zigbeeSetAvailability: (enabled: boolean): Promise<{ status?: string }> =>
-    request(`/adapters/zigbee/availability`, {
+    answer(`/adapters/zigbee/availability`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled }),
-    }).then(jsonOrThrow),
+    }),
   zigbeeRename: (from: string, to: string): Promise<{ status?: string }> =>
-    request(`/adapters/zigbee/rename`, {
+    answer(`/adapters/zigbee/rename`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ from, to }),
-    }).then(jsonOrThrow),
+    }),
   zigbeeRemove: (id: string, force: boolean): Promise<{ status?: string }> =>
-    request(`/adapters/zigbee/remove`, {
+    answer(`/adapters/zigbee/remove`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, force }),
-    }).then(jsonOrThrow),
+    }),
 
   // SmartThings OAuth: connect the house account (Samsung appliances/AV). login
   // returns the authorize URL to open; the cloud redirects back to /callback.
   smartthingsStatus: (): Promise<{ configured: boolean; connected: boolean }> =>
-    request(`/smartthings/status`).then(jsonOrThrow),
+    answer(`/smartthings/status`),
   smartthingsLocations: (): Promise<{ locations: { id: string; name: string }[] }> =>
-    request(`/smartthings/locations`).then(jsonOrThrow),
+    answer(`/smartthings/locations`),
   smartthingsLogin: (): Promise<{ url: string }> =>
-    request(`/smartthings/login`).then(jsonOrThrow),
+    answer(`/smartthings/login`),
   smartthingsDisconnect: (): Promise<{ ok: boolean }> =>
-    request(`/smartthings/disconnect`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/smartthings/disconnect`, { method: "POST" }),
 
   // The household address book. DIDA is the house's one reader of it, so the
   // consent screen and the roster both live here — OPUS Library asks DIDA over
@@ -1520,27 +1533,27 @@ export const api = {
     configured: boolean; connected: boolean; redirect_uri: string;
     people: number; announced: number;
     last_sync: { at?: string; read: number; added: number; updated: number; removed: number;
-                 kept?: string[]; no_year: { name: string; says: string }[] } | null;
-  }> => request(`/contacts/status`).then(jsonOrThrow),
+                 kept?: string[]; no_year?: { name: string; says: string }[] } | null;
+  }> => answer(`/contacts/status`),
   contactsLogin: (): Promise<{ url: string }> =>
-    request(`/contacts/login`).then(jsonOrThrow),
+    answer(`/contacts/login`),
   contactsDisconnect: (): Promise<{ ok: boolean }> =>
-    request(`/contacts/disconnect`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/contacts/disconnect`, { method: "POST" }),
   contactsPeople: (): Promise<{ id: number; name: string; born_on: string; contact_id: string;
                                 source: string; announce: boolean }[]> =>
-    request(`/contacts/people`).then(jsonOrThrow),
+    answer(`/contacts/people`),
   contactsSetAnnounce: (id: number, announce: boolean): Promise<{ ok: boolean }> =>
-    request(`/contacts/people/${id}`, {
+    answer(`/contacts/people/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ announce }),
-    }).then(jsonOrThrow),
+    }),
   // Address-book upkeep: propose, confirm, write back. The only place DIDA writes
   // into somebody else's system, so nothing here happens without a click.
   upkeepSurvey: (): Promise<{
     contacts: number; labels: Record<string, number>; unlabelled: number;
     without_diacritics: number; without_birthday: number; empty: number; duplicates: number;
-  }> => request(`/contacts/upkeep/survey`).then(jsonOrThrow),
+  }> => answer(`/contacts/upkeep/survey`),
   upkeepProposals: (): Promise<{
     contacts: number; assistant: boolean; suggested: number;
     people: {
@@ -1550,7 +1563,7 @@ export const api = {
       suggest: { given: string; family: string; sure: boolean } | null;
     }[];
     duplicates: { id: string; who: string; shared: "name" | "email" | "phone"; value: string }[];
-  }> => request(`/contacts/upkeep/proposals`, { method: "POST", deadlineMs: MODEL_MS }).then(jsonOrThrow),
+  }> => answer(`/contacts/upkeep/proposals`, { method: "POST", deadlineMs: MODEL_MS }),
   upkeepApply: (
     items: { id: string; given: string; family: string; born: string; target: string; remove: boolean }[],
   ): Promise<{
@@ -1560,37 +1573,37 @@ export const api = {
       code: "contact_gone" | "name_empty" | "not_full_date" | "label_gone" | "not_written" | "google";
     }[];
   }> =>
-    request(`/contacts/upkeep/apply`, {
+    answer(`/contacts/upkeep/apply`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ items }),
-    }).then(jsonOrThrow),
+    }),
 
   contactsImport: (text: string): Promise<{ read: number; added: number; updated: number;
                                             no_year: { name: string; says: string }[] }> =>
-    request(`/contacts/import`, {
+    answer(`/contacts/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text }),
-    }).then(jsonOrThrow),
+    }),
 
   // Android TV over ADB: connect kicks the one-time "Allow debugging?" prompt on
   // the TV; status reports whether it's connected + how many apps were pulled.
   androidtvStatus: (): Promise<{ connected: boolean; host: string; apps: number }> =>
-    request(`/adapters/androidtv/status`).then(jsonOrThrow),
+    answer(`/adapters/androidtv/status`),
   androidtvConnect: (): Promise<{ ok: boolean }> =>
-    request(`/adapters/androidtv/connect`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/adapters/androidtv/connect`, { method: "POST" }),
 
   // Devices: one row per physical device — its auto name + user label.
   listDevices: (): Promise<DeviceMeta[]> =>
-    request(`/devices`).then(jsonOrThrow),
+    answer(`/devices`),
   // Rename a device (sets its label). Empty → falls back to the auto name.
   renameDevice: (key: string, name: string | null): Promise<unknown> =>
-    request(`/devices/${encodeURIComponent(key)}`, {
+    answer(`/devices/${encodeURIComponent(key)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name }),
-    }).then(jsonOrThrow),
+    }),
 
   // Remove a device from any adapter (engine blocks re-adds; entities deleted).
   deleteDevice: (key: string): Promise<void> =>
@@ -1600,7 +1613,7 @@ export const api = {
   // The block list behind deleteDevice, and lifting an entry from it. Restoring
   // re-creates nothing: the adapter announces the device again on its next poll.
   removedDevices: (): Promise<RemovedDevice[]> =>
-    request(`/devices/removed`).then(jsonOrThrow),
+    answer(`/devices/removed`),
 
   restoreDevice: (key: string): Promise<void> =>
     request(`/devices/removed/${encodeURIComponent(key)}`, { method: "DELETE" })
@@ -1608,30 +1621,30 @@ export const api = {
 
   // Assign a whole device (all its entities) to a room. null → clear.
   setDeviceArea: (key: string, area_id: number | null): Promise<unknown> =>
-    request(`/devices/${encodeURIComponent(key)}`, {
+    answer(`/devices/${encodeURIComponent(key)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ area_id }),
-    }).then(jsonOrThrow),
+    }),
 
   // Set a whole device's canonical type (all its gangs). DIDA's truth from here on.
   setDeviceType: (key: string, device_type: string): Promise<unknown> =>
-    request(`/devices/${encodeURIComponent(key)}`, {
+    answer(`/devices/${encodeURIComponent(key)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ device_type }),
-    }).then(jsonOrThrow),
+    }),
 
   // --- users (admin) ---
   listUsers: (): Promise<User[]> =>
-    request(`/users`).then(jsonOrThrow),
+    answer(`/users`),
 
   createUser: (username: string, password: string, role: string): Promise<User> =>
-    request(`/users`, {
+    answer(`/users`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ username, password, role }),
-    }).then(jsonOrThrow),
+    }),
 
   updateUser: (
     id: string,
@@ -1644,106 +1657,106 @@ export const api = {
       view_hides?: ControlRule[];
     },
   ): Promise<null> =>
-    request(`/users/${id}`, {
+    answer(`/users/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then(jsonOrThrow),
+    }),
 
   deleteUser: (id: string): Promise<null> =>
-    request(`/users/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/users/${id}`, { method: "DELETE" }),
 
   // OwnTracks GPS provisioning: GET creates-on-open, POST rotates, DELETE revokes.
   // Self-service location config for the signed-in user — the /onboard page turns
   // inline_url into a one-tap owntracks:// import (no admin hand-off needed).
   myOwntracks: (): Promise<{ inline_url: string; reachable: boolean; encrypted: boolean }> =>
-    request(`/me/owntracks`).then(jsonOrThrow),
+    answer(`/me/owntracks`),
 
   // Admin revokes a person's location sharing (nulls their OwnTracks token).
   revokeOwntracks: (id: string): Promise<null> =>
-    request(`/users/${id}/owntracks`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/users/${id}/owntracks`, { method: "DELETE" }),
 
   // Android companion app: served-APK metadata (404 when no artifact is mounted)
   // and the browser→app handoff link (fresh one-time auto-login URL for self).
   apkMeta: (): Promise<{ versionCode: number; versionName: string }> =>
-    request(`/app/apk.json`).then(jsonOrThrow),
+    answer(`/app/apk.json`),
   // Car apps (DIDA Auto / DIDA Music): artifact metadata gates the account-page
   // download card the same way apkMeta gates /onboard.
   carAppMeta: (app: "auto" | "music"): Promise<{ versionCode: number; versionName: string }> =>
-    request(`/app/${app}.json`).then(jsonOrThrow),
+    answer(`/app/${app}.json`),
   myAppLink: (): Promise<{ url: string }> =>
-    request(`/me/app-link`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/me/app-link`, { method: "POST" }),
 
   // Phone setup: GET creates-on-open the onboarding QR, POST rotates, DELETE revokes.
   accessSetup: (id: string): Promise<AccessSetup> =>
-    request(`/users/${id}/access`).then(jsonOrThrow),
+    answer(`/users/${id}/access`),
 
   rotateAccess: (id: string): Promise<AccessSetup> =>
-    request(`/users/${id}/access`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/users/${id}/access`, { method: "POST" }),
 
   revokeAccess: (id: string): Promise<null> =>
-    request(`/users/${id}/access`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/users/${id}/access`, { method: "DELETE" }),
 
   // --- virtual entities / helpers (admin) ---
   listVirtual: (): Promise<VirtualEntity[]> =>
-    request(`/virtual`).then(jsonOrThrow),
+    answer(`/virtual`),
 
   createVirtual: (name: string, capability: string, options: string[] | null,
                   category = "control", range?: { min: number; max: number; step: number }): Promise<VirtualEntity> =>
-    request(`/virtual`, {
+    answer(`/virtual`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, capability, options, category, ...(range ?? {}) }),
-    }).then(jsonOrThrow),
+    }),
 
   deleteVirtual: (entityId: string): Promise<null> =>
-    request(`/virtual/${encodeURIComponent(entityId)}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/virtual/${encodeURIComponent(entityId)}`, { method: "DELETE" }),
 
   // --- computed helpers (pure derivation layer; admin CRUD) ---
   listComputed: (): Promise<ComputedHelper[]> =>
-    request(`/computed-helpers`).then(jsonOrThrow),
+    answer(`/computed-helpers`),
 
   createComputed: (name: string, capability: string, definition: HelperDef): Promise<ComputedHelper> =>
-    request(`/computed-helpers`, {
+    answer(`/computed-helpers`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, capability, definition }),
-    }).then(jsonOrThrow),
+    }),
 
   updateComputed: (id: number, name: string, capability: string, definition: HelperDef, enabled: boolean): Promise<ComputedHelper> =>
-    request(`/computed-helpers/${id}`, {
+    answer(`/computed-helpers/${id}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, capability, definition, enabled }),
-    }).then(jsonOrThrow),
+    }),
 
   deleteComputed: (id: number): Promise<null> =>
-    request(`/computed-helpers/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/computed-helpers/${id}`, { method: "DELETE" }),
 
   // --- schedules / "beats" (admin) ---
   listSchedules: (): Promise<Schedule[]> =>
-    request(`/schedules`).then(jsonOrThrow),
+    answer(`/schedules`),
 
   previewSchedules: (days: string[], signal?: AbortSignal): Promise<{ id: number; days: string[] }[]> =>
-    request("/schedules/preview", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ days }), signal }).then(jsonOrThrow),
+    answer("/schedules/preview", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ days }), signal }),
 
   createSchedule: (name: string, kind: string, params: Record<string, unknown>): Promise<Schedule> =>
-    request(`/schedules`, {
+    answer(`/schedules`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, kind, params }),
-    }).then(jsonOrThrow),
+    }),
 
   patchSchedule: (id: number, patch: { enabled?: boolean; params?: Record<string, unknown>; name?: string }): Promise<Schedule> =>
-    request(`/schedules/${id}`, {
+    answer(`/schedules/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
-    }).then(jsonOrThrow),
+    }),
 
   deleteSchedule: (id: number): Promise<null> =>
-    request(`/schedules/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/schedules/${id}`, { method: "DELETE" }),
 
   // --- backup / restore (admin) ---
   // Returns the raw Response so the caller can stream the .dump to a download.
@@ -1751,26 +1764,26 @@ export const api = {
     request(`/system/backup`, { deadlineMs: TRANSFER_MS }).then(ok),
   // Restore posts the archive as the raw request body (no multipart).
   restore: (file: File): Promise<{ ok: boolean; bytes: number }> =>
-    request(`/system/restore`, {
+    answer(`/system/restore`, {
       method: "POST", deadlineMs: TRANSFER_MS,
       headers: { "content-type": "application/octet-stream" },
       body: file,
-    }).then(jsonOrThrow),
+    }),
 
   // Live system health for the System page (engine throughput, adapter badges, DB).
   systemStats: (): Promise<SystemStats> =>
-    request(`/system/stats`).then(jsonOrThrow),
+    answer(`/system/stats`),
 
   // Rules pointing at entities that no longer exist. Nothing enforces these
   // references, so a rename leaves them dangling and silently dead.
   systemOrphans: (): Promise<OrphansData> =>
-    request(`/system/orphans`).then(jsonOrThrow),
+    answer(`/system/orphans`),
 
   // System-health alerts: currently-firing (live evaluator) + recent history (CH).
   systemAlerts: (): Promise<AlertsData> =>
-    request(`/system/alerts`).then(jsonOrThrow),
+    answer(`/system/alerts`),
   alertRules: (): Promise<AlertRule[]> =>
-    request(`/system/alert-rules`).then(jsonOrThrow),
+    answer(`/system/alert-rules`),
   updateAlertRule: (
     key: string,
     patch: { threshold?: number | null; hold_s?: number; enabled?: boolean },
@@ -1792,7 +1805,7 @@ export const api = {
       method: "DELETE",
     }).then(ok).then(() => undefined),
   alertRecipients: (): Promise<AlertRecipients> =>
-    request(`/system/alert-recipients`).then(jsonOrThrow),
+    answer(`/system/alert-recipients`),
   setAlertRecipients: (recipients: string[]): Promise<void> =>
     request(`/system/alert-recipients`, {
       method: "PUT",
@@ -1802,123 +1815,123 @@ export const api = {
 
   // ClickHouse history backup (separate from the config backup — bulk time-series).
   historyInfo: (): Promise<{ rows: number; bytes: number; recovery_required: boolean }> =>
-    request(`/system/history/info`).then(jsonOrThrow),
+    answer(`/system/history/info`),
   backupHistory: (): Promise<Response> =>
     request(`/system/backup/history`, { deadlineMs: TRANSFER_MS }).then(ok),
   restoreHistory: (file: File): Promise<{ ok: boolean; bytes: number }> =>
-    request(`/system/restore/history`, {
+    answer(`/system/restore/history`, {
       method: "POST", deadlineMs: TRANSFER_MS,
       headers: { "content-type": "application/octet-stream" },
       body: file,
-    }).then(jsonOrThrow),
+    }),
   recoverHistory: (): Promise<{ ok: boolean }> =>
-    request(`/system/restore/history/recover`, { method: "POST", deadlineMs: TRANSFER_MS }).then(jsonOrThrow),
+    answer(`/system/restore/history/recover`, { method: "POST", deadlineMs: TRANSFER_MS }),
 
   // --- scenes (named state snapshots; create/delete admin, recall permission-checked) ---
   scenes: (): Promise<Scene[]> =>
-    request(`/scenes`).then(jsonOrThrow),
+    answer(`/scenes`),
   scene: (id: number): Promise<SceneDetail> =>
-    request(`/scenes/${id}`).then(jsonOrThrow),
+    answer(`/scenes/${id}`),
   updateScene: (id: number, name: string, states: SceneState[]): Promise<Scene> =>
-    request(`/scenes/${id}`, {
+    answer(`/scenes/${id}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, states }),
-    }).then(jsonOrThrow),
+    }),
   // entityIds empty = capture every control entity with settable state.
   createScene: (name: string, entityIds: string[] = []): Promise<Scene> =>
-    request(`/scenes`, {
+    answer(`/scenes`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, entity_ids: entityIds }),
-    }).then(jsonOrThrow),
+    }),
   recallScene: (id: number): Promise<{ applied: number; skipped: number }> =>
-    request(`/scenes/${id}/recall`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/scenes/${id}/recall`, { method: "POST" }),
   deleteScene: (id: number): Promise<null> =>
-    request(`/scenes/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/scenes/${id}`, { method: "DELETE" }),
 
   // --- Harmony hub: its documents read live, edits kept as drafts until Send ---
-  hubStatus: (): Promise<HubStatus> => request(`/harmony/hub/status`).then(jsonOrThrow),
-  hubActivities: (): Promise<HubActivitiesDoc> => request(`/harmony/hub/activities`).then(jsonOrThrow),
-  hubMapping: (slot: number): Promise<HubSlotDoc<HubMapping>> => request(`/harmony/hub/mapping?slot=${slot}`).then(jsonOrThrow),
-  hubScreen: (slot: number): Promise<HubSlotDoc<HubRemoteConfig>> => request(`/harmony/hub/screen?slot=${slot}`).then(jsonOrThrow),
-  hubDevices: (): Promise<HubDevicesDoc> => request(`/harmony/hub/devices`).then(jsonOrThrow),
+  hubStatus: (): Promise<HubStatus> => answer(`/harmony/hub/status`),
+  hubActivities: (): Promise<HubActivitiesDoc> => answer(`/harmony/hub/activities`),
+  hubMapping: (slot: number): Promise<HubSlotDoc<HubMapping>> => answer(`/harmony/hub/mapping?slot=${slot}`),
+  hubScreen: (slot: number): Promise<HubSlotDoc<HubRemoteConfig>> => answer(`/harmony/hub/screen?slot=${slot}`),
+  hubDevices: (): Promise<HubDevicesDoc> => answer(`/harmony/hub/devices`),
   /** `images`: base64 PNG by file name, the hub's files with the drafts over them */
-  hubIcons: (): Promise<{ hub: HubIcon[]; drafts: string[]; images: Record<string, string> }> => request(`/harmony/hub/icons`).then(jsonOrThrow),
-  hubDiff: (): Promise<HubDiff> => request(`/harmony/hub/diff`).then(jsonOrThrow),
+  hubIcons: (): Promise<{ hub: HubIcon[]; drafts: string[]; images: Record<string, string> }> => answer(`/harmony/hub/icons`),
+  hubDiff: (): Promise<HubDiff> => answer(`/harmony/hub/diff`),
   /** `etag` is null for a new activity (ref `new-<x>`), which has no hub copy yet */
   putHubDraft: (kind: "activity" | "mapping" | "screen", ref: string, etag: string | null, body: object): Promise<HubDraftResult> =>
-    request(`/harmony/hub/draft/${kind}/${encodeURIComponent(ref)}`, {
+    answer(`/harmony/hub/draft/${kind}/${encodeURIComponent(ref)}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(etag === null ? { body } : { etag, body }),
-    }).then(jsonOrThrow),
-  deleteHubActivity: (id: string, etag: string): Promise<HubDraftResult & { rules: HubActivityRules }> =>
-    request(`/harmony/hub/draft/activity-delete/${encodeURIComponent(id)}`, {
+    }),
+  deleteHubActivity: (id: string, etag: string | undefined): Promise<HubDraftResult & { rules: HubActivityRules }> =>
+    answer(`/harmony/hub/draft/activity-delete/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ etag }),
-    }).then(jsonOrThrow),
+    }),
   tryHubCommand: (deviceId: string, command: string, learned: boolean): Promise<unknown> =>
-    request(`/harmony/hub/devices/${encodeURIComponent(deviceId)}/try`, {
+    answer(`/harmony/hub/devices/${encodeURIComponent(deviceId)}/try`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(learned ? { command, learned } : { command }),
-    }).then(jsonOrThrow),
+    }),
   learnHubCommand: (deviceId: string, name: string, timeout: number): Promise<HubDraftResult> =>
-    request(`/harmony/hub/devices/${encodeURIComponent(deviceId)}/learn`, {
+    answer(`/harmony/hub/devices/${encodeURIComponent(deviceId)}/learn`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, timeout }),
-    }).then(jsonOrThrow),
+    }),
   putHubIcon: (name: string, imageBase64: string): Promise<HubDraftResult> =>
-    request(`/harmony/hub/draft/icon/${encodeURIComponent(name)}`, {
+    answer(`/harmony/hub/draft/icon/${encodeURIComponent(name)}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ image_base64: imageBase64 }),
-    }).then(jsonOrThrow),
+    }),
   discardHubDraft: (kind: string, ref: string): Promise<{ discarded: boolean }> =>
-    request(`/harmony/hub/draft/${encodeURIComponent(kind)}/${encodeURIComponent(ref)}`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/harmony/hub/draft/${encodeURIComponent(kind)}/${encodeURIComponent(ref)}`, { method: "DELETE" }),
   discardHubDrafts: (): Promise<{ discarded: number }> =>
-    request(`/harmony/hub/draft`, { method: "DELETE" }).then(jsonOrThrow),
+    answer(`/harmony/hub/draft`, { method: "DELETE" }),
   sendToHub: (): Promise<{ sent: { kind: string; ref: string; id?: string }[]; pushed: boolean }> =>
-    request(`/harmony/hub/send`, { method: "POST" }).then(jsonOrThrow),
-  hubUpdate: (): Promise<HubUpdate> => request(`/harmony/hub/update`).then(jsonOrThrow),
+    answer(`/harmony/hub/send`, { method: "POST" }),
+  hubUpdate: (): Promise<HubUpdate> => answer(`/harmony/hub/update`),
   applyHubUpdate: (): Promise<{ update_run: string; version: string; source: string }> =>
-    request(`/harmony/hub/update`, { method: "POST" }).then(jsonOrThrow),
-  hubLogin: (): Promise<HubLogin> => request(`/harmony/hub/login`).then(jsonOrThrow),
+    answer(`/harmony/hub/update`, { method: "POST" }),
+  hubLogin: (): Promise<HubLogin> => answer(`/harmony/hub/login`),
   turnOnHubLogin: (username: string, password: string): Promise<HubLoginOn> =>
-    request(`/harmony/hub/login`, {
+    answer(`/harmony/hub/login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ username, password }),
-    }).then(jsonOrThrow),
-  hubCopies: (): Promise<{ copies: HubCopy[] }> => request(`/harmony/hub/copies`).then(jsonOrThrow),
+    }),
+  hubCopies: (): Promise<{ copies: HubCopy[] }> => answer(`/harmony/hub/copies`),
   restoreHubCopy: (id: number): Promise<HubRestored> =>
-    request(`/harmony/hub/copies/${id}/restore`, { method: "POST" }).then(jsonOrThrow),
+    answer(`/harmony/hub/copies/${id}/restore`, { method: "POST" }),
 
   // Scheduled (automatic) backups — two independent jobs (config + history).
   getSchedule: (): Promise<BackupSchedule> =>
-    request(`/system/backup/schedule`).then(jsonOrThrow),
+    answer(`/system/backup/schedule`),
   putSchedule: (s: {
     config: Omit<BackupJob, "next_run">;
     history: Omit<BackupJob, "next_run">;
   }): Promise<BackupSchedule> =>
-    request(`/system/backup/schedule`, {
+    answer(`/system/backup/schedule`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(s),
-    }).then(jsonOrThrow),
+    }),
   listBackups: (): Promise<BackupFile[]> =>
-    request(`/system/backup/list`).then(jsonOrThrow),
+    answer(`/system/backup/list`),
   runBackup: (): Promise<{ created: string[] }> =>
-    request(`/system/backup/run`, { method: "POST", deadlineMs: TRANSFER_MS }).then(jsonOrThrow),
+    answer(`/system/backup/run`, { method: "POST", deadlineMs: TRANSFER_MS }),
   backupFile: (name: string): Promise<Response> =>
     request(`/system/backup/file/${encodeURIComponent(name)}`, { deadlineMs: TRANSFER_MS }).then(ok),
   deleteBackupFile: (name: string): Promise<null> =>
-    request(`/system/backup/file/${encodeURIComponent(name)}`, {
+    answer(`/system/backup/file/${encodeURIComponent(name)}`, {
       method: "DELETE",
-    }).then(jsonOrThrow),
+    }),
 };
 
 export interface Scene {

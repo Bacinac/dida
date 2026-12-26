@@ -21,7 +21,7 @@
     if (!onHistory) return;
     holdX = e.clientX; holdY = e.clientY;
     clearHold();
-    holdTimer = setTimeout(() => onHistory(device.entityId, "temperature"), 450);
+    holdTimer = setTimeout(() => { onHistory(device.entityId, "temperature"); }, 450);
   }
   function holdMove(e: PointerEvent) {
     if (holdTimer && Math.hypot(e.clientX - holdX, e.clientY - holdY) > 8) clearHold();
@@ -56,14 +56,14 @@
   function nudge(delta: number) {
     const base = target ?? 22;
     const next = Math.min(TEMP_MAX, Math.max(TEMP_MIN, Math.round(base + delta)));
-    setTargetTemp(device.entityId, next);
+    void setTargetTemp(device.entityId, next);
   }
 </script>
 
 <div class="flex flex-col gap-3 py-2">
   <!-- current temperature + mode -->
   <div class="flex items-end justify-between">
-    <!-- svelte-ignore a11y_no_static_element_interactions -- hold-to-inspect is a SECOND affordance over a card whose controls are real buttons; the primary path is unaffected -->
+    <!-- svelte-ignore a11y_no_static_element_interactions (hold-to-inspect is a SECOND affordance over a card whose controls are real buttons; the primary path is unaffected) -->
     <div onpointerdown={holdDown} onpointermove={holdMove} onpointerup={clearHold} onpointercancel={clearHold}>
       <p class="text-xs uppercase tracking-wide text-dida-text-muted">{t("climate.current")}</p>
       <p class="text-2xl font-semibold leading-none">
@@ -79,9 +79,9 @@
   <div class="flex items-center justify-between gap-2" class:opacity-50={isOff(device)}>
     <span class="text-s text-dida-text-muted">{t("climate.target")}</span>
     <div class="flex items-center gap-2">
-      <Button size="small" onclick={() => nudge(-1)} disabled={isOff(device) || readOnly} label={t("heating.cooler")}><Icon name="minus" /></Button>
+      <Button size="small" onclick={() => { nudge(-1); }} disabled={isOff(device) || readOnly} label={t("heating.cooler")}><Icon name="minus" /></Button>
       <span class="w-12 text-center text-xl font-semibold">{target === null ? "—" : `${formatNumber(target, { maximumFractionDigits: 1 })}°`}</span>
-      <Button size="small" onclick={() => nudge(1)} disabled={isOff(device) || readOnly} label={t("heating.warmer")}><Icon name="plus" /></Button>
+      <Button size="small" onclick={() => { nudge(1); }} disabled={isOff(device) || readOnly} label={t("heating.warmer")}><Icon name="plus" /></Button>
     </div>
   </div>
 

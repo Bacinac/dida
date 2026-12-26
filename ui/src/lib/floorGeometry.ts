@@ -18,10 +18,10 @@ export interface GlowSpec {
 /** Ray-casting point-in-polygon. */
 export function pointInPolygon(x: number, y: number, poly: FloorPoly): boolean {
   let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i];
-    const [xj, yj] = poly[j];
+  let [xj, yj] = poly.at(-1) ?? [0, 0];
+  for (const [xi, yi] of poly) {
     if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    [xj, yj] = [xi, yi];
   }
   return inside;
 }
@@ -29,13 +29,13 @@ export function pointInPolygon(x: number, y: number, poly: FloorPoly): boolean {
 /** Area-weighted centroid (for placing a room's hover label). */
 export function polygonCentroid(poly: FloorPoly): { x: number; y: number } {
   let a = 0, cx = 0, cy = 0;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i];
-    const [xj, yj] = poly[j];
+  let [xj, yj] = poly.at(-1) ?? [0, 0];
+  for (const [xi, yi] of poly) {
     const cross = xj * yi - xi * yj;
     a += cross;
     cx += (xi + xj) * cross;
     cy += (yi + yj) * cross;
+    [xj, yj] = [xi, yi];
   }
   if (a === 0) {
     // Degenerate → simple average.

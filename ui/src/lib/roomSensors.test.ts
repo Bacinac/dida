@@ -4,6 +4,7 @@
 // whatever happens to be metered. Each of those is a plausible-looking number that
 // is simply not a property of the room.
 import { describe, expect, it } from "vitest";
+import { need } from "./need";
 import {
   hasRoomReadings, isAmbientSensor, numericCaps, primaryCap, stripCap,
   readingDefaultIn, roomAggregate, roomEligible,
@@ -65,7 +66,7 @@ describe("which devices may speak for a room", () => {
 describe("the mean, and which readings default into it", () => {
   it("two thermometers in one room read as ONE temperature", () => {
     const caps = roomAggregate([dev("a", { temperature: 20 }), dev("b", { temperature: 22 })], null);
-    const t = caps.find((c) => c.cap === "temperature")!;
+    const t = need(caps.find((c) => c.cap === "temperature"), "the temperature reading");
     expect(t.mean).toBe(21);
     expect(t.readings).toHaveLength(2);
   });
@@ -74,7 +75,7 @@ describe("the mean, and which readings default into it", () => {
     // A TRV by a radiator is biased; the ambient sensor is the honest source.
     const caps = roomAggregate(
       [dev("th", { temperature: 20 }), dev("trv", { temperature: 30, target_temperature: 21 })], null);
-    const t = caps.find((c) => c.cap === "temperature")!;
+    const t = need(caps.find((c) => c.cap === "temperature"), "the temperature reading");
     expect(t.mean).toBe(20);
     expect(readingDefaultIn(t, "trv")).toBe(false);
     expect(readingDefaultIn(t, "th")).toBe(true);
@@ -83,7 +84,7 @@ describe("the mean, and which readings default into it", () => {
   it("…but a thermostat IS the reading when it is the room's only source", () => {
     // Better a biased number than no number: the alternative is a blank room.
     const caps = roomAggregate([dev("trv", { temperature: 30, target_temperature: 21 })], null);
-    const t = caps.find((c) => c.cap === "temperature")!;
+    const t = need(caps.find((c) => c.cap === "temperature"), "the temperature reading");
     expect(t.mean).toBe(30);
     expect(readingDefaultIn(t, "trv")).toBe(true);
   });
@@ -92,19 +93,19 @@ describe("the mean, and which readings default into it", () => {
     const caps = roomAggregate(
       [dev("th", { temperature: 20 }), dev("trv", { temperature: 30, target_temperature: 21 })],
       { included: ["trv:temperature"] });
-    expect(caps.find((c) => c.cap === "temperature")!.mean).toBe(25);
+    expect(need(caps.find((c) => c.cap === "temperature"), "the temperature reading").mean).toBe(25);
   });
 
   it("…and override a default-in reading OUT", () => {
     const caps = roomAggregate(
       [dev("a", { temperature: 20 }), dev("b", { temperature: 30 })],
       { excluded: ["b:temperature"] });
-    expect(caps.find((c) => c.cap === "temperature")!.mean).toBe(20);
+    expect(need(caps.find((c) => c.cap === "temperature"), "the temperature reading").mean).toBe(20);
   });
 
   it("excluding every reading leaves no mean rather than a zero", () => {
     const caps = roomAggregate([dev("a", { temperature: 20 })], { excluded: ["a:temperature"] });
-    expect(caps.find((c) => c.cap === "temperature")!.mean).toBeNull();
+    expect(need(caps.find((c) => c.cap === "temperature"), "the temperature reading").mean).toBeNull();
   });
 });
 
@@ -112,19 +113,19 @@ describe("the collapsed headline", () => {
   it("comfort leads by default — temperature before illuminance", () => {
     const caps = roomAggregate([dev("a", { illuminance: 300, temperature: 21 })], null);
     expect(caps.map((c) => c.cap)).toEqual(["temperature", "illuminance"]);
-    expect(primaryCap(caps)!.cap).toBe("temperature");
+    expect(primaryCap(caps)?.cap).toBe("temperature");
   });
 
   it("dragging a value to the top makes it the headline", () => {
     const caps = roomAggregate([dev("a", { illuminance: 300, temperature: 21 })],
                                { order: ["illuminance"] });
-    expect(primaryCap(caps)!.cap).toBe("illuminance");
+    expect(primaryCap(caps)?.cap).toBe("illuminance");
   });
 
   it("a hidden capability is never the headline", () => {
     const caps = roomAggregate([dev("a", { temperature: 21, humidity: 50 })],
                                { hidden: ["temperature"] });
-    expect(primaryCap(caps)!.cap).toBe("humidity");
+    expect(primaryCap(caps)?.cap).toBe("humidity");
   });
 
   it("a room with nothing to say has no headline instead of an empty pill", () => {
@@ -135,12 +136,12 @@ describe("the collapsed headline", () => {
 describe("the strip a room keeps on the plan", () => {
   it("is the headline when that is not a light level", () => {
     const caps = roomAggregate([dev("a", { illuminance: 300, temperature: 21 })], null);
-    expect(stripCap(caps)!.cap).toBe("temperature");
+    expect(stripCap(caps)?.cap).toBe("temperature");
   });
 
   it("skips illuminance even when it was dragged to the top", () => {
     const caps = roomAggregate([dev("a", { illuminance: 300, humidity: 50 })], { order: ["illuminance"] });
-    expect(stripCap(caps)!.cap).toBe("humidity");
+    expect(stripCap(caps)?.cap).toBe("humidity");
   });
 
   it("a room measuring only light has none", () => {

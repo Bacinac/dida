@@ -1,6 +1,6 @@
 <script lang="ts">
   // Page-level wrapper — constrains width, consistent rhythm. `wide` opts into max-w-7xl.
-  type Props = { wide?: boolean; children: import("svelte").Snippet };
+  interface Props { wide?: boolean; children: import("svelte").Snippet }
   let { wide = false, children }: Props = $props();
 </script>
 

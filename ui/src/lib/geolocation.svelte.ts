@@ -18,6 +18,7 @@
 // Opt-in is per-device (localStorage), default OFF — location sharing is never
 // silent. The watch is throttled (don't spam the bus when stationary).
 
+import { on } from "svelte/events";
 import { api } from "#lib/api.js";
 
 const STORAGE_KEY = "dida.shareLocation";
@@ -37,6 +38,11 @@ const HEARTBEAT_MS = 5 * 60_000;
 // ~700 m away, in a neighbouring zone). Presence needs ~100 m truth, so we pay
 // the battery/latency for a real fix. maximumAge 0 on the forced fixes below
 // forbids reusing a stale coarse cached position; the watch keeps 60 s.
+/** The browser's locator: absent outside a browser, and in one that offers none
+ *  (an insecure origin, a WebView without the permission). */
+const geolocation = (): Geolocation | undefined =>
+  typeof navigator === "undefined" ? undefined : (navigator as Partial<Navigator>).geolocation;
+
 const FIX_OPTS: PositionOptions = {
   enableHighAccuracy: true,
   maximumAge: 60_000,
@@ -47,7 +53,7 @@ const FIX_OPTS: PositionOptions = {
 const FORCE_FIX_OPTS: PositionOptions = { ...FIX_OPTS, maximumAge: 0 };
 
 export type GeoStatus = "off" | "starting" | "active" | "denied" | "error" | "unsupported";
-type Fix = { lat: number; lon: number; accuracy: number; t: number };
+interface Fix { lat: number; lon: number; accuracy: number; t: number }
 
 function readStored(): boolean {
   if (typeof window === "undefined") return false;
@@ -79,6 +85,7 @@ class GeoReporter {
   #last: Fix | null = null;
   #attempt: Fix | null = null;
   #revision = 0;
+  #offWake: (() => void)[] = [];
 
   #onVisibility = (): void => {
     // Foregrounded: force a fresh fix NOW — unlocking the phone at a new place
@@ -87,7 +94,7 @@ class GeoReporter {
     if (document.visibilityState === "visible") this.#fix();
     else this.#flush();
   };
-  #onOnline = (): void => this.#fix(); // network back — report what we have
+  #onOnline = (): void => { this.#fix(); }; // network back — report what we have
 
   /** Toggle sharing on this device (persisted) and start/stop accordingly. */
   setEnabled(on: boolean): void {
@@ -102,13 +109,14 @@ class GeoReporter {
   /** Begin watching position if opted in (called on login + on enable). */
   start(): void {
     if (this.#watchId !== null || !this.enabled) return;
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
+    const locator = geolocation();
+    if (!locator) {
       this.status = "unsupported";
       return;
     }
     this.status = "starting";
     const revision = ++this.#revision;
-    this.#watchId = navigator.geolocation.watchPosition(
+    this.#watchId = locator.watchPosition(
       (pos) => { if (revision === this.#revision) this.#onPosition(pos); },
       (err) => {
         if (revision !== this.#revision) return;
@@ -116,17 +124,14 @@ class GeoReporter {
       },
       FIX_OPTS,
     );
-    this.#heartbeat = setInterval(() => this.#fix(), HEARTBEAT_MS);
-    document.addEventListener("visibilitychange", this.#onVisibility);
-    window.addEventListener("online", this.#onOnline);
+    this.#heartbeat = setInterval(() => { this.#fix(); }, HEARTBEAT_MS);
+    this.#offWake = [on(document, "visibilitychange", this.#onVisibility), on(window, "online", this.#onOnline)];
   }
 
   /** Stop watching (called on logout + on disable). */
   stop(): void {
     this.#revision++;
-    if (this.#watchId !== null && typeof navigator !== "undefined" && navigator.geolocation) {
-      navigator.geolocation.clearWatch(this.#watchId);
-    }
+    if (this.#watchId !== null) geolocation()?.clearWatch(this.#watchId);
     this.#watchId = null;
     if (this.#heartbeat !== null) clearInterval(this.#heartbeat);
     this.#heartbeat = null;
@@ -134,10 +139,8 @@ class GeoReporter {
     this.#attempt = null;
     this.lastAt = null;
     this.zone = null;
-    if (typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", this.#onVisibility);
-      window.removeEventListener("online", this.#onOnline);
-    }
+    for (const off of this.#offWake) off();
+    this.#offWake = [];
     if (this.status !== "denied" && this.status !== "unsupported") this.status = "off";
   }
 
@@ -146,7 +149,7 @@ class GeoReporter {
   #fix(): void {
     if (this.#watchId === null) return; // not running
     const revision = this.#revision;
-    navigator.geolocation.getCurrentPosition(
+    geolocation()?.getCurrentPosition(
       (pos) => { if (revision === this.#revision) this.#onPosition(pos, true); },
       () => { /* transient */ },
       FORCE_FIX_OPTS,

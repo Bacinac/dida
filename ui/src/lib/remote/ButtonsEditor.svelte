@@ -2,8 +2,9 @@
   // What each key and on-screen button does in one activity (or on one device's own
   // page of the remote): the hard keys on the remote's body, the screen beside it. A key
   // the hub sends nothing for still reaches DIDA as a press, so a rule can do the work.
-  import { Button, Input, Menu, Select, State, Toggle, type MenuItem, type Option } from "#lib/kit/index.js";
+  import { Button, Input, Menu, Select, State, Toggle, type MenuItem, type Option, follow } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
+  import { need } from "#lib/need.js";
   import type { HubPage } from "./hub.svelte.js";
   import { HUB_ENTITY, ruleLink } from "./links.js";
   import { FIXED_KEYS, blankScreenButton, commandNames, deviceCommand, keyAction, keyFace, keyLayout, type KeySection } from "./keys.js";
@@ -20,9 +21,9 @@
   let key = $state("");
 
   const rowMenu = (i: number): MenuItem[] => [
-    { label: t("remote.keys.up"), disabled: i === 0, onpick: () => moveScreenButton(i, i - 1) },
-    { label: t("remote.keys.down"), disabled: i === screenButtons.length - 1, onpick: () => moveScreenButton(i, i + 1) },
-    { label: t("common.delete"), danger: true, onpick: () => removeScreenButton(i) },
+    { label: t("remote.keys.up"), disabled: i === 0, onpick: () => { moveScreenButton(i, i - 1); } },
+    { label: t("remote.keys.down"), disabled: i === screenButtons.length - 1, onpick: () => { moveScreenButton(i, i + 1); } },
+    { label: t("common.delete"), danger: true, onpick: () => { removeScreenButton(i); } },
   ];
   const screenLayouts = $derived<Option[]>([
     { value: "list", label: t("remote.scr.list") },
@@ -32,26 +33,26 @@
 
   const section = $derived(target.split("/")[0] as "activities" | "devices");
   const ref = $derived(target.split("/")[1] ?? "");
-  const activity = $derived(section === "activities" ? hub.kept.find((a) => String(a.id) === ref) : undefined);
-  const device = $derived(section === "devices" ? hub.devices.find((d) => String(d.id) === ref) : undefined);
+  const activity = $derived(section === "activities" ? hub.kept.find((a) => a.id === ref) : undefined);
+  const device = $derived(section === "devices" ? hub.devices.find((d) => d.id === ref) : undefined);
   const title = $derived(activity?.name ?? device?.name ?? "");
-  const own = $derived(activity ? (activity.deviceIds ?? []).map(String) : device ? [String(device.id)] : []);
-  const buttons = $derived.by((): HubButtons | undefined => hub.mappingEdit?.[section]?.[ref]);
+  const own = $derived(activity ? (activity.deviceIds ?? []).map(String) : device ? [device.id] : []);
+  const buttons = $derived<HubButtons | undefined>(hub.mappingEdit?.[section]?.[ref]);
   const screenButtons = $derived(buttons?.screen_buttons ?? []);
   const chosen = $derived(keyAction(buttons, key));
-  const firstDevice = $derived(own[0] ?? String(hub.devices[0]?.id ?? ""));
+  const firstDevice = $derived(own[0] ?? hub.devices[0]?.id ?? "");
   const layout = $derived(keyLayout(hub.slots.find((s) => s.slot === hub.slot)?.model));
 
   $effect(() => {
-    void target;
+    follow(target);
     key = "";
   });
 
   /** The keys of the open target, made on first edit (the hub omits a page with none). */
   function edit(): HubButtons {
-    const m = hub.mappingEdit!;
+    const m = need(hub.mappingEdit, "the key mapping under edit");
     m[section] ??= {};
-    return (m[section]![ref] ??= {});
+    return (m[section][ref] ??= {});
   }
 
   function setKey(kind: string) {
@@ -59,7 +60,7 @@
     if (kind === "") delete b[key];
     else if (kind === "device_cmd") {
       const dev = firstDevice;
-      b[key] = deviceCommand(dev, commandNames(hub.devices.find((d) => String(d.id) === dev))[0] ?? "");
+      b[key] = deviceCommand(dev, commandNames(hub.devices.find((d) => d.id === dev))[0] ?? "");
     }
   }
 
@@ -74,19 +75,19 @@
 
   function addScreenButton() {
     const dev = firstDevice;
-    (edit().screen_buttons ??= []).push(blankScreenButton(dev, commandNames(hub.devices.find((d) => String(d.id) === dev))[0] ?? ""));
+    (edit().screen_buttons ??= []).push(blankScreenButton(dev, commandNames(hub.devices.find((d) => d.id === dev))[0] ?? ""));
   }
   function moveScreenButton(from: number, to: number) {
-    const list = edit().screen_buttons!;
+    const list = (edit().screen_buttons ??= []);
     if (to < 0 || to >= list.length || from === to) return;
     const [b] = list.splice(from, 1);
-    list.splice(to, 0, b);
+    if (b) list.splice(to, 0, b);
   }
   function setScreenLayout(v: string) {
-    hub.screenEdit!.screenLayout = v as "list" | "grid";
+    need(hub.screenEdit, "the screen under edit").screenLayout = v as "list" | "grid";
   }
   function removeScreenButton(i: number) {
-    edit().screen_buttons!.splice(i, 1);
+    edit().screen_buttons?.splice(i, 1);
   }
 
 </script>
@@ -102,7 +103,7 @@
               <Button size="small" disabled title={k}>{keyFace(k)}</Button>
             {:else if k}
               <Button size="small" selected={key === k} title={k} onclick={() => (key = k)}>
-                <span class={keyAction(buttons, k) ? "" : "opacity-50"}>{keyFace(k)}</span>
+                <span class:opacity-50={!keyAction(buttons, k)}>{keyFace(k)}</span>
               </Button>
             {/if}
           </div>
@@ -131,7 +132,7 @@
         {/if}
         <div class="flex flex-wrap gap-2">
           <Button size="small" href={keyRule(key)}>{t("remote.keys.pressRule")}</Button>
-          <Button size="small" href={`/automations?q=${encodeURIComponent(key)}`}>{t("remote.keys.findRules")}</Button>
+          <Button size="small" href="/automations?q={encodeURIComponent(key)}">{t("remote.keys.findRules")}</Button>
         </div>
       </div>
     {/if}
@@ -150,10 +151,10 @@
       {#each screenButtons as s, i (i)}
         <div
           role="listitem" draggable="true"
-          class="rounded border border-dida-border p-2 {dragFrom === i ? 'opacity-50' : ''}"
+          class="rounded border border-dida-border p-2" class:opacity-50={dragFrom === i}
           ondragstart={() => (dragFrom = i)}
           ondragend={() => (dragFrom = null)}
-          ondragover={(e) => e.preventDefault()}
+          ondragover={(e) => { e.preventDefault(); }}
           ondrop={(e) => { e.preventDefault(); if (dragFrom !== null) moveScreenButton(dragFrom, i); dragFrom = null; }}
         >
           <div class="flex flex-wrap items-center gap-2">

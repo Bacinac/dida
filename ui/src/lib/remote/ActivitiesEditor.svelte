@@ -1,6 +1,7 @@
 <script lang="ts">
   // The hub's activities: their names and icons as the remote shows them, and the
   // DIDA rules that start when one goes on or off, or that switch it on.
+  import { resolve } from "$app/paths";
   import type { HubRule } from "#lib/api.js";
   import { Button, Input, OpenForm, Row, State, toasts } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
@@ -24,10 +25,10 @@
     const th = theme;
     loadRenderer().then(async (r) => {
       const kws = r.keywords();
-      const urls = await Promise.all(kws.map((k) => r.keywordIcon(k, th)));
+      const pairs = await Promise.all(kws.map(async (k) => [k, await r.keywordIcon(k, th)] as const));
       keywords = kws;
-      images = Object.fromEntries(kws.map((k, i) => [k, urls[i]]));
-    }, (e) => toasts.error(errMsg(e)));
+      images = Object.fromEntries(pairs);
+    }, (e: unknown) => { toasts.error(errMsg(e)); });
   });
 
   /** The image the activity's icon is: an upload of its own (sent or waiting), a set
@@ -45,7 +46,7 @@
     hub.activityEdit(id).icon = icon;
   }
 
-  const ruleHref = (r: HubRule) => `/automations?q=${encodeURIComponent(r.name)}`;
+  const ruleHref = (r: HubRule) => resolve(`/automations?q=${encodeURIComponent(r.name)}`);
 
   async function run(job: () => Promise<unknown>) {
     busy = true;
@@ -74,15 +75,15 @@
 <div class="grid gap-3">
   <div>
     {#each hub.activities as a (a.id)}
-      {@const id = String(a.id)}
-      {@const rules = hub.rules(id)}
-      {@const gone = hub.deleted.has(id)}
-      {@const th = thumb(id, a.icon)}
+      {const id = $derived(a.id)}
+      {const rules = $derived(hub.rules(id))}
+      {const gone = $derived(hub.deleted.has(id))}
+      {const th = $derived(thumb(id, a.icon))}
       {#snippet head()}
         {#if th}
-          <span class="flex-none rounded bg-black"><img src={th.src} alt="" class="size-7 object-contain {th.line ? 'invert' : ''}" /></span>
+          <span class="flex-none rounded bg-black"><img src={th.src} alt="" class="size-7 object-contain" class:invert={th.line} /></span>
         {/if}
-        <span class="truncate font-semibold {gone ? 'line-through' : ''}">{a.name}</span>
+        <span class="truncate font-semibold" class:line-through={gone}>{a.name}</span>
       {/snippet}
       {#if gone}
         <Row name={a.name} {head}>
@@ -95,14 +96,14 @@
         <Row name={a.name} {head}
           menu={[
             { label: t("remote.acts.icon"), onpick: () => (iconFor = { id, name: a.name }) },
-            { label: t("common.delete"), danger: true, disabled: busy, onpick: () => run(() => hub.deleteActivity(id)) },
+            { label: t("common.delete"), danger: true, disabled: busy, onpick: () => void run(() => hub.deleteActivity(id)) },
           ]}>
           {#snippet state()}
             {#if isNewActivity(id)}<State is="attention">{t("remote.acts.new")}</State>{/if}
             {#if hub.iconDrafts.includes(activityIcon(id))}<State is="attention">{t("remote.acts.iconWaiting")}</State>{/if}
             {#if !a.name.trim()}<State is="fault">{t("remote.keys.needsLabel")}</State>{/if}
           {/snippet}
-          <Input bind:value={() => a.name, (v) => (hub.activityEdit(id).name = String(v ?? ""))}
+          <Input bind:value={() => a.name, (v) => (hub.activityEdit(id).name = v)}
             label={t("remote.acts.name")} chars={24} />
           <div class="grid gap-2 text-m sm:grid-cols-4">
             {#each [
@@ -112,7 +113,7 @@
               <div class="grid content-start gap-1">
                 <span class="text-s text-dida-text-faint">{g.title}</span>
                 {#each g.list as r (r.id)}
-                  <a class="tap truncate text-dida-accent hover:underline {r.enabled ? '' : 'opacity-60'}" href={ruleHref(r)}>{r.name}</a>
+                  <a class="tap truncate text-dida-accent hover:underline" class:opacity-60={!r.enabled} href={ruleHref(r)}>{r.name}</a>
                 {:else}
                   <span class="text-s text-dida-text-faint">{t("remote.acts.noRules")}</span>
                 {/each}
@@ -128,7 +129,7 @@
               <div class="grid content-start gap-1">
                 <span class="text-s text-dida-text-faint">{g.title}</span>
                 {#each g.list as r (r.id)}
-                  <a class="tap truncate text-dida-accent hover:underline {r.enabled ? '' : 'opacity-60'}" href={ruleHref(r)}>{r.name}</a>
+                  <a class="tap truncate text-dida-accent hover:underline" class:opacity-60={!r.enabled} href={ruleHref(r)}>{r.name}</a>
                 {:else}
                   <span class="text-s text-dida-text-faint">{t("remote.acts.noRules")}</span>
                 {/each}
@@ -147,9 +148,9 @@
   </div>
 </div>
 {#if iconFor}
-  {@const id = iconFor.id}
-  {@const own = hub.iconDrafts.includes(activityIcon(id))}
+  {const id = $derived(iconFor.id)}
+  {const own = $derived(hub.iconDrafts.includes(activityIcon(id)))}
   <IconDialog {hub} title={t("remote.acts.iconTitle", { name: iconFor.name })}
-    current={own ? "" : (hub.activities.find((a) => String(a.id) === id)?.icon ?? "")}
+    current={own ? "" : (hub.activities.find((a) => a.id === id)?.icon ?? "")}
     {keywords} {images} uploadAs={activityIcon(id)} onpick={(icon) => pickIcon(id, icon)} onclose={() => (iconFor = null)} />
 {/if}

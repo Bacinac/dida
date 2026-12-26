@@ -2,10 +2,26 @@
 // the deadline, a dead server says so, and a failed call never shows "HTTP 502".
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, Unauthorized } from "#lib/api.js";
+import { on } from "svelte/events";
 import { i18n } from "#lib/kit/index.js";
+import { need } from "#lib/need.js";
 
 function serve(status: number, body = "") {
-  vi.stubGlobal("fetch", async () => new Response(body || null, { status }));
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(body || null, { status })));
+}
+
+/** A server that never answers: the request ends only when it is cancelled, as the
+ *  browser's own does. `seen` is handed the request's signal. */
+function hang(seen?: (signal: AbortSignal) => void) {
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+    const signal = need(init.signal, "the request's signal");
+    seen?.(signal);
+    return new Promise((_, reject) => {
+      const fail = () => { reject(signal.reason as Error); };
+      if (signal.aborted) fail();
+      else on(signal, "abort", fail, { once: true });
+    });
+  });
 }
 
 afterEach(() => {
@@ -17,16 +33,12 @@ afterEach(() => {
 describe("the API client", () => {
   it("gives up on a server that never answers", async () => {
     vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort(new DOMException("", "TimeoutError")));
-    vi.stubGlobal("fetch", (_url: string, init: RequestInit) =>
-      new Promise((_, reject) => {
-        if (init.signal?.aborted) reject(init.signal.reason);
-        init.signal?.addEventListener("abort", () => reject(init.signal!.reason));
-      }));
+    hang();
     await expect(api.health()).rejects.toThrow("Poslužitelj ne odgovara.");
   });
 
   it("says the server is unreachable instead of 'Failed to fetch'", async () => {
-    vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
     await expect(api.health()).rejects.toThrow("Poslužitelj nije dostupan.");
   });
 
@@ -52,12 +64,7 @@ describe("assistant cancellation", () => {
   it("passes the caller's cancellation to the pending request", async () => {
     const controller = new AbortController();
     let signal!: AbortSignal;
-    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
-      signal = init.signal!;
-      return new Promise((_, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason));
-      });
-    });
+    hang((s) => (signal = s));
     const turn = api.askAssistant("question", [], undefined, controller.signal);
     controller.abort();
     expect(signal.aborted).toBe(true);
@@ -68,9 +75,9 @@ describe("assistant cancellation", () => {
     const controller = new AbortController();
     const onTool = vi.fn();
     let stream!: ReadableStreamDefaultController<Uint8Array>;
-    vi.stubGlobal("fetch", async () => new Response(new ReadableStream<Uint8Array>({
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response(new ReadableStream<Uint8Array>({
       start(source) { stream = source; },
-    }), { status: 200 }));
+    }), { status: 200 })));
     const turn = api.askAssistant("question", [], onTool, controller.signal);
     await Promise.resolve();
     await Promise.resolve();
@@ -85,12 +92,7 @@ describe("assistant cancellation", () => {
 it("cancels the replay transport when the caller closes the window", async () => {
   const controller = new AbortController();
   let signal!: AbortSignal;
-  vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
-    signal = init.signal!;
-    return new Promise((_, reject) => {
-      signal.addEventListener("abort", () => reject(signal.reason));
-    });
-  });
+  hang((s) => (signal = s));
   const bundle = api.replayBundle(0, 1000, ["mqtt:light"], controller.signal);
   controller.abort();
   expect(signal.aborted).toBe(true);

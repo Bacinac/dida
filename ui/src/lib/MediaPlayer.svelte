@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "#lib/api.js";
-  import { Icon, Picks, Tag } from "#lib/kit/index.js";
+  import { Icon, Picks, Tag, follow } from "#lib/kit/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -38,9 +38,9 @@
   // Hi-res = above CD (24-bit OR >48 kHz, e.g. "FLAC 96kHz/24bit") → gold badge.
   const hires = $derived.by(() => {
     if (!quality) return false;
-    const bits = quality.match(/(\d{1,3})bit/);
-    const khz = quality.match(/(\d{1,3}(?:\.\d)?)kHz/);
-    return (bits ? +bits[1] > 16 : false) || (khz ? +khz[1] > 48 : false);
+    const bits = /(\d{1,3})bit/.exec(quality)?.[1];
+    const khz = /(\d{1,3}(?:\.\d)?)kHz/.exec(quality)?.[1];
+    return (bits !== undefined && +bits > 16) || (khz !== undefined && +khz > 48);
   });
   const heading = $derived(title ?? device.name);
   // A live stream has no seekable duration → drives the progress-bar-vs-indicator
@@ -80,7 +80,7 @@
 
   let artFailed = $state(false);
   $effect(() => {
-    void art; // reset the fallback when the art URL changes
+    follow(art); // reset the fallback when the art URL changes
     artFailed = false;
   });
 
@@ -104,7 +104,7 @@
     { key: "pipeline", label: t("pipeline.title") },
   ].map((tab) => ({ ...tab, title: tab.label })));
   function playFrom(i: number): void {
-    run(mediaCmd.playIndex(device.entityId, i));
+    void run(mediaCmd.playIndex(device.entityId, i));
   }
 
   // Lyrics — cached per track, cleared on track change, (re)loaded when shown.
@@ -114,7 +114,7 @@
   let lyricsErr = $state(false);
   let lyricsBox = $state<HTMLElement | null>(null);
   $effect(() => {
-    void title; // a new track invalidates the cached lyrics
+    follow(title); // a new track invalidates the cached lyrics
     lyrics = null;
     lyricsSynced = null;
     lyricsErr = false;
@@ -135,16 +135,18 @@
   const syncedLines = $derived.by(() => {
     const out: { t: number; text: string }[] = [];
     for (const raw of (lyricsSynced ?? "").split("\n")) {
-      const m = raw.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s?(.*)$/);
-      if (m) out.push({ t: +m[1] * 60 + parseFloat(m[2]), text: m[3] });
+      const m = /^\[(\d+):(\d+(?:\.\d+)?)\]\s?(.*)$/.exec(raw);
+      if (!m) continue;
+      const [, min = "", sec = "", text = ""] = m;
+      out.push({ t: +min * 60 + parseFloat(sec), text });
     }
     return out;
   });
   // The line the playhead has reached (-1 = none yet). `position` is the live playhead.
   const activeLine = $derived.by(() => {
     let idx = -1;
-    for (let i = 0; i < syncedLines.length; i++) {
-      if (syncedLines[i].t <= position + 0.25) idx = i;
+    for (const [i, line] of syncedLines.entries()) {
+      if (line.t <= position + 0.25) idx = i;
       else break;
     }
     return idx;
@@ -164,7 +166,7 @@
     if (!playing) return;
     const ms = lyricsOpen && syncedLines.length ? 250 : 1000;
     const id = setInterval(() => (now = Date.now()), ms);
-    return () => clearInterval(id);
+    return () => { clearInterval(id); };
   });
 
   let err = $state<string | null>(null);
@@ -178,7 +180,7 @@
   }
   const commitVol = () => {
     dragging = false;
-    run(mediaCmd.setVolume(volDev.entityId, Math.round(localVol)));
+    void run(mediaCmd.setVolume(volDev.entityId, Math.round(localVol)));
   };
 </script>
 
@@ -191,13 +193,13 @@
     <div class="relative h-full w-full overflow-hidden bg-white">
       {#if cover}
         <div class="absolute inset-0 scale-110 bg-cover bg-center blur-2xl brightness-90"
-             style="background-image:url({art})" aria-hidden="true"></div>
+             style:background-image="url({art})" aria-hidden="true"></div>
       {/if}
       <img src={art} alt="" onerror={() => (artFailed = true)}
-           class="relative h-full w-full object-contain {cover ? 'p-2' : ''}" />
+           class="relative h-full w-full object-contain" class:p-2={cover} />
     </div>
   {:else}
-    <div class="grid h-full w-full place-items-center" style="background:{gradient(heading)}">
+    <div class="grid h-full w-full place-items-center" style:background="{gradient(heading)}">
       <div class="h-1/3 w-1/3 text-white/85"><Icon name="note" size="100%" /></div>
     </div>
   {/if}
@@ -206,7 +208,7 @@
 {#snippet qualityBadge()}
   {#if quality}
     <Tag tone="quiet" kind={hires ? "hires" : undefined} title={t("media.quality")}>
-      <span class="inline-flex {hires ? '' : 'text-dida-accent'}"><Icon name="levels" size={12} /></span>
+      <span class="inline-flex" class:text-dida-accent={!hires}><Icon name="levels" size={12} /></span>
       <span class="font-mono">{quality}</span>
     </Tag>
   {/if}
@@ -225,17 +227,17 @@
 {/snippet}
 
 {#snippet transportRow(big: boolean)}
-  {@render iconBtn(t("media.previous"), () => run(prevTrack(device)), "previous")}
-  {@render iconBtn(playing ? t("media.pause") : t("media.play"), () => run(mediaCmd.playPause(device)), playing ? "pause" : "play", big)}
-  {@render iconBtn(t("media.stop"), () => run(mediaCmd.stop(device.entityId)), "stop")}
-  {@render iconBtn(t("media.next"), () => run(nextTrack(device)), "next")}
+  {@render iconBtn(t("media.previous"), () => void run(prevTrack(device)), "previous")}
+  {@render iconBtn(playing ? t("media.pause") : t("media.play"), () => void run(mediaCmd.playPause(device)), playing ? "pause" : "play", big)}
+  {@render iconBtn(t("media.stop"), () => void run(mediaCmd.stop(device.entityId)), "stop")}
+  {@render iconBtn(t("media.next"), () => void run(nextTrack(device)), "next")}
 {/snippet}
 
 {#snippet volumeRow()}
   <button
     type="button" onclick={() => run(mediaCmd.toggleMute(volDev.entityId))} disabled={readOnly}
     aria-label={muted ? t("media.unmute") : t("media.mute")} title={muted ? t("media.unmute") : t("media.mute")}
-    class="tap grid shrink-0 place-items-center text-dida-text-muted hover:text-dida-text disabled:opacity-50 {muted ? 'opacity-60' : ''}"
+    class="tap grid shrink-0 place-items-center text-dida-text-muted hover:text-dida-text disabled:opacity-50" class:opacity-60={muted}
   >
     <Icon name={muted ? "mute" : "sound"} size={20} />
   </button>
@@ -293,7 +295,7 @@
   <div class="relative flex h-full min-h-[14rem] max-h-[34rem] flex-col overflow-hidden rounded-2xl border border-dida-border bg-dida-panel sm:max-h-[38rem]">
     <!-- Blurred art/gradient backdrop. -->
     <div class="pointer-events-none absolute inset-0 opacity-30 blur-2xl"
-         style={art && !artFailed ? `background-image:url(${art});background-size:cover;background-position:center` : `background:${gradient(heading)}`}></div>
+         style:background={art && !artFailed ? `url(${art}) center / cover` : gradient(heading)}></div>
     <div class="pointer-events-none absolute inset-0 bg-dida-panel/70"></div>
 
     <!-- PINNED CONTROL HEADER (transport + progress + view tabs). -->
@@ -314,7 +316,7 @@
       {:else}
         <div class="flex items-center gap-2">
           <span class="w-9 shrink-0 text-right font-mono text-xs tabular-nums text-dida-text-faint">{fmtTime(position)}</span>
-          <div class="h-1 flex-1 overflow-hidden rounded-full bg-dida-border"><div class="h-full rounded-full bg-dida-accent transition-[width] duration-1000 ease-linear" style="width:{pct}%"></div></div>
+          <div class="h-1 flex-1 overflow-hidden rounded-full bg-dida-border"><div class="h-full rounded-full bg-dida-accent transition-[width] duration-1000 ease-linear" style:width="{pct}%"></div></div>
           <span class="w-9 shrink-0 font-mono text-xs tabular-nums text-dida-text-faint">{fmtTime(duration)}</span>
         </div>
       {/if}
@@ -345,7 +347,7 @@
           <ul class="divide-y divide-dida-border/40">
             {#each queueData.items as tr, i (i)}
               <li>
-                <button type="button" onclick={() => playFrom(i)}
+                <button type="button" onclick={() => { playFrom(i); }}
                         class="tap flex w-full items-center gap-3 px-3 py-2 text-left transition hover:bg-dida-panel-2/50 {i === queueData.current ? 'bg-dida-accent/10' : ''}">
                   <span class="grid w-5 shrink-0 place-items-center">
                     {#if i === queueData.current}<span class="inline-flex text-dida-accent"><Icon name="play" /></span>
@@ -360,8 +362,8 @@
         {:else}
           <p class="px-4 py-10 text-center text-m text-dida-text-faint">{t("media.queueEmpty")}</p>
         {/if}
-      {:else if view === "pipeline"}
-        <div class="p-3"><SignalPath entityId={device.entityId} trackKey={`${heading}|${quality ?? ""}`} /></div>
+      {:else}
+        <div class="p-3"><SignalPath entityId={device.entityId} trackKey="{heading}|{quality ?? ''}" /></div>
       {/if}
     </div>
 

@@ -59,7 +59,7 @@
 
 <Card>
   <div class="mb-3 flex flex-wrap items-end gap-2">
-    {@render filters(load)}
+    {@render filters(() => void load())}
     <label class="flex items-center gap-1.5 text-m text-dida-text-faint">
       {t("cmdlog.window")}
       <Select
@@ -67,7 +67,7 @@
         options={windowOptions}
         onchange={(v) => {
           hours = Number(v);
-          load();
+          void load();
         }}
       />
     </label>

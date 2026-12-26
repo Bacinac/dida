@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Button, Picks, SaveButton, Select } from "#lib/kit/index.js";
+  import { Picks, SaveButton, Select } from "#lib/kit/index.js";
   import { api, type PanelConfig } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
@@ -51,9 +51,10 @@
     const scoped = presenceOpts.filter((o) => o.areaId === room);
     return scoped.length ? scoped : presenceOpts;
   });
-  const presenceScoped = $derived(
-    cfg?.room_area_id != null && presenceOpts.some((o) => o.areaId === cfg!.room_area_id),
-  );
+  const presenceScoped = $derived.by(() => {
+    const room = cfg?.room_area_id;
+    return room != null && presenceOpts.some((o) => o.areaId === room);
+  });
 
   async function save() {
     if (!cfg) return;

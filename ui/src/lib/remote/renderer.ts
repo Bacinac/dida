@@ -60,7 +60,7 @@ export interface HubScreenButton extends HubAction {
   hold?: boolean;
 }
 /** One activity's or device's keys, by the Elite's key name, and its screen buttons. */
-export type HubButtons = { screen_buttons?: HubScreenButton[] } & { [key: string]: HubAction | HubScreenButton[] | undefined };
+export type HubButtons = { screen_buttons?: HubScreenButton[] } & Record<string, HubAction | HubScreenButton[] | undefined>;
 /** /api/rf/remote-config?slot=N: the remote's own settings. */
 export interface HubRemoteConfig {
   theme?: string;
@@ -91,7 +91,7 @@ export interface RenderState {
   minutes?: number;
   houseOn?: string[]; // keys of the Home items whose entity is on
 }
-type Module = { readonly __module: unique symbol };
+interface Module { readonly __module: unique symbol }
 type Hit = { activity: string } | { device: number } | null | undefined;
 interface PreviewApi {
   loadRenderer(): Promise<Module>;

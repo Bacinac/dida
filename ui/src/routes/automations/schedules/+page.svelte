@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api, type Schedule } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
+  import { text } from "#lib/json.js";
   import { Button, Card, Input, PageActions, Picks, SaveButton, Select, dialog, formatNumber, i18n } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { isoDate } from "#lib/dt.js";
@@ -63,7 +64,7 @@
   function _ord(n: number) {
     if (i18n.locale !== "en") return `${n}.`;
     const s = ["th", "st", "nd", "rd"], v = n % 100;
-    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+    return `${n}${s[(v - 20) % 10] ?? s[v] ?? "th"}`;
   }
   const selDate = $derived(new Date(startDate + "T00:00:00"));
   const selDay = $derived(selDate.getDate());
@@ -95,17 +96,17 @@
       const next: Record<string, number[]> = {};
       for (const row of rows) for (const day of row.days) (next[day] ??= []).push(row.id);
       matches = next;
-    }).catch((error) => {
+    }).catch((error: unknown) => {
       if (!abort.signal.aborted && auth.revision === revision) msg = errMsg(error);
     });
-    return () => abort.abort();
+    return () => { abort.abort(); };
   });
   const dotColors = (dateStr: string) => beats.filter((beat) => matches[dateStr]?.includes(beat.id)).map(colorFor);
 
   function buildParams(): Record<string, unknown> {
     const p: Record<string, unknown> = { recurrence_type: recurType, start_date: startDate };
     if (recurType !== "once" && endDate) p.end_date = endDate;
-    if (recurType === "monthly" && monthlyMode === "weekday" && dayOffset) p.day_offset = Number(dayOffset);
+    if (recurType === "monthly" && monthlyMode === "weekday" && dayOffset) p.day_offset = dayOffset;
     if (recurType !== "once") p.interval = interval;
     if (recurType === "weekly") p.weekdays = weekdays;
     if (recurType === "monthly") {
@@ -118,13 +119,13 @@
 
   const wdFull = (i: number) => t(`schedule.wdFull.${i}` as MessageKey);
   const monthDay = (s: unknown) => {
-    if (!s) return "";
-    const d = new Date(String(s) + "T00:00:00");
+    if (typeof s !== "string" || !s) return "";
+    const d = new Date(s + "T00:00:00");
     return isNaN(d.getTime()) ? "" : `${monthName(d.getMonth())} ${formatNumber(d.getDate())}`;
   };
   function summary(b: Schedule): string {
-    const p = (b.params ?? {}) as Record<string, unknown>;
-    const rt = String(p.recurrence_type ?? "");
+    const p = b.params;
+    const rt = text(p.recurrence_type);
     // season / window: a daily beat with an end date → "May 1 – September 5"
     if (rt === "daily" && p.end_date) return `${monthDay(p.start_date)} – ${monthDay(p.end_date)}`;
     const bits = [recurLabel(rt)];
@@ -132,7 +133,7 @@
     if (rt === "monthly") bits.push(p.monthly_mode === "weekday"
       ? t("schedule.patternWeekday", { occ: _ord(Number(p.week_occurrence)), wd: wdGen(Number(p.monthly_weekday)) })
       : t("schedule.patternDay", { day: String(p.monthly_day) }));
-    if (rt === "once") bits.push(String(p.start_date ?? ""));
+    if (rt === "once") bits.push(text(p.start_date));
     const off = Number(p.day_offset ?? 0);
     if (off) bits.push(`(${off > 0 ? "+" : ""}${off}d)`);
     if (p.end_date) bits.push(`· ${monthDay(p.start_date)} – ${monthDay(p.end_date)}`);
@@ -147,16 +148,16 @@
   function openAdd() { resetForm(); showForm = true; }
   function closeForm() { resetForm(); showForm = false; }
   function startEdit(b: Schedule) {
-    const p = (b.params ?? {}) as Record<string, unknown>;
+    const p = b.params;
     editingId = b.id;
     name = b.name;
-    recurType = String(p.recurrence_type ?? "weekly");
+    recurType = text(p.recurrence_type, "weekly");
     interval = Number(p.interval ?? 1);
     weekdays = Array.isArray(p.weekdays) ? (p.weekdays as number[]).slice() : [0, 1, 2, 3, 4];
-    monthlyMode = (p.monthly_mode as "day" | "weekday") ?? "weekday";
+    monthlyMode = p.monthly_mode === "day" ? "day" : "weekday";
     dayOffset = Number(p.day_offset ?? 0);
-    startDate = String(p.start_date ?? todayISO());
-    endDate = p.end_date ? String(p.end_date) : "";
+    startDate = text(p.start_date, todayISO());
+    endDate = text(p.end_date);
     calFrom = monthOf(startDate);
     calTo = endDate ? monthOf(endDate) : monthOf(todayISO());
     msg = null;
@@ -196,14 +197,12 @@
     <div class="grid grid-cols-7 gap-0.5 text-center text-xs text-dida-text-muted">
       {#each wdNames() as wd (wd)}<div class="py-0.5">{wd}</div>{/each}
       {#each cells as c (c.date)}
-        <button type="button" onclick={() => onPick(c.date)}
+        <button type="button" onclick={() => { onPick(c.date); }}
           class="relative aspect-square rounded text-xs transition-colors
-            {c.date === selected ? 'bg-dida-accent-strong text-dida-on-accent font-semibold' : c.inMonth ? 'hover:bg-dida-panel-2' : 'text-dida-text-faint/40'}
-            {c.weekend && c.date !== selected ? 'text-dida-text-faint' : ''}
-            {c.today && c.date !== selected ? 'ring-1 ring-dida-accent/60' : ''}">
+            {c.date === selected ? 'bg-dida-accent-strong text-dida-on-accent font-semibold' : c.inMonth ? 'hover:bg-dida-panel-2' : 'text-dida-text-faint/40'} {c.today && c.date !== selected ? 'ring-1 ring-dida-accent/60' : ''}" class:text-dida-text-faint={c.weekend && c.date !== selected}>
           {c.day}
           {#if c.inMonth}
-            {@const dc = dotColors(c.date)}
+            {const dc = $derived(dotColors(c.date))}
             {#if dc.length}
               <span class="pointer-events-none absolute inset-x-0 bottom-0.5 flex justify-center gap-[1px]">
                 {#each dc.slice(0, 4) as col, ci (ci)}<span class="h-1 w-1 rounded-full {col}"></span>{/each}
@@ -240,7 +239,7 @@
                 many
                 picks={wdNames().map((wd, i) => ({ key: String(i), label: wd }))}
                 chosen={weekdays.map(String)}
-                onpick={(k) => toggleWd(Number(k))}
+                onpick={(k) => { toggleWd(Number(k)); }}
               />
             {:else}
               <Picks
@@ -265,16 +264,16 @@
       {#if recurType === "once"}
         <div>
           <p class="mb-1 {gl}">{t("schedule.date")}: <b>{startDate}</b></p>
-          {@render miniCal(monthName(calFrom.m) + " " + calFrom.y, gridFrom, startDate, () => shift("from", -1), () => shift("from", 1), pickFrom)}
+          {@render miniCal(`${monthName(calFrom.m)} ${calFrom.y}`, gridFrom, startDate, () => { shift("from", -1); }, () => { shift("from", 1); }, pickFrom)}
         </div>
       {:else}
         <div>
           <p class="mb-1 {gl}">{recurType === "monthly" ? t("schedule.fromPattern") : t("schedule.from")}: <b>{startDate}</b></p>
-          {@render miniCal(monthName(calFrom.m) + " " + calFrom.y, gridFrom, startDate, () => shift("from", -1), () => shift("from", 1), pickFrom)}
+          {@render miniCal(`${monthName(calFrom.m)} ${calFrom.y}`, gridFrom, startDate, () => { shift("from", -1); }, () => { shift("from", 1); }, pickFrom)}
         </div>
         <div>
           <p class="mb-1 {gl}">{t("schedule.to")}: <b>{endDate || "∞"}</b>{#if endDate}<span class="ml-2"><Button size="small" onclick={() => (endDate = "")}>{t("schedule.noEnd")}</Button></span>{/if}</p>
-          {@render miniCal(monthName(calTo.m) + " " + calTo.y, gridTo, endDate, () => shift("to", -1), () => shift("to", 1), pickTo)}
+          {@render miniCal(`${monthName(calTo.m)} ${calTo.y}`, gridTo, endDate, () => { shift("to", -1); }, () => { shift("to", 1); }, pickTo)}
         </div>
       {/if}
     </div>
@@ -303,9 +302,9 @@
       <tbody>
         {#each beats as b (b.id)}
           <tr class="border-t border-dida-border/60" class:opacity-50={!b.enabled}>
-            <td class="py-1.5 font-medium"><span class="mr-2 inline-block h-2.5 w-2.5 rounded-full align-middle {colorFor(b)} {b.enabled ? '' : 'opacity-30'}"></span>{b.name}</td>
+            <td class="py-1.5 font-medium"><span class="mr-2 inline-block h-2.5 w-2.5 rounded-full align-middle {colorFor(b)}" class:opacity-30={!b.enabled}></span>{b.name}</td>
             <td class="py-1.5 text-s text-dida-text-muted">{summary(b)}</td>
-            <td class="py-1.5 text-right"><Button size="small" onclick={() => startEdit(b)}>{t("common.edit")}</Button></td>
+            <td class="py-1.5 text-right"><Button size="small" onclick={() => { startEdit(b); }}>{t("common.edit")}</Button></td>
             <td class="py-1.5 text-right"><Button size="small" onclick={() => toggle(b)}>{b.enabled ? t("schedules.disable") : t("schedules.enable")}</Button></td>
             <td class="py-1.5 text-right"><Button tone="danger" size="small" onclick={() => remove(b)}>{t("common.delete")}</Button></td>
           </tr>

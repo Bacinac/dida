@@ -6,22 +6,24 @@
   import { Button, Input, SaveButton, State, Toggle, toasts } from "#lib/kit/index.js";
   import { api } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
+  import { parsedList, record, text } from "#lib/json.js";
   import { t } from "#lib/i18n/index.js";
   import { SUBSECTION_TITLE_CLASS } from "#lib/ui/index.js";
 
   let { apps: stored, onsaved }: { apps: string; onsaved: () => Promise<void> } = $props();
 
-  type App = { name: string; link: string; hidden: boolean };
+  interface App { name: string; link: string; hidden: boolean }
   function parse(raw: string): App[] {
-    try {
-      const d = JSON.parse(raw || "[]");
-      return Array.isArray(d)
-        ? d.filter((a) => a?.name && a?.link).map((a) => ({ name: String(a.name), link: String(a.link), hidden: !!a.hidden }))
-        : [];
-    } catch {
-      return [];
-    }
+    return parsedList(raw).flatMap((a) => {
+      const app = record(a);
+      const name = text(app?.name);
+      const link = text(app?.link);
+      return name && link ? [{ name, link, hidden: app?.hidden === true }] : [];
+    });
   }
+  // The rows are edited in place, which only $state follows: a $derived value is not
+  // made deeply reactive.
+  // eslint-disable-next-line svelte/prefer-writable-derived -- see above
   let apps = $state<App[]>([]);
   $effect(() => {
     apps = parse(stored);
@@ -41,8 +43,8 @@
     try {
       await api.androidtvConnect();
       // the link completes on the box once the prompt there is accepted
-      for (const ms of [2500, 6000, 10000]) setTimeout(load, ms);
-      setTimeout(onsaved, 10500);
+      for (const ms of [2500, 6000, 10000]) setTimeout(() => void load(), ms);
+      setTimeout(() => void onsaved(), 10500);
     } catch (e) {
       toasts.error(errMsg(e));
     } finally {

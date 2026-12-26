@@ -10,7 +10,7 @@
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { clock } from "#lib/dt.js";
   import {
-    BOOST_MINUTES, DEFAULT_TARGETS, MAX_OFFSET, PROFILES, STEP, TARGET_MAX, TARGET_MIN,
+    BOOST_MINUTES, MAX_OFFSET, PROFILES, STEP, TARGET_MAX, TARGET_MIN,
     boost, clearBoost, effectiveTarget, emptyRoom, roomLive, valveLive,
   } from "#lib/heating.js";
   import HeatingSchedule from "#lib/HeatingSchedule.svelte";
@@ -48,7 +48,7 @@
   // otherwise a reload landing mid-edit would eat what the user is typing.
   $effect(() => {
     const incoming = saved;
-    if (!open) draft = JSON.parse(incoming);
+    if (!open) draft = JSON.parse(incoming) as RoomHeatingConfig;
   });
 
   const STATUS_TONE: Record<string, TagTone> = {
@@ -125,7 +125,7 @@
   </p>
 
   {#each room.valves as valve (valve)}
-    {@const v = valveLive(devices.byId, valve)}
+    {const v = $derived(valveLive(devices.byId, valve))}
     {#if v.batteryLow || !v.reporting || v.windowOpen}
       <p class="mt-1 text-s text-dida-warn">
         {name(valve)}:

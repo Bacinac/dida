@@ -54,7 +54,7 @@
   function spaceZoneVol(id: number): number | null {
     const src = allSources.find((s) => s.areaId === id && (s.zone ?? s.avr));
     const z = src?.zone ?? src?.avr;
-    const v = z?.caps["volume"]?.value;
+    const v = z?.caps.volume?.value;
     return typeof v === "number" ? v : null;
   }
 
@@ -72,7 +72,7 @@
   const opusTv = $derived(devices.byId["opus:tv"] ?? null);
   const onOpus = $derived.by(() => {
     const box = selected?.nowplaying;
-    if (!box || box.adapter !== "androidtv" || !opusTv) return false;
+    if (box?.adapter !== "androidtv" || !opusTv) return false;
     return /opus/i.test(sourceValue(box) ?? "") && transport(opusTv) !== "idle";
   });
   const transportTarget = $derived.by(() => {
@@ -101,7 +101,7 @@
       return;
     }
     if (opusLinks.length) return;
-    api.opusTvLinks().then((links) => (opusLinks = links)).catch((e) => toasts.error(errMsg(e)));
+    api.opusTvLinks().then((links) => (opusLinks = links)).catch((e: unknown) => { toasts.error(errMsg(e)); });
   });
   async function goPlace(key: string): Promise<void> {
     opusPlace = key;
@@ -140,7 +140,7 @@
   // "A1 Xplore TV" and it launches). The D-pad remote is only a secondary overlay.
   const optionDevice = $derived.by(() => {
     const d = selected?.src.kind === "player" ? selected.player : selected?.nowplaying;
-    return d && d.capabilities.includes("source") ? d : null;
+    return d?.capabilities.includes("source") ? d : null;
   });
   const optionValues = $derived(optionDevice ? sourceOptions(optionDevice) : []);
   const optionCurrent = $derived(optionDevice ? sourceValue(optionDevice) : null);
@@ -171,7 +171,7 @@
   // shown on the screen since a DRM app (Xplore) blacks out the screencap.
   const tunedChannel = $derived.by(() => {
     const src = selected?.src;
-    const num = transportTarget?.caps["channel"]?.value;
+    const num = transportTarget?.caps.channel?.value;
     if (!src?.channels?.length || num == null || num === "") return null;
     // Stale once a different app is foregrounded — only label while the TV app is on.
     if (src.tv_app && optionCurrent && optionCurrent !== src.tv_app) return null;
@@ -253,7 +253,7 @@
   function openBrowse(b: string): void {
     browseTab = b;
     musicBrowseOpen = true;
-    if (selected && !selected.active && !readOnly) selectSource(selected).catch((e) => toasts.error(errMsg(e)));
+    if (selected && !selected.active && !readOnly) selectSource(selected).catch((e: unknown) => { toasts.error(errMsg(e)); });
   }
 
   // --- browse — for ANY source with a DIDA player (an activity like ZEN drives the
@@ -290,7 +290,7 @@
   });
 </script>
 
-<svelte:window onkeydown={(e) => {
+<svelte:window onkeydown={(e: KeyboardEvent) => {
   if (e.key === "Escape" && musicBrowseOpen) musicBrowseOpen = false;
 }} />
 
@@ -302,13 +302,13 @@
     {#if spaces.length}
       <div class="flex items-center justify-between gap-3">
         {#if spaces.length > 1}
-          <Picks picks={spaceTabs} chosen={[String(activeSpace)]} onpick={(k) => pickSpace(Number(k))}>
+          <Picks picks={spaceTabs} chosen={[String(activeSpace)]} onpick={(k) => { pickSpace(Number(k)); }}>
             {#snippet face(tab)}
-              {@const id = Number(tab.key)}
-              {@const zvol = activeSpace === id && spaceOn(id) ? spaceZoneVol(id) : null}
+              {const id = $derived(Number(tab.key))}
+              {const zvol = $derived(activeSpace === id && spaceOn(id) ? spaceZoneVol(id) : null)}
               {tab.label}
               {#if spaceOn(id)}<span class="size-1.5 shrink-0 self-center rounded-full {String(activeSpace) === tab.key ? 'bg-dida-on-accent' : 'bg-dida-accent'}"
-                style={zvol !== null ? `background-color:${volumeColor(zvol)}` : undefined} title={t("media.active")}></span>{/if}
+                style:background-color={zvol !== null ? volumeColor(zvol) : undefined} title={t("media.active")}></span>{/if}
             {/snippet}
           </Picks>
         {:else}
@@ -370,7 +370,7 @@
                 <div class="min-w-0 flex-1">
                   <Select bind:value={itemPick} disabled={busy} wide placeholder={t("media.pickItem")}
                     options={opusItems.map((item) => ({ value: `${item.kind}:${item.id}`, label: `${item.title}${item.subtitle ? ` · ${item.subtitle}` : ""}` }))}
-                    onchange={(v) => { itemPick = ""; openItem(v); }} />
+                    onchange={(v) => { itemPick = ""; void openItem(v); }} />
                 </div>
               </label>
             {/if}
@@ -381,7 +381,7 @@
               <div class="min-w-0 flex-1">
                 <Select bind:value={channelPick} disabled={busy} wide placeholder={t("media.pickChannel")}
                   options={tvChannels.map((name, i) => ({ value: String(i + 1), label: `${i + 1} · ${name}` }))}
-                  onchange={(v) => { channelPick = ""; tune(v); }} />
+                  onchange={(v) => { channelPick = ""; void tune(v); }} />
               </div>
             </label>
           {/if}
@@ -398,7 +398,7 @@
       {#if transportTarget && transportTarget.adapter !== "androidtv" && browseTabs.length}
         <div class="flex flex-wrap gap-1.5 *:min-w-[6rem] *:flex-1 sm:*:min-w-[7rem]">
           {#each browseTabs as b (b)}
-            <Button selected={b === playingTab} onclick={() => openBrowse(b)}>{browseLabel(b)}</Button>
+            <Button selected={b === playingTab} onclick={() => { openBrowse(b); }}>{browseLabel(b)}</Button>
           {/each}
         </div>
       {/if}
@@ -416,10 +416,10 @@
               <p class="mt-2 text-m font-medium">{selected.src.label} · {t("media.ampOff")}</p>
             </div>
           </div>
-        {:else if transportTarget && transportTarget.adapter === "androidtv"}
+        {:else if transportTarget?.adapter === "androidtv"}
           <TvScreen device={transportTarget} channelLabel={tunedChannel ?? opusNow} />
         {:else}
-          {@const dev = selected.src.kind === "player" ? selected.player : selected.nowplaying}
+          {const dev = $derived(selected.src.kind === "player" ? selected.player : selected.nowplaying)}
           <div class="relative min-h-0 flex-1">
           {#if dev}
             <MediaPlayer device={dev} />

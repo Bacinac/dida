@@ -23,7 +23,7 @@ const demo = process.env.DIDA_DEMO === "1";
 // the template itself so an edit there can never drift from the policy.
 const templateScriptHashes = [
   ...readFileSync(new URL("./src/app.html", import.meta.url), "utf8").matchAll(/<script>([\s\S]*?)<\/script>/g),
-].map(([, body]) => `sha256-${createHash("sha256").update(body).digest("base64")}` as const);
+].map(([, body = ""]) => `sha256-${createHash("sha256").update(body).digest("base64")}` as const);
 
 // The browser always talks to SvelteKit; /api/* is proxied to the FastAPI
 // service (dev) so there is no CORS dance and the WebSocket upgrade works.
@@ -39,6 +39,7 @@ export default defineConfig({
       // that a build which dies — or two deploys overlapping on one checkout —
       // leaves the shim in a tracked source file, where the next commit would ship
       // it to production.
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- SvelteKit's advice for a second template is a second package; the demo is this same app under one generated shell, the case the option exists for
       files: { appTemplate: demo ? "src/app.demo.html" : "src/app.html" },
       // push.svelte.ts is the one registrar. Kit's own registration is type
       // module while ours is classic in production, and two registrations of one

@@ -2,8 +2,9 @@
   import { browser } from "$app/env";
   import { devices } from "#lib/store.svelte.js";
   import { api } from "#lib/api.js";
-  import { Button, Card, Input, Notice, OpenForm, Row, i18n, keep, recall, toasts } from "#lib/kit/index.js";
+  import { Button, Card, Input, Notice, OpenForm, Row, keep, recall, toasts } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
+  import { parsedRecord, text } from "#lib/json.js";
   import { isDevice } from "../adapters/adapterDevices.js";
   import { t } from "#lib/i18n/index.js";
   import { dateTime } from "#lib/dt.js";
@@ -38,9 +39,9 @@
         }
       }
     }
-    if (!cands.length) return null;
     cands.sort((a, b) => capRank(a.cap) - capRank(b.cap));
-    return [cands[0].id, cands[0].cap];
+    const [best] = cands;
+    return best ? [best.id, best.cap] : null;
   }
   // Keyed by entity_id, which is what the API returns — the card looks up its own.
   const sparkKeyFor = (u: DeviceUnit) => sparkCap(u)?.[0] ?? "";
@@ -74,20 +75,15 @@
   // ── filter state (persisted, minus the transient search box) ──
   const KEY = "dida.devicefilters";
   function saved(): Record<string, unknown> {
-    if (!browser) return {};
-    try {
-      return JSON.parse(localStorage.getItem(KEY) || "{}");
-    } catch {
-      return {};
-    }
+    return browser ? (parsedRecord(localStorage.getItem(KEY)) ?? {}) : {};
   }
   const init = saved();
   let q = $state("");
-  let room = $state<string>((init.room as string) ?? "all");
-  let type = $state<string>((init.type as string) ?? "all");
-  let adapter = $state<string>((init.adapter as string) ?? "all");
-  let onlyOn = $state<boolean>((init.onlyOn as boolean) ?? false);
-  let groupBy = $state<string>((init.groupBy as string) ?? "room");
+  let room = $state(text(init.room, "all"));
+  let type = $state(text(init.type, "all"));
+  let adapter = $state(text(init.adapter, "all"));
+  let onlyOn = $state(init.onlyOn === true);
+  let groupBy = $state(text(init.groupBy, "room"));
 
   $effect(() => {
     if (browser) {
@@ -115,7 +111,7 @@
     }
     if (type !== "all" && u.type !== type) return false;
     if (adapter !== "all" && !u.adapters.includes(adapter)) return false;
-    if (on && !u.members.some((m) => m.caps["on_off"]?.value === true)) return false;
+    if (on && !u.members.some((m) => m.caps.on_off?.value === true)) return false;
     return true;
   }
 
@@ -126,8 +122,8 @@
   // order; UNASSIGNED holds only devices that need a room (the set the nudge
   // counts); a device at another installation stands under that site; and what has
   // no room at all is sorted by what it is.
-  type Section = { id: string; title: string; units: DeviceUnit[]; area?: Area; open: boolean };
-  type Block = { id: string; title: string | null; sections: Section[] };
+  interface Section { id: string; title: string; units: DeviceUnit[]; area?: Area; open: boolean }
+  interface Block { id: string; title: string | null; sections: Section[] }
 
   let floors = $state<Floor[]>([]);
   $effect(() => { api.listFloors().then((f) => (floors = f)).catch(() => { floors = []; }); });
@@ -151,9 +147,9 @@
   // What the person folded or unfolded, remembered per browser; a search unfolds
   // every section it finds something in.
   const OPEN_KEY = "dida.devices.open";
-  let chosen = $state<Record<string, boolean>>((() => {
-    try { return JSON.parse(recall(OPEN_KEY) ?? "{}"); } catch { return {}; }
-  })());
+  let chosen = $state<Record<string, boolean>>(Object.fromEntries(
+    Object.entries(parsedRecord(recall(OPEN_KEY)) ?? {}).filter((e): e is [string, boolean] => typeof e[1] === "boolean"),
+  ));
   function choose(id: string, open: boolean) {
     chosen = { ...chosen, [id]: open };
     keep(OPEN_KEY, JSON.stringify(chosen));
@@ -173,7 +169,7 @@
       return m;
     };
     if (groupBy === "type" || groupBy === "adapter") {
-      const m = bucket((u) => (groupBy === "type" ? u.type : u.adapters[0]));
+      const m = bucket((u) => (groupBy === "type" ? u.type : (u.adapters[0] ?? "")));
       const label = (k: string) => (groupBy === "type" ? typeLabel(k) : adapterLabel(k));
       return [{ id: groupBy, title: null, sections: [...m.entries()]
         .map(([k, us]) => section(`${groupBy}:${k}`, label(k), us, true)).sort(byLabel) }];
@@ -182,11 +178,15 @@
     const unassigned: DeviceUnit[] = [];
     const remote = new Map<string, DeviceUnit[]>();
     const rest = new Map<string, DeviceUnit[]>();
+    const into = <K,>(m: Map<K, DeviceUnit[]>, k: K, u: DeviceUnit) => {
+      const us = m.get(k);
+      if (us) us.push(u); else m.set(k, [u]);
+    };
     for (const u of shown) {
-      if (u.site) (remote.get(u.site) ?? remote.set(u.site, []).get(u.site)!).push(u);
-      else if (u.areaId !== null && !areaExempt(u)) (placed.get(u.areaId) ?? placed.set(u.areaId, []).get(u.areaId)!).push(u);
+      if (u.site) into(remote, u.site, u);
+      else if (u.areaId !== null && !areaExempt(u)) into(placed, u.areaId, u);
       else if (areaRequired(u)) unassigned.push(u);
-      else { const k = elsewhere(u); (rest.get(k) ?? rest.set(k, []).get(k)!).push(u); }
+      else into(rest, elsewhere(u), u);
     }
     const out: Block[] = [];
     if (unassigned.length) {
@@ -195,8 +195,10 @@
     }
     const floorKeys = new Set(floors.map((f) => f.key));
     const rooms = (keep: (a: Area) => boolean) => devices.areas
-      .filter((a) => keep(a) && placed.has(a.id))
-      .map((a) => section(`area:${a.id}`, devices.roomLabel(a), placed.get(a.id)!, true, a))
+      .flatMap((a) => {
+        const us = placed.get(a.id);
+        return us && keep(a) ? [section(`area:${a.id}`, devices.roomLabel(a), us, true, a)] : [];
+      })
       .sort(byLabel);
     for (const f of [...floors].sort((a, b) => a.sort_order - b.sort_order)) {
       const ss = rooms((a) => a.fp_floor === f.key);
@@ -208,8 +210,10 @@
       out.push({ id: "remote", title: t("devices.remote"), sections: [...remote.entries()]
         .map(([site, us]) => section(`site:${site}`, site, us, false)).sort(byLabel) });
     }
-    const other = ELSEWHERE.filter((k) => rest.has(k))
-      .map((k) => section(`elsewhere:${k}`, t(`devices.elsewhere.${k}`), rest.get(k)!, false));
+    const other = ELSEWHERE.flatMap((k) => {
+      const us = rest.get(k);
+      return us ? [section(`elsewhere:${k}`, t(`devices.elsewhere.${k}`), us, false)] : [];
+    });
     if (other.length) out.push({ id: "elsewhere", title: t("devices.noRoomGroup"), sections: other });
     return out;
   });
@@ -218,7 +222,7 @@
   // (the room label the floor plan shows), whether anyone is there.
   const roomSensors = $derived(roomSensorsByArea());
   function roomSummary(s: Section) {
-    const lit = s.units.filter((u) => u.members.some((m) => m.caps["on_off"]?.value === true && !m.hiddenCaps.includes("on_off"))).length;
+    const lit = s.units.filter((u) => u.members.some((m) => m.caps.on_off?.value === true && !m.hiddenCaps.includes("on_off"))).length;
     const prim = s.area && !roomLabelOff(s.area)
       ? primaryCap(roomAggregate(roomSensors.get(s.area.id) ?? [], s.area.sensor_config)) : null;
     const caps = s.units.flatMap((u) => u.members.map((m) =>
@@ -332,8 +336,8 @@
     <section class="mb-6 flex flex-col gap-3">
       {#if b.title}<h2 class={SECTION_TITLE_CLASS}>{b.title}</h2>{/if}
       {#each b.sections as s (s.id)}
-        {@const sum = roomSummary(s)}
-        <Card collapsible open={s.open} ontoggle={(o) => choose(s.id, o)}>
+        {const sum = $derived(roomSummary(s))}
+        <Card collapsible open={s.open} ontoggle={(o) => { choose(s.id, o); }}>
           {#snippet heading()}
             <span class="flex min-w-0 items-baseline gap-x-2 whitespace-nowrap">
               <span class="min-w-0 truncate font-semibold">{s.title}</span>

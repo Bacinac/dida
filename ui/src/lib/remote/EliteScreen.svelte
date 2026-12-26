@@ -21,12 +21,12 @@
   let themeMissing = $state<string | null>(null);
 
   $effect(() => {
-    loadRenderer().then((r) => (renderer = r), (e) => (loadErr = errMsg(e)));
+    loadRenderer().then((r) => (renderer = r), (e: unknown) => (loadErr = errMsg(e)));
   });
 
-  const activities = $derived(config.activities.filter((a) => String(a.id) !== "-1"));
+  const activities = $derived(config.activities.filter((a) => a.id !== "-1"));
   // The devices as the hub pushes them to the remote, which the renderer indexes.
-  const pushed = $derived(config.devices.filter((d) => d.id != null && d.name).slice(0, 16));
+  const pushed = $derived(config.devices.filter((d) => d.name).slice(0, 16));
 
   const section = $derived(target.split("/")[0]);
   const ref = $derived(target.split("/")[1] ?? "");
@@ -34,9 +34,9 @@
     target === "house" ? "house" : !ref ? "activities" : section === "devices" ? "device" : "commands",
   );
   const houseOn = $derived((config.mapping.house ?? [])
-    .filter((x) => devices.list.find((d) => d.entityId === x.entity)?.caps["on_off"]?.value === true)
+    .filter((x) => devices.list.find((d) => d.entityId === x.entity)?.caps.on_off?.value === true)
     .map((x) => x.item));
-  const device = $derived(Math.max(0, pushed.findIndex((d) => String(d.id) === ref)));
+  const device = $derived(Math.max(0, pushed.findIndex((d) => d.id === ref)));
 
   $effect(() => {
     if (!renderer || !canvas) return;
@@ -51,9 +51,9 @@
       minutes: now.getHours() * 60 + now.getMinutes(),
     };
     // A snapshot reads the whole config, so an edit anywhere in it redraws.
-    r.draw(canvas, $state.snapshot(config) as HubScreenConfig, state).then(
+    r.draw(canvas, $state.snapshot(config), state).then(
       (res) => { themeMissing = res.themeMissing; loadErr = null; },
-      (e) => (loadErr = errMsg(e)),
+      (e: unknown) => (loadErr = errMsg(e)),
     );
   });
 
@@ -66,8 +66,9 @@
       const r = renderer;
       const a = activities.find((x) => r.remoteActivityId(x.id) === hit.activity);
       if (a) target = `activities/${a.id}`;
-    } else if (pushed[hit.device]) {
-      target = `devices/${pushed[hit.device].id}`;
+    } else {
+      const d = pushed[hit.device];
+      if (d) target = `devices/${d.id}`;
     }
   }
 </script>

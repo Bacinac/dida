@@ -3,12 +3,13 @@
   // The sidebar picks the group; these tabs pick the page within it. Tabs the user
   // can't see (admin-only / not in allowed_pages) are filtered out; a group with a
   // single visible tab shows no bar.
+  import type { Snippet } from "svelte";
   import { page } from "$app/state";
   import { auth } from "#lib/auth.svelte.js";
   import { t } from "#lib/i18n/index.js";
   import { SETTINGS_GROUPS, type SettingsTab } from "#lib/settingsNav.js";
 
-  let { children } = $props();
+  let { children }: { children: Snippet } = $props();
 
   const canShow = (tab: SettingsTab) =>
     tab.admin ? auth.isAdmin : tab.page ? auth.canSee(tab.page) : true;

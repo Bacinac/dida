@@ -6,7 +6,7 @@
   import { devices } from "#lib/store.svelte.js";
   import EntityPicker, { pickerItem } from "#lib/EntityPicker.svelte";
   import { Button, Card, Input, PageActions, SaveButton, Select, formatNumber, toasts, type Option } from "#lib/kit/index.js";
-  import { t, type MessageKey } from "#lib/i18n/index.js";
+  import { t } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import { SECTION_TITLE_CLASS } from "#lib/ui/index.js";
 
@@ -50,10 +50,10 @@
     const other: string[] = [];
     for (const c of capList) {
       const i = capGroupIndex(c);
-      (i < CAP_GROUPS.length ? buckets[i] : other).push(c);
+      (buckets[i] ?? other).push(c);
     }
-    const out = CAP_GROUPS.map((g, i) => ({ key: g.key, caps: buckets[i] })).filter((g) => g.caps.length > 0);
-    if (other.length) out.push({ key: "capgroup.other" as MessageKey, caps: other });
+    const out = CAP_GROUPS.map((g, i) => ({ key: g.key, caps: buckets[i] ?? [] })).filter((g) => g.caps.length > 0);
+    if (other.length) out.push({ key: "capgroup.other", caps: other });
     return out;
   });
 
@@ -81,7 +81,7 @@
       classes = p.classes;
       caps = p.capabilities;
       overrides = p.overrides;
-      known = p.known_capabilities ?? [];
+      known = p.known_capabilities;
       ovClass = classes.find((c) => c.name !== "default")?.name ?? "default";
       snapshot = snap();
     } catch (e) {
@@ -150,7 +150,7 @@
             <tr class="border-t border-dida-border/50">
               <td class="py-1.5 pr-3">
                 <div class="flex items-center gap-2">
-                  <span class="size-2.5 shrink-0 rounded-full" style="background:{classColor(cls.name)}"></span>
+                  <span class="size-2.5 shrink-0 rounded-full" style:background="{classColor(cls.name)}"></span>
                   <Input chars={14} bind:value={cls.label} label={t("retention.class")} />
                   <span class="font-mono text-xs text-dida-text-faint">{cls.name}</span>
                 </div>
@@ -190,7 +190,7 @@
     {:else}
       <div class="flex flex-col gap-2">
         {#each capGroups as grp (grp.key)}
-          {@const open = openGroup === grp.key}
+          {const open = $derived(openGroup === grp.key)}
           <div class="overflow-hidden rounded-lg border border-dida-border bg-dida-panel">
             <div class="flex w-full items-center justify-between gap-2 p-3">
               <button
@@ -202,7 +202,7 @@
                 <span class="shrink-0 rounded bg-dida-panel-2 px-1.5 text-xs text-dida-text-faint">{grp.caps.length}</span>
                 <span class="flex shrink-0 items-center gap-1">
                   {#each groupClasses(grp.caps) as cn (cn)}
-                    <span class="size-2 rounded-full" style="background:{classColor(cn)}" title={classLabel(cn)}></span>
+                    <span class="size-2 rounded-full" style:background="{classColor(cn)}" title={classLabel(cn)}></span>
                   {/each}
                 </span>
               </button>
@@ -224,11 +224,11 @@
                     onchange={async (v) => { bulkAssign(grp.caps, v); await tick(); bulk = ""; }}
                   />
                 </div>
-                <div class="grid gap-2" style="grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))">
+                <div class="grid gap-2" style:grid-template-columns="repeat(auto-fill,minmax(13rem,1fr))">
                   {#each grp.caps as cap (cap)}
                     <label
                       class="flex flex-col gap-1 rounded border border-l-2 border-dida-border/60 bg-dida-panel-2 p-2"
-                      style="border-left-color:{classColor(caps[cap] ?? 'default')}"
+                      style:border-left-color="{classColor(caps[cap] ?? 'default')}"
                     >
                       <span class="truncate text-m" title={cap}>
                         {capLabel(cap)}<span class="ml-1.5 font-mono text-xs text-dida-text-faint">{cap}</span>
@@ -257,7 +257,7 @@
       <div class="mb-3 flex flex-col gap-1.5">
         {#each overrides as o, i (o.entity_id + o.capability)}
           <div class="flex items-center gap-2 rounded border border-dida-border/60 px-2 py-1.5 text-m"
-            title={`${o.entity_id} / ${o.capability}`}>
+            title="{o.entity_id} / {o.capability}">
             <span>{ovName(o.entity_id)}</span>
             <span class="text-dida-text-faint">·</span>
             <span>{capLabel(o.capability)}</span>

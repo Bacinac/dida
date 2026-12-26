@@ -8,6 +8,9 @@
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
+/** What the notify adapter pushes. */
+interface Pushed { title?: string; message?: string; image?: string }
+
 sw.addEventListener("install", () => {
   void sw.skipWaiting();
 });
@@ -22,7 +25,9 @@ sw.addEventListener("activate", (event) => {
     (async () => {
       await sw.clients.claim();
       for (const c of await sw.clients.matchAll({ type: "window" })) {
-        c.navigate(c.url).catch(() => {});
+        c.navigate(c.url).catch(() => {
+          // a window that will not be navigated keeps the shell it has until it is opened again
+        });
       }
     })(),
   );
@@ -41,9 +46,9 @@ sw.addEventListener("fetch", (event) => {
 sw.addEventListener("push", (event) => {
   // Payload from the notify adapter: {title, message, image?}. A non-JSON payload
   // (e.g. a bare test string from a push service console) still shows.
-  let data: { title?: string; message?: string; image?: string } = {};
+  let data: Pushed;
   try {
-    data = event.data?.json() ?? {};
+    data = (event.data?.json() as Pushed | null | undefined) ?? {};
   } catch {
     data = { message: event.data?.text() ?? "" };
   }

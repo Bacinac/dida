@@ -78,6 +78,7 @@ export function buildPlanItems(candidates: Device[]): PlaceItem[] {
   }
   for (const [place, ents] of byPlace) {
     const rep = ents[0];
+    if (!rep) continue;
     out.push({
       key: `scene:${place}`, members: ents, name: place,
       areaId: ents.find((e) => e.areaId != null)?.areaId ?? null,
@@ -93,7 +94,7 @@ export function buildPlanItems(candidates: Device[]): PlaceItem[] {
     // a neutral media glyph when idle. One per room, dragged wherever the user wants.
     const mediaEnt = ents.find((e) => e.fpStyle?.effect === "media");
     if (mediaEnt) {
-      const val = mediaEnt.caps["enum"]?.value;
+      const val = mediaEnt.caps.enum?.value;
       const icon = mediaEnt.fpStyle?.icon
         ?? (val === "audio" ? "music" : val === "video" ? "video" : "media");
       out.push({
@@ -138,7 +139,8 @@ export function buildPlanItems(candidates: Device[]): PlaceItem[] {
       // Universal remote (Harmony): one marker → a tap opens the D-pad popover.
       // Its `press` key siblings are stateless (excluded from candidates), so pull
       // the whole device group for the popover's Remote widget.
-      const head = ents.find((e) => e.capabilities.includes("source"))!;
+      const head = ents.find((e) => e.capabilities.includes("source"));
+      if (!head) continue;
       const group = devices.membersOf(head.deviceKey ?? head.entityId);
       out.push({
         key: nk, members: group.length ? group : ents,
@@ -166,8 +168,8 @@ export function buildPlanItems(candidates: Device[]): PlaceItem[] {
       const rest = ents.filter((e) => !zoneSet.has(e));
       // Icon markers first so motion dots paint ON TOP (grabbable while co-located).
       const otherEnts = rest.filter((e) => !isPresence(e) && !hasRoomReadings(e));
-      if (otherEnts.length) {
-        const rep = otherEnts[0];
+      const [rep] = otherEnts;
+      if (rep) {
         const auto = otherEnts.some((e) => shown(e, "smoke")) ? "smoke"
                    : otherEnts.some((e) => shown(e, "water_leak")) ? "leak"
                    : otherEnts.some((e) => shown(e, "contact")) ? "window"
@@ -195,13 +197,13 @@ export function buildPlanItems(candidates: Device[]): PlaceItem[] {
         });
       }
       const motionEnts = rest.filter(isPresence);
-      if (motionEnts.length) {
-        const rep = motionEnts[0];
+      const [motionRep] = motionEnts;
+      if (motionRep) {
         out.push({
-          key: `${nk}:motion`, members: motionEnts, name: devices.deviceLabel(nk) ?? rep.name,
+          key: `${nk}:motion`, members: motionEnts, name: devices.deviceLabel(nk) ?? motionRep.name,
           areaId: motionEnts.find((e) => e.areaId != null)?.areaId ?? null,
-          type: "sensor", icon: rep.fpStyle?.icon ?? "presence", scale: rep.fpStyle?.scale ?? 1, tint: rep.fpStyle?.color ?? null,
-          styleId: rep.entityId, toggle: null, hasExtra: true, slot: "motion", labelShow: "motion",
+          type: "sensor", icon: motionRep.fpStyle?.icon ?? "presence", scale: motionRep.fpStyle?.scale ?? 1, tint: motionRep.fpStyle?.color ?? null,
+          styleId: motionRep.entityId, toggle: null, hasExtra: true, slot: "motion", labelShow: "motion",
         });
       }
     }
@@ -241,7 +243,7 @@ export function isSensorLabel(it: PlaceItem): boolean {
       if (LABEL_META.has(c) || m.hiddenCaps.includes(c)) continue;
       if (!READOUT.has(capMeta(c).control)) return false; // actuator/command → keep the icon marker
       if (c === "occupancy" || c === "motion") signal = true;
-      else if (capMeta(c).control === "sensor" && typeof m.caps[c].value === "number" && !PLAN_HIDDEN_READINGS.has(c)) signal = true;
+      else if (capMeta(c).control === "sensor" && typeof m.caps[c]?.value === "number" && !PLAN_HIDDEN_READINGS.has(c)) signal = true;
     }
   }
   return signal;
@@ -309,11 +311,11 @@ export function buildRoomLabels(floor: string): RoomLabelItem[] {
 
 // ── glow: each lit LIGHT contributes a shape (own radius, else its room polygon) ──
 function litColor(m: Device): string {
-  const v = m.caps["color_rgb"]?.value;
+  const v = m.caps.color_rgb?.value;
   return typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v : "#ffdca8"; // warm white
 }
 function litOp(m: Device): number {
-  const b = m.caps["brightness"]?.value;
+  const b = m.caps.brightness?.value;
   const frac = typeof b === "number" ? Math.max(0, Math.min(1, b / 100)) : 1;
   return 0.18 + 0.32 * frac;
 }
@@ -356,7 +358,8 @@ function castLaserRays(
       const x = px + dx * t, y = py + dy * t;
       if (inCover(x, y)) last = { x, y }; else if (last) break;
     }
-    if (last) rays.push({ x2: last.x, y2: last.y, color: palette[i % palette.length] });
+    const color = palette[i % palette.length];
+    if (last && color) rays.push({ x2: last.x, y2: last.y, color });
   }
   if (_rayCache.size >= _RAY_CACHE_MAX) _rayCache.delete(_rayCache.keys().next().value as string);
   _rayCache.set(key, rays);
@@ -372,7 +375,7 @@ export function buildGlows(
   const roomGlow = new Map<number, { op: number; color: string }>(); // dedupe lights sharing a room
   for (const { it, p } of placed) {
     if (it.type !== "light" || !it.toggle || !p) continue;
-    if (it.toggle.caps["on_off"]?.value !== true) continue;
+    if (it.toggle.caps.on_off?.value !== true) continue;
     const color = litColor(it.toggle), op = litOp(it.toggle);
     if (it.toggle.fpStyle?.effect === "laser") {
       // A laser projects rays, not a flat wash: cast beams from the marker across the
@@ -383,7 +386,7 @@ export function buildGlows(
       const PALETTE = ["#43f08e", "#4d84ff", "#ff5566"]; // green / blue / red — a party laser
       const rays = castLaserRays(p.x, p.y, covers, PALETTE);
       if (rays.length) beams.push({ id: it.key, kind: "beams", x: p.x, y: p.y, rays,
-        color: it.toggle.fpStyle?.color ?? "#43f08e", op: Math.min(0.7, op + 0.1) });
+        color: it.toggle.fpStyle.color ?? "#43f08e", op: Math.min(0.7, op + 0.1) });
       continue;
     }
     const r = it.toggle.fpGlow?.r;

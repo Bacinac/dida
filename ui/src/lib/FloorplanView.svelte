@@ -21,7 +21,7 @@
   const fkey = $derived(floor.key);
   const floorImg = $derived(floor.img_path ? `/api/floorplan/${floor.key}?v=${encodeURIComponent(floor.img_path)}` : "");
   // Night dims the plan (helper:daynight, Ecowitt-solar driven) — same wash as /floorplan.
-  const isNight = $derived(devices.byId["helper:daynight"]?.caps?.text?.value === "night");
+  const isNight = $derived(devices.byId["helper:daynight"]?.caps.text?.value === "night");
   const areas = $derived(devices.areas);
   const areaById = $derived(new Map(areas.map((a) => [a.id, a])));
   const floorAreas = $derived(areas.filter((a) => a.fp_poly && a.fp_floor === fkey));
@@ -45,7 +45,7 @@
   {#each placedItems as { it, p } (it.key)}
     {#if p}
       <!-- pointer-events-none: the labels' history buttons must be inert here -->
-      <div style="left:{p.x}%; top:{p.y}%; transform: translate(-50%,-50%) scale(calc({it.scale * markerScale} * var(--fp-mark, 1)))"
+      <div style:left="{p.x}%" style:top="{p.y}%" style:transform="translate(-50%,-50%) scale(calc({it.scale * markerScale} * var(--fp-mark, 1)))"
         class="pointer-events-none absolute z-30">
         {#if (it.slot === "motion" || isSensorLabel(it)) && !isPlug(it)}
           <FloorSensorLabel members={it.members} show={it.labelShow ?? "both"} />
@@ -57,7 +57,7 @@
   {/each}
 
   {#each roomLabels as rl (rl.area.id)}
-    <div style="left:{rl.x}%; top:{rl.y}%; transform: translate(-50%,-50%) scale(calc({markerScale} * var(--fp-mark, 1)))"
+    <div style:left="{rl.x}%" style:top="{rl.y}%" style:transform="translate(-50%,-50%) scale(calc({markerScale} * var(--fp-mark, 1)))"
       class="pointer-events-none absolute z-[28]">
       <RoomSensorLabel caps={rl.caps} heating={rl.heating} />
     </div>

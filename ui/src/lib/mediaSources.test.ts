@@ -3,6 +3,7 @@
 // Marantz to the Shield for a film left Harmony on ZEN, the hub showed the radio as
 // playing, and play fed a DAC nobody was listening to.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { need } from "#lib/need.js";
 
 const api = { sendCommand: vi.fn() };
 vi.mock("#lib/api.js", () => ({ api, stateWs: vi.fn(), Unauthorized: class Unauthorized extends Error {} }));
@@ -38,7 +39,8 @@ function house(harmony: string, amp: { on: boolean; input: string }, dac: string
   seed("opus:dac", { media_transport: dac });
 }
 
-const active = (key: string) => resolvedSources(17).find((s) => s.src.key === key)!.active;
+const source = (key: string) => need(resolvedSources(17).find((s) => s.src.key === key), `the source ${key}`);
+const active = (key: string) => source(key).active;
 
 beforeEach(() => {
   devices.byId = {};
@@ -85,8 +87,8 @@ describe("an activity the hub no longer has", () => {
 describe("picking a source", () => {
   it("routes the amp to the declared input, not only the Harmony activity", async () => {
     house("1", { on: true, input: "SHIELD" }, "playing");
-    await selectSource(resolvedSources(17).find((s) => s.src.key === "zen")!);
-    expect(api.sendCommand.mock.calls.map(([c]) => c)).toEqual([
+    await selectSource(source("zen"));
+    expect(api.sendCommand.mock.calls.map(([c]): unknown => c)).toEqual([
       { entity_id: "harmony:hub", capability: "source", command: "set_source", args: { value: "1" } },
       { entity_id: "denon:marantz_main", capability: "on_off", command: "turn_on" },
       { entity_id: "denon:marantz_main", capability: "source", command: "set_source", args: { value: "MUSIC" } },
@@ -95,16 +97,16 @@ describe("picking a source", () => {
 
   it("turning a player source on resumes the player it paused when turned off", async () => {
     house("-1", { on: false, input: "MUSIC" }, "stopped");
-    await selectSource(resolvedSources(17).find((s) => s.src.key === "zen")!);
-    expect(api.sendCommand.mock.calls.at(-1)![0]).toEqual(
+    await selectSource(source("zen"));
+    expect(api.sendCommand.mock.calls.at(-1)?.[0]).toEqual(
       { entity_id: "opus:dac", capability: "media_transport", command: "play" },
     );
   });
 
   it("a source without a declared input leaves the amp to Harmony", async () => {
     house("-1", { on: false, input: "MUSIC" }, "stopped");
-    await selectSource(resolvedSources(17).find((s) => s.src.key === "shield")!);
-    expect(api.sendCommand.mock.calls.map(([c]) => c)).toEqual([
+    await selectSource(source("shield"));
+    expect(api.sendCommand.mock.calls.map(([c]): unknown => c)).toEqual([
       { entity_id: "harmony:hub", capability: "source", command: "set_source", args: { value: "4" } },
     ]);
   });

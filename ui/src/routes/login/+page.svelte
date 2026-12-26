@@ -1,5 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import type { ResolvedPathname } from "$app/types";
   import { Button, Field, Notice } from "#lib/kit/index.js";
   import { page } from "$app/state";
   import { auth } from "#lib/auth.svelte.js";
@@ -12,17 +14,20 @@
   let busy = $state(false);
   let err = $state<string | null>(null);
 
+  // Same-origin relative paths only — mirrors /auth/link's open-redirect guard.
+  const isLocalPath = (p: string | null): p is ResolvedPathname => !!p && p.startsWith("/") && !p.startsWith("//");
+
   async function submit(e: Event) {
     e.preventDefault();
     busy = true;
     err = null;
     try {
       await auth.login(username, password);
-      // Same-origin relative paths only — mirrors /auth/link's open-redirect guard.
       // Lets the companion app's onboarding send someone through login and back
       // (/login?next=/onboard) instead of stranding them on the floorplan.
       const next = page.url.searchParams.get("next");
-      await goto(next && next.startsWith("/") && !next.startsWith("//") ? next : "/").catch(() => goto("/"));
+      const to: ResolvedPathname = isLocalPath(next) ? next : resolve("/");
+      await goto(to).catch(() => goto(resolve("/")));
     } catch (e) {
       err = e instanceof Unauthorized
         ? t("login.invalid")

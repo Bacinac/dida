@@ -5,8 +5,9 @@
   // four surfaces: Devices for the registry row, the live card for values, nothing
   // at all for the other entities on the same physical device, Automations for the
   // rules and Settings → Commands for the audit. This is that, in one panel.
+  import { resolve } from "$app/paths";
   import { deviceMarks } from "#lib/deviceIcons.js";
-  import { api, type EntityDetail, type EntityStats } from "#lib/api.js";
+  import { api, type EntityDetail, type EntityStats, type Scalar } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { Icon, Dialog, Tabs, Tag, formatNumber, type TagTone } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
@@ -38,14 +39,14 @@
     detail = null; stats = null; err = null; tab = "overview"; chartFor = null;
     api.entityDetail(id)
       .then((d) => { if (mine === seq) detail = d; })
-      .catch((e) => { if (mine === seq) err = errMsg(e); });
+      .catch((e: unknown) => { if (mine === seq) err = errMsg(e); });
     // Cumulatives are a SECOND call on purpose: they scan a month of history and
     // must not hold up the panel, and a device with nothing to total (most of
     // them) simply never shows the row. A failure here is silence, not an error —
     // the panel's job is what the device IS, and it already has that.
     api.entityStats(id)
       .then((s_) => { if (mine === seq) stats = s_; })
-      .catch(() => {});
+      .catch(() => undefined);
   });
 
   const TABS = $derived([
@@ -59,7 +60,7 @@
   // the same story told from either end, and reading them apart is what made the
   // couch-light case take an evening. Merged, newest first.
   type Entry =
-    | { t: "event"; ms: number; kind: string; severity: string; source: string; message: string; key: string }
+    | { t: "event"; ms: number; kind: string; severity: string; source: string; message: string | null; key: string }
     | { t: "command"; ms: number; source: string; command: string; capability: string; key: string };
 
   const entries = $derived.by<Entry[]>(() => {
@@ -68,13 +69,14 @@
     // the same way the server scopes the fetch — this entity, its siblings, and
     // its adapter's own lifecycle — so a panel left open still answers "why did
     // it just go quiet" without a reload.
+    const shown = detail;
     const mine = new Set([detail.entity_id, ...detail.siblings.map((s_) => s_.entity_id)]);
     const adapterSource = `adapter:${detail.adapter}`;
     const oldest = detail.events[0]?.ms ?? 0;
     const live = devices.liveEvents.filter(
       (e) => e.ms > oldest
         && (mine.has(e.entity_id)
-          || (e.device_key && e.device_key === detail!.device_key)
+          || (e.device_key && e.device_key === shown.device_key)
           || (!e.entity_id && !e.device_key && e.source === adapterSource)),
     );
     const out: Entry[] = [
@@ -119,20 +121,21 @@
   // because "Power" three times over says nothing about which leg it is.
   const tiles = $derived.by(() => {
     if (!detail) return [];
+    const shown = detail;
     const multi = detail.siblings.length > 0;
     const short = (id: string, name: string | null, label: string | null) =>
       label ?? name ?? id.split(":").pop() ?? id;
     const rows = [
       ...detail.state.filter((v) => !OPTION_CAPS.has(v.capability)).map((v) => ({
-        key: detail!.entity_id + "|" + v.capability,
-        entityId: detail!.entity_id, cap: v.capability,
+        key: shown.entity_id + "|" + v.capability,
+        entityId: shown.entity_id, cap: v.capability,
         label: multi
-          ? `${short(detail!.entity_id, detail!.name, detail!.label)} · ${capLabel(v.capability)}`
+          ? `${short(shown.entity_id, shown.name, shown.label)} · ${capLabel(v.capability)}`
           : capLabel(v.capability),
         value: v.value, unit: v.unit, age_s: v.age_s,
       })),
       ...detail.siblings.flatMap((sib) =>
-        (sib.state ?? []).filter((v) => !OPTION_CAPS.has(v.capability)).map((v) => ({
+        sib.state.filter((v) => !OPTION_CAPS.has(v.capability)).map((v) => ({
           key: sib.entity_id + "|" + v.capability,
           entityId: sib.entity_id, cap: v.capability,
           label: `${short(sib.entity_id, sib.name, sib.label)} · ${capLabel(v.capability)}`,
@@ -148,7 +151,7 @@
     if (!stats) return [];
     const unitOf = (cap: string) =>
       detail?.state.find((v) => v.capability === cap)?.unit
-      ?? detail?.siblings.flatMap((s_) => s_.state ?? []).find((v) => v.capability === cap)?.unit
+      ?? detail?.siblings.flatMap((s_) => s_.state).find((v) => v.capability === cap)?.unit
       ?? null;
     return [
       ...stats.counters.map((c) => ({
@@ -169,26 +172,26 @@
   // Hours actually covered, when that is materially less than the 30 days asked
   // for. Null when the answer spans the whole window.
   const shortWindow = $derived.by(() => {
-    const w = stats?.runtime?.[0]?.window_h;
+    const w = stats?.runtime[0]?.window_h;
     return w !== undefined && w < 30 * 24 * 0.9 ? Math.round(w) : null;
   });
 
   const CHARTABLE = new Set(["sensor", "number", "slider", "toggle", "binary", "mower"]);
   const chartable = (cap: string) => CHARTABLE.has(capMeta(cap).control);
 
-  function fmt(v: unknown): string {
+  function fmt(v: Scalar | null | undefined): string {
     if (v === null || v === undefined) return "—";
     if (typeof v === "boolean") return v ? t("detail.on") : t("detail.off");
     if (typeof v === "number") return formatNumber(v, { maximumFractionDigits: 1 });
-    return String(v);
+    return v;
   }
 
   // The audit's `source` is "user:marko" | "automation:12:Evening" | "matter" | a bus
   // client name. Split it so the WHO reads as a word and the kind can be coloured —
   // "who did this" is the question the trail exists to answer.
   function who(source: string): { kind: string; name: string } {
-    const [kind, ...rest] = source.split(":");
-    const name = rest.length ? rest[rest.length - 1] : kind;
+    const [kind = "", ...rest] = source.split(":");
+    const name = rest.at(-1) ?? kind;
     return { kind, name: name || source };
   }
   const SOURCE_KINDS = new Set(["user", "automation", "assistant", "matter", "heating"]);
@@ -223,7 +226,7 @@
              half-empty. Each tile names its own entity when the device has several. -->
         <div class="grid gap-2 {tiles.length > 2 ? 'sm:grid-cols-2' : ''}">
           {#each tiles as x (x.key)}
-            {@const canChart = chartable(x.cap)}
+            {const canChart = $derived(chartable(x.cap))}
             <svelte:element
               this={canChart ? "button" : "div"}
               type={canChart ? "button" : undefined}
@@ -288,7 +291,7 @@
           {#each detail.automations as a (a.id)}
             <li class="flex items-center justify-between gap-3 rounded-lg border border-dida-border bg-dida-panel-2 px-3 py-2">
               <a class="tap min-w-0 flex-1 truncate text-m text-dida-accent hover:underline"
-                href="/automations?id={a.id}">{a.name}</a>
+                href={resolve(`/automations?id=${a.id}`)}>{a.name}</a>
               <span class="shrink-0 text-xs {a.enabled ? 'text-dida-text-faint' : 'text-dida-warn'}">
                 {#if !a.enabled}{t("detail.disabled")}
                 {:else if a.last_triggered_at}{dayTime((a.last_triggered_at))}
@@ -329,12 +332,12 @@
           {#each entries as x (x.key)}
             <li class="flex items-center gap-3 rounded-lg border border-dida-border bg-dida-panel-2 px-3 py-2">
               {#if x.t === "command"}
-                {@const w = who(x.source)}
+                {const w = $derived(who(x.source))}
                 <Tag tone="quiet" kind={SOURCE_KINDS.has(w.kind) ? w.kind : undefined}>{w.name}</Tag>
                 <span class="min-w-0 flex-1 truncate text-m">{x.command}</span>
               {:else}
                 <Tag tone={SEVERITY_TONE[x.severity] ?? "quiet"}>{kindLabel(x.kind)}</Tag>
-                <span class="min-w-0 flex-1 truncate text-m {x.message ? '' : 'text-dida-text-muted'}">
+                <span class="min-w-0 flex-1 truncate text-m" class:text-dida-text-muted={!x.message}>
                   {x.message || x.source}
                 </span>
               {/if}

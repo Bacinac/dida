@@ -24,7 +24,7 @@
   // Status page's job; that page is gone, its signals live in the header now).
   let apiOk = $state<boolean | null>(null);
   async function pingApi() {
-    try { apiOk = (await api.health()).ok === true; } catch { apiOk = false; }
+    try { apiOk = (await api.health()).ok; } catch { apiOk = false; }
   }
   // A page that has just opened is still connecting, and so is every healthy
   // start: the bus badge waits this long before it calls that a state. Once the
@@ -33,8 +33,8 @@
   let settled = $state(false);
   $effect(() => { if (conn === "live") settled = true; });
   onMount(() => {
-    pingApi();
-    const timer = setInterval(pingApi, 5000);
+    void pingApi();
+    const timer = setInterval(() => void pingApi(), 5000);
     const grace = setTimeout(() => (settled = true), CONNECT_GRACE_MS);
     return () => { clearInterval(timer); clearTimeout(grace); };
   });
@@ -59,7 +59,7 @@
        always-available action (identity/UserMenu stays on the right). -->
   <button
     type="button"
-    onclick={() => ui.toggleAssistant()}
+    onclick={() => { ui.toggleAssistant(); }}
     aria-label={t("nav.assistant")}
     title={t("nav.assistant")}
     aria-pressed={ui.assistantOpen}

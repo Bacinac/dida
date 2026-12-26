@@ -55,7 +55,7 @@
   <div class="space-y-1.5">
     {#each draft as p, i (i)}
       <div class="flex items-center gap-2">
-        <span class="size-3.5 shrink-0 rounded-full" style="background-color:{volumeColor(p.value)}" title="{p.value}%"></span>
+        <span class="size-3.5 shrink-0 rounded-full" style:background-color="{volumeColor(p.value)}" title="{p.value}%"></span>
         <div class="min-w-0 flex-1">
           <Input bind:value={p.label} placeholder={t("media.presetName")} label={t("media.presetName")} wide />
         </div>

@@ -1,9 +1,11 @@
 <script lang="ts">
   import "../app.css";
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
-  import { Button, Dialogs, Frame, Toasts, i18n, theme, type Section } from "#lib/kit/index.js";
+  import { resolve } from "$app/paths";
+  import type { ResolvedPathname } from "$app/types";
+  import { Button, Dialogs, Frame, Toasts, i18n, theme, type Section, follow } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import { devices } from "#lib/store.svelte.js";
@@ -23,12 +25,12 @@
   import { errMsg } from "#lib/errors.js";
   import { toasts } from "#lib/kit/index.js";
 
-  let { children } = $props();
+  let { children }: { children: Snippet } = $props();
 
   onMount(() => {
     theme.sync();
     i18n.init();
-    auth.load();
+    void auth.load();
     version.watch();
   });
 
@@ -37,7 +39,7 @@
   // on every language switch.
   $effect(() => {
     const tag = i18n.locale;
-    void nativeBridge()?.setLocale(tag).catch((e) => toasts.error(errMsg(e)));
+    void nativeBridge()?.setLocale(tag).catch((e: unknown) => { toasts.error(errMsg(e)); });
   });
 
   // Route guard, driven by auth state.
@@ -46,14 +48,14 @@
     const path = page.url.pathname;
     // /panel (wall display) and /onboard (phone setup) authenticate themselves
     // from a token in the URL, so never bounce them to /login.
-    if (!auth.user && path !== "/login" && path !== "/panel" && path !== "/onboard") { goto("/login"); return; }
-    if (auth.user && path === "/login") { goto("/"); return; }
+    if (!auth.user && path !== "/login" && path !== "/panel" && path !== "/onboard") { void goto(resolve("/login")); return; }
+    if (auth.user && path === "/login") { void goto(resolve("/")); return; }
     if (!auth.user || auth.isAdmin) return;
     // Keep regular users out of admin-only routes, and out of pages an admin has
     // hidden from them (allowed_pages). Bounce to the first page they can see.
-    if (ADMIN_ROUTES.some((r) => path === r || path.startsWith(r + "/"))) { goto(firstAllowedHref()); return; }
+    if (ADMIN_ROUTES.some((r) => path === r || path.startsWith(r + "/"))) { void goto(firstAllowedHref()); return; }
     const pg = pageForPath(path);
-    if (pg && !auth.canSee(pg)) goto(firstAllowedHref());
+    if (pg && !auth.canSee(pg)) void goto(firstAllowedHref());
   });
 
   // Load display-name translations for the active language, and re-apply them to
@@ -62,7 +64,7 @@
   // from the WS lifecycle below so switching language never reconnects the socket.
   $effect(() => {
     if (!auth.user) return;
-    void i18n.locale; // re-run on a language switch
+    follow(i18n.locale); // re-run on a language switch
     void (async () => {
       await translations.load();
       await devices.load();
@@ -70,13 +72,13 @@
   });
 
   $effect(() => {
-    if (auth.user) void nativeBridge()?.syncIdentity(String(auth.user.id), window.location.origin).catch((e) => toasts.error(errMsg(e)));
+    if (auth.user) void nativeBridge()?.syncIdentity(auth.user.id, window.location.origin).catch((e: unknown) => { toasts.error(errMsg(e)); });
   });
 
   // Run the live store only while authenticated; tear it down on logout.
   $effect(() => {
     if (auth.user) {
-      devices.load();
+      void devices.load();
       devices.start();
       geo.start(); // reports this device's location iff the user opted in
       void push.init(); // register the SW + reflect an existing push opt-in
@@ -105,7 +107,7 @@
   // are further gated per-user by `allowed_pages` (auth.canSee) — admin-managed
   // page visibility. An item with neither flag is always visible to anyone
   // logged in (e.g. the Settings container, media sub-pages).
-  type NavItem = { href: string; key: MessageKey; admin?: boolean; page?: string; children?: NavItem[]; active?: boolean };
+  interface NavItem { href: string; key: MessageKey; admin?: boolean; page?: string; children?: NavItem[]; active?: boolean }
   // Consumer pages come from the single source (CONSUMER_PAGES); the sidebar only
   // decides their GROUPING and interleaves the admin-only items. `navPage(key)`
   // pulls one consumer page's href + label from that source so nothing is re-typed.
@@ -124,11 +126,12 @@
       const vis = g.tabs.filter((tab) =>
         tab.admin ? auth.isAdmin : tab.page ? auth.canSee(tab.page) : true,
       );
-      if (!vis.length) return [];
+      const [first] = vis;
+      if (!first) return [];
       // The group's sidebar link is active on ANY of its tabs, not just the landing.
       const p = page.url.pathname;
       const active = g.tabs.some((tab) => p === tab.href || p.startsWith(tab.href + "/"));
-      return [{ href: vis[0].href, key: g.key, active }];
+      return [{ href: first.href, key: g.key, active }];
     }),
   );
   const navGroups = $derived<NavItem[][]>([
@@ -165,8 +168,8 @@
   // First page a restricted user may see, in canonical priority order — the
   // bounce target when they hit a hidden or admin route. Overlay pages are skipped:
   // there is nowhere to send someone whose only permitted surface is a drawer.
-  function firstAllowedHref(): string {
-    return CONSUMER_PAGES.find((p) => p.href && auth.canSee(p.key))?.href ?? "/account";
+  function firstAllowedHref(): ResolvedPathname {
+    return CONSUMER_PAGES.find((p) => p.href && auth.canSee(p.key))?.href ?? resolve("/account");
   }
 
   // A nav item is visible when it clears both gates it declares.
@@ -189,7 +192,7 @@
   // A page is named by the word of the link that leads to it, so the two cannot
   // drift apart; the pages no link names are named here. Longest first, so a
   // tab is not taken for the section it sits under.
-  type PageWord = { href: string; key: MessageKey };
+  interface PageWord { href: string; key: MessageKey }
   const PAGE_WORDS = ([
     ...SETTINGS_GROUPS.flatMap((g) => g.tabs),
     ...CONSUMER_PAGES.flatMap((p) => (p.href ? [{ href: p.href, key: p.nav }] : [])),
@@ -220,11 +223,14 @@
     children: i.children?.map(toSection),
   });
   const sections = $derived(visibleGroups.map((g) => g.map(toSection)));
-  const tabs = PHONE_TAB_ORDER.map((k) => byKey.get(k)?.href).filter((h): h is string => !!h);
+  const tabs = PHONE_TAB_ORDER.flatMap((k) => {
+    const href = byKey.get(k)?.href;
+    return href ? [href] : [];
+  });
 
   async function logout() {
     await auth.logout();
-    goto("/login", { replace: true });
+    void goto(resolve("/login"), { replace: true });
   }
 
   // The wall panel (/panel), phone onboarding (/onboard) and /login render bare —
@@ -249,8 +255,8 @@
     account={{
       name: auth.user?.username ?? "",
       role: auth.user?.role ? t(`role.${auth.user.role}` as MessageKey) : undefined,
-      href: "/account",
-      onlogout: logout,
+      href: resolve("/account"),
+      onlogout: () => void logout(),
     }}
     {help}
     title={article ? undefined : (pageName ?? undefined)}

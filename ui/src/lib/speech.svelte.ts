@@ -74,7 +74,7 @@ class Speech {
   /** hr -> en -> hr. Two languages, so a toggle beats a menu. */
   nextLang(): string {
     const codes = Object.keys(TAGS);
-    return codes[(codes.indexOf(this.lang) + 1) % codes.length];
+    return codes[(codes.indexOf(this.lang) + 1) % codes.length] ?? this.lang;
   }
 
   get available(): boolean {
@@ -88,7 +88,7 @@ class Speech {
     const rec = new Ctor();
     // The bare "hr" is accepted but recognises poorly; the region tag is what
     // selects the Croatian acoustic model.
-    rec.lang = TAGS[this.lang];
+    rec.lang = TAGS[this.lang] ?? this.lang;
     rec.continuous = false;
     rec.interimResults = false;
     rec.onresult = (e) => {

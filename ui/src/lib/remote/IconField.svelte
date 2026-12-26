@@ -14,7 +14,7 @@
 
 <Button size="small" label={t("remote.keys.iconName")} title={value || t("remote.keys.iconName")} onclick={() => (open = true)}>
   {#if image}
-    <img src={`data:image/png;base64,${image}`} alt="" class="size-5 rounded bg-white p-px" />
+    <img src="data:image/png;base64,{image}" alt="" class="size-5 rounded bg-white p-px" />
   {:else}
     <span class="max-w-24 truncate">{value || t("remote.keys.iconName")}</span>
   {/if}

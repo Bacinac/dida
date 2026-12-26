@@ -6,6 +6,7 @@
   import { clock } from "#lib/clock.svelte.js";
   import { tr } from "#lib/translations.svelte.js";
   import { errMsg } from "#lib/errors.js";
+  import { parsedRecord } from "#lib/json.js";
   import { Button, Dialog, Input, Select, Tag, Toggle, formatNumber } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import LiveVideo from "#lib/LiveVideo.svelte";
@@ -45,13 +46,9 @@
   // authenticated NVR (Frigate) the browser can't reach, so an <img> at them just
   // shows a black box. Same proxy the camera wall uses.
   const cam = $derived.by(() => {
-    if (meta.control !== "camera" || typeof cs.value !== "string") return null;
-    try {
-      const d = JSON.parse(cs.value);
-      return d && typeof d.snapshot === "string" ? d : null;
-    } catch {
-      return null;
-    }
+    if (meta.control !== "camera") return null;
+    const d = parsedRecord(cs.value);
+    return d && typeof d.snapshot === "string" ? { stream: typeof d.stream === "string" ? d.stream : "" } : null;
   });
   const camSnap = $derived(`/api/camera/${encodeURIComponent(entityId)}/snapshot?w=480`);
   let camLive = $state(false);
@@ -63,7 +60,7 @@
     return tr !== key ? tr : c.trim();
   };
   const objectClass = $derived(
-    capability === "object_class" && typeof cs.value === "string" ? trClass(cs.value) : String(cs.value ?? ""),
+    capability === "object_class" && typeof cs.value === "string" ? trClass(cs.value) : String(cs.value),
   );
 
   // Localised identity-presence value (absent/body/face → Croatian).
@@ -73,7 +70,7 @@
     return tr !== key ? tr : v.trim();
   };
   const identityPresence = $derived(
-    capability === "identity_presence" && typeof cs.value === "string" ? trIdentity(cs.value) : String(cs.value ?? ""),
+    capability === "identity_presence" && typeof cs.value === "string" ? trIdentity(cs.value) : String(cs.value),
   );
   // "since 16:19 · 42 min" under a present person — the same footnote shape a
   // parked vehicle carries, from the same helpers, so the two read alike.
@@ -116,7 +113,7 @@
   // A scene region's state is BABA's own word (present / open / …), localised like any
   // adapter descriptor and worn as a badge — the same shape a binary state gets, in
   // the amber the plan marker and the camera wall already use for a live region.
-  const sceneState = $derived(capability === "scene_state" ? String(cs.value ?? "") : "");
+  const sceneState = $derived(capability === "scene_state" ? String(cs.value) : "");
   const sceneOn = $derived(sceneState !== "" && sceneLit(sceneState));
   let busy = $state(false);
   let err = $state<string | null>(null);
@@ -147,8 +144,8 @@
 
   function toggle() {
     const on = cs.value === true;
-    if (capability === "lock") send(on ? "unlock" : "lock");
-    else send(on ? "turn_off" : "turn_on");
+    if (capability === "lock") void send(on ? "unlock" : "lock");
+    else void send(on ? "turn_off" : "turn_on");
   }
 
   // Live colour while dragging the picker: update the state optimistically (so the
@@ -161,10 +158,13 @@
     cs.value = v; // optimistic — swatch + FloorMarker glow reflect it instantly
     colorLatest = v;
     if (colorTimer) return;
-    void api.sendCommand({ entity_id: entityId, capability, command: "set_color", args: { value: v } }).catch(() => {});
+    // One colour of a drag that did not get through is not worth a message: the next follows.
+    const stream = (value: string) =>
+      void api.sendCommand({ entity_id: entityId, capability, command: "set_color", args: { value } }).catch(() => undefined);
+    stream(v);
     colorTimer = setTimeout(() => {
       colorTimer = null;
-      if (colorLatest !== v) void api.sendCommand({ entity_id: entityId, capability, command: "set_color", args: { value: colorLatest } }).catch(() => {});
+      if (colorLatest !== v) stream(colorLatest);
     }, 120);
   }
   onDestroy(() => {
@@ -173,7 +173,7 @@
 
   function commitSlider() {
     dragging = false;
-    if (meta.cmd) send(meta.cmd, { value: local });
+    if (meta.cmd) void send(meta.cmd, { value: local });
   }
 
   // Number input: clamp to the device range before sending, so an out-of-range
@@ -185,7 +185,7 @@
     if (lo != null) v = Math.max(lo, v);
     if (hi != null) v = Math.min(hi, v);
     typed = v;
-    send(meta.cmd, { value: v });
+    void send(meta.cmd, { value: v });
   }
 
   const on = $derived(cs.value === true);
@@ -201,7 +201,7 @@
     {#if !compact && !(meta.control === "press" && name)}<span class="text-s font-medium text-dida-text-muted">{label}</span>{/if}
 
     {#if meta.control === "toggle"}
-      <Toggle checked={on} onclick={toggle} disabled={busy || readOnly} label={label} />
+      <Toggle checked={on} onclick={toggle} disabled={busy || readOnly} {label} />
 
     {:else if meta.control === "camera"}
       {#if cam}
@@ -209,8 +209,7 @@
              a list is open); click opens the live stream. Both go through DIDA's
              proxy, gated by DIDA login — pixels ride our tunnel. -->
         <button type="button" onclick={() => (camLive = true)}
-           class="group relative block shrink-0 overflow-hidden rounded border border-dida-border bg-black
-                  {compact ? '' : 'w-full'}" title={cam.stream}>
+           class="group relative block shrink-0 overflow-hidden rounded border border-dida-border bg-black" class:w-full={!compact} title={cam.stream}>
           <img src={camSnap} alt={cam.stream} loading="lazy"
                class="object-cover {compact ? 'h-11 w-20' : 'aspect-video w-full'}" />
           <span class="pointer-events-none absolute bottom-1 right-1 rounded bg-black/60 px-1 text-2xs
@@ -218,7 +217,7 @@
         </button>
         {#if camLive}
           <Dialog {label} size="wide" onclose={() => (camLive = false)}>
-            <LiveVideo entityId={entityId} alt={label} class="aspect-video w-full rounded" />
+            <LiveVideo {entityId} alt={label} class="aspect-video w-full rounded" />
           </Dialog>
         {/if}
       {:else}
@@ -235,7 +234,7 @@
              never reads as a recognised vehicle, but present, so the previous
              car's memory cannot stand in for whatever is parked now. -->
         <span class="flex min-w-0 flex-col items-end gap-0.5 text-right">
-          <span class="min-w-0 truncate text-m {parked.name ? '' : 'text-dida-text-muted'}">
+          <span class="min-w-0 truncate text-m" class:text-dida-text-muted={!parked.name}>
             {parked.name || t("cap.parkedVehicle.unknown")}
           </span>
           {#if parkedNote}<span class="text-s tabular-nums text-dida-text-faint">{parkedNote}</span>{/if}
@@ -285,7 +284,7 @@
       <input
         type="color"
         value={typeof cs.value === "string" && /^#[0-9a-fA-F]{6}$/.test(cs.value) ? cs.value : "#ffffff"}
-        oninput={(e) => liveColor(e.currentTarget.value)}
+        oninput={(e) => { liveColor(e.currentTarget.value); }}
         onchange={(e) => send("set_color", { value: e.currentTarget.value })}
         disabled={readOnly}
         aria-label={label}
@@ -313,7 +312,7 @@
 
     {:else if meta.control === "time"}
       <Input type="time" value={hhmm} {label} disabled={busy || readOnly}
-        onchange={(v) => { const [h, m] = v.split(":").map(Number); if (Number.isFinite(h) && Number.isFinite(m)) send("set_time", { value: h * 60 + m }); }} />
+        onchange={(v) => { const [h = NaN, m = NaN] = v.split(":").map(Number); if (Number.isFinite(h) && Number.isFinite(m)) void send("set_time", { value: h * 60 + m }); }} />
 
     {:else if meta.control === "press"}
       <!-- A named press (a laser's Auto/Music mode) labels the button itself → a clean
@@ -335,7 +334,7 @@
       type="range"
       min={lo}
       max={hi}
-      step={step}
+      {step}
       bind:value={local}
       oninput={() => (dragging = true)}
       onchange={commitSlider}

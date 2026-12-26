@@ -23,7 +23,7 @@
   let console_ = $state("");
   let token = $state("");
   onMount(async () => {
-    try { console_ = (await api.getSettings())?.zigbee_console_url ?? ""; } catch (e) { toasts.error(errMsg(e)); }
+    try { console_ = (await api.getSettings()).zigbee_console_url; } catch (e) { toasts.error(errMsg(e)); }
   });
   // Shown as well as copied: the clipboard is unavailable over plain http,
   // which is how the console is opened.
@@ -44,7 +44,7 @@
 </script>
 
 <Row name={t("runtime.svc.zigbee")} bind:open
-  menu={profile.enabled ? [{ label: t("runtime.stop"), danger: true, disabled: busy, onpick: () => onrun(false) }] : []}>
+  menu={profile.enabled ? [{ label: t("runtime.stop"), danger: true, disabled: busy, onpick: () => { onrun(false); } }] : []}>
   {#snippet state()}
     {#if !profile.enabled}
       <State is="off">{t("runtime.off")}</State>
@@ -54,7 +54,7 @@
   {/snippet}
   {#snippet value()}
     {#if !profile.enabled}
-      <Button size="small" onclick={() => onrun(true)} disabled={busy}>{busy ? t("runtime.starting") : t("runtime.start")}</Button>
+      <Button size="small" onclick={() => { onrun(true); }} disabled={busy}>{busy ? t("runtime.starting") : t("runtime.start")}</Button>
     {/if}
   {/snippet}
   {#if profile.enabled}

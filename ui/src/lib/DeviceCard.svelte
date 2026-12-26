@@ -9,7 +9,7 @@
   import ClimateCard from "#lib/ClimateCard.svelte";
   import Remote from "#lib/Remote.svelte";
   import Sparkline from "#lib/Sparkline.svelte";
-  import { adapterLabel, capRank, capLabel, capMeta, isActuator, deviceType, formatValue, DEVICE_TYPES, OPTION_CAPS, typeLabel, type DeviceType } from "#lib/capabilities.js";
+  import { adapterLabel, capRank, capLabel, capMeta, isActuator, deviceType, formatValue, numberRange, DEVICE_TYPES, OPTION_CAPS, typeLabel, type DeviceType } from "#lib/capabilities.js";
   import { isMediaPlayer, MEDIA_CAPS } from "#lib/media.js";
   import { isRemote, remoteButtonIds } from "#lib/remote.js";
   import { isClimate, CLIMATE_CAPS } from "#lib/climate.js";
@@ -19,6 +19,7 @@
   import { areaExempt } from "#lib/devices.js";
   import { auth } from "#lib/auth.svelte.js";
   import type { Area } from "#lib/api.js";
+  import { parsedList } from "#lib/json.js";
 
   let { members, name, deviceKey, areas = [], onassign, ondetail, spark, type: unitType }: {
     members: Device[];
@@ -50,12 +51,12 @@
     const out: Field[] = [];
     for (const m of members) {
       if (remoteBtnIds.has(m.entityId)) continue; // a remote key → shown in the Remote hero
-      for (const cap of Object.keys(m.caps)) {
+      for (const [cap, cs] of Object.entries(m.caps)) {
         if (META_CAPS.has(cap)) continue;
         if (m.hiddenCaps.includes(cap)) continue; // user hid this capability
         if (m === climateMember && CLIMATE_CAPS.has(cap)) continue;
         if (m === mediaMember && MEDIA_CAPS.has(cap)) continue;
-        out.push({ entity: m, cap, cs: m.caps[cap] });
+        out.push({ entity: m, cap, cs });
       }
     }
     return out;
@@ -119,14 +120,7 @@
   // Selectable values / device range for an actuator field, from the *_options
   // metadata published on that same entity.
   function jsonList(entity: Device, cap: string): string[] {
-    const v = entity.caps[cap]?.value;
-    if (typeof v !== "string") return [];
-    try {
-      const a = JSON.parse(v);
-      return Array.isArray(a) ? a.map(String) : [];
-    } catch {
-      return [];
-    }
+    return parsedList(entity.caps[cap]?.value).map(String);
   }
   function optionsFor(f: Field): string[] {
     if (f.cap === "enum") return jsonList(f.entity, "enum_options");
@@ -135,10 +129,7 @@
     return [];
   }
   function rangeFor(f: Field): { min?: number; max?: number; step?: number } | undefined {
-    if (f.cap !== "number") return undefined;
-    const v = f.entity.caps["number_options"]?.value;
-    if (typeof v !== "string") return undefined;
-    try { const o = JSON.parse(v); return { min: o.min, max: o.max, step: o.step }; } catch { return undefined; }
+    return f.cap === "number" ? numberRange(f.entity.caps.number_options?.value) : undefined;
   }
   function unitOf(f: Field): string {
     return f.cs.unit ?? capMeta(f.cap).unit ?? "";
@@ -183,7 +174,7 @@
         onchange={(v) => devices.setDeviceType(deviceKey, v)} />
       {#if !roomExempt}
         <Select id="device-room-{deviceKey}" value={String(areaId ?? "")} options={roomOptions} none={t("adapters.noRoom")}
-          onchange={(v) => assignAll(v ? Number(v) : null)} />
+          onchange={(v) => { assignAll(v ? Number(v) : null); }} />
       {/if}
     {/if}
     {#if spark && spark.length > 1}<Sparkline values={spark} />{/if}
@@ -206,7 +197,7 @@
           options={optionsFor(f)}
           range={rangeFor(f)}
           sinceIso={f.cap === "identity_presence"
-            ? String(f.entity.caps["identity_since"]?.value ?? "")
+            ? String(f.entity.caps.identity_since?.value ?? "")
             : undefined}
         />
       {/each}
@@ -218,7 +209,7 @@
       {#each metrics as f (f.entity.entityId + f.cap)}
         <Row name={facetLabel(f.entity, f.cap)}>
           {#snippet value()}
-            <Button tone="quiet" size="small" label={`${t("detail.title")}: ${facetLabel(f.entity, f.cap)}`}
+            <Button tone="quiet" size="small" label="{t('detail.title')}: {facetLabel(f.entity, f.cap)}"
               onclick={() => ondetail?.(f.entity.entityId)}
             ><span class="tabular-nums">{typeof f.cs.value === "number" ? formatValue(f.cap, f.cs.value) : f.cs.value}{unitOf(f)}</span></Button>
           {/snippet}

@@ -22,7 +22,7 @@
   };
 
   // Origin host a route points at (http://192.0.2.30:8686 → 192.0.2.30) — the grouping key.
-  const serviceHost = (svc: string): string => svc.match(/^[a-z0-9+.-]+:\/\/([^:/]+)/i)?.[1] ?? "";
+  const serviceHost = (svc: string): string => (/^[a-z0-9+.-]+:\/\/([^:/]+)/i.exec(svc))?.[1] ?? "";
   const hostKey = (h: string): [number, number[], string] => {
     const p = h.split(".");
     return p.length === 4 && p.every((x) => /^\d+$/.test(x)) ? [0, p.map(Number), ""] : [1, [], h.toLowerCase()];
@@ -222,7 +222,7 @@
       </div>
       <div class="mt-3 flex flex-wrap items-center gap-4">
         <label class="tap flex items-center gap-2 text-m text-dida-text-muted">
-          <Toggle size="small" checked={hasOpt(add, "nochunk")} onclick={() => toggleOpt(add, "nochunk")} label={t("cf.chunked")} />
+          <Toggle size="small" checked={hasOpt(add, "nochunk")} onclick={() => { toggleOpt(add, "nochunk"); }} label={t("cf.chunked")} />
           {t("cf.chunked")}
         </label>
         <Button tone="primary" size="small" onclick={addRoute} disabled={!canAdd || busy}>+ {t("cf.add")}</Button>
@@ -230,9 +230,9 @@
     </Card>
   </Section>
 
-  <Section title={`${t("cf.source")} · ${source || "—"}`}>
+  <Section title="{t("cf.source")} · {source || "—"}">
     <Card>
-      {#if apply && apply.ok === false}
+      {#if apply?.ok === false}
         <Notice tone="warn">{t("cf.applyFailed")}: {apply.error}</Notice>
       {/if}
       <div class="mb-3"><Input type="search" bind:value={q} placeholder="{t('cf.hostname')} / {t('cf.service')}" label="{t('cf.hostname')} / {t('cf.service')}" wide /></div>
@@ -253,7 +253,7 @@
                 </div>
                 <div class="flex flex-wrap items-center gap-4">
                   <label class="tap flex items-center gap-2 text-m text-dida-text-muted">
-                    <Toggle size="small" checked={hasOpt(draft, "nochunk")} onclick={() => toggleOpt(draft, "nochunk")} label={t("cf.chunked")} />
+                    <Toggle size="small" checked={hasOpt(draft, "nochunk")} onclick={() => { toggleOpt(draft, "nochunk"); }} label={t("cf.chunked")} />
                     {t("cf.chunked")}
                   </label>
                   <div class="ml-auto flex items-center gap-1.5">
@@ -272,7 +272,7 @@
                   </p>
                 </div>
                 <div class="flex shrink-0 items-center gap-1.5">
-                  <Button size="small" onclick={() => startEdit(r)}>{t("cf.edit")}</Button>
+                  <Button size="small" onclick={() => { startEdit(r); }}>{t("cf.edit")}</Button>
                   <Button size="small" onclick={() => removeRoute(r)}>{t("cf.remove")}</Button>
                 </div>
               </div>

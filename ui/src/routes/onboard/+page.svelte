@@ -13,8 +13,10 @@
   //    was consumed by THIS browser session), PWA + OwnTracks as fallbacks;
   //  * iPhone: PWA + OwnTracks one-tap import (no companion app on iOS).
   import { onMount } from "svelte";
+  import { on } from "svelte/events";
   import { Button, formatNumber } from "#lib/kit/index.js";
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { auth } from "#lib/auth.svelte.js";
   import { api } from "#lib/api.js";
   import { t } from "#lib/i18n/index.js";
@@ -71,9 +73,8 @@
       await readNative();
       ready = true;
     };
-    setup();
-    window.addEventListener("dida-native-status", readNative);
-    return () => window.removeEventListener("dida-native-status", readNative);
+    void setup();
+    return on(window, "dida-native-status", () => void readNative());
   });
 
   /** THE one setup button — deterministic by construction: an intent:// forces
@@ -114,12 +115,12 @@
         {#if bridge}
           <!-- In the app: however it was opened (installer's "Open", the icon),
                ONE button recovers the flow — scan the same setup QR right here. -->
-          <div class="grid"><Button tone="primary" onclick={() => bridge?.scanQr().catch((e) => toasts.error(errMsg(e)))}>{t("onboard.scanQr")}</Button></div>
+          <div class="grid"><Button tone="primary" onclick={() => bridge.scanQr().catch((e: unknown) => { toasts.error(errMsg(e)); })}>{t("onboard.scanQr")}</Button></div>
           <div class="h-2"></div>
         {/if}
         <!-- Manual escape hatch: inside the companion app there is no address bar,
              so a signed-out /onboard must not be a dead end — login loops back here. -->
-        <div class="grid"><Button onclick={() => goto("/login?next=/onboard")}>
+        <div class="grid"><Button onclick={() => goto(resolve("/login?next=/onboard"))}>
           {t("login.title")}
         </Button></div>
       </div>
@@ -146,7 +147,7 @@
             </ul>
           {/if}
           {#if !(nativeActive && native?.backgroundLocation)}
-            <div class="grid"><Button tone="primary" onclick={() => bridge.startLocationSetup().catch((e) => toasts.error(errMsg(e)))}>{t("onboard.nativeStart")}</Button></div>
+            <div class="grid"><Button tone="primary" onclick={() => bridge.startLocationSetup().catch((e: unknown) => { toasts.error(errMsg(e)); })}>{t("onboard.nativeStart")}</Button></div>
           {/if}
           <!-- Which build is actually installed — kills the "is this the old
                APK?" question over the phone in one glance. -->
@@ -157,7 +158,7 @@
 
         <section class="rounded-xl border border-dida-border bg-dida-panel p-4">
           <p class="mb-1 font-medium">{t("onboard.openTitle")}</p>
-          <div class="grid"><Button tone="primary" onclick={() => goto("/")}>{t("onboard.enter")}</Button></div>
+          <div class="grid"><Button tone="primary" onclick={() => goto(resolve("/"))}>{t("onboard.enter")}</Button></div>
         </section>
       {:else if isAndroid}
         <!-- Android browser: ONE guided button, nothing else. Not installed →
@@ -181,14 +182,14 @@
         <section class="rounded-xl border border-dida-border bg-dida-panel p-4">
           <p class="mb-1 font-medium">{t("onboard.openTitle")}</p>
           <p class="mb-3 text-m text-dida-text-muted">{t("onboard.pwaHint")}</p>
-          <div class="grid"><Button tone="primary" onclick={() => goto("/")}>{t("onboard.enter")}</Button></div>
+          <div class="grid"><Button tone="primary" onclick={() => goto(resolve("/"))}>{t("onboard.enter")}</Button></div>
         </section>
 
         <section class="rounded-xl border border-dida-border bg-dida-panel p-4">
           <p class="mb-1 font-medium">{t("onboard.locTitle")}</p>
           <p class="mb-3 text-m text-dida-text-muted">{t("onboard.locHint")}</p>
           {#if importUrl && locReachable}
-            <a href={APPSTORE} target="_blank" rel="noopener"
+            <a href={APPSTORE} target="_blank" rel="noopener noreferrer"
               class="tap mb-2 block rounded-lg border border-dida-border px-3 py-2 text-center text-m text-dida-text-muted hover:bg-dida-panel-2">OwnTracks (App Store)</a>
             <div class="grid"><Button onclick={() => { if (importUrl) window.location.href = importUrl; }}>
               {t("onboard.locImport")}

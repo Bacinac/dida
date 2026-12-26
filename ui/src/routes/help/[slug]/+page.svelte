@@ -13,7 +13,7 @@
   {#snippet after(article)}
     {#if auth.canSee("assistant") && auth.user?.assistant}
       <div>
-        <Button onclick={() => ui.askAssistant(t("assistant.articleQuestion", { topic: article.title[i18n.locale] }))}>
+        <Button onclick={() => { ui.askAssistant(t("assistant.articleQuestion", { topic: article.title[i18n.locale] })); }}>
           {t("assistant.askArticle")}
         </Button>
       </div>

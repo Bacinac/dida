@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { need } from "#lib/need.js";
 
-const api = { askAssistant: vi.fn() };
-const speech = {
-  listening: false, stop: vi.fn(), silence: vi.fn(), say: vi.fn(), start: vi.fn(),
+const api = {
+  askAssistant: vi.fn<(message: string, history: unknown[], onTool: (name: string) => void, signal: AbortSignal) => Promise<unknown>>(),
 };
+const speech = {
+  listening: false, stop: vi.fn(), silence: vi.fn(), say: vi.fn(),
+  start: vi.fn<(onText: (text: string) => void, onError: (code: string) => void) => void>(),
+};
+const asked = () => need(api.askAssistant.mock.calls[0], "the call to the assistant");
 vi.mock("#lib/api.js", () => ({ api, Unauthorized: class Unauthorized extends Error {} }));
 vi.mock("#lib/speech.svelte.js", () => ({ speech }));
 
@@ -88,7 +93,7 @@ describe("assistant identity boundary", () => {
     const old = deferred<{ reply: string; actions: [] }>();
     api.askAssistant.mockReturnValueOnce(old.promise);
     const turnA = assistant.send("A private question", true);
-    const [, , phaseA, signalA] = api.askAssistant.mock.calls[0];
+    const [, , phaseA, signalA] = asked();
     ui.assistantOpen = true;
     auth.user = USER_B as never;
     expect(signalA.aborted).toBe(true);
@@ -125,7 +130,7 @@ describe("assistant identity boundary", () => {
   it("discards pending speech recognition from the previous account", () => {
     auth.user = USER_A as never;
     assistant.talk();
-    const [onText, onError] = speech.start.mock.calls[0];
+    const [onText, onError] = need(speech.start.mock.calls[0], "the start of listening");
     auth.user = USER_B as never;
     onText("A spoken question");
     onError("A private error");
@@ -139,7 +144,7 @@ describe("assistant identity boundary", () => {
     const old = deferred<{ reply: string; actions: [] }>();
     api.askAssistant.mockReturnValueOnce(old.promise);
     const turn = assistant.send("old question");
-    const signal = api.askAssistant.mock.calls[0][3];
+    const signal = asked()[3];
     assistant.clear();
     expect(signal.aborted).toBe(true);
     old.resolve({ reply: "old answer", actions: [] });

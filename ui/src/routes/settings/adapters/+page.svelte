@@ -54,8 +54,9 @@
       cfgs = await api.listAdapters();
       const f: Record<string, Record<string, string>> = {};
       for (const c of cfgs) {
-        f[c.adapter] = {};
-        for (const fld of c.fields) if (fld.type !== "records") f[c.adapter][fld.key] = fld.secret ? "" : fld.value;
+        const values: Record<string, string> = {};
+        for (const fld of c.fields) if (fld.type !== "records") values[fld.key] = fld.secret ? "" : fld.value;
+        f[c.adapter] = values;
       }
       form = f;
       saved = structuredClone(f);
@@ -68,12 +69,16 @@
   const dirty = (c: AdapterCfg) => settingsOf(c).some((f) => form[c.adapter]?.[f.key] !== saved[c.adapter]?.[f.key]);
   async function save(c: AdapterCfg): Promise<boolean> {
     try {
-      await api.updateAdapterConfig(c.adapter, Object.fromEntries(settingsOf(c).map((f) => [f.key, form[c.adapter][f.key]])));
+      const values = form[c.adapter] ?? {};
+      await api.updateAdapterConfig(c.adapter, Object.fromEntries(settingsOf(c).flatMap((f): [string, string][] => {
+        const v = values[f.key];
+        return v === undefined ? [] : [[f.key, v]];
+      })));
       await load();
       if (c.adapter === "smartthings") void loadSt();
       // the adapter reconnects on its own poll; catch where it lands
-      setTimeout(refreshStatuses, 2500);
-      setTimeout(refreshStatuses, 7000);
+      setTimeout(() => void refreshStatuses(), 2500);
+      setTimeout(() => void refreshStatuses(), 7000);
       return true;
     } catch (e) {
       toasts.error(errMsg(e));
@@ -94,8 +99,8 @@
   let expandedKey = $state<string | null>(null);
   $effect(() => {
     if (expandedKey === null) return;
-    const id = setInterval(refreshStatuses, 8000);
-    return () => clearInterval(id);
+    const id = setInterval(() => void refreshStatuses(), 8000);
+    return () => { clearInterval(id); };
   });
   const toggle = (key: string) => (open: boolean) => (expandedKey = open ? key : null);
 
@@ -157,7 +162,7 @@
   async function loadSt() {
     try {
       st = await api.smartthingsStatus();
-      stLocations = st?.connected ? (await api.smartthingsLocations()).locations : [];
+      stLocations = st.connected ? (await api.smartthingsLocations()).locations : [];
     } catch {
       st = null;
     }
@@ -211,7 +216,8 @@
   async function loadRuntime() {
     try { runtime = await api.adapterRuntime(); } catch { runtime = null; }
   }
-  const profileOf = (name: string) => runtime?.profiles?.[name] ?? null;
+  const profileOf = (name: string) => runtime?.profiles[name] ?? null;
+  const zigbee = $derived(profileOf("zigbee"));
   // No profile is always on (astro, notify, announce and the core services).
   const isOff = (name: string) => profileOf(name)?.enabled === false;
   async function run(profile: string, enabled: boolean) {
@@ -245,9 +251,9 @@
   }
 
   onMount(() => {
-    load();
-    loadRuntime();
-    loadSt();
+    void load();
+    void loadRuntime();
+    void loadSt();
     // the OAuth callbacks come back here with ?<adapter>=connected|error
     const q = new URLSearchParams(window.location.search);
     const words = {
@@ -264,7 +270,7 @@
       else toasts.error(`${words[adapter].err}${reason ? ` (${reason})` : ""}`);
       expandedKey = adapter;
       history.replaceState(null, "", window.location.pathname);
-      if (adapter === "smartthings") setTimeout(loadSt, 1500);
+      if (adapter === "smartthings") setTimeout(() => void loadSt(), 1500);
     }
   });
 
@@ -292,19 +298,22 @@
   const services = $derived(
     serviceNames.filter((name) => matches(svcLabel(name), name))
       .sort((a, b) => svcLabel(a).localeCompare(svcLabel(b), "hr", { sensitivity: "base" }))
-      .map((name) => [name, runtime!.profiles[name]] as const),
+      .flatMap((name) => {
+        const p = profileOf(name);
+        return p ? [[name, p] as const] : [];
+      }),
   );
   const total = $derived(cfgs.length + serviceNames.length);
   const visible = $derived(groups.reduce((n, g) => n + g.cfgs.length, 0) + services.length);
 
   function menuOf(c: AdapterCfg): MenuItem[] {
     const m: MenuItem[] = [];
-    if (c.discoverable) m.push({ label: t("adapters.rescan"), disabled: scanning !== null, onpick: () => rescan(c.adapter) });
-    if (profileOf(c.adapter)) m.push({ label: t("runtime.stop"), danger: true, disabled: switching !== null, onpick: () => run(c.adapter, false) });
+    if (c.discoverable) m.push({ label: t("adapters.rescan"), disabled: scanning !== null, onpick: () => void rescan(c.adapter) });
+    if (profileOf(c.adapter)) m.push({ label: t("runtime.stop"), danger: true, disabled: switching !== null, onpick: () => void run(c.adapter, false) });
     return m;
   }
   const svcMenu = (name: string, enabled: boolean): MenuItem[] =>
-    enabled ? [{ label: t("runtime.stop"), danger: true, disabled: switching !== null, onpick: () => run(name, false) }] : [];
+    enabled ? [{ label: t("runtime.stop"), danger: true, disabled: switching !== null, onpick: () => void run(name, false) }] : [];
   // Adapters whose devices are drawn by their own panel, with what only they add.
   const OWN_ROWS = new Set(["announce", "tuya"]);
   let openDevice = $state<string | null>(null);
@@ -334,9 +343,9 @@
 {/snippet}
 
 {#snippet adapterInside(c: AdapterCfg)}
-  {@const own = adapterDevices(c.adapter)}
-  {@const settings = settingsOf(c)}
-  {@const records = recordsOf(c)}
+  {const own = $derived(adapterDevices(c.adapter))}
+  {const settings = $derived(settingsOf(c))}
+  {const records = $derived(recordsOf(c))}
   <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-s text-dida-text-faint">
     <span class="font-mono">{c.adapter}</span>
     {#if own.length}<span>{countOf(c.adapter, own.length)}</span>{/if}
@@ -346,9 +355,9 @@
     </OpenForm>
     {#if settings.length}
       <OpenForm label={t("adapters.settings")} size="small" dirty={dirty(c)} onsave={() => save(c)}
-        oncancel={() => (form[c.adapter] = structuredClone(saved[c.adapter]))}>
+        oncancel={() => (form[c.adapter] = { ...saved[c.adapter] })}>
         <div class="@container w-full">
-          <AdapterFields adapter={c.adapter} fields={settings} bind:values={form[c.adapter]} choices={choicesOf(c)} />
+          <AdapterFields adapter={c.adapter} fields={settings} bind:values={() => form[c.adapter] ?? {}, (v) => (form[c.adapter] = v)} choices={choicesOf(c)} />
         </div>
       </OpenForm>
     {/if}
@@ -359,19 +368,20 @@
       {:else}
         <Button size="small" onclick={stConnect} disabled={stBusy || !st?.configured}
           title={st?.configured ? "" : t("smartthings.fillFirst")}>{t("smartthings.connect")}</Button>
-        <a href={ST_GUIDE} target="_blank" rel="noreferrer" class="text-dida-accent hover:underline">{t("smartthings.setupGuide")}</a>
+        <a href={ST_GUIDE} target="_blank" rel="noopener noreferrer" class="text-dida-accent hover:underline">{t("smartthings.setupGuide")}</a>
       {/if}
     {/if}
   </div>
   {#if found[c.adapter]?.length}
+    {const pending = $derived(found[c.adapter] ?? [])}
     <div class="flex flex-col">
       <div class="flex items-center justify-between gap-2">
         <State is="active">{t("discover.pending")}</State>
-        {#if found[c.adapter].length > 1}
+        {#if pending.length > 1}
           <Button tone="primary" size="small" onclick={() => addAll(c.adapter)} disabled={adding !== null}>{t("discover.addAll")}</Button>
         {/if}
       </div>
-      {#each found[c.adapter] as d (d.label)}
+      {#each pending as d (d.label)}
         <Row name={d.label}>
           {#snippet value()}
             <Button tone="primary" size="small" onclick={() => add(c.adapter, d)} disabled={adding === c.adapter + d.label}>{t("discover.add")}</Button>
@@ -385,8 +395,8 @@
   {#if c.adapter === "tuya"}<TuyaPanel />{/if}
   {#if c.adapter === "homekit"}<HomekitPairing />{/if}
   {#if c.adapter === "androidtv"}<AndroidTvPanel apps={c.fields.find((f) => f.key === "apps")?.value ?? ""} onsaved={load} />{/if}
-  {#if c.adapter === "mqtt" && profileOf("zigbee")}
-    <ZigbeeBridge profile={profileOf("zigbee")!} busy={switching !== null} onrun={(on) => run("zigbee", on)} />
+  {#if c.adapter === "mqtt" && zigbee}
+    <ZigbeeBridge profile={zigbee} busy={switching !== null} onrun={(on) => run("zigbee", on)} />
   {/if}
   {#if records && c.adapter === "esphome"}
     <EsphomeNodes field={records} onchange={refreshStatuses} />

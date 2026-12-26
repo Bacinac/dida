@@ -5,6 +5,7 @@
   // thing this page writes. Rooms are not "added": a room with a thermostatic valve
   // in it IS a heated room, and the server says which those are.
   import { onMount } from "svelte";
+  import { resolve } from "$app/paths";
   import { api, type HeatingSettings, type HeatingView } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
   import { errMsg } from "#lib/errors.js";
@@ -51,14 +52,15 @@
   );
   const outdoorTemp = $derived(() => {
     const id = view?.settings.outdoor;
-    const v = id ? devices.byId[id]?.caps["temperature"]?.value : undefined;
+    const v = id ? devices.byId[id]?.caps.temperature?.value : undefined;
     return typeof v === "number" ? v : null;
   });
 
   async function load() {
     try {
-      view = await api.getHeating();
-      draft = JSON.parse(JSON.stringify(view.settings));
+      const got = await api.getHeating();
+      view = got;
+      draft = structuredClone(got.settings);
       err = null;
     } catch (e) { err = errMsg(e); }
   }
@@ -239,7 +241,7 @@
         {t("heating.orphanValves", {
           names: view.orphan_valves.map((v) => devices.byId[v]?.name ?? v).join(", "),
         })}
-        {#if auth.isAdmin}<a class="tap underline" href="/settings/areas">{t("nav.rooms")}</a>{/if}
+        {#if auth.isAdmin}<a class="tap underline" href={resolve("/settings/areas")}>{t("nav.rooms")}</a>{/if}
       </p>
     {/if}
   </Section>

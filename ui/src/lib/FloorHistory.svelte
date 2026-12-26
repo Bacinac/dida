@@ -14,7 +14,7 @@
   import { t } from "#lib/i18n/index.js";
   import TimeChart from "#lib/TimeChart.svelte";
 
-  type Reading = { entityId: string; cap: string };
+  interface Reading { entityId: string; cap: string }
   let { readings: one = [], cap: oneCap = "", name, rows = [], ondetail }: {
     // one reading's history …
     readings?: Reading[]; cap?: string; name: string;
@@ -27,6 +27,7 @@
   const row = $derived(rows.find((r) => r.cap === open) ?? null);
   const cap = $derived(rows.length ? (row?.cap ?? "") : oneCap);
   const readings = $derived(rows.length ? (row?.readings ?? []) : one);
+  const lead = $derived(readings[0]);
 
   // Short on purpose: the ranges share the heading's row.
   const RANGES = [{ hours: 6, label: "6h" }, { hours: 24, label: "24h" }, { hours: 168, label: "7d" }, { hours: 720, label: "30d" }];
@@ -62,8 +63,8 @@
       const v = order.indexOf(p.s);
       return { ts: p.ts, v, min: v, max: v, last: v };
     });
-    const lastV = num[num.length - 1].v;
-    num.push({ ts: Date.now(), v: lastV, min: lastV, max: lastV, last: lastV });
+    const lastV = num.at(-1)?.v;
+    if (lastV !== undefined) num.push({ ts: Date.now(), v: lastV, min: lastV, max: lastV, last: lastV });
     return { s: { capability: cap, numeric: true, bucket_seconds: bucket, points: num },
              labels: order.map(stateLabel), order };
   }
@@ -88,6 +89,7 @@
       )).filter((s): s is HistorySeries => s != null);
       if (seq !== reqSeq) return; // a newer range was requested — drop this stale result
       const got = all.filter((s) => s.numeric);
+      const [first] = got;
       const strs = all.find((s) => !s.numeric && s.points.length);
       if (!got.some((s) => s.points.length) && strs) {
         // A string-state channel (mower run-state, enum): categorical timeline.
@@ -99,10 +101,10 @@
         series = lanes.s;
         states = lanes.labels;
         stateKeys = lanes.order;
-      } else if (got.length <= 1) {
+      } else if (!first || got.length === 1) {
         states = null;
         stateKeys = null;
-        series = got[0] ?? null;
+        series = first ?? null;
       } else {
         // Mean across sensors, aligned by bucket timestamp.
         states = null;
@@ -115,7 +117,7 @@
           const v = vs.reduce((s, x) => s + x, 0) / vs.length;
           return { ts, v, min: Math.min(...vs), max: Math.max(...vs), last: v };
         });
-        series = { capability: cap, numeric: true, bucket_seconds: got[0].bucket_seconds, points };
+        series = { capability: cap, numeric: true, bucket_seconds: first.bucket_seconds, points };
       }
     } catch (e) {
       if (seq !== reqSeq) return;
@@ -151,8 +153,8 @@
   <div class="mb-2 flex items-center gap-1.5 pr-7">
     <h3 class="min-w-0 flex-1 truncate text-m font-semibold leading-tight">{name}{#if !rows.length}<span
         class="font-normal text-dida-text-muted"> · {capLabel(cap)}{#if readings.length > 1} · ⌀ {readings.length}{/if}</span>{/if}</h3>
-    {#if ondetail && readings.length}
-      <Button size="small" label={t("detail.title")} title={t("detail.title")} onclick={() => ondetail?.(readings[0].entityId)}>ⓘ</Button>
+    {#if ondetail && lead}
+      <Button size="small" label={t("detail.title")} title={t("detail.title")} onclick={() => { ondetail(lead.entityId); }}>ⓘ</Button>
     {/if}
     {#if (!rows.length || row) && !remote}<div class="shrink-0">{@render ranges()}</div>{/if}
   </div>

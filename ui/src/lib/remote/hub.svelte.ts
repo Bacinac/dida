@@ -4,6 +4,7 @@
 // written only by Send.
 import { api, type HubActivitiesDoc, type HubActivityRules, type HubDiff, type HubIcon, type HubLearned, type HubSlotDoc, type HubStatus } from "#lib/api.js";
 import { errMsg } from "#lib/errors.js";
+import { need } from "#lib/need.js";
 import type { HubActivity, HubDevice, HubMapping, HubRemoteConfig, HubScreenConfig } from "./renderer.js";
 
 const OFF_ACTIVITY = "-1";
@@ -47,29 +48,28 @@ export class HubPage {
       .filter(([ref]) => isNewActivity(ref))
       .map(([ref, a]) => ({ ...a, id: ref }));
     return doc.hub.activities
-      .filter((a) => String(a.id) !== OFF_ACTIVITY)
-      .map((a) => doc.drafts[String(a.id)] ?? a)
+      .filter((a) => a.id !== OFF_ACTIVITY)
+      .map((a) => doc.drafts[a.id] ?? a)
       .concat(created)
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   });
   readonly deleted = $derived(new Set(this.activitiesDoc?.deleted ?? []));
-  readonly activities = $derived(this.savedActivities.map((a) => this.activityEdits[String(a.id)] ?? a));
+  readonly activities = $derived(this.savedActivities.map((a) => this.activityEdits[a.id] ?? a));
   /** What the remote will have: the activities not marked for deletion. */
-  readonly kept = $derived(this.activities.filter((a) => !this.deleted.has(String(a.id))));
+  readonly kept = $derived(this.activities.filter((a) => !this.deleted.has(a.id)));
   readonly savedMapping = $derived(this.mapping ? (this.mapping.draft ?? this.mapping.hub) : null);
   readonly savedScreen = $derived(this.screen ? (this.screen.draft ?? this.screen.hub) : null);
 
-  readonly activitiesDirty = $derived(this.savedActivities.some((a) => !same(a, this.activityEdits[String(a.id)] ?? a)));
+  readonly activitiesDirty = $derived(this.savedActivities.some((a) => !same(a, this.activityEdits[a.id] ?? a)));
   readonly mappingDirty = $derived(!!this.mappingEdit && !same(this.mappingEdit, this.savedMapping));
   readonly screenDirty = $derived(!!this.screenEdit && !same(this.screenEdit, this.savedScreen));
   readonly dirty = $derived(this.activitiesDirty || this.mappingDirty || this.screenDirty);
 
   /** What the preview draws: everything as edited, saved or not. An activity whose
    * icon waits to be sent names it, as Send makes it do on the hub. */
-  readonly preview = $derived.by((): HubScreenConfig | null =>
-    this.mappingEdit && this.screenEdit
+  readonly preview = $derived<HubScreenConfig | null>(this.mappingEdit && this.screenEdit
       ? {
-          activities: this.kept.map((a) => this.iconDrafts.includes(activityIcon(String(a.id))) ? { ...a, icon: "activity_" + a.id } : a),
+          activities: this.kept.map((a) => this.iconDrafts.includes(activityIcon(a.id)) ? { ...a, icon: "activity_" + a.id } : a),
           devices: this.devices, mapping: this.mappingEdit, remote: this.screenEdit, customIcons: this.iconImages,
         }
       : null);
@@ -112,7 +112,7 @@ export class HubPage {
   /** The activity's editable copy, made on first touch. */
   activityEdit(id: string): HubActivity {
     if (!this.activityEdits[id]) {
-      const a = this.savedActivities.find((x) => String(x.id) === id);
+      const a = this.savedActivities.find((x) => x.id === id);
       if (!a) throw new Error(`the hub has no activity ${id}`);
       this.activityEdits[id] = clone(a);
     }
@@ -133,15 +133,15 @@ export class HubPage {
   }
 
   async saveActivities(): Promise<void> {
-    const doc = this.activitiesDoc!;
+    const doc = need(this.activitiesDoc, "the hub's activities");
     for (const a of this.savedActivities) {
-      const id = String(a.id);
+      const id = a.id;
       const edit = this.activityEdits[id];
       if (!edit || same(edit, a)) continue;
       if (isNewActivity(id)) {
         const { id: _ref, ...body } = edit;
         await api.putHubDraft("activity", id, null, body);
-      } else await api.putHubDraft("activity", id, doc.etags[id], edit);
+      } else await api.putHubDraft("activity", id, doc.etags[id] ?? null, edit);
     }
     await this.reloadActivities();
   }
@@ -155,7 +155,7 @@ export class HubPage {
   }
   async deleteActivity(id: string): Promise<void> {
     if (isNewActivity(id)) await api.discardHubDraft("activity", id);
-    else await api.deleteHubActivity(id, this.activitiesDoc!.etags[id]);
+    else await api.deleteHubActivity(id, need(this.activitiesDoc, "the hub's activities").etags[id]);
     await this.load();
   }
   async undeleteActivity(id: string): Promise<void> {
@@ -173,13 +173,13 @@ export class HubPage {
     await this.refreshDiff();
   }
   async saveMapping(): Promise<void> {
-    await api.putHubDraft("mapping", String(this.slot), this.mapping!.etag, this.mappingEdit!);
+    await api.putHubDraft("mapping", String(this.slot), need(this.mapping, "the key mapping").etag, need(this.mappingEdit, "the edited key mapping"));
     this.mapping = await api.hubMapping(this.slot);
     this.resetMapping();
     await this.refreshDiff();
   }
   async saveScreen(): Promise<void> {
-    await api.putHubDraft("screen", String(this.slot), this.screen!.etag, this.screenEdit!);
+    await api.putHubDraft("screen", String(this.slot), need(this.screen, "the screen").etag, need(this.screenEdit, "the edited screen"));
     this.screen = await api.hubScreen(this.slot);
     this.resetScreen();
     await this.refreshDiff();

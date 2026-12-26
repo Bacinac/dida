@@ -15,6 +15,7 @@ const { replay } = await import("#lib/replay.svelte.js");
 const { devices } = await import("#lib/store.svelte.js");
 
 const ID = "test:sensor";
+const live = (capability: string) => devices.byId[ID]?.caps[capability]?.value;
 function deferred<T = unknown>() {
   let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
@@ -50,10 +51,10 @@ beforeEach(async () => {
   auth.user = { id: "a" };
   auth.revision++;
   api.listEntities.mockResolvedValue([{ entity_id: ID, capabilities: ["on_off", "temperature"], name: "Sensor" }]);
-  api.listState.mockImplementation(async () => rows());
+  api.listState.mockImplementation(() => Promise.resolve(rows()));
   api.listAreas.mockResolvedValue([]);
   api.listDevices.mockResolvedValue([]);
-  api.replayBundle.mockImplementation(async () => bundle());
+  api.replayBundle.mockImplementation(() => Promise.resolve(bundle()));
   await devices.load();
 });
 afterEach(async () => {
@@ -67,12 +68,12 @@ describe("replay and live projection", () => {
   it("restores a held pulse and numeric track even when their live timestamps precede the cursor", async () => {
     await replay.open([ID]);
     replay.seek(replay.to);
-    expect(devices.byId[ID].caps.on_off.value).toBe(true);
-    expect(devices.byId[ID].caps.temperature.value).toBe(16);
+    expect(live("on_off")).toBe(true);
+    expect(live("temperature")).toBe(16);
     await replay.close();
     expect(devices.replaying).toBe(false);
-    expect(devices.byId[ID].caps.on_off.value).toBe(false);
-    expect(devices.byId[ID].caps.temperature.value).toBe(23);
+    expect(live("on_off")).toBe(false);
+    expect(live("temperature")).toBe(23);
   });
 
   it("keeps a newer WS delta received while the exit snapshot is loading", async () => {
@@ -85,7 +86,7 @@ describe("replay and live projection", () => {
     emitTemperature(29);
     state.resolve(rows());
     await closing;
-    expect(devices.byId[ID].caps.temperature.value).toBe(29);
+    expect(live("temperature")).toBe(29);
   });
 
   it("discards a live snapshot that was started before entering replay", async () => {
@@ -96,13 +97,13 @@ describe("replay and live projection", () => {
     replay.seek(replay.to);
     state.resolve(rows());
     await loading;
-    expect(devices.byId[ID].caps.on_off.value).toBe(true);
-    expect(devices.byId[ID].caps.temperature.value).toBe(16);
+    expect(live("on_off")).toBe(true);
+    expect(live("temperature")).toBe(16);
     const calls = api.listState.mock.calls.length;
     await devices.load();
     expect(api.listState).toHaveBeenCalledTimes(calls);
     await replay.close();
-    expect(devices.byId[ID].caps.temperature.value).toBe(23);
+    expect(live("temperature")).toBe(23);
   });
 
   it("starts a fresh exit snapshot instead of sharing a pre-replay pending load", async () => {
@@ -114,7 +115,7 @@ describe("replay and live projection", () => {
     await replay.close();
     state.resolve([{ ...rows()[1], value: 99 }]);
     await oldLoad;
-    expect(devices.byId[ID].caps.temperature.value).toBe(23);
+    expect(live("temperature")).toBe(23);
   });
 });
 
@@ -123,7 +124,7 @@ describe("replay request lifecycle", () => {
     const pending = deferred();
     api.replayBundle.mockReturnValueOnce(pending.promise);
     const opening = replay.open([ID]);
-    const signal = api.replayBundle.mock.calls[0][3] as AbortSignal;
+    const signal = api.replayBundle.mock.calls[0]?.[3] as AbortSignal;
     await replay.close();
     expect(signal.aborted).toBe(true);
     expect(replay.loading).toBe(false);
@@ -131,7 +132,7 @@ describe("replay request lifecycle", () => {
     await opening;
     expect(replay.active).toBe(false);
     expect(devices.replaying).toBe(false);
-    expect(devices.byId[ID].caps.temperature.value).toBe(23);
+    expect(live("temperature")).toBe(23);
   });
 
   it("keeps the newer open pending when an aborted older one finishes", async () => {
@@ -146,7 +147,7 @@ describe("replay request lifecycle", () => {
     second.resolve(bundle(31));
     await newOpen;
     expect(replay.active).toBe(true);
-    expect(devices.byId[ID].caps.temperature.value).toBe(31);
+    expect(live("temperature")).toBe(31);
   });
 
   it("returns to live when an active replay is reopened with an empty window", async () => {
@@ -156,7 +157,7 @@ describe("replay request lifecycle", () => {
     expect(replay.error).toBe("replay.noHistory");
     expect(replay.active).toBe(false);
     expect(devices.replaying).toBe(false);
-    expect(devices.byId[ID].caps.temperature.value).toBe(23);
+    expect(live("temperature")).toBe(23);
   });
 
   it("ignores an old failure after a newer open has succeeded", async () => {
@@ -180,6 +181,6 @@ describe("replay request lifecycle", () => {
     await opening;
     expect(replay.active).toBe(false);
     expect(devices.replaying).toBe(false);
-    expect(devices.byId[ID].caps.temperature.value).toBe(23);
+    expect(live("temperature")).toBe(23);
   });
 });

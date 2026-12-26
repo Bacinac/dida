@@ -48,7 +48,7 @@
   // like a healthy node with a merely quiet radio.
   function unreach(n: ZigbeeNode): boolean {
     if (!n.slug) return false;
-    return devices.list.some((m) => m.deviceKey === n.slug && m.reachable === false);
+    return devices.list.some((m) => m.deviceKey === n.slug && !m.reachable);
   }
 
   function typeLabel(tp: string): string {
@@ -90,16 +90,17 @@
     }
   }
 
+  async function pollMap() {
+    try {
+      const next = await api.zigbeeMap();
+      data = next;
+      if (!next.scanning) stopPoll();
+    } catch {
+      stopPoll();
+    }
+  }
   function startPoll() {
-    scanPoll = setInterval(async () => {
-      try {
-        const next = await api.zigbeeMap();
-        data = next;
-        if (!next.scanning) stopPoll();
-      } catch {
-        stopPoll();
-      }
-    }, 3000);
+    scanPoll = setInterval(() => void pollMap(), 3000);
   }
   function stopPoll() {
     if (scanPoll) clearInterval(scanPoll);
@@ -279,7 +280,7 @@
                     {#if renaming === n.ieee}
                       <Button tone="primary" size="small" disabled={busy} onclick={() => commitRename(n)} label={t("zigbee.rename")}>✓</Button>
                     {:else}
-                      <Button size="small" onclick={() => startRename(n)}>{t("zigbee.rename")}</Button>
+                      <Button size="small" onclick={() => { startRename(n); }}>{t("zigbee.rename")}</Button>
                     {/if}
                     <Button tone="danger" size="small" disabled={busy} onclick={() => remove(n)}>{t("zigbee.remove")}</Button>
                   </div>

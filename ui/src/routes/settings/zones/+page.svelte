@@ -120,7 +120,7 @@
               {#if editZoneId === z.id}
                 <Input id="zone-name-{z.id}" bind:value={ezName} label={t("zones.name")} maxlength={64} chars={16} />
               {:else}
-                <button type="button" onclick={() => focusOn(z)} class="tap text-left hover:text-dida-accent" title={t("zones.zoomTo")}>{z.name}</button>
+                <button type="button" onclick={() => { focusOn(z); }} class="tap text-left hover:text-dida-accent" title={t("zones.zoomTo")}>{z.name}</button>
               {/if}
               {#if z.is_home}<Tag tone="busy">{t("zones.home")}</Tag>{/if}
             </td>
@@ -140,7 +140,7 @@
                 {#if !z.is_home}
                   <Button size="small" onclick={() => setHomeZone(z)}>{t("zones.setHome")}</Button>
                 {/if}
-                <span class="ml-1"><Button size="small" onclick={() => startEditZone(z)}>{t("common.edit")}</Button></span>
+                <span class="ml-1"><Button size="small" onclick={() => { startEditZone(z); }}>{t("common.edit")}</Button></span>
                 <span class="ml-1"><Button tone="danger" size="small" onclick={() => removeZone(z)}>{t("common.delete")}</Button></span>
               </td>
             {/if}

@@ -8,6 +8,7 @@ import { t, type MessageKey } from "#lib/i18n/index.js";
 
 import { clock } from "#lib/dt.js";
 import { tr } from "#lib/translations.svelte.js";
+import { parsedRecord, record } from "#lib/json.js";
 
 export type CapabilityKind =
   | "on_off" | "brightness" | "color_temp" | "color_rgb" | "effect" | "open_close" | "lock"
@@ -125,7 +126,8 @@ export const CAP_META: Record<CapabilityKind, CapMeta> = {
 };
 
 export function capMeta(capability: string): CapMeta {
-  return CAP_META[capability as CapabilityKind] ?? { control: "sensor" };
+  const known: Record<string, CapMeta> = CAP_META;
+  return known[capability] ?? { control: "sensor" };
 }
 
 // Numeric sensor caps kept OFF the floor-plan value label: battery / signal are
@@ -212,8 +214,8 @@ export interface ParkedVehicle { name: string; since: string }
 export function parkedVehicle(raw: unknown): ParkedVehicle | null {
   if (typeof raw !== "string" || !raw) return null;
   try {
-    const v = JSON.parse(raw);
-    return typeof v?.name === "string" ? { name: v.name, since: String(v.since ?? "") } : null;
+    const v = record(JSON.parse(raw));
+    return typeof v?.name === "string" ? { name: v.name, since: typeof v.since === "string" || typeof v.since === "number" ? String(v.since) : "" } : null;
   } catch { return null; }
 }
 
@@ -266,10 +268,10 @@ export function hasPresenceCap(capSets: CapsLike[]): boolean {
  *   • motion only (a bare PIR): the raw trigger is all there is. */
 export function presenceOccupied(capSets: CapsLike[]): boolean {
   if (capSets.some((c) => "person_count" in c))
-    return capSets.some((c) => typeof c["person_count"]?.value === "number" && (c["person_count"]!.value as number) > 0);
+    return capSets.some((c) => typeof c.person_count?.value === "number" && (c.person_count.value) > 0);
   if (capSets.some((c) => "occupancy" in c))
-    return capSets.some((c) => c["occupancy"]?.value === true);
-  return capSets.some((c) => c["motion"]?.value === true);
+    return capSets.some((c) => c.occupancy?.value === true);
+  return capSets.some((c) => c.motion?.value === true);
 }
 
 // Stable display ordering: actuators first, then sensors, then events.
@@ -330,7 +332,7 @@ export const CAP_GROUPS: { key: MessageKey; caps: string[] }[] = [
 ];
 
 const CAP_GROUP_OF = new Map<string, number>();
-CAP_GROUPS.forEach((g, i) => g.caps.forEach((c) => CAP_GROUP_OF.set(c, i)));
+CAP_GROUPS.forEach((g, i) => { g.caps.forEach((c) => CAP_GROUP_OF.set(c, i)); });
 
 /** Group index for a capability; CAP_GROUPS.length = the trailing "other" bucket. */
 export function capGroupIndex(cap: string): number {
@@ -445,8 +447,8 @@ const ETYPE_ICON: Record<string, DeviceType> = {
 /** Icon/type for a SINGLE entity, preferring the adapter-declared device_type,
  *  falling back to the capability-derived type when it's absent/unmapped. */
 export function entityType(deviceTypeRaw: string | null, caps: Record<string, unknown>): DeviceType {
-  if (deviceTypeRaw && deviceTypeRaw in ETYPE_ICON) return ETYPE_ICON[deviceTypeRaw];
-  return deviceType(caps);
+  const declared = deviceTypeRaw && deviceTypeRaw in ETYPE_ICON ? ETYPE_ICON[deviceTypeRaw] : undefined;
+  return declared ?? deviceType(caps);
 }
 
 /** Translated device-type label, e.g. "Svjetla" / "Lights". */
@@ -491,7 +493,7 @@ export function formatDuration(s: number): string {
  *  on the Devices page both show: position, setpoint, temperature, humidity, light
  *  level, power, in that order of preference. */
 export function glance(caps: Record<string, { value: unknown } | undefined>): string | null {
-  const num = (c: string): number | null => (typeof caps[c]?.value === "number" ? (caps[c]!.value as number) : null);
+  const num = (c: string): number | null => (typeof caps[c]?.value === "number" ? (caps[c].value) : null);
   const one = (v: number) => formatNumber(v, { maximumFractionDigits: 1 });
   if ("open_close" in caps) { const o = num("open_close"); return o != null ? `${one(o)}%` : null; }
   if ("target_temperature" in caps) { const t = num("target_temperature"); return t != null ? `${one(t)}°` : null; }
@@ -536,4 +538,12 @@ export function stateColor(cap: string, v: number): string {
     default:
       return "text-white";
   }
+}
+
+/** The range a `number_options` value declares, each bound only where it is a number. */
+export function numberRange(value: unknown): { min?: number; max?: number; step?: number } | undefined {
+  const o = parsedRecord(value);
+  if (!o) return undefined;
+  const bound = (v: unknown) => (typeof v === "number" ? v : undefined);
+  return { min: bound(o.min), max: bound(o.max), step: bound(o.step) };
 }

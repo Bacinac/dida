@@ -72,10 +72,10 @@
   }
 
   onMount(() => {
-    load();
-    timer = setInterval(load, 3000); // live poll — the engine counters move in real time
+    void load();
+    timer = setInterval(() => void load(), 3000); // live poll — the engine counters move in real time
   });
-  onDestroy(() => clearInterval(timer));
+  onDestroy(() => { clearInterval(timer); });
 
   // Compact, single-line duration — the stat cards are narrow (6-up on wide), so
   // "1 h 40 m" wrapped. h:mm (1:40) reads as a duration and never breaks.
@@ -104,7 +104,7 @@
   {#if alerts.length}
     <div class="flex flex-col">
       {#each alerts as a (alertId(a))}
-        <div class="text-m {a.silenced ? 'opacity-70' : ''}"><Notice tone={a.severity === "critical" ? "err" : "warn"}>
+        <div class="text-m" class:opacity-70={a.silenced}><Notice tone={a.severity === "critical" ? "err" : "warn"}>
           <div class="flex flex-wrap items-center gap-3">
             <span class="shrink-0">{a.severity === "critical" ? "⚠️" : "⚡"}</span>
             <span class="min-w-0 flex-1">{alertText(a)}</span>
@@ -142,7 +142,7 @@
   {:else}
     <Section title={t("system.engine")}>
       {#if stats.engine}
-        {@const e = stats.engine}
+        {const e = $derived(stats.engine)}
         <Stats stats={[
           { label: t("system.accepted"), value: e.accepted, tone: "ok" },
           { label: t("system.rejected"), value: e.rejected, tone: e.rejected ? "err" : undefined },
@@ -164,7 +164,7 @@
       <Section title={t("system.orphans")}>
         <p class="mb-3 text-m text-dida-text-muted">{t("system.orphansHint")}</p>
         <div class="flex flex-col gap-2">
-          {#each orphans.orphans as o (o.kind + o.id)}
+          {#each orphans.orphans as o (`${o.kind}${o.id}`)}
             <Card>
               <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span class="text-s uppercase tracking-wide text-dida-text-muted">{t(`system.orphanKind.${o.kind}` as MessageKey)}</span>

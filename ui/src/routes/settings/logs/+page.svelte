@@ -49,11 +49,11 @@
 </script>
 
 <LogTable help={t("logs.help")} empty={t("logs.empty")} limit={LIMIT} bind:hours {query}
-          key={(r, i) => r.ts + r.service + r.logger + i}>
+          key={(r: AppLogLine, i) => `${r.ts}${r.service}${r.logger}${i}`}>
   {#snippet filters(load)}
     <div class="min-w-[14rem] flex-1">
       <Input wide placeholder={t("logs.filterText")} label={t("logs.filterText")}
-             bind:value={q} onkeydown={(e) => e.key === "Enter" && load()} />
+             bind:value={q} onkeydown={(e) => { if (e.key === "Enter") load(); }} />
     </div>
     <Select bind:value={service} options={serviceOptions} none={t("logs.allServices")} label={t("logs.service")} onchange={load} />
     <Select bind:value={level} options={levelOptions} none={t("logs.allLevels")} label={t("logs.level")} onchange={load} />
@@ -64,8 +64,8 @@
     <th class="py-1.5 pr-3 font-normal">{t("logs.service")}</th>
     <th class="py-1.5 font-normal">{t("logs.message")}</th>
   {/snippet}
-  {#snippet row(r, i)}
-    {@const key = `${r.ts}:${i}`}
+  {#snippet row(r: AppLogLine, i)}
+    {const key = $derived(`${r.ts}:${i}`)}
     <td class="whitespace-nowrap py-1.5 pr-3 tabular-nums text-dida-text-faint">{fmtTs(r.ts)}</td>
     <td class="py-1.5 pr-3">
       <Tag tone={LEVEL_TONE[r.level] ?? "quiet"}>{r.level}</Tag>

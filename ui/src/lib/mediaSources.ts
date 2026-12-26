@@ -79,16 +79,16 @@ function computeActive(s: MediaSource, zone: Device | null, player: Device | nul
     // The patio false-positive that motivated the Harmony gate can't return: the
     // patio routes zone2, this checks the source's own (main-zone) AVR entity.
     const routed = s.avr_input && avr
-      ? avr.caps["on_off"]?.value === true && avr.caps["source"]?.value === s.avr_input
+      ? avr.caps.on_off?.value === true && avr.caps.source?.value === s.avr_input
       : null;
-    if (!!head && head.caps["source"]?.value === s.activity) return routed !== false;
+    if (!!head && head.caps.source?.value === s.activity) return routed !== false;
     return !!routed && (!s.player || (!!player && isActive(player)));
   }
   // A player routed through a zone is "active" when the zone is on and switched to
   // its input — so the patio card lights up whenever the iFi is actually audible.
   if (s.zone && zone) {
-    const inputOk = !s.zone_input || zone.caps["source"]?.value === s.zone_input;
-    return zone.caps["on_off"]?.value === true && inputOk;
+    const inputOk = !s.zone_input || zone.caps.source?.value === s.zone_input;
+    return zone.caps.on_off?.value === true && inputOk;
   }
   return !!player && isActive(player);
 }

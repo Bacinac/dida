@@ -10,6 +10,8 @@
   // Out of view, behind an overlay or in a hidden tab, it asks nothing.
   import { t } from "#lib/i18n/index.js";
   import { Tag } from "#lib/kit/index.js";
+  import { record } from "#lib/json.js";
+  import { on } from "svelte/events";
 
   let { entityId, width, paused = false, alt = "", class: klass = "" }: {
     entityId: string; width: number; paused?: boolean; alt?: string; class?: string;
@@ -22,7 +24,7 @@
 
   let el = $state<HTMLElement>();
   let inView = $state(false);
-  let pageShown = $state(typeof document === "undefined" || !document.hidden);
+  let pageShown = $state(!(typeof document !== "undefined" && document.hidden));
   let shown = $state("");
   // When the frame on screen was taken, on this clock: receipt minus the age the
   // source reported (a source without a clock: receipt).
@@ -38,16 +40,15 @@
     // The tile around this component is the box that scrolls in and out of view.
     const node = el?.parentElement;
     if (!node) return;
-    const io = new IntersectionObserver(([e]) => { inView = e.isIntersecting; });
+    const io = new IntersectionObserver(([e]) => { if (e) inView = e.isIntersecting; });
     io.observe(node);
-    const onVis = () => { pageShown = !document.hidden; };
-    document.addEventListener("visibilitychange", onVis);
-    return () => { io.disconnect(); document.removeEventListener("visibilitychange", onVis); };
+    const offVis = on(document, "visibilitychange", () => { pageShown = !document.hidden; });
+    return () => { io.disconnect(); offVis(); };
   });
 
   const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
     const id = setTimeout(done, ms);
-    signal.addEventListener("abort", () => { clearTimeout(id); done(); }, { once: true });
+    on(signal, "abort", () => { clearTimeout(id); done(); }, { once: true });
   });
   const ageOf = (res: Response): number | null => {
     const raw = res.headers.get("x-frame-age-ms");
@@ -61,12 +62,15 @@
   function swap(url: string) {
     shown = url;
     held.push(url);
-    while (held.length > 2) URL.revokeObjectURL(held.shift()!);
+    for (const old of held.splice(0, Math.max(0, held.length - 2))) URL.revokeObjectURL(old);
   }
 
   async function follow(id: string, w: number, signal: AbortSignal) {
     let seq: string | null = null;
-    while (!signal.aborted) {
+    // A call, because the checker takes one read of the property as true for the whole
+    // loop body, while the abort arrives during an await inside it.
+    const stopped = () => signal.aborted;
+    while (!stopped()) {
       let pause = 0;
       try {
         const q = new URLSearchParams({ w: String(w) });
@@ -78,7 +82,7 @@
           continue;
         }
         if (!res.ok) {
-          const body = await res.json().catch(() => null);
+          const body = record(await res.json().catch(() => null));
           if (body?.detail === "camera.no_picture") noPicture = true;
           throw new Error(`HTTP ${res.status}`);
         }
@@ -91,14 +95,14 @@
           URL.revokeObjectURL(url);
           throw e;
         }
-        if (signal.aborted) { URL.revokeObjectURL(url); return; }
+        if (stopped()) { URL.revokeObjectURL(url); return; }
         swap(url);
         noPicture = false;
         takenAt = Date.now() - (age ?? 0);
         seq = res.headers.get("x-frame-seq");
         if (seq === null) pause = PACE_MS;
       } catch {
-        if (signal.aborted) return;
+        if (stopped()) return;
         pause = RETRY_MS;
       }
       if (pause) await sleep(pause, signal);
@@ -123,7 +127,7 @@
     <Tag onpicture tone="err">{t("cameras.noPicture")}</Tag>
   </div>
 {:else if shown}
-  <img src={shown} {alt} draggable="false" class="{klass} transition-opacity {stale ? 'opacity-50' : ''}" />
+  <img src={shown} {alt} draggable="false" class="{klass} transition-opacity" class:opacity-50={stale} />
   {#if stale}
     <div class="pointer-events-none absolute left-1/2 top-1/2 z-[6] -translate-x-1/2 -translate-y-1/2">
       <Tag onpicture tone="warn">{t("cameras.frameAge", { n: ageS })}</Tag>

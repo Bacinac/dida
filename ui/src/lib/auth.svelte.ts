@@ -10,12 +10,12 @@ class AuthStore {
   #revision = 0;
   checked = $state(false); // initial /me probe done?
 
-  get user(): Me | null {
-    return this.#user;
-  }
-
   get revision(): number {
     return this.#revision;
+  }
+
+  get user(): Me | null {
+    return this.#user;
   }
 
   set user(user: Me | null) {
@@ -92,14 +92,14 @@ class AuthStore {
   saveTheme(value: Theme): void {
     if (!this.user) return;
     this.user.theme = value;
-    void api.setPrefs({ theme: value }).catch(() => {});
+    void api.setPrefs({ theme: value }).catch(() => { /* the choice already applies here; only its copy to other devices is lost */ });
   }
 
   /** Persist a language choice to the user's profile. See saveTheme. */
   saveLocale(value: Locale): void {
     if (!this.user) return;
     this.user.locale = value;
-    void api.setPrefs({ locale: value }).catch(() => {});
+    void api.setPrefs({ locale: value }).catch(() => { /* the choice already applies here; only its copy to other devices is lost */ });
   }
 
   async logout(): Promise<void> {

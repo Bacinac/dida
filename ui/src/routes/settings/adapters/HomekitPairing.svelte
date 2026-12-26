@@ -9,8 +9,8 @@
   let found = $state<HomekitDevice[]>([]);
   let searched = $state(false);
   let searching = $state(false);
-  let pins = $state<Record<string, string>>({});
-  let names = $state<Record<string, string>>({});
+  const pins = $state<Record<string, string>>({});
+  const names = $state<Record<string, string>>({});
   let pairing = $state<string | null>(null);
 
   async function search() {

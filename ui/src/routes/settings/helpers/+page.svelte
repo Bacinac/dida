@@ -3,7 +3,7 @@
   import { Button, Card, Field, Input, Pairs, Picks, Row, SaveButton, Select, State, Tag, type MenuItem } from "#lib/kit/index.js";
   import { api, type Automation, type Condition, type ComputedHelper, type Scalar, type VirtualEntity } from "#lib/api.js";
   import { devices } from "#lib/store.svelte.js";
-  import { capLabel as deviceCapLabel } from "#lib/capabilities.js";
+  import { capLabel as deviceCapLabel, numberRange } from "#lib/capabilities.js";
   import EntityPicker, { pickerItem } from "#lib/EntityPicker.svelte";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
@@ -65,8 +65,8 @@
       : c;
 
   // ── Builder (one form, two kinds) ──
-  type Leaf = { entity_id: string; capability: string; op: string; value: string };
-  type Branch = { conds: Leaf[]; value: string };
+  interface Leaf { entity_id: string; capability: string; op: string; value: string }
+  interface Branch { conds: Leaf[]; value: string }
   const OPERATORS = ["==", "!=", "<", "<=", ">", ">="];
   const blankBranch = (): Branch => ({ conds: [{ entity_id: "", capability: "", op: "==", value: "" }], value: "" });
 
@@ -84,10 +84,8 @@
 
   // A number helper's live slider range (from its published number_options).
   const numRange = (id: string): { min: number; max: number; step: number } | null => {
-    const v = devices.byId[id]?.caps?.number_options?.value;
-    if (typeof v !== "string") return null;
-    try { const o = JSON.parse(v); return { min: Number(o.min), max: Number(o.max), step: Number(o.step ?? 1) }; }
-    catch { return null; }
+    const o = numberRange(devices.byId[id]?.caps.number_options?.value);
+    return o?.min !== undefined && o.max !== undefined ? { min: o.min, max: o.max, step: o.step ?? 1 } : null;
   };
   // computed sub-form
   let cCap = $state("boolean");
@@ -147,7 +145,7 @@
     } else {
       cMode = "typed";
       cBranches = (c.definition.branches ?? []).map((b) => ({
-        value: String(b.value ?? ""),
+        value: String(b.value),
         conds: b.conditions.map((cd) => ({ entity_id: cd.entity_id, capability: cd.capability, op: cd.op || "==", value: String(cd.value ?? "") })),
       }));
       if (cBranches.length === 0) cBranches = [blankBranch()];
@@ -199,7 +197,7 @@
   }
 
   // ── Live value (manual is editable via a command; computed is read-only) ──
-  const liveVal = (id: string, cap: string): unknown => devices.byId[id]?.caps?.[cap]?.value;
+  const liveVal = (id: string, cap: string): Scalar | undefined => devices.byId[id]?.caps[cap]?.value;
   async function send(v: VirtualEntity, command: string, value?: Scalar) {
     bMsg = null;
     try {
@@ -212,8 +210,8 @@
     return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
   };
   const fromHHMM = (s: string): number => {
-    const [h, m] = s.split(":").map(Number);
-    return (h || 0) * 60 + (m || 0);
+    const [h = 0, m = 0] = s.split(":").map(Number);
+    return h * 60 + m;
   };
   const ruleSummary = (c: ComputedHelper): string =>
     c.definition.script
@@ -238,8 +236,8 @@
     const n = autoCount(rowId(r));
     return [
       ...(n > 0 ? [{ label: `${t("nav.automations")} (${n})`, href: `/automations?q=${encodeURIComponent(rowName(r))}` }] : []),
-      ...(r.kind === "computed" ? [{ label: t("common.edit"), onpick: () => editComputed(r.c) }] : []),
-      { label: t("common.delete"), danger: true, onpick: () => remove(r) },
+      ...(r.kind === "computed" ? [{ label: t("common.edit"), onpick: () => { editComputed(r.c); } }] : []),
+      { label: t("common.delete"), danger: true, onpick: () => void remove(r) },
     ];
   };
   const rowPairs = (r: Row) => [
@@ -311,7 +309,7 @@
         {#if bKind === "computed"}
           {#if cMode === "advanced"}
             <textarea bind:value={cScript} rows="14" spellcheck="false" onkeydown={scriptKeydown}
-              placeholder={'value = "night" if state("astro:sun", "sun_elevation") < -6 else "day"'}
+              placeholder="value = &quot;night&quot; if state(&quot;astro:sun&quot;, &quot;sun_elevation&quot;) < -6 else &quot;day&quot;"
               class="min-h-[16rem] w-full resize-y font-mono leading-relaxed"></textarea>
             <p class="text-s text-dida-text-faint">{t("helpers.advancedHint")}</p>
           {:else}
@@ -332,7 +330,7 @@
                   </div>
                 {/each}
                 <div class="mt-1.5 flex flex-wrap items-center gap-1">
-                  <Button size="small" onclick={() => addCond(b)}>+ {t("helpers.branchAnd")}</Button>
+                  <Button size="small" onclick={() => { addCond(b); }}>+ {t("helpers.branchAnd")}</Button>
                   <span class="ml-3 text-s text-dida-text-muted">→ {t("helpers.value")}:</span>
                   <Input bind:value={b.value} label={t("helpers.value")} placeholder={t("helpers.value")} chars={12} />
                   {#if cBranches.length > 1}<Button size="small" onclick={() => (cBranches = cBranches.filter((_, i) => i !== bi))}>{t("common.delete")}</Button>{/if}
@@ -370,7 +368,7 @@
             <!-- Value: editable for manual, read-only for computed -->
             {#snippet value()}
               {#if r.kind === "manual"}
-                {@const v = liveVal(r.v.entity_id, r.v.capability)}
+                {const v = $derived(liveVal(r.v.entity_id, r.v.capability))}
                 {#if r.v.capability === "boolean" || r.v.capability === "on_off"}
                   <Tag tone={v ? "busy" : "quiet"} onclick={() => send(r.v, v ? "turn_off" : "turn_on")}>{v ? t("common.on") : t("common.off")}</Tag>
                 {:else if r.v.capability === "time"}
@@ -378,13 +376,13 @@
                     onchange={(hhmm) => send(r.v, "set_time", fromHHMM(hhmm))} />
                 {:else if r.v.capability === "enum"}
                   <Select value={String(v ?? "")} label={rowName(r)}
-                    options={(Array.isArray(r.v.options) ? r.v.options : []).map((o) => ({ value: String(o), label: String(o) }))}
+                    options={(Array.isArray(r.v.options) ? r.v.options : []).map((o) => ({ value: o, label: o }))}
                     onchange={(o) => send(r.v, "set_option", o)} />
                 {:else if r.v.capability === "number"}
-                  {@const rg = numRange(r.v.entity_id)}
+                  {const rg = $derived(numRange(r.v.entity_id))}
                   {#if rg}
                     <input type="range" min={rg.min} max={rg.max} step={rg.step} value={Number(v ?? rg.min)}
-                      onchange={(e) => send(r.v, "set_value", Number((e.currentTarget as HTMLInputElement).value))}
+                      onchange={(e) => send(r.v, "set_value", Number((e.currentTarget).value))}
                       class="w-28 sm:w-36" aria-label={rowName(r)} />
                     <span class="w-8 text-right font-mono text-s tabular-nums text-dida-text">{v ?? rg.min}</span>
                   {:else}

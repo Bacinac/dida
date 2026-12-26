@@ -15,7 +15,7 @@
 
   type Loaded = Awaited<ReturnType<typeof api.upkeepProposals>>;
   type Row = Loaded["people"][number];
-  type Edit = { given: string; family: string; born: string; label: string; remove: boolean };
+  interface Edit { given: string; family: string; born: string; label: string; remove: boolean }
 
   type Failure = Awaited<ReturnType<typeof api.upkeepApply>>["failed"][number];
   type Duplicate = Loaded["duplicates"][number];
@@ -98,10 +98,11 @@
         const label = p.labels.find((l) => (LABELS as readonly string[]).includes(l)) ?? "";
         // The fields start on the suggestion where there is one; the baseline is
         // what the book actually holds, which is the name still shown in `name`.
-        now[p.id] = { given: p.given, family: p.family, born: p.born, label, remove: false };
+        const held: Edit = { given: p.given, family: p.family, born: p.born, label, remove: false };
+        now[p.id] = held;
         was[p.id] = p.suggest
           ? { given: bookGiven(p), family: bookFamily(p), born: p.born, label, remove: false }
-          : { ...now[p.id] };
+          : { ...held };
       }
       edit = now;
       base = was;
@@ -120,28 +121,27 @@
   };
   const bookFamily = (p: Row) => {
     const parts = p.name.split(" ");
-    return parts.length > 1 ? parts[parts.length - 1] : "";
+    return parts.length > 1 ? (parts.at(-1) ?? "") : "";
   };
 
   function setLabel(id: string, l: string) {
-    edit[id] = { ...edit[id], label: edit[id].label === l ? "" : l };
+    const row = edit[id];
+    if (row) edit[id] = { ...row, label: row.label === l ? "" : l };
   }
   function setRemove(id: string) {
-    edit[id] = { ...edit[id], remove: !edit[id].remove };
+    const row = edit[id];
+    if (row) edit[id] = { ...row, remove: !row.remove };
   }
   function revert(id: string) {
-    edit[id] = { ...base[id] };
+    const was = base[id];
+    if (was) edit[id] = { ...was };
   }
 
   async function apply() {
-    const items = changed.map((p) => ({
-      id: p.id,
-      given: edit[p.id].given,
-      family: edit[p.id].family,
-      born: edit[p.id].born,
-      target: edit[p.id].label,
-      remove: edit[p.id].remove,
-    }));
+    const items = changed.flatMap((p) => {
+      const row = edit[p.id];
+      return row ? [{ id: p.id, given: row.given, family: row.family, born: row.born, target: row.label, remove: row.remove }] : [];
+    });
     const removals = items.filter((i) => i.remove).length;
     if (
       !(await dialog.confirm({
@@ -189,7 +189,7 @@
 <Card>
   <p class="text-m text-dida-text-muted">{t("upkeep.inPonistra")}</p>
   {#if ponistra}
-    <a href={ponistra} target="_blank" rel="noreferrer"
+    <a href={ponistra} target="_blank" rel="external noopener noreferrer"
       class="tap mt-2 text-s text-dida-accent hover:underline">{t("upkeep.openPonistra")}</a>
   {/if}
 </Card>
@@ -253,6 +253,7 @@
 
     <div class="mt-3 flex flex-col gap-1">
       {#each shown as p (p.id)}
+        {const row = $derived(edit[p.id])}
         <div class="rounded border px-3 py-2 transition {edit[p.id]?.remove
           ? 'border-dida-danger/50 bg-dida-danger/5'
           : differs(p.id)
@@ -275,22 +276,22 @@
             {/if}
             <span class="ml-auto flex shrink-0 items-center gap-1">
               {#if differs(p.id)}
-                <Button size="small" tone="quiet" onclick={() => revert(p.id)}>{t("upkeep.revert")}</Button>
+                <Button size="small" tone="quiet" onclick={() => { revert(p.id); }}>{t("upkeep.revert")}</Button>
               {/if}
               {#each LABELS as l (l)}
-                <Button size="small" selected={edit[p.id]?.label === l} onclick={() => setLabel(p.id, l)}>{l}</Button>
+                <Button size="small" selected={edit[p.id]?.label === l} onclick={() => { setLabel(p.id, l); }}>{l}</Button>
               {/each}
-              <Button size="small" tone="danger" selected={!!edit[p.id]?.remove} onclick={() => setRemove(p.id)}>{t("upkeep.delete")}</Button>
+              <Button size="small" tone="danger" selected={!!edit[p.id]?.remove} onclick={() => { setRemove(p.id); }}>{t("upkeep.delete")}</Button>
             </span>
           </div>
 
-          {#if !edit[p.id]?.remove}
+          {#if row && !row.remove}
             <div class="mt-1 flex flex-wrap items-center gap-2">
-              <Input bind:value={edit[p.id].given} label={t("upkeep.given")}
+              <Input bind:value={row.given} label={t("upkeep.given")}
                 placeholder={t("upkeep.given")} chars={12} />
-              <Input bind:value={edit[p.id].family} label={t("upkeep.family")}
+              <Input bind:value={row.family} label={t("upkeep.family")}
                 placeholder={t("upkeep.family")} chars={16} />
-              <Input type="date" bind:value={edit[p.id].born} label={t("upkeep.born")} />
+              <Input type="date" bind:value={row.born} label={t("upkeep.born")} />
             </div>
             {#if p.suggest && !p.suggest.sure}
               <p class="mt-1 text-s text-dida-text-faint">{t("upkeep.why.spelling")}</p>
@@ -315,7 +316,7 @@
               <div class="text-m">{d.who}</div>
               <p class="mt-0.5 text-s text-dida-text-faint">{SHARED[d.shared](d.value)}</p>
             </div>
-            <a href="https://contacts.google.com" target="_blank" rel="noreferrer"
+            <a href="https://contacts.google.com" target="_blank" rel="noopener noreferrer"
               class="tap shrink-0 text-s text-dida-accent hover:underline">{t("upkeep.openGoogle")}</a>
           </div>
         {/each}

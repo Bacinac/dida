@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import type { Action } from "svelte/action";
+  import { on } from "svelte/events";
   import { Button, Card, Input, Notice, Toggle } from "#lib/kit/index.js";
   import { api } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
@@ -41,17 +43,16 @@
 
   // Auto-grow the translation textarea to its content so long / multi-line values
   // are shown in full (never truncated), matching a multi-line English source. The
-  // `_value` param makes the action re-measure when the value changes programmatically
-  // (e.g. after autofill replaces the rows), not only on manual typing.
-  function autosize(el: HTMLTextAreaElement, _value: string) {
+  // action is handed the value only so that it re-measures when the value changes
+  // programmatically (e.g. after autofill replaces the rows), not only on manual typing.
+  const autosize: Action<HTMLTextAreaElement, string> = (el) => {
     const resize = () => {
       el.style.height = "auto";
       el.style.height = `${el.scrollHeight}px`;
     };
     resize();
-    el.addEventListener("input", resize);
-    return { update: resize, destroy: () => el.removeEventListener("input", resize) };
-  }
+    return { update: resize, destroy: on(el, "input", resize) };
+  };
 
   async function autofill() {
     autofilling = true;
@@ -137,7 +138,7 @@
                     placeholder={row.key}
                     disabled={saving === row.key}
                     use:autosize={row.langs[LANG] ?? ""}
-                    onchange={(e) => save(row, (e.currentTarget as HTMLTextAreaElement).value)}
+                    onchange={(e) => save(row, (e.currentTarget).value)}
                   ></textarea>
                 </td>
               </tr>

@@ -17,7 +17,7 @@
 
   // A row carries the value as a STRING while being edited (one input type per
   // kind); it is coerced back on save, so a half-typed "-" never reaches the API.
-  type Row = { entity_id: string; capability: string; value: string };
+  interface Row { entity_id: string; capability: string; value: string }
 
   let scenes = $state<Scene[]>([]);
   let name = $state("");
@@ -46,8 +46,8 @@
 
   /** The device's live value for one capability, as an edit-box string. */
   function liveValue(entityId: string, capability: string): string | null {
-    const v = devices.byId[entityId]?.caps?.[capability]?.value;
-    return v === undefined || v === null ? null : String(v);
+    const v = devices.byId[entityId]?.caps[capability]?.value;
+    return v === undefined ? null : String(v);
   }
 
   async function load() {
@@ -121,7 +121,7 @@
     addOne = "";
     const d = devices.byId[id];
     if (!d) return;
-    for (const cap of Object.keys(d.caps ?? {})) {
+    for (const cap of Object.keys(d.caps)) {
       if (rows.some((r) => r.entity_id === id && r.capability === cap)) continue;
       const v = liveValue(id, cap);
       if (v === null) continue;
@@ -255,7 +255,7 @@
       {#each scenes as s (s.id)}
         <Card>
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <button class="tap flex min-w-0 items-baseline gap-2 text-left" onclick={() => openEdit(s)}>
+            <button type="button" class="tap flex min-w-0 items-baseline gap-2 text-left" onclick={() => openEdit(s)}>
               <span class="truncate font-semibold">
                 {editId === s.id ? "▾" : "▸"}
                 {s.name}
@@ -306,7 +306,7 @@
 
                       <Button
                         size="small" title={t("scenes.fromNow")} label={t("scenes.fromNow")}
-                        onclick={() => refreshRow(r)}
+                        onclick={() => { refreshRow(r); }}
                       >↻</Button>
                       <Button
                         size="small" title={t("scenes.removeRow")} label={t("scenes.removeRow")}

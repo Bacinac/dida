@@ -41,18 +41,18 @@
              {muted ? 'border-dida-accent bg-dida-accent/10 text-dida-accent' : 'border-dida-border text-dida-text-muted hover:border-dida-accent hover:text-dida-text'}"
     >
       <Icon name={muted ? "mute" : "sound"} size={16} />
-      {#if !muted && !hasActive}<span class="tabular-nums" style="color:{volumeColor(vol, { light: 62 })}">{Math.round(vol)}%</span>{/if}
+      {#if !muted && !hasActive}<span class="tabular-nums" style:color="{volumeColor(vol, { light: 62 })}">{Math.round(vol)}%</span>{/if}
     </button>
     {#each volume.presets as p (p.label)}
       <!-- Muted → no preset reads as "active": the sound is off, so highlighting a
            level alongside the lit mute button is a contradiction. -->
-      {@const on = !muted && Math.abs(vol - p.value) <= 2}
+      {const on = $derived(!muted && Math.abs(vol - p.value) <= 2)}
       <button
         type="button" onclick={() => run(mediaCmd.setVolume(device.entityId, p.value))} disabled={readOnly}
         title="{tr(p.label)} · {p.value}%"
-        style={on
-          ? `background-color:${volumeColor(p.value)};border-color:${volumeColor(p.value)}`
-          : `border-color:${volumeColor(p.value, { alpha: 0.45 })};color:${volumeColor(p.value, { light: 62 })}`}
+        style:background-color={on ? volumeColor(p.value) : undefined}
+        style:border-color={on ? volumeColor(p.value) : volumeColor(p.value, { alpha: 0.45 })}
+        style:color={on ? undefined : volumeColor(p.value, { light: 62 })}
         class="tap min-w-0 flex-1 truncate rounded-md border px-2 py-1.5 text-s font-semibold transition disabled:opacity-50 {on ? 'text-white' : 'hover:brightness-125'}"
       >{tr(p.label)}{#if on} · {Math.round(vol)}%{/if}</button>
     {/each}

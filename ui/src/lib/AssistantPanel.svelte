@@ -1,3 +1,7 @@
+<!-- Named, because nothing in here uses a rune: without it the functions the layout
+     calls on this panel are typed as properties anyone may set. -->
+<svelte:options runes />
+
 <script lang="ts">
   import { onMount } from "svelte";
   import { Button, Input, Notice, Tag } from "#lib/kit/index.js";
@@ -10,7 +14,7 @@
   const exampleKeys: MessageKey[] = ["assistant.ex1", "assistant.ex2", "assistant.ex3", "assistant.ex4"];
 
   onMount(() => {
-    return () => assistant.stopListening();
+    return () => { assistant.stopListening(); };
   });
 
   export function clearChat() {
@@ -61,7 +65,7 @@
             : 'border border-dida-border bg-dida-panel text-dida-text'}"
         >
           {m.content}
-          {#if m.actions && m.actions.length}
+          {#if m.actions?.length}
             <div class="mt-2 flex flex-wrap gap-1">
               {#each m.actions as a (a)}
                 <Tag tone="quiet">{actionLabel(a)}</Tag>
@@ -89,7 +93,7 @@
     {#if speech.available}
       <Button
         tone={speech.listening ? "danger" : "quiet"}
-        onclick={() => assistant.talk()}
+        onclick={() => { assistant.talk(); }}
         disabled={assistant.busy}
         label={t(speech.listening ? "assistant.micStop" : "assistant.micStart")}
         title={t(speech.listening ? "assistant.micStop" : "assistant.micStart")}
@@ -97,7 +101,7 @@
       <!-- Which language is being LISTENED for. Visible because when it is wrong
            nothing works and there is no other clue why. -->
       <Button size="small"
-        onclick={() => speech.setLang(speech.nextLang())}
+        onclick={() => { speech.setLang(speech.nextLang()); }}
         disabled={assistant.busy || speech.listening}
         title={t("assistant.micLang")}
       >{speech.lang.toUpperCase()}</Button>

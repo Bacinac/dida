@@ -132,8 +132,8 @@
   }
 
   function filenameFrom(r: Response, fallback: string): string {
-    const m = (r.headers.get("Content-Disposition") || "").match(/filename="?([^"]+)"?/);
-    return m ? m[1] : fallback;
+    const m = /filename="?([^"]+)"?/.exec((r.headers.get("Content-Disposition") || ""));
+    return m?.[1] ?? fallback;
   }
 
   async function saveBlob(r: Response, fallback: string) {
@@ -316,7 +316,7 @@
 
     <div class="flex flex-col gap-3 text-m">
       {#each JOBS as jb (jb.key)}
-        {@const job = sched[jb.key]}
+        {const job = $derived(sched[jb.key])}
         <div class="flex flex-wrap items-center gap-2">
           <label class="flex w-28 shrink-0 items-center gap-2 font-medium">
             <Toggle size="small" checked={job.enabled} onclick={() => (job.enabled = !job.enabled)} label={t(jb.label)} />

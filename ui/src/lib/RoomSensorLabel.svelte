@@ -14,7 +14,7 @@
   const unit = (cap: string): string => (cap === "temperature" ? "°" : (capMeta(cap).unit ?? ""));
 </script>
 
-{#if prim && prim.mean != null}
+{#if prim?.mean != null}
   <span class="inline-flex items-center gap-0.5 rounded-md bg-black/30 px-1.5 py-0.5 text-s font-semibold tabular-nums shadow-md backdrop-blur-sm {stateColor(prim.cap, prim.mean)}"
     >{#if heating}<span class="inline-flex text-orange-400"><Icon marks={deviceMarks("flame")} size={14} /></span>{/if}{formatValue(prim.cap, prim.mean)}<span class="opacity-60">{unit(prim.cap)}</span></span>
 {/if}

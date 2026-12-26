@@ -24,7 +24,7 @@
   // Shown only when there is something to do or to watch: a newer package, an
   // update under way or failed, a hub that cannot boot, a package or a read gone wrong.
   const wanted = $derived(
-    !!error || following || (!!info && (!info.blocked || phase !== "idle" || info.hub.kernel_incomplete || !!info.package_error)),
+    !!error || following || (!!info && (!info.blocked || phase !== "idle" || info.hub.kernel_incomplete === true || !!info.package_error)),
   );
   const pairs = $derived.by((): Pair[] => {
     if (!info) return [];
@@ -59,10 +59,7 @@
     if (timer) clearTimeout(timer);
     timer = null;
     if (closed || !following) return;
-    timer = setTimeout(async () => {
-      await read();
-      schedule();
-    }, POLL_MS);
+    timer = setTimeout(() => void read().then(schedule), POLL_MS);
   }
 
   $effect(() => {

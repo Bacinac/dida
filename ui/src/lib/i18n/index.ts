@@ -25,6 +25,6 @@ if (marked) {
   // In place: the kit's own words sit in the same catalogues and it offers no way
   // to say a word again, by design.
   for (const catalog of Object.values(i18n.catalogs)) {
-    for (const key of Object.keys(catalog)) catalog[key] = said(catalog[key]);
+    for (const [key, text] of Object.entries(catalog)) catalog[key] = said(text);
   }
 }

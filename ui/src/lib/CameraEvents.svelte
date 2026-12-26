@@ -5,7 +5,7 @@
   // recorded clip, or the still where the recording is gone.
   import { devices } from "#lib/store.svelte.js";
   import { api, type CameraEvent } from "#lib/api.js";
-  import { Button, Heading, Input, Picks, Select, Tag, toasts } from "#lib/kit/index.js";
+  import { Button, Heading, Input, Picks, Select, Tag, toasts, follow } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { clock, dateTime, isoDate, longDay } from "#lib/dt.js";
   import { errMsg } from "#lib/errors.js";
@@ -17,7 +17,7 @@
 
   const PAGE = 60;
 
-  // svelte-ignore state_referenced_locally -- the kind the wall opened with; the pills own it after that
+  // svelte-ignore state_referenced_locally (the kind the wall opened with; the pills own it after that)
   let kind = $state<Kind>(firstKind);
   let person = $state("");
   let day = $state("");
@@ -33,8 +33,8 @@
     if (!recognises) return [];
     const byGid = new Map<string, string>();
     for (const d of devices.list) {
-      const m = /^baba:[^:]+:person:(.+)$/.exec(d.entityId);
-      if (m && !byGid.has(m[1])) byGid.set(m[1], d.name);
+      const gid = /^baba:[^:]+:person:(.+)$/.exec(d.entityId)?.[1];
+      if (gid !== undefined && !byGid.has(gid)) byGid.set(gid, d.name);
     }
     return [...byGid].map(([value, label]) => ({ value, label }))
       .sort((a, b) => a.label.localeCompare(b.label, "hr", { sensitivity: "base" }));
@@ -51,17 +51,17 @@
   // The end of the chosen day on this clock, in epoch seconds; none = now.
   function dayEnd(iso: string): number | undefined {
     if (!iso) return undefined;
-    const [y, m, d] = iso.split("-").map(Number);
+    const [y = NaN, m = NaN, d = NaN] = iso.split("-").map(Number);
     return new Date(y, m - 1, d + 1).getTime() / 1000;
   }
 
   let asked = 0;
   async function load(older: boolean) {
     const mine = ++asked;
-    const until = older && list.length ? list[list.length - 1].start_time : dayEnd(day);
+    const until = (older ? list.at(-1)?.start_time : undefined) ?? dayEnd(day);
     loading = true;
     try {
-      const page = (await api.cameraEvents(id, { kind, person, until, limit: PAGE })).events ?? [];
+      const page = (await api.cameraEvents(id, { kind, person, until, limit: PAGE })).events;
       if (mine !== asked) return;
       const seen = new Set(older ? list.map((e) => e.id) : []);
       list = older ? [...list, ...page.filter((e) => !seen.has(e.id))] : page;
@@ -73,7 +73,7 @@
     }
   }
   $effect(() => {
-    void kind; void person; void day;
+    follow(kind, person, day);
     open = null;
     void load(false);
   });
@@ -155,7 +155,7 @@
           <Heading label={longDay(d.at)} count={d.events.length} />
           <div class="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">
             {#each d.events as { e, i } (e.id)}
-              <button type="button" onclick={() => (open = i)} aria-label={`${trClass(e.label)} ${clock(e.start_time * 1000)}`}
+              <button type="button" onclick={() => (open = i)} aria-label="{trClass(e.label)} {clock(e.start_time * 1000)}"
                 class="group relative aspect-video overflow-hidden rounded-lg border border-dida-border bg-black">
                 <img src={evImg(e, true)} alt="" loading="lazy" class="size-full object-cover transition group-hover:brightness-110" />
                 <div class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 bg-gradient-to-t from-black/80 to-transparent px-1.5 pb-1 pt-4">
@@ -177,7 +177,7 @@
 </div>
 
 {#if cur && open !== null}
-  {@const e = cur}
+  {const e = $derived(cur)}
   <div class="fixed inset-0 z-[70] flex flex-col bg-black/95 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label={name}>
     <div class="mb-2 flex items-center gap-3">
       <span class="text-l font-semibold text-white">{name}</span>
@@ -192,7 +192,7 @@
           <p class="absolute inset-x-0 top-1/2 z-10 -translate-y-1/2 text-center text-m text-dida-warn">
             {clipErr === "empty" ? t("cameras.clipEmpty") : t("cameras.clipFailed")}</p>
         {/if}
-        <!-- svelte-ignore a11y_media_has_caption -- a camera clip has no caption track to offer; there is nothing to add here, only something to invent -->
+        <!-- svelte-ignore a11y_media_has_caption (a camera clip has no caption track to offer; there is nothing to add here, only something to invent) -->
         <!-- An archive with no segments for the window answers 200 with a VALID
              empty MP4 (zero-length, no tracks) — it loads fine and sits at 0:00,
              so the honest signal is metadata duration 0, not onerror. -->
@@ -204,11 +204,11 @@
         <img src={evImg(e)} alt={trClass(e.label)} class="relative max-h-full max-w-full rounded-lg object-contain" />
       {/if}
       {#if open > 0}
-        <button type="button" onclick={() => (open = open! - 1)} aria-label={t("cameras.prevEvent")}
+        <button type="button" onclick={() => { if (open !== null) open -= 1; }} aria-label={t("cameras.prevEvent")}
           class="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/60 px-3 py-2 text-xl text-white hover:bg-black/80">‹</button>
       {/if}
       {#if open < list.length - 1}
-        <button type="button" onclick={() => (open = open! + 1)} aria-label={t("cameras.nextEvent")}
+        <button type="button" onclick={() => { if (open !== null) open += 1; }} aria-label={t("cameras.nextEvent")}
           class="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/60 px-3 py-2 text-xl text-white hover:bg-black/80">›</button>
       {/if}
       <div class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-black/80 to-transparent px-3 pb-2 pt-8 text-m text-white">

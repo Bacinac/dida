@@ -21,7 +21,7 @@
     err = null;
     api.opusPlay({ player_id: player.entityId, kind: "station", id: s.id })
       .then(() => onplayed?.())
-      .catch((e) => (err = errMsg(e)));
+      .catch((e: unknown) => (err = errMsg(e)));
   }
 </script>
 
@@ -33,12 +33,12 @@
     <div role="list" class="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
       {#each stations as s (s.id)}
         <div role="listitem" class="group relative overflow-hidden rounded-lg">
-          <button type="button" onclick={() => play(s)} disabled={!player} title={s.genre} class="block w-full text-left disabled:opacity-40">
+          <button type="button" onclick={() => { play(s); }} disabled={!player} title={s.genre} class="block w-full text-left disabled:opacity-40">
             <!-- A solid white tile with padding: logos carry wildly different baked-in
                  backgrounds, and one ground makes the grid read as a single wall. -->
             <div class="aspect-square w-full bg-white p-3">
               {#if s.logo}<img src={api.opusArt(s.logo, 256)} alt="" loading="lazy" class="h-full w-full object-contain" />
-              {:else}<div class="h-full w-full" style="background:{gradient(s.name)}"></div>{/if}
+              {:else}<div class="h-full w-full" style:background="{gradient(s.name)}"></div>{/if}
             </div>
             <div class="absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/70 to-transparent p-1.5">
               <p class="truncate text-xs font-semibold text-white">{s.name}</p>

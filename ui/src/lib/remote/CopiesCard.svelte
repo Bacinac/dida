@@ -59,7 +59,7 @@
       <div>
         {#each copies as c (c.id)}
           <Row name={formatDateTime(c.confirmed_at)}
-            menu={[{ label: t("remote.copies.restore"), disabled: busy, onpick: () => restore(c) }]}>
+            menu={[{ label: t("remote.copies.restore"), disabled: busy, onpick: () => void restore(c) }]}>
             {#snippet value()}
               {#if c.taken_at !== c.confirmed_at}
                 <span class="text-s text-dida-text-faint">{t("remote.copies.since", { when: formatDateTime(c.taken_at) })}</span>

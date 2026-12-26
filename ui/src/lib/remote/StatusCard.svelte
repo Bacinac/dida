@@ -3,6 +3,7 @@
   import { Button, Card, Menu, Pairs, Row, State, dialog, formatNumber, toasts } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
+  import { need } from "#lib/need.js";
   import type { HubDiffItem } from "#lib/api.js";
   import type { HubPage } from "./hub.svelte.js";
 
@@ -10,7 +11,7 @@
 
   let busy = $state(false);
 
-  const status = $derived(hub.status!);
+  const status = $derived(need(hub.status, "the hub status"));
   const items = $derived(hub.diff?.items ?? []);
 
   const stillNamed = (i: HubDiffItem) =>
@@ -57,7 +58,7 @@
 
     <div>
       {#each hub.slots as s (s.slot)}
-        {@const low = s.battery.percent < 20 && !s.battery.charging}
+        {const low = $derived(s.battery.percent < 20 && !s.battery.charging)}
         <Row name={s.name || s.model_name || t("remote.status.slot", { n: formatNumber(s.slot) })}>
           {#snippet state()}
             {#if low}<State is="attention">{t("remote.status.battery", { n: formatNumber(s.battery.percent) })}</State>{/if}
@@ -82,10 +83,10 @@
         <p class="text-m">{t("remote.status.changes", { n: formatNumber(items.length) })}</p>
         <div>
           {#each items as i (`${i.kind}/${i.ref}`)}
-            {@const named = stillNamed(i)}
+            {const named = $derived(stillNamed(i))}
             <Row name={i.label}
               menu={i.status === "conflict"
-                ? [{ label: t("remote.status.discardOne"), danger: true, disabled: busy, onpick: () => run(() => hub.discard(i.kind, i.ref)) }]
+                ? [{ label: t("remote.status.discardOne"), danger: true, disabled: busy, onpick: () => void run(() => hub.discard(i.kind, i.ref)) }]
                 : undefined}>
               {#snippet state()}
                 {#if i.status === "conflict"}
@@ -113,7 +114,7 @@
         <Button tone="primary" disabled={busy || !hub.canSend || hub.dirty} onclick={send}>{t("remote.status.send")}</Button>
         {#if items.length}
           <Menu label={t("remote.status.title")}
-            items={[{ label: t("remote.status.discard"), danger: true, disabled: busy, onpick: () => run(() => hub.discardAll()) }]} />
+            items={[{ label: t("remote.status.discard"), danger: true, disabled: busy, onpick: () => void run(() => hub.discardAll()) }]} />
         {/if}
       </div>
     </div>

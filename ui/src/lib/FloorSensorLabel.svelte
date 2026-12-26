@@ -29,11 +29,11 @@
     if (show === "motion") return [];
     const out: Reading[] = [];
     for (const m of members) {
-      for (const cap of Object.keys(m.caps)) {
+      for (const [cap, cs] of Object.entries(m.caps)) {
         if (m.hiddenCaps.includes(cap) || PLAN_HIDDEN_READINGS.has(cap)) continue;
         if (capMeta(cap).control !== "sensor") continue;
-        if (typeof m.caps[cap].value !== "number") continue;
-        out.push({ entityId: m.entityId, cap, cs: m.caps[cap] });
+        if (typeof cs.value !== "number") continue;
+        out.push({ entityId: m.entityId, cap, cs });
       }
     }
     return out.sort((a, b) => capRank(a.cap) - capRank(b.cap));
@@ -70,7 +70,7 @@
   <button
     type="button"
     disabled={!interactive}
-    onpointerdown={(e) => interactive && e.stopPropagation()}
+    onpointerdown={(e) => { if (interactive) e.stopPropagation(); }}
     onclick={(e) => { if (interactive) { e.stopPropagation(); onhistory?.(r.entityId, r.cap); } }}
     class="rounded transition-colors {stateColor(r.cap, r.cs.value as number)} {interactive ? 'hover:text-dida-accent' : 'pointer-events-none cursor-default'}"
   >{#if r.cap === "uv_index"}<span class="opacity-70">UV </span>{/if}{formatValue(r.cap, r.cs.value as number)}<span class="opacity-60">{unitOf(r)}</span></button>

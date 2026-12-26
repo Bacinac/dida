@@ -15,15 +15,17 @@
   // resizes any tile by width/height in edit mode; the arrangement (order + spans)
   // is shared and persisted.
   import { onMount, onDestroy } from "svelte";
+  import { on } from "svelte/events";
   import { devices } from "#lib/store.svelte.js";
   import { tr } from "#lib/translations.svelte.js";
   import { auth } from "#lib/auth.svelte.js";
   import { api } from "#lib/api.js";
   import { deviceMarks } from "#lib/deviceIcons.js";
-  import { Button, Icon, PageActions, Tag, toasts } from "#lib/kit/index.js";
+  import { Button, Icon, PageActions, Tag, toasts, follow } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { sceneLit } from "#lib/capabilities.js";
   import { errMsg } from "#lib/errors.js";
+  import { parsedRecord } from "#lib/json.js";
   import CameraLiveTile from "#lib/CameraLiveTile.svelte";
   import CameraEvents from "#lib/CameraEvents.svelte";
   import LiveVideo from "#lib/LiveVideo.svelte";
@@ -50,22 +52,20 @@
   let tick = $state(0);
   const FRESH_MS = 180_000;
   const cameras = $derived.by<Cam[]>(() => {
-    void tick; // re-run periodically so freshness re-evaluates on its own
+    follow(tick); // re-run periodically so freshness re-evaluates on its own
     const now = Date.now();
     const fresh = (at: number | undefined) => at != null && now - at < FRESH_MS;
     const list = devices.list;
     return list
-      .filter((d) => typeof d.caps["camera"]?.value === "string")
+      .filter((d) => typeof d.caps.camera?.value === "string")
       .map((d) => {
-        let stream = "", site = "", hasEvents = false;
-        try {
-          const desc = JSON.parse(d.caps["camera"]!.value as string);
-          stream = desc?.stream ?? ""; site = desc?.site ?? "";
-          hasEvents = typeof desc?.events === "string" && desc.events.length > 0;
-        } catch { /* bad descriptor */ }
+        const desc = parsedRecord(d.caps.camera?.value);
+        const stream = typeof desc?.stream === "string" ? desc.stream : "";
+        const site = typeof desc?.site === "string" ? desc.site : "";
+        const hasEvents = typeof desc?.events === "string" && desc.events.length > 0;
         const zones: Zone[] = list
           .filter((z) => z.entityId.startsWith(`${d.entityId}:zone:`))
-          .map((z) => ({ name: z.name, on: z.caps["occupancy"]?.value === true }));
+          .map((z) => ({ name: z.name, on: z.caps.occupancy?.value === true }));
         const scenes: Scene[] = list
           .filter((s) => s.entityId.startsWith(`${d.entityId}:scene:`))
           .map((s) => ({
@@ -74,32 +74,32 @@
             // fall back to: the adapter never invents a name, so there is no bad one to fix
             // up here. Deriving it from the entity_id is what printed a raw UUID.
             label: s.name,
-            state: String(s.caps["scene_state"]?.value ?? ""),
+            state: String(s.caps.scene_state?.value ?? ""),
           }))
           .filter((s) => s.state);
         // Recognised people present now: BABA names only the present (a rare map), and
         // the adapter mirrors a departure as "absent" — so present = value ∈ face/body.
         const people: Person[] = list
           .filter((p) => p.entityId.startsWith(`${d.entityId}:person:`))
-          .map((p) => ({ name: p.name, src: String(p.caps["identity_presence"]?.value ?? "absent") }))
+          .map((p) => ({ name: p.name, src: String(p.caps.identity_presence?.value ?? "absent") }))
           .filter((p) => p.src === "face" || p.src === "body")
           .map((p) => ({ name: p.name, face: p.src === "face" }));
         // Recognised pets/vehicles present now — the non-person twin of `people`
         // (BABA's separate object_identities map). Present = value ∈ pet/vehicle.
         const objects: NamedObject[] = list
           .filter((p) => p.entityId.startsWith(`${d.entityId}:object:`))
-          .map((p) => ({ name: p.name, kind: String(p.caps["object_presence"]?.value ?? "absent") }))
+          .map((p) => ({ name: p.name, kind: String(p.caps.object_presence?.value ?? "absent") }))
           // Pets only. A named vehicle belongs to the PLACE it stands in — the tile
           // says the place is taken, the floor plan's marker says whose car it is.
           .filter((o) => o.kind === "pet");
-        const mo = d.caps["motion"], pc = d.caps["person_count"], oc = d.caps["object_class"];
+        const mo = d.caps.motion, pc = d.caps.person_count, oc = d.caps.object_class;
         const lampDev = list.find((l) => l.entityId === `${d.entityId}:light`);
-        const lit = lampDev?.caps["binary"]?.value;
+        const lit = lampDev?.caps.binary?.value;
         return {
           id: d.entityId, name: d.name, stream, site,
           motion: mo?.value === true && fresh(mo.updatedAt),
-          count: typeof pc?.value === "number" ? (pc.value as number) : 0,
-          klass: (typeof oc?.value === "string" && oc.value !== "none" && fresh(oc.updatedAt)) ? (oc.value as string) : "",
+          count: typeof pc?.value === "number" ? (pc.value) : 0,
+          klass: (typeof oc?.value === "string" && oc.value !== "none" && fresh(oc.updatedAt)) ? (oc.value) : "",
           zones, scenes, people, objects, hasEvents,
           lamp: lampDev && typeof lit === "boolean" ? { name: lampDev.name, lit } : null,
         };
@@ -109,7 +109,7 @@
   });
 
   // Shared, admin-set arrangement: tile order (drag-drop) + per-tile grid span.
-  type Span = { c: number; r: number };
+  interface Span { c: number; r: number }
   const DEFAULT_SPAN: Span = { c: 1, r: 1 };
   let order = $state<string[]>([]);
   let spans = $state<Record<string, Span>>({});
@@ -118,7 +118,7 @@
     try {
       const l = await api.cameraLayout();
       order = l.order;
-      spans = l.spans ?? {};
+      spans = l.spans;
     } catch { /* keep defaults */ }
   }
   async function persist(prevOrder: string[], prevSpans: Record<string, Span>) {
@@ -143,7 +143,9 @@
     const ids = ordered.map((c) => c.id);
     const from = ids.indexOf(dragId), to = ids.indexOf(targetId);
     if (from < 0 || to < 0) { dragId = null; return; }
-    ids.splice(to, 0, ids.splice(from, 1)[0]);
+    const [moved] = ids.splice(from, 1);
+    if (moved === undefined) return;
+    ids.splice(to, 0, moved);
     const prevO = order, prevS = spans;
     order = ids;                     // optimistic
     dragId = null;
@@ -186,9 +188,11 @@
   const kioskCols = $derived(Math.max(1, Math.ceil(Math.sqrt(Math.max(1, cameras.length)))));
   function toggleWall() {
     if (document.fullscreenElement) void document.exitFullscreen();
-    else void wallEl?.requestFullscreen?.();
+    // an iPhone has no fullscreen for anything but a video
+    else void (wallEl as Partial<HTMLElement> | null)?.requestFullscreen?.();
   }
   function onFsChange() { wall = !!document.fullscreenElement; }
+  let offPage: (() => void)[] = [];
 
   function onKey(e: KeyboardEvent) {
     // The event grid owns the keys while it is open.
@@ -197,14 +201,12 @@
   }
   onMount(() => {
     timer = setInterval(() => { if (!document.hidden && !solo && !evCam) tick += 1; }, 2500);
-    document.addEventListener("fullscreenchange", onFsChange);
-    window.addEventListener("keydown", onKey);
+    offPage = [on(document, "fullscreenchange", onFsChange), on(window, "keydown", onKey)];
     void loadLayout();
   });
   onDestroy(() => {
     if (timer) clearInterval(timer);
-    document.removeEventListener("fullscreenchange", onFsChange);
-    window.removeEventListener("keydown", onKey);
+    for (const off of offPage) off();
   });
 
   // Tiles ask for a tile-sized frame: at full resolution a remote site's uplink
@@ -273,25 +275,24 @@
     <div
       bind:clientWidth={gridW}
       class="grid gap-2 {wall ? 'min-h-0 flex-1' : ''}"
-      style={wall
-        ? `grid-template-columns: repeat(${kioskCols}, minmax(0,1fr)); grid-auto-rows: minmax(0,1fr);`
-        : cols === 1
-          ? "grid-template-columns: 1fr; grid-auto-rows: auto;"
-          : `grid-template-columns: repeat(${cols}, minmax(0,1fr)); grid-auto-rows: ${rowH}px; grid-auto-flow: row dense;`}
+      style:grid-template-columns={cols === 1 && !wall ? "1fr" : `repeat(${wall ? kioskCols : cols}, minmax(0,1fr))`}
+      style:grid-auto-rows={wall ? "minmax(0,1fr)" : cols === 1 ? "auto" : `${rowH}px`}
+      style:grid-auto-flow={wall || cols === 1 ? null : "row dense"}
     >
       {#each ordered as c (c.id)}
-        {@const active = isActive(c)}
-        {@const sp = spanOf(c.id)}
-        <!-- svelte-ignore a11y_no_static_element_interactions -- drag-to-reorder in edit mode; there is no keyboard gesture for "put this tile there", and the wall is read-only outside edit -->
+        {const active = $derived(isActive(c))}
+        {const sp = $derived(spanOf(c.id))}
+        <!-- svelte-ignore a11y_no_static_element_interactions (drag-to-reorder in edit mode; there is no keyboard gesture for "put this tile there", and the wall is read-only outside edit) -->
         <div
           draggable={editMode}
           ondragstart={() => (dragId = c.id)}
           ondragover={(e) => { if (editMode) e.preventDefault(); }}
           ondrop={() => onDrop(c.id)}
-          style={wall || cols === 1 ? "" : `grid-column: span ${Math.min(sp.c, cols)}; grid-row: span ${sp.r};`}
+          style:grid-column={wall || cols === 1 ? null : `span ${Math.min(sp.c, cols)}`}
+          style:grid-row={wall || cols === 1 ? null : `span ${sp.r}`}
           class="group relative block h-full overflow-hidden rounded-xl border bg-black text-left transition
                  {active ? 'border-dida-warn/60' : 'border-dida-border'}
-                 {editMode ? 'cursor-move ring-2 ring-dida-accent/50' : ''} {dragId === c.id ? 'opacity-40' : ''}"
+                 {editMode ? 'cursor-move ring-2 ring-dida-accent/50' : ''}" class:opacity-40={dragId === c.id}
         >
           <!-- One column (phone): the tile takes the FRAME's own aspect — a panorama
                is a short wide strip, a portrait doorbell a tall one; no letterboxing.
@@ -307,7 +308,7 @@
           <!-- edit mode: width/height steppers (snap to the grid, so tiles stay tidy) -->
           {#if editMode}
             <div class="absolute left-1 top-1 z-[8] flex items-center gap-1 rounded-lg bg-black/80 px-1.5 py-1 text-white"
-                 onpointerdown={(e) => e.stopPropagation()} role="group" aria-label={t("cameras.resize")}>
+                 onpointerdown={(e) => { e.stopPropagation(); }} role="group" aria-label={t("cameras.resize")}>
               <span class="pr-0.5 text-2xs text-white/60">{t("cameras.widthShort")}</span>
               <button type="button" onclick={(e) => { e.stopPropagation(); resize(c.id, -1, 0); }}
                 class="flex size-5 items-center justify-center rounded bg-white/15 text-m leading-none hover:bg-white/30" aria-label={t("cameras.narrower")}><Icon name="minus" size={12} /></button>
@@ -368,7 +369,7 @@
 
   <!-- Solo / focused view: one live stream, closed when dismissed. -->
   {#if solo}
-    {@const c = solo}
+    {const c = $derived(solo)}
     <div class="fixed inset-0 z-50 flex flex-col bg-black/90 p-3 sm:p-6" role="dialog" aria-modal="true">
       <div class="mb-2 flex items-center gap-3">
         <span class="text-l font-semibold text-white">{c.name}</span>
@@ -382,12 +383,12 @@
         {@render lampTag(cameras.find((x) => x.id === c.id)?.lamp)}
         <div class="ml-auto flex items-center gap-2">
           {#if c.hasEvents}
-            <button type="button" onclick={() => openEvents(c)}
+            <button type="button" onclick={() => { openEvents(c); }}
               class="tap rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">{t("cameras.events")}</button>
           {/if}
           {#if c.id.startsWith("baba:") && auth.isAdmin}
             {#if BABA_URL}
-              <a href={BABA_URL} target="_blank" rel="noopener"
+              <a href={BABA_URL} target="_blank" rel="external noopener noreferrer"
                  class="tap inline-flex items-center gap-1 rounded border border-white/25 px-2.5 py-1 text-s text-white hover:bg-white/10">{t("cameras.openInBaba")}<Icon name="external" size={12} /></a>
             {/if}
           {/if}

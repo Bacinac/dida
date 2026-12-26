@@ -123,8 +123,8 @@
   }
   // Is subnet `a` (cidr) contained in / equal to subnet `b` (cidr)?
   function subnetOf(a: string, b: string): boolean {
-    const [aIp, aPfx] = a.split("/");
-    const [bIp, bPfx] = b.split("/");
+    const [aIp = "", aPfx] = a.split("/");
+    const [bIp = "", bPfx] = b.split("/");
     const ai = ipToInt(aIp), bi = ipToInt(bIp);
     if (ai === null || bi === null) return false;
     const ap = aPfx === undefined ? 32 : Number(aPfx);
@@ -137,7 +137,7 @@
   const subnetConflict = $derived.by(() => {
     const vnets = Object.entries(vlanStatus)
       .map(([vid, s]) => ({ vid, cidr: s.address }))
-      .filter((v) => v.cidr?.includes("/"));
+      .filter((v) => v.cidr.includes("/"));
     for (const tok of subnets.split(",").map((s) => s.trim()).filter(Boolean)) {
       for (const v of vnets) if (subnetOf(tok, v.cidr)) return { tok, vid: v.vid };
     }
@@ -147,24 +147,24 @@
   async function load() {
     try {
       const st = await api.getSettings();
-      lanStatus = st.lan_status ?? {};
-      subnets = st.discovery_subnets ?? "";
+      lanStatus = st.lan_status;
+      subnets = st.discovery_subnets;
       subnetsSaved = subnets;
-      vlans = st.managed_vlans ?? "";
+      vlans = st.managed_vlans;
       vlansSaved = vlans;
-      vlanStatus = st.vlan_status ?? {};
-      vlanConfig = st.vlan_config ?? {};
+      vlanStatus = st.vlan_status;
+      vlanConfig = st.vlan_config;
       vlanConfigSaved = $state.snapshot(vlanConfig);
       host = {
-        lan_ip: st.lan_ip ?? "",
-        opus_url: st.opus_url ?? "",
-        app_url: st.app_url ?? "",
-        net_parent: st.net_parent ?? "",
+        lan_ip: st.lan_ip,
+        opus_url: st.opus_url,
+        app_url: st.app_url,
+        net_parent: st.net_parent,
       };
       hostSaved = { ...host };
-      radioPlayer = st.radio_player ?? "";
+      radioPlayer = st.radio_player;
       radioPlayerSaved = radioPlayer;
-      opusConfigured = !!st.opus_configured;
+      opusConfigured = st.opus_configured;
       loadErr = null;
     } catch (e) {
       loadErr = errMsg(e);
@@ -179,7 +179,7 @@
       await api.updateSettings({ managed_vlans: vlans });
       vlansSaved = vlans;
       vlanMsg = t("settings.saved");
-      setTimeout(load, 4000); // netmgr reconciles on its poll; catch the new status
+      setTimeout(() => void load(), 4000); // netmgr reconciles on its poll; catch the new status
     } catch (e) {
       vlanMsg = errMsg(e);
     } finally {
@@ -198,7 +198,7 @@
       // No restart: netmgr reconnects with the new MAC on its ~10s poll and DHCP
       // hands out the new lease. Keep refreshing until it lands (no manual reload).
       vlanCfgMsg = t("vlan.applying");
-      for (const ms of [4000, 8000, 12000, 18000, 25000]) setTimeout(load, ms);
+      for (const ms of [4000, 8000, 12000, 18000, 25000]) setTimeout(() => void load(), ms);
     } catch (e) {
       vlanCfgMsg = errMsg(e);
     } finally {
@@ -221,7 +221,7 @@
       <p class="text-s text-dida-text-muted">{label}</p>
       <!-- A field's box with a transparent border, so a read-only value lines up
            with an editable input in the same row (see the VLAN card). -->
-      <p class="mt-1 break-all border border-transparent p-(--field-pad) font-mono text-(length:--field-fs) {accent && value ? 'text-dida-ok' : ''}">{value || "—"}</p>
+      <p class="mt-1 break-all border border-transparent p-(--field-pad) font-mono text-(length:--field-fs)" class:text-dida-ok={accent && value}>{value || "—"}</p>
     </div>
   {/snippet}
 
@@ -318,12 +318,12 @@
           {@render tile(t("net.address"), s.address || t("vlan.pending"), !!s.address)}
           <div class="rounded-lg border border-dida-border bg-dida-panel-2 p-3">
             <p class="mb-1 text-s text-dida-text-muted">{t("net.mac")}</p>
-            <Input bind:value={() => vlanConfig[vid]?.mac ?? "", (v) => vlanCfg(vid, "mac", String(v ?? ""))}
+            <Input bind:value={() => vlanConfig[vid]?.mac ?? "", (v) => { vlanCfg(vid, "mac", v); }}
               placeholder={s.mac || "aa:bb:cc:dd:ee:ff"} autocomplete="off" label={t("net.mac")} wide mono />
           </div>
           <div class="rounded-lg border border-dida-border bg-dida-panel-2 p-3">
             <p class="mb-1 text-s text-dida-text-muted">{t("net.hostname")}</p>
-            <Input bind:value={() => vlanConfig[vid]?.hostname ?? "", (v) => vlanCfg(vid, "hostname", String(v ?? ""))}
+            <Input bind:value={() => vlanConfig[vid]?.hostname ?? "", (v) => { vlanCfg(vid, "hostname", v); }}
               placeholder="dida-iot" autocomplete="off" label={t("net.hostname")} wide />
           </div>
         </div>

@@ -28,10 +28,11 @@
 
 <div class="grid grid-cols-1 gap-x-4 gap-y-3 @sm:grid-cols-2 @xl:grid-cols-3 @3xl:grid-cols-4">
   {#each fields as f, i (f.key)}
+    {const pick = $derived(choices[f.key])}
     {#if f.group && f.group !== fields[i - 1]?.group}
       <h4 class="col-span-full mt-2 {SUBSECTION_TITLE_CLASS}">{tr(f.group)}</h4>
     {/if}
-    <div class:col-span-full={f.type === "textarea"} title={tr(f.help ?? "")}>
+    <div class:col-span-full={f.type === "textarea"} title={tr(f.help)}>
       <Field id={id(f)} label={tr(f.label)}>
         {#if f.type === "bool"}
           <Toggle checked={values[f.key] === "true"} label={tr(f.label)}
@@ -40,8 +41,8 @@
           <textarea id={id(f)} bind:value={values[f.key]} rows="3" autocomplete="off" spellcheck="false"
             placeholder={f.secret && f.configured ? t("adapters.secretKept") : f.placeholder}
             class="w-full font-mono"></textarea>
-        {:else if choices[f.key]}
-          <Select id={id(f)} bind:value={values[f.key]} options={choices[f.key].options} none={choices[f.key].none} wide />
+        {:else if pick}
+          <Select id={id(f)} bind:value={values[f.key]} options={pick.options} none={pick.none} wide />
         {:else if f.type === "select"}
           <Select id={id(f)} bind:value={values[f.key]} options={options(f)} wide />
         {:else}

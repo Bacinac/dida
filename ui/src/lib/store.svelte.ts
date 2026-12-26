@@ -10,6 +10,7 @@ import { toasts } from "#lib/kit/index.js";
 import { t, type MessageKey } from "#lib/i18n/index.js";
 import { errMsg } from "#lib/errors.js";
 import { tr } from "#lib/translations.svelte.js";
+import { on } from "svelte/events";
 
 export type Conn = "connecting" | "live" | "offline";
 
@@ -68,7 +69,7 @@ export function prettify(s: string): string {
   return s.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase());
 }
 function friendlyName(entityId: string, name: string | null): string {
-  const raw = name && name.trim()
+  const raw = name?.trim()
     ? name.trim()
     : (entityId.includes(":") ? entityId.split(":").slice(1).join(":") : entityId);
   // Localise the adapter descriptor for the active language (identity for
@@ -83,7 +84,8 @@ function friendlyName(entityId: string, name: string | null): string {
 }
 
 function adapterOf(entityId: string): string {
-  return entityId.includes(":") ? entityId.split(":")[0] : "?";
+  const colon = entityId.indexOf(":");
+  return colon >= 0 ? entityId.slice(0, colon) : "?";
 }
 
 // Live events kept in memory. Small on purpose: this is a nudge for an already-
@@ -135,7 +137,7 @@ class DeviceStore {
 
   /** Display label for a room: user name if set, else translated type, else unassigned. */
   roomLabel(a: Area): string {
-    if (a.name && a.name.trim()) return a.name;
+    if (a.name?.trim()) return a.name;
     if (a.kind) return t(`room.kind.${a.kind}` as MessageKey);
     return t("room.unassigned");
   }
@@ -190,7 +192,7 @@ class DeviceStore {
    *  Optimistic — updates the effective display name at once. */
   async renameEntity(entityId: string, label: string | null): Promise<void> {
     const d = this.byId[entityId];
-    const clean = label && label.trim() ? label.trim() : null;
+    const clean = label?.trim() || null;
     const prevLabel = d?.label ?? null, prevName = d?.name ?? "";
     if (d) { d.label = clean; d.name = this.#effectiveName(d); } // optimistic
     try {
@@ -306,11 +308,10 @@ class DeviceStore {
   async setCapExposed(entityId: string, cap: string, exposed: boolean): Promise<void> {
     const d = this.byId[entityId];
     if (!d) return;
-    const hidden = new Set(d.hiddenCaps);
-    if (exposed) hidden.delete(cap); else hidden.add(cap);
-    const hiddenCaps = [...hidden];
+    const others = d.hiddenCaps.filter((c) => c !== cap);
+    const hiddenCaps = [...new Set(exposed ? others : [...others, cap])];
     const real = d.capabilities.filter((c) => !c.endsWith("_options"));
-    const entExposed = real.some((c) => !hidden.has(c)); // false → every cap hidden
+    const entExposed = real.some((c) => !hiddenCaps.includes(c)); // false → every cap hidden
     const prevHidden = d.hiddenCaps, prevExposed = d.exposed;
     d.hiddenCaps = hiddenCaps;
     d.exposed = entExposed; // optimistic
@@ -398,6 +399,7 @@ class DeviceStore {
 
   #ws: WebSocket | null = null;
   #reconnect: ReturnType<typeof setTimeout> | null = null;
+  #offWake: (() => void)[] = [];
   #reconnectDelay = 1000; // grows on repeated failures, resets on a good connect
   #stopped = false;
   #heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -434,39 +436,37 @@ class DeviceStore {
 
   // Returns the *proxied* device so callers' mutations stay reactive.
   #ensure(entityId: string, adapter: string): Device {
-    if (!this.byId[entityId]) {
-      this.byId[entityId] = {
-        entityId,
-        name: friendlyName(entityId, null),
-        rawName: friendlyName(entityId, null),
-        hasOwnName: false,
-        label: null,
-        adapter,
-        deviceType: null,
-        areaId: null,
-        diagnostic: false,
-        category: "control",
-        exposed: true,
-        voiceExposed: null,
-        voiceEffective: false,
-        hiddenCaps: [],
-        capabilities: [],
-        deviceKey: null,
-        fpFloor: null,
-        fpX: null,
-        fpY: null,
-        fpMotionFloor: null,
-        fpMotionX: null,
-        fpMotionY: null,
-        fpGlow: null,
-        fpStyle: null,
-        lastSeen: 0,
-        reachable: true,
-        reachableSince: 0,
-        manualSince: 0,
-        caps: {},
-      };
-    }
+    this.byId[entityId] ??= {
+      entityId,
+      name: friendlyName(entityId, null),
+      rawName: friendlyName(entityId, null),
+      hasOwnName: false,
+      label: null,
+      adapter,
+      deviceType: null,
+      areaId: null,
+      diagnostic: false,
+      category: "control",
+      exposed: true,
+      voiceExposed: null,
+      voiceEffective: false,
+      hiddenCaps: [],
+      capabilities: [],
+      deviceKey: null,
+      fpFloor: null,
+      fpX: null,
+      fpY: null,
+      fpMotionFloor: null,
+      fpMotionX: null,
+      fpMotionY: null,
+      fpGlow: null,
+      fpStyle: null,
+      lastSeen: 0,
+      reachable: true,
+      reachableSince: 0,
+      manualSince: 0,
+      caps: {},
+    };
     return this.byId[entityId];
   }
 
@@ -586,7 +586,8 @@ class DeviceStore {
           // But keep an entity that arrived over the WS DURING this load window
           // (reconnect resync races the live stream) — it's a live newcomer the
           // snapshot predates, not a server-side deletion.
-          if (this.byId[id].lastSeen > loadStart) continue;
+          const held = this.byId[id];
+          if (held && held.lastSeen > loadStart) continue;
           delete this.byId[id];
           this.#metaKnown.delete(id);
         }
@@ -677,8 +678,9 @@ class DeviceStore {
     // flip until someone refreshes: re-pull the snapshot (the true state) and say
     // why out loud. The reason part carries a dictionary translation.
     if (ev.kind === "command_failed") {
-      const i = (ev.message ?? "").indexOf(": ");
-      const msg = i > 0 ? `${ev.message.slice(0, i)}: ${tr(ev.message.slice(i + 2))}` : tr(ev.message ?? "");
+      const text = ev.message ?? "";
+      const i = text.indexOf(": ");
+      const msg = i > 0 ? `${text.slice(0, i)}: ${tr(text.slice(i + 2))}` : tr(text);
       toasts.error(msg || t("card.cmdFailed"));
       void this.load();
     }
@@ -707,15 +709,14 @@ class DeviceStore {
     // A phone that locks/backgrounds the tab freezes timers and quietly kills
     // the socket; the moment we're visible/online again, reconnect NOW instead
     // of waiting out the backoff — this is what makes mobile feel live.
-    document.addEventListener("visibilitychange", this.#onWake);
-    window.addEventListener("online", this.#onWake);
+    this.#offWake = [on(document, "visibilitychange", this.#onWake), on(window, "online", this.#onWake)];
     this.#connect();
   }
 
   stop(): void {
     this.#stopped = true;
-    document.removeEventListener("visibilitychange", this.#onWake);
-    window.removeEventListener("online", this.#onWake);
+    for (const off of this.#offWake) off();
+    this.#offWake = [];
     if (this.#reconnect) clearTimeout(this.#reconnect);
     // Also cancel a pending debounced meta refetch, else it fires after logout
     // and issues an authenticated fetch on a dead session.
@@ -766,7 +767,7 @@ class DeviceStore {
     // the connection is dead even if the browser still reports OPEN.
     this.#heartbeat = setInterval(() => {
       const ws = this.#ws;
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (ws?.readyState !== WebSocket.OPEN) return;
       if (Date.now() - this.#lastMsg > 75_000) {
         ws.close(); // watchdog: onclose schedules the reconnect
         return;
@@ -799,16 +800,17 @@ class DeviceStore {
       // Resync the full snapshot on every (re)connect — the WS only carries
       // deltas, so a tab opened before devices existed (or a quiet, deduped
       // device) would otherwise never appear. Snapshot-on-connect + deltas.
-      this.load();
+      void this.load();
     };
-    ws.onmessage = (m) => {
+    ws.onmessage = (m: MessageEvent<string>) => {
       if (this.#ws !== ws) return;
       this.#lastMsg = Date.now();
       try {
-        const data = JSON.parse(m.data);
-        if (data?.type === "pong") return; // heartbeat reply, not an event
-        if (data?.type === "event") { this.#applyEvent(data); return; }
-        this.#apply(data);
+        const data = JSON.parse(m.data) as { type: "pong" } | LiveEvent | StateEvent | null;
+        const kind = data && "type" in data ? data.type : null;
+        if (kind === "pong") return; // heartbeat reply, not an event
+        if (kind === "event") { this.#applyEvent(data as LiveEvent); return; }
+        this.#apply(data as StateEvent);
       } catch { /* ignore malformed */ }
     };
     ws.onclose = (ev) => {
@@ -836,7 +838,7 @@ class DeviceStore {
     // Exponential backoff + jitter, capped at 30s: an API outage otherwise makes
     // every open tab hammer reconnect every 2s in lockstep.
     const jitter = this.#reconnectDelay * 0.3 * Math.random();
-    this.#reconnect = setTimeout(() => this.#connect(), this.#reconnectDelay + jitter);
+    this.#reconnect = setTimeout(() => { this.#connect(); }, this.#reconnectDelay + jitter);
     this.#reconnectDelay = Math.min(this.#reconnectDelay * 2, 30000);
   }
 }

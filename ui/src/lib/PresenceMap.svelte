@@ -48,7 +48,7 @@
     <div class="mb-3 flex items-start gap-3">
       <div class="min-w-0 flex-1 leading-tight">
         <p class="truncate text-m font-semibold">{person.name}</p>
-        <p class="truncate text-s {presenceToneClass[st.tone]}" style={st.colorStyle}>{st.text}</p>
+        <p class="truncate text-s {presenceToneClass[st.tone]}" style:color={st.color}>{st.text}</p>
       </div>
     </div>
 

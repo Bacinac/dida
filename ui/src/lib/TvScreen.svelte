@@ -4,7 +4,7 @@
   // directly over ADB — its own nav press-buttons + this device as the transport /
   // volume target — so it's reliable regardless of the Harmony activity.
   import { t } from "#lib/i18n/index.js";
-  import { Icon, Tag } from "#lib/kit/index.js";
+  import { Icon, Tag, follow } from "#lib/kit/index.js";
   import { mediaArt, mediaTitle } from "#lib/media.js";
   import Remote from "#lib/Remote.svelte";
   import { devices, type Device } from "#lib/store.svelte.js";
@@ -19,7 +19,7 @@
 
   let artFailed = $state(false);
   $effect(() => {
-    void art; // reset the fallback when a fresh snapshot URL arrives
+    follow(art); // reset the fallback when a fresh snapshot URL arrives
     artFailed = false;
   });
 </script>

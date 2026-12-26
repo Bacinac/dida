@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, type Automation, type AutomationDef, type AutomationRun, type Condition, type Scalar, type ScriptCheck, type Trigger } from "#lib/api.js";
+  import { api, type Action, type Automation, type AutomationDef, type AutomationRun, type Condition, type Scalar, type ScriptCheck, type Trigger } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
+  import { parsedList } from "#lib/json.js";
   import { devices } from "#lib/store.svelte.js";
   import { capBadge, capLabel, capMeta, capRank, cmdLabel, commandsFor, entityType, isActuator, typeLabel, valueKind, optionLabel } from "#lib/capabilities.js";
   import { Button, Field, Input, Notice, PageActions, Picks, SaveButton, Select, Toggle, dialog, formatNumber } from "#lib/kit/index.js";
@@ -14,12 +15,12 @@
 
   const OPERATORS = ["==", "!=", "<", "<=", ">", ">="];
 
-  type FLeaf = { entity_id: string; capability: string; op: string; value: string };
+  interface FLeaf { entity_id: string; capability: string; op: string; value: string }
   // A condition row: a LEAF (kind "") uses the leaf fields; a GROUP (or/not) uses
   // `sub` (a list of leaves). The top-level list is AND-ed; one level of nesting.
   type FCond = FLeaf & { kind: "" | "or" | "not"; sub: FLeaf[] };
-  type FAction = { entity_id: string; capability: string; command: string; value: string; delay: string };
-  type FTrigger = { entity_id: string; capability: string; from: string; to: string; for_seconds: string; id: string };
+  interface FAction { entity_id: string; capability: string; command: string; value: string; delay: string }
+  interface FTrigger { entity_id: string; capability: string; from: string; to: string; for_seconds: string; id: string }
   interface Form {
     id: number | null;
     name: string;
@@ -55,7 +56,7 @@
   // Run history (append-only log of every firing / error across all rules).
   let showRuns = $state(false);
   let runs = $state<AutomationRun[]>([]);
-  const RUN_BADGE: Record<string, [string, MessageKey]> = {
+  const RUN_BADGE: Record<AutomationRun["outcome"], [string, MessageKey]> = {
     fired: ["bg-dida-ok/15 text-dida-ok", "auto.runFired"],
     error: ["bg-dida-danger/15 text-dida-danger", "auto.runError"],
     stale: ["bg-dida-warn/15 text-dida-warn", "auto.runStale"],
@@ -111,7 +112,7 @@
     }
   }
   onMount(() => {
-    refresh();
+    void refresh();
     // Deep-link from a helper: ?q=<name> pre-filters the list to the automations
     // that helper drives (filterName also matches referenced device names).
     const params = new URLSearchParams(location.search);
@@ -135,7 +136,7 @@
   let lastConn = devices.conn;
   $effect(() => {
     const c = devices.conn;
-    if (c === "live" && lastConn !== "live") refresh();
+    if (c === "live" && lastConn !== "live") void refresh();
     lastConn = c;
   });
 
@@ -186,8 +187,7 @@
     const oc = ["effect", "enum", "source", "hvac_mode", "fan_mode", "vacuum_mode"].includes(capability)
       ? `${capability}_options` : null;
     const v = oc ? devices.byId[entityId]?.caps[oc]?.value : undefined;
-    if (typeof v !== "string") return [];
-    try { const a = JSON.parse(v); return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
+    return parsedList(v).map(String);
   }
   function actionValueKind(a: FAction): string | undefined {
     return commandsFor(a.capability).find((o) => o.command === a.command)?.value;
@@ -209,7 +209,7 @@
   // Map a stored/AI-drafted definition into the editable form. Shared by Edit
   // and the AI draft so both round-trip the same fields (incl. for_seconds/delay).
   function formFromDef(id: number | null, name: string, enabled: boolean, d: AutomationDef): Form {
-    const isStarlark = !!(d.script && d.script.trim());
+    const isStarlark = !!(d.script?.trim());
     return {
       id, name, enabled,
       mode: isStarlark ? "starlark" : "typed",
@@ -257,7 +257,7 @@
     // of leaves). A group nested inside a group is beyond it — refuse rather than
     // silently flatten (and lose) it.
     const tooDeep = (a.definition.conditions ?? []).some((c) =>
-      (c.kind === "or" || c.kind === "not") && (c.conditions ?? []).some((sc) => !!(sc.kind && sc.kind.trim())));
+      (c.kind === "or" || c.kind === "not") && (c.conditions ?? []).some((sc) => !!(sc.kind?.trim())));
     if (tooDeep) {
       await dialog.alert({ title: t("auto.groupCondTitle"), message: t("auto.groupCondBody") });
       return;
@@ -359,12 +359,12 @@
       conditions: f.conditions.map((c): Condition =>
         c.kind === ""
           ? { entity_id: c.entity_id, capability: c.capability, op: c.op, value: conv(c.capability, c.value) }
-          : { entity_id: "", capability: "", op: "", value: "" as Scalar, kind: c.kind,
+          : { entity_id: "", capability: "", op: "", value: "", kind: c.kind,
               conditions: c.sub.map((s) => ({ entity_id: s.entity_id, capability: s.capability, op: s.op, value: conv(s.capability, s.value) })) }
       ),
       actions: f.actions.map((a) => {
         const opt = commandsFor(a.capability).find((o) => o.command === a.command);
-        const out: AutomationDef["actions"][number] = {
+        const out: Action = {
           entity_id: a.entity_id, capability: a.capability, command: a.command,
         };
         if (opt?.value) out.args = { [opt.argKey ?? "value"]: opt.value === "number" ? Number(a.value) : a.value };
@@ -466,15 +466,15 @@
     const trg = trigs[0];
     if (!trg) return "—";
     const has = (v: Scalar | null | undefined): v is Scalar => v !== undefined && v !== null;
-    const toTxt = !has(trg.to) && !has(trg.from)
-      ? t("auto.sumChange")
-      : has(trg.from)
-        ? `${valueText(trg.entity_id, trg.capability, trg.from)} → ${has(trg.to) ? valueText(trg.entity_id, trg.capability, trg.to) : "…"}`
-        : `= ${valueText(trg.entity_id, trg.capability, trg.to!)}`;
+    const toTxt = has(trg.from)
+      ? `${valueText(trg.entity_id, trg.capability, trg.from)} → ${has(trg.to) ? valueText(trg.entity_id, trg.capability, trg.to) : "…"}`
+      : has(trg.to)
+        ? `= ${valueText(trg.entity_id, trg.capability, trg.to)}`
+        : t("auto.sumChange");
     const holdTxt = trg.for_seconds ? ` ${fmtDelay(trg.for_seconds * 1000)}` : "";
     const more = trigs.length > 1 ? ` (+${trigs.length - 1})` : "";
     const head = `${t("auto.sumWhen")} ${entLabel(trg.entity_id)} · ${capLabel(trg.capability)} ${toTxt}${holdTxt}${more}`;
-    if (a.definition.script && a.definition.script.trim()) return `${head} → ${t("auto.sumStarlark")}`;
+    if (a.definition.script?.trim()) return `${head} → ${t("auto.sumStarlark")}`;
     const acts = (a.definition.actions ?? [])
       .map((x) => `${x.delay_ms ? `+${fmtDelay(x.delay_ms)} ` : ""}${entLabel(x.entity_id)} · ${cmdLabel(x.command)}`)
       .join(", ");
@@ -488,7 +488,7 @@
     const d = a.definition;
     const trigs = d.triggers ?? [];
     const out = [...trigs.map((x) => x.entity_id), ...(d.actions ?? []).map((x) => x.entity_id), ...(d.conditions ?? []).map((x) => x.entity_id)];
-    return out.filter(Boolean) as string[];
+    return out.filter((id): id is string => !!id);
   }
   // The device types a rule touches (from the devices it references).
   function autoTypes(a: Automation): Set<string> {
@@ -537,7 +537,8 @@
     const groups = new Map<string, typeof shownItems>();
     for (const a of shownItems) {
       const d = domainOf(a.name) || "—";
-      const g = groups.get(d) ?? (groups.set(d, []), groups.get(d)!);
+      let g = groups.get(d);
+      if (!g) { g = []; groups.set(d, g); }
       g.push(a);
     }
     return [...groups.entries()].sort((x, y) => x[0].localeCompare(y[0], "hr")).map(([domain, gi]) => ({ domain, items: gi }));
@@ -590,7 +591,7 @@
     <div class="mt-2 flex flex-wrap items-start gap-2">
       <textarea
         id="aibox" bind:value={aiText}
-        onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); aiGenerate(); } }}
+        onkeydown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void aiGenerate(); } }}
         placeholder={t("ai.placeholder")}
         rows="2"
         class="min-w-0 flex-1 resize-y"
@@ -612,7 +613,7 @@
 {/if}
 
 {#snippet triggerValue(tr: FTrigger, key: "from" | "to", any: string, hint: string, off = false)}
-  {@const opts = actionOptions(tr.entity_id, tr.capability)}
+  {const opts = $derived(actionOptions(tr.entity_id, tr.capability))}
   <div>
     {#if valueKind(tr.capability) === "bool"}
       <Select bind:value={tr[key]} label={hint} none={any} disabled={off} wide options={[
@@ -643,12 +644,12 @@
     <div class="mb-1 grid grid-cols-[minmax(7rem,11rem)_1fr] gap-2">
       <Field id="adom" label={t("auto.domain")}>
         <Input id="adom" list="autodomains" wide placeholder={t("auto.domainPh")}
-          bind:value={() => domainOf(form?.name ?? ""), (v) => setName(String(v ?? ""), descOf(form?.name ?? ""))} />
+          bind:value={() => domainOf(form?.name ?? ""), (v) => { setName(v, descOf(form?.name ?? "")); }} />
         <datalist id="autodomains">{#each domainOptions as d (d)}<option value={d}></option>{/each}</datalist>
       </Field>
       <Field id="anm" label={t("auto.descriptor")}>
         <Input id="anm" wide placeholder={t("auto.descriptorPh")}
-          bind:value={() => descOf(form?.name ?? ""), (v) => setName(domainOf(form?.name ?? ""), String(v ?? ""))} />
+          bind:value={() => descOf(form?.name ?? ""), (v) => { setName(domainOf(form?.name ?? ""), v); }} />
       </Field>
     </div>
     <p class="mb-3 text-s text-dida-text-faint">{t("auto.name")}: <span class="font-mono text-dida-text">{form.name || "—"}</span></p>
@@ -793,7 +794,7 @@
             {t("auto.afterMs")}
             <span class="shrink-0"><Input bind:value={a.delay} type="number" min={0} step={100} placeholder="0" label={t("auto.afterMs")} chars={5} /></span>
           </label>
-          <span class="justify-self-center"><Button size="small" label={t("common.remove")} title={t("common.remove")} onclick={() => form && form.actions.splice(i, 1)}>✕</Button></span>
+          <span class="justify-self-center"><Button size="small" label={t("common.remove")} title={t("common.remove")} onclick={() => form?.actions.splice(i, 1)}>✕</Button></span>
         </div>
       {:else}
         <p class="text-s text-dida-text-faint">{t("auto.addAtLeastOne")}</p>
@@ -852,7 +853,7 @@
 
 <!-- NEW rule: editor anchored at the top, by the New / AI-draft controls. An
      EDIT opens inline below its own row (in the list loop) instead. -->
-{#if form && form.id === null}
+{#if form?.id === null}
   {@render formEditor()}
 {/if}
 
@@ -881,7 +882,7 @@
         <h3 class="mb-2 {SUBSECTION_TITLE_CLASS}">{g.domain} <span class="ml-1 text-dida-text-faint">· {g.items.length}</span></h3>
         <div class="flex flex-col gap-2">
           {#each g.items as a (a.id)}
-            {@const open = selectedId === a.id}
+            {const open = $derived(selectedId === a.id)}
             <div class="rounded-lg border bg-dida-panel transition-colors {open ? 'border-dida-accent/60' : 'border-dida-border'}">
         <div class="flex items-start gap-3 p-3">
           <div class="mt-0.5"><Toggle
@@ -891,8 +892,8 @@
           /></div>
           <!-- header: click to expand this rule (auto-collapses the others) -->
           <button type="button" onclick={() => (selectedId = open ? null : a.id)} class="tap min-w-0 flex-1 text-left">
-            <div class="font-semibold leading-tight {open ? '' : 'truncate'}">{a.name}</div>
-            <div class="font-mono text-s text-dida-text-faint {open ? '' : 'truncate'}">{summary(a)}</div>
+            <div class="font-semibold leading-tight" class:truncate={!open}>{a.name}</div>
+            <div class="font-mono text-s text-dida-text-faint" class:truncate={!open}>{summary(a)}</div>
             {#if open}
               {#if a.last_error}
                 <div class="mt-1 text-s text-dida-danger">⚠ {a.last_error}</div>
@@ -915,16 +916,17 @@
           {/if}
         </div>
         {#if open && (explaining[a.id]?.text || explaining[a.id]?.err)}
+          {const said = $derived(explaining[a.id])}
           <div class="border-t border-dida-border/60 px-3 py-2">
-            {#if explaining[a.id]?.text}
-              <div class="whitespace-pre-wrap rounded border border-dida-accent/30 bg-dida-accent/5 p-2 text-s leading-relaxed text-dida-text">{explaining[a.id].text}</div>
+            {#if said?.text}
+              <div class="whitespace-pre-wrap rounded border border-dida-accent/30 bg-dida-accent/5 p-2 text-s leading-relaxed text-dida-text">{said.text}</div>
             {:else}
-              <Notice tone="err">{explaining[a.id].err}</Notice>
+              <Notice tone="err">{said?.err}</Notice>
             {/if}
           </div>
         {/if}
       </div>
-            {#if form && form.id === a.id}
+            {#if form?.id === a.id}
               {@render formEditor()}
             {/if}
           {/each}

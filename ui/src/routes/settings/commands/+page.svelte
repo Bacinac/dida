@@ -25,20 +25,20 @@
   const fmtTs = (ms: number) => dateTime(ms, true);
 
   // "user:alex" → chip-friendly [kind, rest]; keeps raw source visible in title.
-  const srcKind = (s: string) => s.split(":", 1)[0];
+  const srcKind = (s: string) => (s.includes(":") ? s.slice(0, s.indexOf(":")) : s);
   const srcRest = (s: string) => (s.includes(":") ? s.slice(s.indexOf(":") + 1) : "");
   const SOURCE_KINDS = new Set(["user", "automation", "assistant", "matter", "heating"]);
 </script>
 
 <LogTable help={t("cmdlog.help")} empty={t("cmdlog.empty")} limit={LIMIT} bind:hours {query}
-          key={(r) => r.ts + r.entity_id + r.command + r.source}>
+          key={(r: CommandLogEntry) => `${r.ts}${r.entity_id}${r.command}${r.source}`}>
   {#snippet filters(load)}
     <div class="min-w-[14rem] flex-1">
       <Input wide placeholder={t("cmdlog.filterEntity")} label={t("cmdlog.filterEntity")}
-             bind:value={entityId} onkeydown={(e) => e.key === "Enter" && load()} />
+             bind:value={entityId} onkeydown={(e) => { if (e.key === "Enter") load(); }} />
     </div>
     <Input chars={16} placeholder={t("cmdlog.filterSource")} label={t("cmdlog.filterSource")}
-           bind:value={source} onkeydown={(e) => e.key === "Enter" && load()} />
+           bind:value={source} onkeydown={(e) => { if (e.key === "Enter") load(); }} />
   {/snippet}
   {#snippet head()}
     <th class="py-1.5 pr-3 font-normal">{t("cmdlog.time")}</th>
@@ -47,7 +47,7 @@
     <th class="py-1.5 pr-3 font-normal">{t("cmdlog.commandCol")}</th>
     <th class="py-1.5 font-normal">{t("cmdlog.args")}</th>
   {/snippet}
-  {#snippet row(r)}
+  {#snippet row(r: CommandLogEntry)}
     <td class="whitespace-nowrap py-1.5 pr-3 tabular-nums text-dida-text-faint">{fmtTs(r.ts)}</td>
     <td class="py-1.5 pr-3">
       <Tag tone="quiet" kind={SOURCE_KINDS.has(srcKind(r.source)) ? srcKind(r.source) : undefined} title={r.source}>

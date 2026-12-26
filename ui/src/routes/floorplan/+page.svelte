@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { SUBSECTION_TITLE_CLASS } from "#lib/ui/index.js";
-  import { devices, type Device } from "#lib/store.svelte.js";
+  import { devices } from "#lib/store.svelte.js";
   import { errMsg } from "#lib/errors.js";
   import { api, type VacuumLive, type VacuumMap, type VacuumMapEntry, type VacuumPlacement, type FloorPoly, type Floor, type Area, type Border, type SensorConfig } from "#lib/api.js";
-  import { capLabel, capMeta, formatValue, stateColor, optionLabel } from "#lib/capabilities.js";
-  import { primaryCap, readingDefaultIn, stripCap, type RoomCap, type RoomReading } from "#lib/roomSensors.js";
+  import { capLabel, capMeta, formatValue, stateColor } from "#lib/capabilities.js";
+  import { readingDefaultIn, stripCap, type RoomCap } from "#lib/roomSensors.js";
   import { ICON_LIST, deviceMarks, iconName } from "#lib/deviceIcons.js";
   import { pointInPolygon, polygonCentroid, toPoints } from "#lib/floorGeometry.js";
   import { buildGlows, buildPlanItems, buildRoomLabels, DEFAULT_R, isPlacedAny, isPlug, isSensorLabel, itemPosOn, opensControls, planCandidates, type PlaceItem, type RoomLabelItem } from "#lib/floorplanItems.js";
@@ -21,7 +21,7 @@
   import { replay } from "#lib/replay.svelte.js";
   import PresencePanel from "#lib/PresencePanel.svelte";
   import EntryPanel from "#lib/EntryPanel.svelte";
-  import { Icon, Button, Input, PageActions, Picks, SaveButton, Select, Toggle, formatNumber, narrow, toasts } from "#lib/kit/index.js";
+  import { Icon, Button, Input, PageActions, Picks, SaveButton, Select, Toggle, formatNumber, narrow, toasts, follow } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import { ui } from "#lib/shell.svelte.js";
@@ -78,17 +78,11 @@
   $effect(() => {
     if (!camSnap) return;
     const t = setInterval(() => (camTick += 1), 4000); // refresh while open — near-live view
-    return () => clearInterval(t);
+    return () => { clearInterval(t); };
   });
   let hover = $state<{ name: string; x: number; y: number } | null>(null);
   let q = $state("");
   let planEl: HTMLDivElement;
-
-  // Anchored-popover style: shifting by the anchor's own fraction keeps the card
-  // fully inside the plan at any plan size (the plan clips overflow).
-  function aPos(x: number, y: number): string {
-    return `left:${x}%; top:${y}%; transform: translate(-${x}%, -${y}%)`;
-  }
 
   const areas = $derived(devices.areas);
   const areaById = $derived(new Map(areas.map((a) => [a.id, a])));
@@ -103,23 +97,28 @@
 
   // Night dims the plan: helper:daynight (Ecowitt-solar driven) → a soft dark-navy
   // overlay over the floor, below the markers so devices stay legible.
-  const isNight = $derived(devices.byId["helper:daynight"]?.caps?.text?.value === "night");
+  const isNight = $derived(devices.byId["helper:daynight"]?.caps.text?.value === "night");
 
   // Item derivation (grouping, labels, glows) lives in #lib/floorplanItems —
   // shared with the wall panel's read-only plan so both surfaces agree.
   const candidates = $derived(planCandidates());
-  const items = $derived.by<PlaceItem[]>(() => buildPlanItems(candidates));
+  const items = $derived<PlaceItem[]>(buildPlanItems(candidates));
 
   const isPlaced = isPlacedAny;
   const itemPos = (it: PlaceItem): { x: number; y: number } | null => itemPosOn(it, floor);
   // The entrances a person opens, marked by a colour of their own, stand larger;
   // on a phone they leave the plan for the row under it, with the faces.
-  const isEntry = (it: PlaceItem): boolean => !!it.members[0]?.fpStyle?.color && it.members[0]?.fpStyle?.effect !== "media";
+  const isEntry = (it: PlaceItem): boolean => {
+    const style = it.members[0]?.fpStyle;
+    return !!style?.color && style.effect !== "media";
+  };
   const placedItems = $derived(items.map((it) => ({ it, p: itemPos(it) })).filter((x) => x.p));
   // A "now playing" media marker with nothing playing hides in view mode (still draggable
   // in edit) — its icon shows only while audio/video is on.
-  const mediaIdle = (it: PlaceItem): boolean =>
-    it.members[0]?.fpStyle?.effect === "media" && it.members[0]?.caps["enum"]?.value === "off";
+  const mediaIdle = (it: PlaceItem): boolean => {
+    const m = it.members[0];
+    return m?.fpStyle?.effect === "media" && m.caps.enum?.value === "off";
+  };
 
   // ── ROOM sensor labels: one aggregated label per area on this floor. Its sensors
   //    are the entities assigned to the area that report a numeric reading; per
@@ -127,20 +126,23 @@
   type RoomLabel = RoomLabelItem;
   // Every label-eligible area on this floor (incl. ones the user hid → the sidebar
   // lists them so a wrongly-matched label can be removed or a removed one re-added).
-  const roomLabelAreas = $derived.by<RoomLabel[]>(() => buildRoomLabels(floor));
+  const roomLabelAreas = $derived<RoomLabel[]>(buildRoomLabels(floor));
   const roomLabels = $derived(roomLabelAreas.filter((r) => !r.off)); // shown on the plan
   // Keep the open room panel in sync with live values (re-derive by area id).
-  const roomOpenLive = $derived(roomOpen ? roomLabels.find((r) => r.area.id === roomOpen!.area.id) ?? null : null);
+  const roomOpenLive = $derived.by(() => {
+    const id = roomOpen?.area.id;
+    return id === undefined ? null : roomLabels.find((r) => r.area.id === id) ?? null;
+  });
 
   // ── room label: tap opens the panel; edit-drag repositions the area anchor ──
   let roomDrag: { id: number; moved: boolean; x0: number; y0: number } | null = null;
   function onRoomDown(e: PointerEvent, rl: RoomLabel) {
     e.stopPropagation();
     roomDrag = { id: rl.area.id, moved: false, x0: e.clientX, y0: e.clientY };
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
   }
   function onRoomMove(e: PointerEvent, rl: RoomLabel) {
-    if (!roomDrag || roomDrag.id !== rl.area.id || !edit) return;
+    if (roomDrag?.id !== rl.area.id || !edit) return;
     if (!roomDrag.moved && Math.hypot(e.clientX - roomDrag.x0, e.clientY - roomDrag.y0) > 4) roomDrag.moved = true;
     if (!roomDrag.moved) return;
     const { x, y } = coords(e);
@@ -148,13 +150,13 @@
     if (a) { a.fp_x = x; a.fp_y = y; } // optimistic; persisted on up
   }
   async function onRoomUp(e: PointerEvent, rl: RoomLabel) {
-    (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).releasePointerCapture(e.pointerId);
     const d = roomDrag;
     roomDrag = null;
     if (!d) return;
     if (d.moved) {
       const a = devices.areas.find((ar) => ar.id === rl.area.id);
-      if (a) await devices.placeArea(a.id, floor, a.fp_x as number, a.fp_y as number);
+      if (a) await devices.placeArea(a.id, floor, a.fp_x, a.fp_y);
     } else {
       roomOpen = roomOpen?.area.id === rl.area.id ? null : rl; // tap toggles the panel
     }
@@ -189,13 +191,16 @@
   async function reorderCap(rl: RoomLabel, from: string, to: string) {
     if (from === to) return;
     const order = rl.caps.map((c) => c.cap);      // current (sorted) order
-    order.splice(order.indexOf(to), 0, order.splice(order.indexOf(from), 1)[0]);
+    const at = order.indexOf(to);
+    const [moved] = order.splice(order.indexOf(from), 1);
+    if (moved === undefined) return;
+    order.splice(at, 0, moved);
     await devices.setAreaSensorConfig(rl.area.id, normalizeConfig({ ...(rl.area.sensor_config ?? {}), order }));
   }
   async function toggleCap(area: Area, cap: string) {
     const c: SensorConfig = { ...(area.sensor_config ?? {}) };
     const s = new Set(c.hidden ?? []);
-    s.has(cap) ? s.delete(cap) : s.add(cap);
+    if (!s.delete(cap)) s.add(cap);
     c.hidden = [...s];
     await devices.setAreaSensorConfig(area.id, normalizeConfig(c));
   }
@@ -271,7 +276,7 @@
   // stands once. The adapter publishes that as state, so the button can say so
   // instead of accepting a tap that quietly goes nowhere.
   const planLinked = $derived(
-    devices.list.find((d) => d.entityId.endsWith(":plan_link"))?.caps["boolean"]?.value === true);
+    devices.list.find((d) => d.entityId.endsWith(":plan_link"))?.caps.boolean?.value === true);
   // The robot's own map, laid over ours. Dragging the picture into place IS the
   // calibration — anchors and room-pointing were the earlier attempt, and neither
   // could show how wrong it was.
@@ -296,7 +301,7 @@
   }
   let vacDrag: { x: number; y: number; px: number; py: number } | null = null;
   const robotBusy = $derived(["cleaning", "returning", "starting"].includes(
-    String(devices.list.find((d) => "vacuum" in d.caps)?.caps["vacuum"]?.value ?? "")));
+    String(devices.list.find((d) => "vacuum" in d.caps)?.caps.vacuum?.value ?? "")));
   // Which of the robot's maps belongs to the storey on screen. Its own arrangement
   // says so; a map nobody has placed yet is offered for placing, because that is the
   // only way it ever gets one.
@@ -325,8 +330,8 @@
       // Assigned field by field on purpose: spreading the current value would READ
       // the state this effect writes, and an effect that feeds itself never settles.
       if (p) {
-        vacPlace = { x: p.x, y: p.y, w: p.w, rotation: p.rotation ?? 0,
-                     mirrored: !!p.mirrored, opacity: p.opacity ?? 0.55 };
+        vacPlace = { x: p.x, y: p.y, w: p.w, rotation: p.rotation,
+                     mirrored: p.mirrored, opacity: p.opacity ?? 0.55 };
       }
     });
   });
@@ -342,7 +347,6 @@
   function quarter(current: number, steps: number): number {
     return (((Math.round(current / 90) + steps) * 90) % 360 + 360) % 360;
   }
-  const vacUnplaced = $derived((vacMap?.maps ?? []).filter((m) => !m.placement?.floor));
   const vacHeight = $derived(vacFloorMap ? vacPlace.w * (vacFloorMap.height / vacFloorMap.width) : 0);
 
   function vacScaleMove(e: PointerEvent) {
@@ -394,9 +398,10 @@
   async function loadVacMap() {
     vacLoading = true;
     try {
-      vacMap = await api.vacuumMap();
-      const mine = vacMap.maps.find((m) => m.placement?.floor === floor)
-        ?? vacMap.maps.find((m) => m.map_id === vacMap!.current) ?? vacMap.maps[0];
+      const got = await api.vacuumMap();
+      vacMap = got;
+      const mine = got.maps.find((m) => m.placement?.floor === floor)
+        ?? got.maps.find((m) => m.map_id === got.current) ?? got.maps[0];
       vacPick = mine?.map_id ?? null;
       if (mine?.placement) vacPlace = { ...vacPlace, ...mine.placement };
     } catch (e) {
@@ -447,7 +452,8 @@
     .map((p) => `${p.x},${p.y}`).join(" "));
   const robotAt = $derived(vacLive?.robot ? toPlan(vacLive.robot) : null);
   const liveAreas = $derived((vacLive?.areas ?? []).map((a) => {
-    const c1 = toPlan([a[0], a[1]]), c2 = toPlan([a[2], a[3]]);
+    const [x1 = NaN, y1 = NaN, x2 = NaN, y2 = NaN] = a;
+    const c1 = toPlan([x1, y1]), c2 = toPlan([x2, y2]);
     return { x: Math.min(c1.x, c2.x), y: Math.min(c1.y, c2.y),
              w: Math.abs(c2.x - c1.x), h: Math.abs(c2.y - c1.y) };
   }));
@@ -490,7 +496,7 @@
     if (u < 0 || u > 1 || v < 0 || v > 1) return false;
     const px = Math.min(vacSeen.w - 1, Math.floor(u * vacSeen.w));
     const py = Math.min(vacSeen.h - 1, Math.floor(v * vacSeen.h));
-    return vacSeen.data[(py * vacSeen.w + px) * 4 + 3] > 0;
+    return (vacSeen.data[(py * vacSeen.w + px) * 4 + 3] ?? 0) > 0;
   }
   // Judged at the middle of what was drawn: a corner may legitimately fall on a wall.
   const spotKnown = $derived(sendBox
@@ -513,7 +519,7 @@
     const p = vacFloorMap?.placement;
     if (p?.floor !== floor) return true;
     return vacPlace.x !== p.x || vacPlace.y !== p.y || vacPlace.w !== p.w
-      || vacPlace.rotation !== (p.rotation ?? 0) || vacPlace.mirrored !== !!p.mirrored
+      || vacPlace.rotation !== p.rotation || vacPlace.mirrored !== p.mirrored
       || vacPlace.opacity !== (p.opacity ?? 0.55);
   });
   let vacSaving = $state(false);
@@ -607,7 +613,7 @@
   });
 
   // ── border draft: load / undo / save ──
-  const snapB = (): Border[] => $state.snapshot(borderDraft) as Border[];
+  const snapB = (): Border[] => borderDraft.map((b): Border => [...b]);
   function pushUndo(prev: Border[] = snapB()) { undoStack = [...undoStack.slice(-49), prev]; }
   function undo() {
     const prev = undoStack.at(-1);
@@ -626,7 +632,7 @@
   }
   // Load on floor change ONLY — the switch-marker drag and Save both rewrite `floors`,
   // and neither may reset an in-progress draft (hence the untrack).
-  $effect(() => { floor; untrack(() => loadBorders()); });
+  $effect(() => { follow(floor); untrack(() => { loadBorders(); }); });
 
   // Edit mode is a focused task: its toolbox docks to the bottom of a small screen,
   // so the shell's tab bar steps aside for the duration.
@@ -673,15 +679,16 @@
     const json = JSON.stringify(borderDraft);
     if (deriveTimer) clearTimeout(deriveTimer);
     const seq = ++deriveSeq;
-    deriveTimer = setTimeout(async () => {
+    const derive = async () => {
       if (json === "[]") { rooms = []; return; }
       deriving = true;
       try {
-        const r = (await api.roomsFromBorders(floor, JSON.parse(json))).rooms;
+        const r = (await api.roomsFromBorders(floor, JSON.parse(json) as Border[])).rooms;
         if (seq === deriveSeq) rooms = r;
       } catch { /* keep last */ }
       finally { if (seq === deriveSeq) deriving = false; }
-    }, 400);
+    };
+    deriveTimer = setTimeout(() => void derive(), 400);
     // Without this the last scheduled derive survives teardown: it fires after the
     // page is gone, calls the API and writes `rooms`/`deriving` on a dead component.
     return () => { if (deriveTimer) { clearTimeout(deriveTimer); deriveTimer = null; } };
@@ -726,13 +733,13 @@
     let id: number;
     if (value === "__new__") {
       const area = await api.createArea(t("fp.detectedRoom", { n: devices.areas.length + 1 }));
-      devices.areas = [...devices.areas, { ...area, fp_floor: null, fp_x: null, fp_y: null, fp_poly: null } as Area];
+      devices.areas = [...devices.areas, { ...area, fp_floor: null, fp_x: null, fp_y: null, fp_poly: null }];
       id = area.id;
     } else if (value) {
       id = Number(value);
     } else return;
     await devices.placeArea(id, floor, r.cx, r.cy);
-    await devices.setAreaPoly(id, r.poly as FloorPoly);
+    await devices.setAreaPoly(id, r.poly);
     roomSel = null;
   }
   async function clearArea(id: number) {
@@ -773,7 +780,7 @@
     if (keepId != null && target) {
       const c = polygonCentroid(target);
       await devices.placeArea(keepId, floor, c.x, c.y);
-      await devices.setAreaPoly(keepId, target as FloorPoly);
+      await devices.setAreaPoly(keepId, target);
     }
     if (dropId != null) {
       await devices.setAreaPoly(dropId, null);
@@ -834,16 +841,18 @@
   }
 
   // ── border drag: move / edge-resize, snapped; the whole gesture is ONE undo step ──
-  type BorderDrag = { i: number; kind: "move" | "n" | "s" | "e" | "w"; ox: number; oy: number; base: Border };
+  interface BorderDrag { i: number; kind: "move" | "n" | "s" | "e" | "w"; ox: number; oy: number; base: Border }
   let borderDrag: BorderDrag | null = null;
   let dragSnap: Border[] | null = null;   // pre-drag state → pushed to undo on real change
   function onBorderDown(e: PointerEvent, i: number, kind: BorderDrag["kind"]) {
     e.stopPropagation();
+    const at = borderDraft[i];
+    if (!at) return;
     selBorder = i;
     const { x, y } = rawXY(e);
-    borderDrag = { i, kind, ox: x, oy: y, base: [...borderDraft[i]] as Border };
+    borderDrag = { i, kind, ox: x, oy: y, base: [...at] };
     dragSnap = snapB();
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
   }
   function onBorderMove(e: PointerEvent) {
     if (!borderDrag) return;
@@ -862,13 +871,13 @@
     } else if (k === "w") { const e0 = snapCoordX(nx + dx, i); nw = nx + nw - e0; nx = e0; }
     else if (k === "e") { nw = snapCoordX(nx + nw + dx, i) - nx; }
     else if (k === "n") { const e0 = snapCoordY(ny + dy, i); nh = ny + nh - e0; ny = e0; }
-    else if (k === "s") { nh = snapCoordY(ny + nh + dy, i) - ny; }
+    else { nh = snapCoordY(ny + nh + dy, i) - ny; }
     if (nw < 0) { nx += nw; nw = -nw; }
     if (nh < 0) { ny += nh; nh = -nh; }
     borderDraft[i] = [nx, ny, Math.max(0.5, nw), Math.max(0.5, nh)];
   }
   function onBorderUp(e: PointerEvent) {
-    (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).releasePointerCapture(e.pointerId);
     borderDrag = null;
     if (dragSnap && JSON.stringify(dragSnap) !== JSON.stringify(borderDraft)) pushUndo(dragSnap);
     dragSnap = null;
@@ -883,7 +892,7 @@
     drawAnchor = { x: p.x, y: p.y };
     drawBorder = [p.x, p.y, 0, 0];
     snapDot = p.snap ? { x: p.x, y: p.y } : null;
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
   }
   function onAddMove(e: PointerEvent) {
     if (!drawAnchor) return;
@@ -907,6 +916,7 @@
     drawBorder = null; drawAnchor = null; addingBorder = false; snapDot = null;
   }
   // edge-midpoint resize handles for the selected border
+  const selBox = $derived(selBorder == null ? undefined : borderDraft[selBorder]);
   function handlesFor(b: Border) {
     const [x, y, w, h] = b;
     return [
@@ -983,7 +993,7 @@
   function onSwitchDown(e: PointerEvent) {
     e.stopPropagation();
     swDrag = { moved: false };
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
   }
   function onSwitchMove(e: PointerEvent) {
     if (!swDrag || !edit) return;
@@ -993,7 +1003,7 @@
     floors = floors.map((f) => ({ ...f, switch_x: sx, switch_y: sy }));
   }
   async function onSwitchUp(e: PointerEvent) {
-    (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).releasePointerCapture(e.pointerId);
     const d = swDrag;
     swDrag = null;
     if (!d) return;
@@ -1009,7 +1019,6 @@
   // ── marker interaction: view = tap/long-press; edit = drag + tap opens radius ──
   const LONG_MS = 450, MOVE_CANCEL = 8;
   let dragKey = $state<string | null>(null);
-  let moved = false;
   let pressTimer: ReturnType<typeof setTimeout> | null = null;
   let longFired = false, pressX = 0, pressY = 0;
   const clearPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
@@ -1017,7 +1026,7 @@
   function onDown(e: PointerEvent, it: PlaceItem) {
     if (edit) {
       e.stopPropagation();
-      dragKey = it.key; moved = false; pressX = e.clientX; pressY = e.clientY;
+      dragKey = it.key; pressX = e.clientX; pressY = e.clientY;
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       return;
     }
@@ -1050,13 +1059,12 @@
     pressTimer = setTimeout(() => {
       longFired = true;
       if (it.hasExtra) void openControls(it);
-      else openValueHistory(it, it.toggle!.entityId, "on_off");
+      else if (it.toggle) openValueHistory(it, it.toggle.entityId, "on_off");
     }, LONG_MS);
   }
   function onMove(e: PointerEvent, it: PlaceItem) {
     if (edit) {
       if (dragKey !== it.key) return;
-      moved = true;
       const { x, y } = coords(e);
       setLocal(it, x, y);
       return;
@@ -1067,7 +1075,7 @@
     if (edit) {
       if (dragKey !== it.key) return;
       dragKey = null;
-      (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
       // A near-still press = a tap → open the config panel; a real drag = reposition.
       if (Math.hypot(e.clientX - pressX, e.clientY - pressY) < 6) { await openConfig(it); return; }
       const p = itemPos(it);
@@ -1093,8 +1101,8 @@
   }
   async function openControls(it: PlaceItem) {
     if (replay.active) return; // a past instant is on screen — nothing here is commandable
-    const cs = it.toggle?.caps["on_off"];
-    if (auth.canControl && it.toggle && it.toggle.reachable === false) {
+    const cs = it.toggle?.caps.on_off;
+    if (auth.canControl && it.toggle && !it.toggle.reachable) {
       toasts.error(t("card.unreachableCmd", { name: it.name }));
     } else if (auth.canControl && it.toggle && cs?.value !== true) {
       if (cs) cs.value = true;
@@ -1115,7 +1123,7 @@
   // presence dots (mmWave) resolve to nothing — they have no picture to show.
   function cameraFor(it: PlaceItem): { eid: string; name: string } | null {
     for (const m of it.members) {
-      const eid = m.entityId.split(":zone:")[0];
+      const [eid = m.entityId] = m.entityId.split(":zone:");
       const cam = devices.byId[eid];
       if (cam && "camera" in cam.caps) return { eid, name: cam.name };
     }
@@ -1135,7 +1143,7 @@
   // Edit-mode tap: open the icon/size/glow panel; turn a light on so glow previews.
   async function openConfig(it: PlaceItem) {
     configItem = it;
-    const cs = it.toggle?.caps["on_off"];
+    const cs = it.toggle?.caps.on_off;
     if (it.type === "light" && it.toggle && cs?.value !== true) {
       if (cs) cs.value = true;
       try { await api.sendCommand({ entity_id: it.toggle.entityId, capability: "on_off", command: "turn_on" }); } catch { /* corrects via WS */ }
@@ -1151,11 +1159,11 @@
     if (it.toggle && auth.canControl) {
       // An unreachable device cannot take the command — say so instead of
       // optimistically painting a state the mesh cannot deliver.
-      if (it.toggle.reachable === false) {
+      if (!it.toggle.reachable) {
         toasts.error(t("card.unreachableCmd", { name: it.name }));
         return;
       }
-      const cs = it.toggle.caps["on_off"];
+      const cs = it.toggle.caps.on_off;
       const cur = cs?.value === true;
       if (cs) cs.value = !cur;
       try { await api.sendCommand({ entity_id: it.toggle.entityId, capability: "on_off", command: "toggle" }); } catch { if (cs) cs.value = cur; }
@@ -1178,7 +1186,7 @@
     const { x, y } = rawXY(e);
     const near = placedItems.some(({ p }) => p && Math.hypot(p.x - x, p.y - y) < 5);
     if (near) { hover = null; return; }
-    const a = floorAreas.find((ar) => ar.fp_poly && pointInPolygon(x, y, ar.fp_poly as FloorPoly));
+    const a = floorAreas.find((ar) => ar.fp_poly && pointInPolygon(x, y, ar.fp_poly));
     hover = a ? { name: devices.roomLabel(a), x, y } : null;
   }
 </script>
@@ -1254,17 +1262,17 @@
      toggle a capability, reorder them, or take a single sensor in or out of the mean
      when a room has more than one for the same thing. -->
 {#snippet roomPanel(rl: RoomLabel)}
-  {@const unit = (cap: string): string => (cap === "temperature" ? "°" : (capMeta(cap).unit ?? ""))}
+  {const unit = $derived((cap: string): string => (cap === "temperature" ? "°" : (capMeta(cap).unit ?? "")))}
   <div class="mb-2 flex items-center gap-2">
     <p class="min-w-0 flex-1 truncate pr-6 text-m font-semibold">{devices.roomLabel(rl.area)}</p>
   </div>
   <div class="flex flex-col gap-1">
     {#each rl.caps as rc (rc.cap)}
-      <!-- svelte-ignore a11y_no_static_element_interactions -- drag a capability chip onto the plan, edit mode only; positioning by pointer has no keyboard equivalent -->
-      <div class="flex items-center gap-2 rounded text-m {dragCap === rc.cap ? 'opacity-40' : ''}"
+      <!-- svelte-ignore a11y_no_static_element_interactions (drag a capability chip onto the plan, edit mode only; positioning by pointer has no keyboard equivalent) -->
+      <div class="flex items-center gap-2 rounded text-m" class:opacity-40={dragCap === rc.cap}
         draggable={edit} ondragstart={() => (dragCap = rc.cap)} ondragend={() => (dragCap = null)}
         ondragover={(e) => { if (edit && dragCap) e.preventDefault(); }}
-        ondrop={(e) => { if (edit && dragCap) { e.preventDefault(); reorderCap(rl, dragCap, rc.cap); dragCap = null; } }}>
+        ondrop={(e) => { if (edit && dragCap) { e.preventDefault(); void reorderCap(rl, dragCap, rc.cap); dragCap = null; } }}>
         {#if edit}
           <span class="inline-flex shrink-0 cursor-grab text-dida-text-faint" title={t("fp.reorder")}><Icon name="grip" /></span>
           <Toggle size="small" checked={!rc.hidden} onclick={() => toggleCap(rl.area, rc.cap)}
@@ -1272,7 +1280,7 @@
         {/if}
         <span class="min-w-0 flex-1 truncate text-s text-dida-text-muted">{capLabel(rc.cap)}</span>
         {#if rc.mean != null}
-          <button type="button" onclick={() => openRoomHistory(rl, rc)}
+          <button type="button" onclick={() => { openRoomHistory(rl, rc); }}
             class="tap shrink-0 font-semibold tabular-nums {stateColor(rc.cap, rc.mean)} hover:underline">
             {formatValue(rc.cap, rc.mean)}<span class="opacity-60">{unit(rc.cap)}</span></button>
         {:else}
@@ -1303,7 +1311,7 @@
   <!-- `ci` is the PlaceItem snapshot captured when the panel opened; a pick rebuilds
        the items but not this reference, so selection/tint/scale read the LIVE store
        style — otherwise the grid keeps highlighting the pre-edit icon. -->
-  {@const live = devices.byId[ci.styleId]?.fpStyle}
+  {const live = $derived(devices.byId[ci.styleId]?.fpStyle)}
   <p class="mb-2 truncate text-m font-semibold">{ci.name}</p>
 
   <p class="mb-1 text-xs font-medium uppercase tracking-wide text-dida-text-muted">{t("fp.icon")}</p>
@@ -1339,9 +1347,9 @@
 {/snippet}
 
 <!-- --fp-w: the square plan with the presence row under it fits the window's height, so the page never scrolls -->
-<div style="--fp-w: min(100%, calc(100dvh - 14rem))">
+<div style:--fp-w="min(100%, calc(100dvh - 14rem))">
 <div class="flex flex-col gap-3 lg:flex-row">
-  <!-- svelte-ignore a11y_no_static_element_interactions -- hover tracking on the plan surface: it drives the highlight, never an action -->
+  <!-- svelte-ignore a11y_no_static_element_interactions (hover tracking on the plan surface: it drives the highlight, never an action) -->
   <!-- isolate: the plan's own ladder (glow 1-16, markers 26-30, popovers 40) is a
        PRIVATE one. Without a stacking context of its own those numbers competed with
        the page's, and a marker at z-30 painted straight through the header's z-20
@@ -1369,7 +1377,7 @@
 
     {#if edit}
       <div class="pointer-events-none absolute inset-0 z-[1] opacity-40"
-        style="background-image: linear-gradient(to right, rgba(120,140,160,.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(120,140,160,.18) 1px, transparent 1px); background-size: {GRID}% {GRID}%"></div>
+        style:background-image="linear-gradient(to right, rgba(120,140,160,.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(120,140,160,.18) 1px, transparent 1px)" style:background-size="{GRID}% {GRID}%"></div>
     {/if}
 
     <!-- room outlines while arranging devices (spatial context only) -->
@@ -1387,16 +1395,16 @@
     {#if edit && mode === "plan"}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="absolute inset-0 z-[14] h-full w-full">
         {#each roomItems as r (`${r.cx},${r.cy}`)}
-          {@const armed = mergeFrom != null && mergeFrom.cx === r.cx && mergeFrom.cy === r.cy}
-          {@const target = mergePreview != null && pointInPolygon(mergePreview.from.cx, mergePreview.from.cy, r.poly)}
-          <!-- svelte-ignore a11y_click_events_have_key_events -- the polygon already carries role/aria-label; tabindex=-1 keeps it out of the tab order deliberately, so a keydown handler would be unreachable -->
+          {const armed = $derived(mergeFrom?.cx === r.cx && mergeFrom.cy === r.cy)}
+          {const target = $derived(mergePreview != null && pointInPolygon(mergePreview.from.cx, mergePreview.from.cy, r.poly))}
+          <!-- svelte-ignore a11y_click_events_have_key_events (the polygon already carries role/aria-label; tabindex=-1 keeps it out of the tab order deliberately, so a keydown handler would be unreachable) -->
           <polygon points={toPoints(r.poly)}
             fill={armed || target ? "rgba(45,212,191,.35)" : r.areaId != null ? "rgba(45,212,191,.10)" : "rgba(250,204,21,.08)"}
             stroke={armed || target ? "#2dd4bf" : r.areaId != null ? "rgba(45,212,191,.7)" : "#facc15"}
             stroke-width={armed || target ? "0.6" : "0.35"} stroke-dasharray={r.areaId != null ? "" : "1.4 1"}
             class="cursor-pointer" role="button" tabindex="-1"
             aria-label={r.areaId != null ? devices.areaName(r.areaId) : t("fp.areaN", { n: r.n ?? 0 })}
-            onclick={() => onRoomClick(r)} />
+            onclick={() => { onRoomClick(r); }} />
           <text x={r.cx} y={r.cy} class="pointer-events-none"
             fill={armed || target ? "#2dd4bf" : r.areaId != null ? "rgba(45,212,191,.9)" : "#facc15"}
             font-size={r.areaId != null ? "2.4" : "3.2"} font-weight="700" text-anchor="middle" dominant-baseline="central">
@@ -1413,19 +1421,18 @@
     {#if vacShow && vacFloorMap}
       <!-- The robot's own map. Under the markers on purpose: it is context, not the
            thing you reach for. In edit mode it takes the pointer so it can be dragged. -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -- laying a picture over a plan is a pointer act; the panel beside it carries the same controls as sliders -->
-      <div style="left:{vacPlace.x}%;top:{vacPlace.y}%;width:{vacPlace.w}%;height:{vacHeight}%;
-                  transform:rotate({vacPlace.rotation}deg)"
+      <!-- svelte-ignore a11y_no_static_element_interactions (laying a picture over a plan is a pointer act; the panel beside it carries the same controls as sliders) -->
+      <div style:left="{vacPlace.x}%" style:top="{vacPlace.y}%" style:height="{vacHeight}%" style:transform="rotate({vacPlace.rotation}deg)" style:width="{vacPlace.w}%"
         onpointerdown={vacDown} onpointermove={(e) => { vacMove(e); vacScaleMove(e); }}
         onpointerup={() => { vacUp(); vacScale = null; }}
         class="absolute z-[6] origin-center {vacEdit ? 'cursor-move touch-none ring-2 ring-dida-accent' : 'pointer-events-none'}">
-        <img src={`data:image/png;base64,${vacFloorMap.png}`} alt="" draggable="false"
-          style="opacity:{vacPlace.opacity ?? 0.55};{vacPlace.mirrored ? 'transform:scaleX(-1)' : ''}"
+        <img src="data:image/png;base64,{vacFloorMap.png}" alt="" draggable="false"
+          style:opacity="{vacPlace.opacity ?? 0.55}" style:transform={vacPlace.mirrored ? 'scaleX(-1)' : null}
           class="h-full w-full" />
         {#if vacEdit}
           {#each [["-left-2 -top-2", "nwse"], ["-right-2 -top-2", "nesw"], ["-left-2 -bottom-2", "nesw"], ["-right-2 -bottom-2", "nwse"]] as [at, dir] (at)}
             <button type="button" aria-label={t("fp.size")} onpointerdown={vacGrabCorner}
-              style="cursor:{dir}-resize"
+              style:cursor="{dir}-resize"
               class="absolute {at} size-4 touch-none rounded-full border-2 border-dida-bg bg-dida-accent shadow-lg"></button>
           {/each}
         {/if}
@@ -1434,7 +1441,7 @@
     {#if vacShow && vacFloorMap && vacFloorMap.map_id === vacMap?.current && vacLive?.robot}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none"
         class="pointer-events-none absolute inset-0 z-[7] h-full w-full">
-        {#each liveAreas as a (a.x + ":" + a.y)}
+        {#each liveAreas as a (`${a.x}:${a.y}`)}
           <rect x={a.x} y={a.y} width={a.w} height={a.h} vector-effect="non-scaling-stroke"
             fill="rgb(56 189 248 / 0.12)" stroke="rgb(56 189 248)" stroke-width="1.5" stroke-dasharray="3 2" />
         {/each}
@@ -1445,13 +1452,13 @@
       </svg>
       {#if robotAt}
         <div class="pointer-events-none absolute z-[8] -translate-x-1/2 -translate-y-1/2"
-          style="left:{robotAt.x}%;top:{robotAt.y}%">
+          style:left="{robotAt.x}%" style:top="{robotAt.y}%">
           <div class="size-3 rounded-full border-2 border-dida-bg bg-dida-warn ring-4 ring-dida-warn/25"></div>
         </div>
       {/if}
     {/if}
     {#if sendMode}
-      <!-- svelte-ignore a11y_no_static_element_interactions -- drawing an area is a pointer path; the same job is reachable from the robot's own controls -->
+      <!-- svelte-ignore a11y_no_static_element_interactions (drawing an area is a pointer path; the same job is reachable from the robot's own controls) -->
       <div class="absolute inset-0 z-30 cursor-crosshair touch-none bg-dida-accent/5"
         onpointerdown={(e) => { sendSpot = rawXY(e); sendTo = null; sendDrawing = true; sendErr = null;
                                 (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }}
@@ -1459,8 +1466,11 @@
         onpointerup={() => (sendDrawing = false)}></div>
       {#if sendBox}
         <div class="pointer-events-none absolute z-40 border-2 border-dida-accent bg-dida-accent/25"
-          style="left:{sendBox.x1}%;top:{sendBox.y1}%;width:{sendBox.x2 - sendBox.x1}%;height:{sendBox.y2 - sendBox.y1}%"></div>
-        <div style={aPos(sendBox.x2, sendBox.y2)} class="absolute z-40 w-56 rounded-lg border border-dida-border bg-dida-panel p-3 text-s shadow-xl">
+          style:left="{sendBox.x1}%" style:top="{sendBox.y1}%" style:height="{sendBox.y2 - sendBox.y1}%" style:width="{sendBox.x2 - sendBox.x1}%"></div>
+        <!-- A card anchored on the plan, here and below, is shifted by the anchor's own
+             fraction: that keeps it fully inside the plan at any plan size (the plan clips
+             overflow). -->
+        <div style:left="{sendBox.x2}%" style:top="{sendBox.y2}%" style:transform="translate(-{sendBox.x2}%, -{sendBox.y2}%)" class="absolute z-40 w-56 rounded-lg border border-dida-border bg-dida-panel p-3 text-s shadow-xl">
           <p class="mb-2 font-semibold">
             {boxMetres ? t("fp.cleanArea", { w: formatNumber(boxMetres.w, { maximumFractionDigits: 1 }), h: formatNumber(boxMetres.h, { maximumFractionDigits: 1 }) })
                        : t("fp.cleanHere", { m: PATCH_M })}
@@ -1512,7 +1522,7 @@
             oninput={(e) => (vacPlace = { ...vacPlace, opacity: +e.currentTarget.value })} />
         </label>
         <label class="mb-2 flex items-center gap-2">
-          <Toggle size="small" checked={!!vacPlace.mirrored} label={t("fp.mirror")}
+          <Toggle size="small" checked={vacPlace.mirrored} label={t("fp.mirror")}
             onclick={() => (vacPlace = { ...vacPlace, mirrored: !vacPlace.mirrored })} />
           <span>{t("fp.mirror")}</span>
         </label>
@@ -1528,7 +1538,7 @@
          merge preview the thinned set renders and the erased piece pulses red -->
     {#if edit && mode === "plan"}
       {#if addingBorder}
-        <!-- svelte-ignore a11y_no_static_element_interactions -- draw-an-area overlay, edit mode only: the gesture IS a pointer path across the image -->
+        <!-- svelte-ignore a11y_no_static_element_interactions (draw-an-area overlay, edit mode only: the gesture IS a pointer path across the image) -->
         <div class="absolute inset-0 z-[15] cursor-crosshair"
           onpointerdown={onAddDown} onpointermove={onAddMove} onpointerup={onAddUp}></div>
       {/if}
@@ -1540,12 +1550,12 @@
         <!-- all border rects OPAQUE inside one group: overlaps merge (no darkening at
              junctions), then the group opacity makes the whole union semi-transparent —
              so the borders read as ONE solid shape -->
-        <g opacity="0.62" class={mergePreview || addingBorder ? "" : "pointer-events-auto"}>
+        <g opacity="0.62" class:pointer-events-auto={mergePreview === null && !addingBorder}>
           {#each (mergePreview?.borders ?? borderDraft) as b, i (i)}
             <rect x={b[0]} y={b[1]} width={b[2]} height={b[3]}
               fill={selBorder === i && !mergePreview ? "#2dd4bf" : "#dc2626"}
               class="cursor-move" role="button" tabindex="-1" aria-label={t("fp.borders")}
-              onpointerdown={(e) => onBorderDown(e, i, "move")} onpointermove={onBorderMove} onpointerup={onBorderUp} />
+              onpointerdown={(e) => { onBorderDown(e, i, "move"); }} onpointermove={onBorderMove} onpointerup={onBorderUp} />
           {/each}
         </g>
         {#if mergePreview}
@@ -1561,12 +1571,11 @@
         {#if snapDot}
           <circle cx={snapDot.x} cy={snapDot.y} r="1" fill="none" stroke="#2dd4bf" stroke-width="0.35" />
         {/if}
-        {#if selBorder != null && borderDraft[selBorder] && !mergePreview}
-          {@const sb = borderDraft[selBorder]}
-          {#each handlesFor(sb) as h (h.k)}
+        {#if selBox && !mergePreview}
+          {#each handlesFor(selBox) as h (h.k)}
             <rect x={h.x - 0.9} y={h.y - 0.9} width="1.8" height="1.8"
               fill="#2dd4bf" stroke="#0b0f14" stroke-width="0.15" class="pointer-events-auto cursor-pointer" role="button" tabindex="-1" aria-label="resize"
-              onpointerdown={(e) => onBorderDown(e, selBorder as number, h.k)} onpointermove={onBorderMove} onpointerup={onBorderUp} />
+              onpointerdown={(e) => { onBorderDown(e, selBorder as number, h.k); }} onpointermove={onBorderMove} onpointerup={onBorderUp} />
           {/each}
         {/if}
       </svg>
@@ -1581,13 +1590,12 @@
          they'd relatively double and collide — shrink them as the plan shrinks -->
     {#each placedItems as { it, p } (it.key)}
       {#if p}
-        <!-- svelte-ignore a11y_no_static_element_interactions -- device marker: drag to place in edit mode, hold to inspect otherwise; both are pointer gestures over a plan -->
-        <div style="left:{p.x}%; top:{p.y}%; transform: translate(-50%,-50%) scale(calc({it.scale * markerScale} * var(--fp-mark, 1) * var(--fp-big, 1)))"
+        <div style:left="{p.x}%" style:top="{p.y}%" style:transform="translate(-50%,-50%) scale(calc({it.scale * markerScale} * var(--fp-mark, 1) * var(--fp-big, 1)))"
           class:hidden={!edit && mediaIdle(it)}
           class="@max-xl:[--fp-mark:0.95] @max-md:[--fp-mark:0.85] absolute z-30 {isEntry(it) ? '[--fp-big:1.35]' + (edit ? '' : ' max-sm:hidden') : ''} {edit && mode !== 'devices' ? 'pointer-events-none opacity-60' : ''} {edit ? (dragKey === it.key ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}"
-          onpointerdown={(e) => onDown(e, it)} onpointermove={(e) => onMove(e, it)} onpointerup={(e) => onUp(e, it)}
+          onpointerdown={(e) => { onDown(e, it); }} onpointermove={(e) => { onMove(e, it); }} onpointerup={(e) => onUp(e, it)}
           onpointercancel={clearPress} onpointerleave={clearPress}
-          onkeydown={(e) => { if (!edit && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); shortTap(it); } }}
+          onkeydown={(e) => { if (!edit && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); void shortTap(it); } }}
           role="button" tabindex="0" aria-label={it.name}>
           {#if (it.slot === "motion" || isSensorLabel(it)) && !isPlug(it)}
             <!-- The motion slot IS a presence indicator (hides when empty in view
@@ -1595,12 +1603,12 @@
                  non-readout cap (a BABA camera's `camera` descriptor would otherwise
                  route its aggregate dot to the always-visible FloorMarker). -->
             <FloorSensorLabel members={it.members} interactive={!edit} show={it.labelShow ?? "both"}
-              onhistory={(entityId, cap) => openValueHistory(it, entityId, cap)} />
+              onhistory={(entityId, cap) => { openValueHistory(it, entityId, cap); }} />
           {:else}
             <FloorMarker members={it.members} icon={it.icon} name={it.name} plug={isPlug(it)} tint={it.tint} selected={selected?.key === it.key || configItem?.key === it.key} />
           {/if}
           {#if edit && mode === "devices"}
-            <button type="button" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); clearItem(it); }}
+            <button type="button" onpointerdown={(e) => { e.stopPropagation(); }} onclick={(e) => { e.stopPropagation(); void clearItem(it); }}
               aria-label={t("fp.removeFromPlan")} class="absolute -right-1.5 -top-1.5 grid size-4 place-items-center rounded-full border border-dida-danger/60 bg-dida-danger/90 text-2xs leading-none text-white"><Icon name="close" size={10} /></button>
           {/if}
         </div>
@@ -1614,7 +1622,7 @@
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="pointer-events-none absolute inset-0 z-[5] h-full w-full">
         {#each roomLabels as rl (rl.area.id)}
           {#if rl.area.fp_poly}
-            <!-- svelte-ignore a11y_click_events_have_key_events -- the room's strip is the keyboard way in; a strip-less room is reached by pointer only -->
+            <!-- svelte-ignore a11y_click_events_have_key_events (the room's strip is the keyboard way in; a strip-less room is reached by pointer only) -->
             <polygon points={toPoints(rl.area.fp_poly)} fill="transparent" class="pointer-events-auto cursor-pointer"
               role="button" tabindex="-1" aria-label={devices.roomLabel(rl.area)} onclick={() => (roomOpen = rl)} />
           {/if}
@@ -1622,10 +1630,9 @@
       </svg>
     {/if}
     {#each roomLabels.filter((r) => edit || stripCap(r.caps)) as rl (rl.area.id)}
-      <!-- svelte-ignore a11y_no_static_element_interactions -- room label, dragged to position in edit mode -->
-      <div style="left:{rl.x}%; top:{rl.y}%; transform: translate(-50%,-50%) scale(calc({markerScale} * var(--fp-mark, 1)))"
+      <div style:left="{rl.x}%" style:top="{rl.y}%" style:transform="translate(-50%,-50%) scale(calc({markerScale} * var(--fp-mark, 1)))"
         class="@max-xl:[--fp-mark:0.95] @max-md:[--fp-mark:0.85] absolute z-[28] {edit && mode !== 'devices' ? 'pointer-events-none opacity-60' : ''} {edit ? 'cursor-grab' : 'cursor-pointer'}"
-        onpointerdown={(e) => onRoomDown(e, rl)} onpointermove={(e) => onRoomMove(e, rl)} onpointerup={(e) => onRoomUp(e, rl)}
+        onpointerdown={(e) => { onRoomDown(e, rl); }} onpointermove={(e) => { onRoomMove(e, rl); }} onpointerup={(e) => onRoomUp(e, rl)}
         onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); roomOpen = roomOpen?.area.id === rl.area.id ? null : rl; } }}
         role="button" tabindex="0" aria-label={devices.roomLabel(rl.area)}>
         <RoomSensorLabel caps={rl.caps} heating={rl.heating} placing={edit} />
@@ -1636,8 +1643,7 @@
          move between levels) — shows the CURRENT floor, tap cycles the value, drag
          (while editing) repositions it. Per-client navigation. -->
     {#if nextFloor}
-      <!-- svelte-ignore a11y_no_static_element_interactions -- floor-switch marker, dragged to position in edit mode -->
-      <div style="left:{switchPos.x}%; top:{switchPos.y}%"
+      <div style:left="{switchPos.x}%" style:top="{switchPos.y}%"
         class="tap absolute z-[26] -translate-x-1/2 -translate-y-1/2 {edit ? 'cursor-grab' : 'cursor-pointer'}"
         onpointerdown={onSwitchDown} onpointermove={onSwitchMove} onpointerup={onSwitchUp}
         onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); switchFloor(); } }}
@@ -1651,11 +1657,11 @@
 
     <!-- hover room label -->
     {#if hover}
-      <span style="left:{hover.x}%; top:{hover.y}%" class="pointer-events-none absolute z-[25] -translate-x-1/2 -translate-y-[150%] whitespace-nowrap rounded-full bg-black/60 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wide text-white/90 backdrop-blur-sm">{hover.name}</span>
+      <span style:left="{hover.x}%" style:top="{hover.y}%" class="pointer-events-none absolute z-[25] -translate-x-1/2 -translate-y-[150%] whitespace-nowrap rounded-full bg-black/60 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wide text-white/90 backdrop-blur-sm">{hover.name}</span>
     {/if}
 
-    <!-- backdrops + popovers, anchored to the marker at every size (aPos clamps them
-         inside the plan) — identical on phone and desktop. -->
+    <!-- backdrops + popovers, anchored to the marker at every size (the shift by the
+         anchor's fraction clamps them inside the plan) — identical on phone and desktop. -->
     <!-- One consistent close affordance for every popover: a floating ✕ pinned to
          the card's top-right (the invisible backdrop still closes on tap too). -->
     {#snippet closeX(onClose: () => void)}
@@ -1664,21 +1670,21 @@
     {/snippet}
     {#if roomSel}
       <button type="button" onclick={() => (roomSel = null)} aria-label={t("fp.close")} class="absolute inset-0 z-[22]"></button>
-      <div style={aPos(roomSel.cx, roomSel.cy)}
+      <div style:left="{roomSel.cx}%" style:top="{roomSel.cy}%" style:transform="translate(-{roomSel.cx}%, -{roomSel.cy}%)"
         class="absolute z-40 w-56 max-w-[calc(100%-1rem)] rounded-lg border border-dida-border bg-dida-panel p-3 shadow-xl">
         {@render closeX(() => (roomSel = null))}
         {@render roomOptions(roomSel)}
       </div>
     {/if}
     {#if selected}
-      {@const sp = itemPos(selected)}
+      {const sp = $derived(itemPos(selected))}
       <button type="button" onclick={() => (selected = null)} aria-label={t("fp.close")} class="absolute inset-0 z-20"></button>
       {#if sp}
-        <div style={aPos(sp.x, sp.y)} class="absolute z-40 w-72 max-w-[calc(100%-1rem)] rounded-lg">
+        <div style:left="{sp.x}%" style:top="{sp.y}%" style:transform="translate(-{sp.x}%, -{sp.y}%)" class="absolute z-40 w-72 max-w-[calc(100%-1rem)] rounded-lg">
           {@render closeX(() => (selected = null))}
           <div class="max-h-[75vh] overflow-y-auto rounded-lg">
             <FloorControl members={selected.members} name={selected.name} icon={selected.icon} showToggle={opensControls(selected) && selected.toggle != null}
-              onHistory={(entityId, cap) => selected && openValueHistory(selected, entityId, cap)}
+              onHistory={(entityId, cap) => { if (selected) openValueHistory(selected, entityId, cap); }}
               ondetail={(entityId) => { detailId = entityId; selected = null; }} />
             {#if selected.members.some((m) => "vacuum" in m.caps)}
               <div class="mt-2 flex gap-2 rounded-lg border border-dida-border bg-dida-panel p-2">
@@ -1695,10 +1701,10 @@
       {/if}
     {/if}
     {#if configItem}
-      {@const cp = itemPos(configItem)}
+      {const cp = $derived(itemPos(configItem))}
       <button type="button" onclick={() => (configItem = null)} aria-label={t("fp.close")} class="absolute inset-0 z-20"></button>
       {#if cp}
-        <div style={aPos(cp.x, cp.y)} class="absolute z-40 w-60 max-w-[calc(100%-1rem)] rounded-lg border border-dida-border bg-dida-panel p-3 shadow-xl">
+        <div style:left="{cp.x}%" style:top="{cp.y}%" style:transform="translate(-{cp.x}%, -{cp.y}%)" class="absolute z-40 w-60 max-w-[calc(100%-1rem)] rounded-lg border border-dida-border bg-dida-panel p-3 shadow-xl">
           {@render closeX(() => (configItem = null))}
           {@render devConfig(configItem)}
         </div>
@@ -1706,14 +1712,14 @@
     {/if}
     {#if roomOpen && roomOpenLive && edit}
       <button type="button" onclick={() => (roomOpen = null)} aria-label={t("fp.close")} class="absolute inset-0 z-[22]"></button>
-      <div style={aPos(roomOpenLive.x, roomOpenLive.y)} class="absolute z-40 w-56 max-w-[calc(100%-1rem)] rounded-lg border border-dida-border bg-dida-panel p-3 shadow-xl">
+      <div style:left="{roomOpenLive.x}%" style:top="{roomOpenLive.y}%" style:transform="translate(-{roomOpenLive.x}%, -{roomOpenLive.y}%)" class="absolute z-40 w-56 max-w-[calc(100%-1rem)] rounded-lg border border-dida-border bg-dida-panel p-3 shadow-xl">
         {@render closeX(() => (roomOpen = null))}
         {@render roomPanel(roomOpenLive)}
       </div>
     {:else if roomOpen && roomOpenLive}
-      {@const vals = roomOpenLive.caps.filter((c) => !c.hidden && c.mean != null)}
+      {const vals = $derived(roomOpenLive.caps.filter((c) => !c.hidden && c.mean != null))}
       <button type="button" onclick={() => (roomOpen = null)} aria-label={t("fp.close")} class="absolute inset-0 z-40"></button>
-      <div style={aPos(roomOpenLive.x, roomOpenLive.y)} class="absolute z-[41] w-96 max-w-[calc(100%-1rem)]">
+      <div style:left="{roomOpenLive.x}%" style:top="{roomOpenLive.y}%" style:transform="translate(-{roomOpenLive.x}%, -{roomOpenLive.y}%)" class="absolute z-[41] w-96 max-w-[calc(100%-1rem)]">
         {@render closeX(() => (roomOpen = null))}
         <FloorHistory name={devices.roomLabel(roomOpenLive.area)}
           rows={vals.map((c) => ({
@@ -1732,7 +1738,7 @@
       <button type="button" onpointerdown={() => (histArm = true)}
         onclick={() => { if (histArm) hist = null; histArm = false; }}
         aria-label={t("fp.close")} class="absolute inset-0 z-40"></button>
-      <div style={aPos(hist.x, hist.y)} class="absolute z-[41] w-96 max-w-[calc(100%-1rem)]">
+      <div style:left="{hist.x}%" style:top="{hist.y}%" style:transform="translate(-{hist.x}%, -{hist.y}%)" class="absolute z-[41] w-96 max-w-[calc(100%-1rem)]">
         {@render closeX(() => { hist = null; histArm = false; })}
         <!-- A simple device (one on_off light) never opens the control popover — a
              tap just toggles it — so this history card is its ONLY surface, and the
@@ -1744,9 +1750,9 @@
     {/if}
     {#if camSnap}
       <button type="button" onclick={() => (camSnap = null)} aria-label={t("fp.close")} class="absolute inset-0 z-40"></button>
-      <div style={aPos(camSnap.x, camSnap.y)} class="absolute z-[41] w-80 max-w-[calc(100%-1rem)] overflow-hidden rounded-lg border border-dida-border bg-dida-panel shadow-xl">
+      <div style:left="{camSnap.x}%" style:top="{camSnap.y}%" style:transform="translate(-{camSnap.x}%, -{camSnap.y}%)" class="absolute z-[41] w-80 max-w-[calc(100%-1rem)] overflow-hidden rounded-lg border border-dida-border bg-dida-panel shadow-xl">
         {@render closeX(() => (camSnap = null))}
-        <img src={`/api/camera/${encodeURIComponent(camSnap.eid)}/snapshot?w=480&t=${camTick}`}
+        <img src="/api/camera/{encodeURIComponent(camSnap.eid)}/snapshot?w=480&t={camTick}"
           alt={camSnap.name} class="block aspect-video w-full bg-black object-contain" />
         <p class="px-3 py-1.5 text-s text-dida-text-muted">{camSnap.name}</p>
       </div>
@@ -1773,7 +1779,7 @@
           <p class="mb-1 flex items-baseline justify-between text-xs font-medium uppercase tracking-wide text-dida-text-muted">
             <span>{t("fp.markerScale")}</span><span class="font-semibold normal-case text-dida-text">{formatNumber(markerScale, { maximumFractionDigits: 2 })}×</span></p>
           <input type="range" min="0.5" max="2" step="0.05" value={markerScale}
-            oninput={(e) => setMarkerScaleLocal(Number(e.currentTarget.value))}
+            oninput={(e) => { setMarkerScaleLocal(Number(e.currentTarget.value)); }}
             onchange={(e) => saveMarkerScale(Number(e.currentTarget.value))} class="w-full" />
           <div class="mt-1 *:w-full"><Button size="small" onclick={uniformSize} disabled={!anyResized}>{t("fp.uniformSize")}</Button></div>
         </div>
@@ -1797,7 +1803,7 @@
               <p class="mb-1 px-0.5 text-xs font-semibold uppercase tracking-wide text-dida-text-faint">{g.name}</p>
               <div class="flex flex-col gap-1">
                 {#each g.items as it (it.key)}
-                  <button onclick={() => (picking = it.key)} class="tap flex items-center gap-2 rounded border px-2 py-1.5 text-left text-s {picking === it.key ? 'border-dida-accent bg-dida-accent/10 text-dida-accent' : 'border-dida-border bg-dida-panel-2 text-dida-text hover:border-dida-accent'}">
+                  <button type="button" onclick={() => (picking = it.key)} class="tap flex items-center gap-2 rounded border px-2 py-1.5 text-left text-s {picking === it.key ? 'border-dida-accent bg-dida-accent/10 text-dida-accent' : 'border-dida-border bg-dida-panel-2 text-dida-text hover:border-dida-accent'}">
                     <span class="inline-flex shrink-0 text-dida-text-muted"><Icon marks={deviceMarks(it.icon)} size={14} /></span>
                     <span class="truncate">{it.name}</span>
                   </button>
@@ -1818,7 +1824,7 @@
         {/if}
         <div class="mb-2 flex gap-1">
           <div class="flex-1 *:w-full"><Button size="small" selected={addingBorder} onclick={() => { addingBorder = !addingBorder; selBorder = null; roomSel = null; mergeFrom = null; }}>{t("fp.addBorder")}</Button></div>
-          <Button size="small" tone="danger" onclick={() => selBorder != null && deleteBorder(selBorder)} disabled={selBorder == null}>{t("fp.deleteBorder")}</Button>
+          <Button size="small" tone="danger" onclick={() => { if (selBorder != null) deleteBorder(selBorder); }} disabled={selBorder == null}>{t("fp.deleteBorder")}</Button>
         </div>
         <div class="mb-2 flex gap-1">
           <div class="flex-1 *:w-full"><Button size="small" onclick={undo} disabled={!undoStack.length}><Icon name="return" />{t("fp.undo")}</Button></div>
@@ -1858,8 +1864,8 @@
 {/if}
 </div>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape") menuOpen = false; onPlanKey(e); }}
-  onclick={(e) => { if (menuOpen && !menuBtn?.contains(e.target as Node)) menuOpen = false; }} />
+<svelte:window onkeydown={(e: KeyboardEvent) => { if (e.key === "Escape") menuOpen = false; onPlanKey(e); }}
+  onclick={(e: MouseEvent) => { if (menuOpen && !menuBtn?.contains(e.target as Node)) menuOpen = false; }} />
 
 {#if edit}
   <p class="mt-3 text-s text-dida-text-faint max-lg:hidden">{mode === "plan" ? t("fp.help.plan") : t("fp.help.editDevices")}</p>

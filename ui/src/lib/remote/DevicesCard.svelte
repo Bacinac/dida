@@ -61,10 +61,10 @@
 <Card title={t("remote.devs.title")} collapsible>
   <div>
     {#each devices as d (d.id)}
-      {@const id = String(d.id)}
-      {@const cmds = commandNames(d)}
-      {@const learned = hub.learned.filter((l) => String(l.deviceId) === id)}
-      {@const ir = !NOT_IR.has(d.type ?? "")}
+      {const id = $derived(d.id)}
+      {const cmds = $derived(commandNames(d))}
+      {const learned = $derived(hub.learned.filter((l) => l.deviceId === id))}
+      {const ir = $derived(!NOT_IR.has(d.type ?? ""))}
       <Row name={d.name} open={open === id} ontoggle={(o) => (open = o ? id : null)}>
         {#snippet value()}
           <span class="text-s text-dida-text-faint">{t("remote.devs.commands", { n: formatNumber(cmds.length) })}</span>

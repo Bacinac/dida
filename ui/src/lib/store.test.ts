@@ -5,6 +5,7 @@
 // otherwise the UI shows a change the server rejected — a lie that survives until
 // the next reload. That revert had no coverage at all.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Device } from "#lib/store.svelte.js";
 
 // The store imports the real HTTP client at module load; stub it so nothing here
 // touches the network. Each test installs its own behaviour per method.
@@ -30,14 +31,15 @@ vi.mock("#lib/translations.svelte.js", () => ({ tr: (s: string) => s, translatio
 
 const { devices, prettify } = await import("#lib/store.svelte.js");
 
-function seed(entityId: string, patch: Record<string, unknown> = {}) {
-  devices.byId[entityId] = {
+function seed(entityId: string, patch: Record<string, unknown> = {}): Device {
+  const device: Device = {
     entityId, rawName: entityId, name: entityId, label: null, adapter: "test",
     deviceKey: null, hasOwnName: true, areaId: null, caps: {}, exposed: true,
     voiceExposed: null, voiceEffective: false, deviceType: "sensor",
     diagnostic: false, category: "control", fpGlow: null, fpStyle: null,
     ...patch,
   } as never;
+  devices.byId[entityId] = device;
   return devices.byId[entityId];
 }
 
@@ -81,14 +83,14 @@ describe("replay projection", () => {
   it("writes replayed values and deletes a capability sent as null", () => {
     const d = seed("test:sensor", { caps: { temperature: { value: 20, unit: "°C", updatedAt: 1 } } });
     devices.applyReplay(1234, { "test:sensor": { temperature: 21.5 } });
-    expect(d.caps.temperature.value).toBe(21.5);
+    expect(d.caps.temperature?.value).toBe(21.5);
     expect(devices.replayAt).toBe(1234);
     devices.applyReplay(1235, { "test:sensor": { temperature: null } });
     expect(d.caps.temperature).toBeUndefined();
   });
 
   it("ignores values for entities that aren't loaded", () => {
-    expect(() => devices.applyReplay(1, { "test:ghost": { on_off: true } })).not.toThrow();
+    expect(() => { devices.applyReplay(1, { "test:ghost": { on_off: true } }); }).not.toThrow();
   });
 });
 
@@ -127,7 +129,7 @@ describe("snapshot load", () => {
     // The layout's two effects and the WS onopen all call load() at login; without
     // the guard that was three overlapping snapshots (12 parallel requests) racing
     // each other's deletion reconcile.
-    let release: () => void = () => {};
+    let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     api.listEntities.mockImplementation(async () => { await gate; return []; });
     api.listState.mockResolvedValue([]);
@@ -151,7 +153,7 @@ describe("snapshot load", () => {
   });
 
   it("starts B's load while A's snapshot is pending and discards A's later response", async () => {
-    let release: (rows: never[]) => void = () => {};
+    let release!: (rows: never[]) => void;
     api.listEntities.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
     api.listState.mockResolvedValue([]);
     api.listAreas.mockResolvedValue([]);
@@ -170,7 +172,7 @@ describe("snapshot load", () => {
   });
 
   it("a rejected old snapshot cannot sign out the new user", async () => {
-    let reject: (error: Error) => void = () => {};
+    let reject!: (error: Error) => void;
     api.listEntities.mockImplementationOnce(() => new Promise((_, no) => { reject = no; }));
     api.listState.mockResolvedValue([]);
     api.listAreas.mockResolvedValue([]);

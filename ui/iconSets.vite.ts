@@ -24,10 +24,10 @@ async function pack(): Promise<string> {
   const msDir = join(packageDir("@material-symbols/svg-400"), "outlined");
   const ms: [string, string][] = readdirSync(msDir).filter((f) => f.endsWith(".svg") && !f.endsWith("-fill.svg")).sort().map((f) => {
     const svg = readFileSync(join(msDir, f), "utf8");
-    const paths = [...svg.matchAll(/<path d="([^"]+)"\/>/g)];
-    if (paths.length !== 1 || !svg.includes('viewBox="0 -960 960 960"'))
+    const [path, ...more] = [...svg.matchAll(/<path d="([^"]+)"\/>/g)].map((found) => found[1]);
+    if (path === undefined || more.length > 0 || !svg.includes('viewBox="0 -960 960 960"'))
       throw new Error(`Material Symbols ${f}: not one path in the 960 box`);
-    return [f.slice(0, -4), paths[0][1]];
+    return [f.slice(0, -4), path];
   });
   // the licences travel in the file that carries the drawings
   const licence = (name: string) => readFileSync(join(packageDir(name), "LICENSE"), "utf8");
@@ -46,7 +46,7 @@ export function iconSets(): Plugin {
     configResolved: (config) => void (serve = config.command === "serve"),
     configureServer: (server) =>
       void server.middlewares.use(DEV_URL, (_req, res) => {
-        pack().then((json) => res.setHeader("content-type", "application/json").end(json), (e) => res.writeHead(500).end(String(e)));
+        pack().then((json) => res.setHeader("content-type", "application/json").end(json), (e: unknown) => res.writeHead(500).end(String(e)));
       }),
     resolveId: (id) => (id === ID ? RESOLVED : undefined),
     async load(id) {

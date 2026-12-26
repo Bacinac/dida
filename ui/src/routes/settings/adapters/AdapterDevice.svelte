@@ -43,7 +43,7 @@
   const cmp = (a: string, b: string) => a.localeCompare(b, "hr", { sensitivity: "base" });
   const types = DEVICE_TYPES.map((ty) => ({ value: ty, label: typeLabel(ty) })).sort((a, b) => cmp(a.label, b.label));
   const rooms = $derived(devices.sortedAreas.map((a) => ({ value: String(a.id), label: devices.roomLabel(a) })));
-  const down = $derived(group.fields.some((f) => f.reachable === false));
+  const down = $derived(group.fields.some((f) => !f.reachable));
 
   let name = $state("");
   let renaming = $state(false);
@@ -60,8 +60,7 @@
       toasts.error(errMsg(e));
       return;
     }
-    for (const id of Object.keys(devices.byId)) {
-      const d = devices.byId[id];
+    for (const [id, d] of Object.entries(devices.byId)) {
       if (d.deviceKey === group.key || d.entityId === group.key) delete devices.byId[id];
     }
   }

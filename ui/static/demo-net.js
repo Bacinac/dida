@@ -184,7 +184,9 @@
       this.url = "demo://ws";
       setTimeout(() => this.dispatchEvent(new Event("open")), 0);
     }
-    send() {}
+    send() {
+      // the demo has no server to hear it
+    }
     close() {
       this.readyState = 3;
       this.dispatchEvent(new Event("close"));

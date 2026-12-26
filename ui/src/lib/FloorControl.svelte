@@ -9,7 +9,8 @@
   import ClimateCard from "#lib/ClimateCard.svelte";
   import MediaPlayer from "#lib/MediaPlayer.svelte";
   import Remote from "#lib/Remote.svelte";
-  import { capMeta, capRank } from "#lib/capabilities.js";
+  import { capMeta, capRank, numberRange } from "#lib/capabilities.js";
+  import { parsedList } from "#lib/json.js";
   import { t } from "#lib/i18n/index.js";
   import { isMediaPlayer, MEDIA_CAPS } from "#lib/media.js";
   import { isRemote, remoteButtonIds } from "#lib/remote.js";
@@ -26,6 +27,7 @@
   // itself lives on the marker (tap), not in the card — the title stands in for
   // it as the hold target on multi-field devices.
   const powerMember = $derived(members.find((m) => "on_off" in m.caps) ?? null);
+  const first = $derived(members[0]);
 
   // Hold on ONE value row → its history (the popover never stacks charts itself).
   // Only chartable controls get the hold; a drag (slider) or an early release
@@ -82,6 +84,8 @@
   const GENERIC = new Set(["number", "enum", "boolean", "text", "time"]);
 
   interface Field { entity: Device; cap: string; cs: CapState; }
+  // A write-only capability (`press`) has no state to show; its control reads none.
+  const NO_STATE: CapState = { value: "", unit: null, updatedAt: 0 };
   const fields = $derived.by<Field[]>(() => {
     const out: Field[] = [];
     // Same name + same capability = the same reading told twice. A parking place
@@ -106,7 +110,7 @@
         const key = `${m.name}|${cap}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        out.push({ entity: m, cap, cs: m.caps[cap] ?? { value: null, unit: null, updatedAt: 0 } });
+        out.push({ entity: m, cap, cs: m.caps[cap] ?? NO_STATE });
       }
     }
     return out.sort((a, b) => place(a) - place(b) || labelOf(a).localeCompare(labelOf(b), "hr", { sensitivity: "base" })
@@ -140,36 +144,29 @@
     return ownName(f.entity);
   }
 
-  function jsonList(entity: Device, cap: string): string[] {
-    const v = entity.caps[cap]?.value;
-    if (typeof v !== "string") return [];
-    try { const a = JSON.parse(v); return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
-  }
+  const jsonList = (entity: Device, cap: string): string[] =>
+    parsedList(entity.caps[cap]?.value).map(String);
   const optionsFor = (f: Field): string[] =>
     f.cap === "enum" ? jsonList(f.entity, "enum_options")
       : f.cap === "vacuum_mode" ? jsonList(f.entity, "vacuum_mode_options")
       : f.cap === "effect" ? jsonList(f.entity, "effect_options") : [];
-  function rangeFor(f: Field): { min?: number; max?: number; step?: number } | undefined {
-    if (f.cap !== "number") return undefined;
-    const v = f.entity.caps["number_options"]?.value;
-    if (typeof v !== "string") return undefined;
-    try { const o = JSON.parse(v); return { min: o.min, max: o.max, step: o.step }; } catch { return undefined; }
-  }
+  const rangeFor = (f: Field) =>
+    f.cap === "number" ? numberRange(f.entity.caps.number_options?.value) : undefined;
 </script>
 
 <div class="rounded-lg border border-dida-border bg-dida-panel p-3 shadow-xl">
-  <!-- svelte-ignore a11y_no_static_element_interactions -- hold-to-inspect over the row header; the power toggle beside it is a real control and keeps its own keyboard path -->
+  <!-- svelte-ignore a11y_no_static_element_interactions (hold-to-inspect over the row header; the power toggle beside it is a real control and keeps its own keyboard path) -->
   <div class="mb-1 flex items-center gap-2 pr-7"
-    onpointerdown={(e) => powerMember && !(e.target as Element).closest("button") && holdDownFor(e, powerMember.entityId, "on_off")}
+    onpointerdown={(e) => { if (powerMember && !(e.target as Element).closest("button")) holdDownFor(e, powerMember.entityId, "on_off"); }}
     onpointermove={holdMove} onpointerup={clearHold} onpointercancel={clearHold} onclickcapture={holdClick}>
     {#if icon}<span class="inline-flex shrink-0 text-dida-text-muted"><Icon marks={deviceMarks(icon)} size={16} /></span>{/if}
     <h3 class="truncate text-m font-semibold leading-tight">{name}</h3>
-    {#if ondetail && members.length}
+    {#if ondetail && first}
       <!-- Deliberately a BUTTON, not another gesture: tap acts and hold inspects a
            value are the settled vocabulary here, and a fourth gesture on an already
            saturated surface would be the wrong move. The header's hold skips a press
            that starts on a button, so pressing it doesn't arm hold-for-power-history. -->
-      <Button size="small" label={t("detail.title")} title={t("detail.title")} onclick={() => ondetail?.(members[0].entityId)}>ⓘ</Button>
+      <Button size="small" label={t("detail.title")} title={t("detail.title")} onclick={() => { ondetail(first.entityId); }}>ⓘ</Button>
     {/if}
   </div>
 
@@ -187,7 +184,7 @@
         range={rangeFor(f)}
         name={rowName(f)}
         sinceIso={f.cap === "identity_presence"
-          ? String(f.entity.caps["identity_since"]?.value ?? "")
+          ? String(f.entity.caps.identity_since?.value ?? "")
           : undefined}
       />
     {/snippet}
@@ -197,13 +194,13 @@
              IS the inspection — the same act as on a sensor anywhere else, and no
              button of its own. Holding still works, for the rows that also operate. -->
         <div role="button" tabindex="0" class="cursor-pointer"
-          onclick={() => onHistory?.(f.entity.entityId, f.cap)}
-          onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onHistory?.(f.entity.entityId, f.cap); } }}>
+          onclick={() => { onHistory(f.entity.entityId, f.cap); }}
+          onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onHistory(f.entity.entityId, f.cap); } }}>
           {@render control(f)}
         </div>
       {:else}
-        <!-- svelte-ignore a11y_no_static_element_interactions -- hold wrapper around a CapabilityControl, which renders the actual focusable control -->
-        <div onpointerdown={(e) => holdDown(e, f)} onpointermove={holdMove} onpointerup={clearHold}
+        <!-- svelte-ignore a11y_no_static_element_interactions (hold wrapper around a CapabilityControl, which renders the actual focusable control) -->
+        <div onpointerdown={(e) => { holdDown(e, f); }} onpointermove={holdMove} onpointerup={clearHold}
           onpointercancel={clearHold} onclickcapture={holdClick}>
           {@render control(f)}
         </div>

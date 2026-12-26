@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { need } from "#lib/need.js";
 
 const api = { reportPresence: vi.fn() };
 vi.mock("#lib/api.js", () => ({ api }));
 const { geo } = await import("#lib/geolocation.svelte.js");
 
 let watch: PositionCallback;
-let visibility: () => void;
-const beacon = vi.fn();
+const beacon = vi.fn<(url: string, data: Blob) => boolean>();
 
 function position(accuracy: number, latitude = 45): GeolocationPosition {
   return { coords: { latitude, longitude: 16, accuracy }, timestamp: Date.now() } as GeolocationPosition;
@@ -14,7 +14,7 @@ function position(accuracy: number, latitude = 45): GeolocationPosition {
 
 function hide(): void {
   Object.assign(document, { visibilityState: "hidden" });
-  visibility();
+  document.dispatchEvent(new Event("visibilitychange"));
 }
 
 async function settle(): Promise<void> {
@@ -26,15 +26,11 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-05T12:00:00+02:00"));
   vi.stubGlobal("window", { localStorage: { setItem: vi.fn() }, addEventListener: vi.fn(), removeEventListener: vi.fn() });
-  vi.stubGlobal("document", {
-    visibilityState: "visible",
-    addEventListener: vi.fn((name, fn) => { if (name === "visibilitychange") visibility = fn; }),
-    removeEventListener: vi.fn(),
-  });
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
   vi.stubGlobal("navigator", {
     sendBeacon: beacon,
     geolocation: {
-      watchPosition: vi.fn((callback) => { watch = callback; return 7; }),
+      watchPosition: vi.fn((callback: PositionCallback) => { watch = callback; return 7; }),
       clearWatch: vi.fn(), getCurrentPosition: vi.fn(),
     },
   });
@@ -72,7 +68,7 @@ describe("location visibility flush", () => {
     api.reportPresence.mockResolvedValue({ accepted: false });
     watch(position(5_000, 46));
     hide();
-    const body = JSON.parse(await beacon.mock.calls[0][1].text());
+    const body: unknown = JSON.parse(await need(beacon.mock.calls[0], "the beacon")[1].text());
     expect(body).toEqual({ latitude: 45, longitude: 16, accuracy: 15, tst: accepted.timestamp / 1000 });
     await settle();
     expect(geo.lastAt).toBe(accepted.timestamp);

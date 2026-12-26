@@ -74,6 +74,6 @@ describe("an actuator's card", () => {
     const torque = ent("samsung:w:torque", "config", { number: cap(3) });
     const items = buildPlanItems([washer, spin, torque]);
     expect(items).toHaveLength(1);
-    expect(items[0].members).toEqual([washer, spin]);
+    expect(items[0]?.members).toEqual([washer, spin]);
   });
 });

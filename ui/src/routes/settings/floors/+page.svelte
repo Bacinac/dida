@@ -40,6 +40,7 @@
     const j = i + dir;
     if (j < 0 || j >= sorted.length) return;
     const a = sorted[i], b = sorted[j];
+    if (!a || !b) return;
     msg = null;
     try {
       await api.updateFloor(a.id, { sort_order: b.sort_order });

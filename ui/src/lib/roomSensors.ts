@@ -56,7 +56,7 @@ const AMBIENT_CAPS = new Set([
 // A sensor's room-eligible readings: an ambient cap, not hidden by the user, numeric.
 export function numericCaps(d: Device): string[] {
   return Object.keys(d.caps).filter(
-    (c) => AMBIENT_CAPS.has(c) && !d.hiddenCaps.includes(c) && typeof d.caps[c].value === "number",
+    (c) => AMBIENT_CAPS.has(c) && !d.hiddenCaps.includes(c) && typeof d.caps[c]?.value === "number",
   );
 }
 
@@ -72,7 +72,9 @@ export function roomAggregate(sensors: Device[], config: SensorConfig | null): R
     const pure = isAmbientSensor(d);
     for (const cap of numericCaps(d)) {
       const arr = byCap.get(cap) ?? [];
-      arr.push({ entityId: d.entityId, name: d.name, value: d.caps[cap].value as number, pure });
+      const value = d.caps[cap]?.value;
+      if (typeof value !== "number") continue;
+      arr.push({ entityId: d.entityId, name: d.name, value, pure });
       byCap.set(cap, arr);
     }
   }

@@ -54,7 +54,7 @@
   });
 
   // --- the car app (DIDA Auto sideload) ---
-  type CarMeta = { versionCode: number; versionName: string };
+  interface CarMeta { versionCode: number; versionName: string }
   let carAuto = $state<CarMeta | null>(null); // null = no artifact served → row hidden
   async function loadCarApps() {
     try {
@@ -138,12 +138,12 @@
     <Field id="pref-theme" label={t("theme.label")}>
       <Select id="pref-theme" value={theme.theme} wide
         options={THEME_OPTS.map((opt) => ({ value: opt, label: t(`theme.${opt}` as MessageKey) }))}
-        onchange={(v) => pickTheme(v as Theme)} />
+        onchange={(v) => { pickTheme(v as Theme); }} />
     </Field>
     <Field id="pref-lang" label={t("language.label")}>
       <Select id="pref-lang" value={i18n.locale} wide
         options={localeOpts.map((opt) => ({ value: opt.code, label: opt.label }))}
-        onchange={(v) => pickLocale(v as Locale)} />
+        onchange={(v) => { pickLocale(v as Locale); }} />
     </Field>
   </div>
 </div>
@@ -154,7 +154,7 @@
     <p class="text-m text-dida-ok">{t("presence.share.byApp")}</p>
   {:else}
     <label class="flex items-center gap-2 text-m">
-      <Toggle checked={geo.enabled} onclick={() => geo.setEnabled(!geo.enabled)} label={t("presence.share.toggle")} />
+      <Toggle checked={geo.enabled} onclick={() => { geo.setEnabled(!geo.enabled); }} label={t("presence.share.toggle")} />
       {t("presence.share.toggle")}
     </label>
     <p class="mt-2 text-s text-dida-text-faint">
@@ -226,7 +226,8 @@
         </p>
         <p class="mb-2 text-s text-dida-text-muted">{t("car.autoHint")}</p>
         <a
-          href={`/api/app/dida-auto.apk?v=${encodeURIComponent(carAuto.versionName)}`}
+          href="/api/app/dida-auto.apk?v={encodeURIComponent(carAuto.versionName)}"
+          rel="external"
           class="tap rounded-lg border border-dida-border px-3 py-1.5 text-m hover:border-dida-accent"
           >{t("car.download")}</a
         >
@@ -247,7 +248,7 @@
     <dd class="font-mono">v{version.label || "…"}</dd>
   </dl>
   {#if inApp}
-    <div class="mt-3"><Button tone="primary" onclick={() => bridge?.checkUpdate().catch((e) => toasts.error(errMsg(e)))}>
+    <div class="mt-3"><Button tone="primary" onclick={() => bridge.checkUpdate().catch((e: unknown) => { toasts.error(errMsg(e)); })}>
       {t("account.updateNow")}
     </Button></div>
   {/if}

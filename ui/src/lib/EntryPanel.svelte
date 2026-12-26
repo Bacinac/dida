@@ -52,19 +52,19 @@
   // logic — absence, not age, is the signal. The cap decides the wording:
   // contact/open_close → open/closed; occupancy (a BABA gate zone) → active/clear;
   // scene_state → the evaluated label, localised like any adapter descriptor.
-  type Status = { label: string; alert: boolean };
+  interface Status { label: string; alert: boolean }
   function slotStatus(s: EntrySlot): Status | null {
     for (const id of [s.state_entity, s.state_fallback]) {
       if (!id) continue;
       const caps = devices.byId[id]?.caps;
       if (!caps) continue;
-      const contact = caps["contact"]?.value;
+      const contact = caps.contact?.value;
       if (typeof contact === "boolean") return { label: contact ? t("entry.state.open") : t("entry.state.closed"), alert: contact };
-      const oc = caps["open_close"]?.value;
+      const oc = caps.open_close?.value;
       if (typeof oc === "number") return { label: oc > 0 ? t("entry.state.open") : t("entry.state.closed"), alert: oc > 0 };
-      const occ = caps["occupancy"]?.value;
+      const occ = caps.occupancy?.value;
       if (typeof occ === "boolean") return { label: occ ? t("entry.state.active") : t("entry.state.clear"), alert: occ };
-      const scene = caps["scene_state"]?.value;
+      const scene = caps.scene_state?.value;
       if (typeof scene === "string" && scene) return { label: tr(scene), alert: /open|otvor/i.test(scene) };
     }
     return null;
@@ -194,7 +194,7 @@
         <EntityPicker {value} {items} onchange={onpick} />
       </div>
       {#if value}
-        <Button size="small" label={t("common.clear")} onclick={() => onpick("")}><Icon name="close" /></Button>
+        <Button size="small" label={t("common.clear")} onclick={() => { onpick(""); }}><Icon name="close" /></Button>
       {/if}
     </div>
     {#if hint}<p class="mt-1 text-s text-dida-text-faint">{hint}</p>{/if}
@@ -204,12 +204,12 @@
 {#if compact}
   <div class="flex items-center gap-2">
     {#each cfg?.slots ?? [] as s (s.slot)}
-      {@const tint = slotStyle(s)?.color ?? null}
+      {const tint = $derived(slotStyle(s)?.color ?? null)}
       <button type="button" onclick={() => open(s.slot)} disabled={busy[s.slot]}
         title={t(`entry.slot.${s.slot}` as Parameters<typeof t>[0])} aria-label={t(`entry.slot.${s.slot}` as Parameters<typeof t>[0])}
         class="grid size-10 place-items-center rounded-full border-2 bg-black/30 disabled:opacity-60
           {tint ? '' : s.slot === 'door' ? 'border-dida-warn text-dida-warn' : 'border-dida-accent text-dida-accent'}"
-        style={tint ? `border-color:${tint}; color:${tint}` : ''}>
+        style:border-color={tint} style:color={tint}>
         {#if flash[s.slot]}<Icon name="check" size={20} />{:else}<Icon marks={deviceMarks(slotStyle(s)?.icon || SLOT_ICON[s.slot])} size={20} />{/if}
       </button>
     {/each}
@@ -223,8 +223,8 @@
   {#if cfg && cfg.slots.length > 0}
     <div class="grid gap-3 sm:grid-cols-2">
       {#each cfg.slots as s (s.slot)}
-        {@const isDoor = s.slot === "door"}
-        {@const st = statuses[s.slot]}
+        {const isDoor = $derived(s.slot === "door")}
+        {const st = $derived(statuses[s.slot])}
         <div class="flex flex-col gap-3 rounded-xl border p-4
                     {isDoor ? 'border-dida-warn/30 bg-dida-warn/5' : 'border-dida-border bg-dida-panel-2'}">
           <div class="flex items-center gap-3">

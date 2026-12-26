@@ -6,6 +6,7 @@
 import { api } from "#lib/api.js";
 import { t, type MessageKey } from "#lib/i18n/index.js";
 import type { Device } from "#lib/store.svelte.js";
+import { list, record } from "#lib/json.js";
 
 // Caps that belong to the media group — DeviceCard renders these via the
 // MediaPlayer component instead of the generic capability list.
@@ -33,7 +34,7 @@ function num(d: Device, cap: string): number | null {
 }
 
 export function transport(d: Device): Transport {
-  const v = d.caps["media_transport"]?.value;
+  const v = d.caps.media_transport?.value;
   return (typeof v === "string" ? v : "idle") as Transport;
 }
 export const isPlaying = (d: Device): boolean => transport(d) === "playing";
@@ -62,23 +63,23 @@ export const mediaQueue = (d: Device): { items: QueueItem[]; current: number } =
   const raw = str(d, "media_queue");
   if (!raw) return { items: [], current: -1 };
   try {
-    const q = JSON.parse(raw);
+    const q = record(JSON.parse(raw));
     return {
-      items: Array.isArray(q.items) ? q.items : [],
-      current: typeof q.current === "number" ? q.current : -1,
+      items: list(q?.items) as QueueItem[],
+      current: typeof q?.current === "number" ? q.current : -1,
     };
   } catch {
     return { items: [], current: -1 };
   }
 };
 export const mediaVolume = (d: Device): number | null => num(d, "volume");
-export const mediaMuted = (d: Device): boolean => d.caps["mute"]?.value === true;
+export const mediaMuted = (d: Device): boolean => d.caps.mute?.value === true;
 export const mediaDuration = (d: Device): number => num(d, "media_duration") ?? 0;
 
 /** Position baseline the UI extrapolates from: the last published position and
  *  the moment it was published. While playing, displayed pos = base + elapsed. */
 export function positionBase(d: Device): { pos: number; at: number } | null {
-  const cs = d.caps["media_position"];
+  const cs = d.caps.media_position;
   if (!cs || typeof cs.value !== "number") return null;
   return { pos: cs.value, at: cs.updatedAt };
 }
@@ -117,15 +118,14 @@ const send = (entity_id: string, capability: string, command: string, args?: Rec
 // AV-receiver input source (denon adapter). `source` is the current input;
 // `source_options` is a JSON list of selectable inputs.
 export function sourceValue(d: Device): string | null {
-  const v = d.caps["source"]?.value;
+  const v = d.caps.source?.value;
   return typeof v === "string" ? v : null;
 }
 export function sourceOptions(d: Device): string[] {
-  const v = d.caps["source_options"]?.value;
+  const v = d.caps.source_options?.value;
   if (typeof v !== "string") return [];
   try {
-    const arr = JSON.parse(v);
-    return Array.isArray(arr) ? arr.map(String) : [];
+    return list(JSON.parse(v)).map(String);
   } catch {
     return [];
   }
@@ -133,11 +133,11 @@ export function sourceOptions(d: Device): string[] {
 // A source value is a name, except where the adapter keys it by id (a Harmony activity
 // id) and publishes the names as `source_labels`, a JSON object {value: name}.
 export function sourceLabels(d: Device | null | undefined): Record<string, string> {
-  const v = d?.caps["source_labels"]?.value;
+  const v = d?.caps.source_labels?.value;
   if (typeof v !== "string") return {};
   try {
-    const o = JSON.parse(v);
-    return o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).map(([k, n]) => [k, String(n)])) : {};
+    const o = record(JSON.parse(v));
+    return o ? Object.fromEntries(Object.entries(o).map(([k, n]) => [k, String(n)])) : {};
   } catch {
     return {};
   }

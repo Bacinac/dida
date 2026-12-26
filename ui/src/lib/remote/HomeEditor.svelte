@@ -4,6 +4,7 @@
   // in DIDA (harmony_house), which does the work when the press arrives.
   import { Input, Menu, State, Toggle, type MenuItem } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
+  import { need } from "#lib/need.js";
   import { devices, type Device } from "#lib/store.svelte.js";
   import EntityPicker, { pickerItem } from "#lib/EntityPicker.svelte";
   import { planCandidates } from "#lib/floorplanItems.js";
@@ -19,7 +20,7 @@
   const house = $derived(hub.mappingEdit?.house ?? []);
 
   function list(): HubHouseItem[] {
-    return (hub.mappingEdit!.house ??= []);
+    return (need(hub.mappingEdit, "the key mapping under edit").house ??= []);
   }
 
   function setEntity(i: number, id: string) {
@@ -38,14 +39,14 @@
     const l = list();
     if (to < 0 || to >= l.length) return;
     const [x] = l.splice(from, 1);
-    l.splice(to, 0, x);
+    if (x) l.splice(to, 0, x);
   }
 
   let adding = $state("");
 
   const rowMenu = (i: number): MenuItem[] => [
-    { label: t("remote.keys.up"), disabled: i === 0, onpick: () => move(i, i - 1) },
-    { label: t("remote.keys.down"), disabled: i === house.length - 1, onpick: () => move(i, i + 1) },
+    { label: t("remote.keys.up"), disabled: i === 0, onpick: () => { move(i, i - 1); } },
+    { label: t("remote.keys.down"), disabled: i === house.length - 1, onpick: () => { move(i, i + 1); } },
     { label: t("common.delete"), danger: true, onpick: () => list().splice(i, 1) },
   ];
 </script>
@@ -54,7 +55,7 @@
   {#each house as x, i (x.item)}
     <div class="flex flex-wrap items-center gap-2 rounded border border-dida-border p-2">
       <div class="min-w-48 flex-1">
-        <EntityPicker value={x.entity ?? ""} {items} onchange={(id) => setEntity(i, id)} />
+        <EntityPicker value={x.entity ?? ""} {items} onchange={(id) => { setEntity(i, id); }} />
       </div>
       <Input bind:value={x.label} maxlength={39} chars={16} placeholder={t("remote.keys.label")} label={t("remote.keys.label")} />
       <IconField {hub} bind:value={x.icon} name={x.label} />

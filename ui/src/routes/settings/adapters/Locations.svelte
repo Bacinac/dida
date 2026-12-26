@@ -22,15 +22,18 @@
   } = $props();
 
   const address = $derived(field.items?.find((i) => i.required)?.key ?? "");
+  const shown = (values: Record<string, string>) => values.name || values[address] || "";
   const records = $derived(
     [...(field.records ?? [])].sort((a, b) =>
-      (a.values.name || a.values[address]).localeCompare(b.values.name || b.values[address], "hr", { sensitivity: "base" })),
+      shown(a.values).localeCompare(shown(b.values), "hr", { sensitivity: "base" })),
   );
   const bySite = $derived.by(() => {
     const m = new Map<string, DeviceGroup[]>();
     for (const g of adapterDevices(adapter)) {
       const k = siteKey(cameraSite(g));
-      (m.get(k) ?? m.set(k, []).get(k)!).push(g);
+      let groups = m.get(k);
+      if (!groups) m.set(k, (groups = []));
+      groups.push(g);
     }
     return m;
   });
@@ -52,13 +55,13 @@
 </script>
 
 {#each records as r (r.key)}
-  {@const cams = bySite.get(r.key) ?? []}
+  {const cams = $derived(bySite.get(r.key) ?? [])}
   <Row name={r.values.name || r.values[address]} open={openKey === r.key}
     ontoggle={(o) => (openKey = o ? r.key : null)}
-    menu={[{ label: t("common.remove"), danger: true, onpick: () => remove(r.key) }]}>
+    menu={[{ label: t("common.remove"), danger: true, onpick: () => void remove(r.key) }]}>
     {#snippet value()}<span class="text-s text-dida-text-faint">{countOf(adapter, cams.length)}</span>{/snippet}
     <div>
-      <RecordForm {adapter} {field} record={r} label={t("adapters.editConn")} onsaved={onchange} onerror={(e) => toasts.error(errMsg(e))} />
+      <RecordForm {adapter} {field} record={r} label={t("adapters.editConn")} onsaved={onchange} onerror={(e) => { toasts.error(errMsg(e)); }} />
     </div>
     {#each cams as g (g.key)}
       <AdapterDevice {adapter} group={g} open={openCamera === g.key} ontoggle={(o) => (openCamera = o ? g.key : null)} />
@@ -71,5 +74,5 @@
   </AdapterDevice>
 {/each}
 <div>
-  <RecordForm {adapter} {field} label={t("adapters.addLocation")} onsaved={onchange} onerror={(e) => toasts.error(errMsg(e))} />
+  <RecordForm {adapter} {field} label={t("adapters.addLocation")} onsaved={onchange} onerror={(e) => { toasts.error(errMsg(e)); }} />
 </div>

@@ -3,8 +3,10 @@
   import "leaflet/dist/leaflet.css";
   import { t } from "#lib/i18n/index.js";
   import type { Zone } from "#lib/api.js";
+  import { follow } from "#lib/kit/index.js";
+  import { need } from "#lib/need.js";
 
-  type Person = { name: string; lat: number; lon: number; location: string; stale?: boolean };
+  interface Person { name: string; lat: number; lon: number; location: string; stale?: boolean }
 
   let {
     zones,
@@ -36,10 +38,11 @@
   let peopleLayer: import("leaflet").LayerGroup | null = null;
   let didFit = false;
 
-  const homeIcon = () => L!.divIcon({ className: "", html: zonePin(true), iconSize: [16, 16], iconAnchor: [8, 8] });
-  const zoneIcon = () => L!.divIcon({ className: "", html: zonePin(false), iconSize: [14, 14], iconAnchor: [7, 7] });
+  const leaflet = () => need(L, "the map library");
+  const homeIcon = () => leaflet().divIcon({ className: "", html: zonePin(true), iconSize: [16, 16], iconAnchor: [8, 8] });
+  const zoneIcon = () => leaflet().divIcon({ className: "", html: zonePin(false), iconSize: [14, 14], iconAnchor: [7, 7] });
   const personIcon = (label: string, stale: boolean) =>
-    L!.divIcon({ className: "", html: personPin(label, stale), iconSize: [26, 26], iconAnchor: [13, 13] });
+    leaflet().divIcon({ className: "", html: personPin(label, stale), iconSize: [26, 26], iconAnchor: [13, 13] });
 
   function zonePin(home: boolean): string {
     const c = home ? "#f59e0b" : "#38bdf8";
@@ -63,8 +66,9 @@
         icon: z.is_home ? homeIcon() : zoneIcon(), draggable: !!onMove, title: z.name,
       }).addTo(zoneLayer);
       m.bindTooltip(z.name, { direction: "top", offset: [0, -8] });
-      // Without a listener the long press falls through to the map and stacks a new zone on this one.
-      m.on("contextmenu", () => {});
+      m.on("contextmenu", () => {
+        // Without a listener the long press falls through to the map and stacks a new zone on this one.
+      });
       if (onMove)
         m.on("dragend", () => {
           const ll = m.getLatLng();
@@ -89,7 +93,7 @@
       const m = L.marker([p.lat, p.lon], { icon: personIcon(initials, !!p.stale), title: p.name }).addTo(peopleLayer);
       m.bindTooltip(`${p.name} — ${p.location}${p.stale ? " ·" : ""}`, { direction: "top", offset: [0, -10] });
       // A marker swallows its own contextmenu, so the pin needs its own handler.
-      if (onCreate) m.on("contextmenu", () => onCreate(micro(p.lat), micro(p.lon)));
+      if (onCreate) m.on("contextmenu", () => { onCreate(micro(p.lat), micro(p.lon)); });
     }
   }
 
@@ -140,7 +144,7 @@
 
   // Redraw when the data changes (table edits, live presence updates).
   $effect(() => {
-    void zones;
+    follow(zones);
     drawZones();
   });
   // Fly to a zone when the list selects one (focus is a fresh object each click).
@@ -148,15 +152,16 @@
     if (focus && map) map.flyTo([focus.lat, focus.lon], focusZoom, { duration: 0.6 });
   });
   $effect(() => {
-    void people;
+    follow(people);
     drawPeople();
   });
 </script>
 
 <div class="relative">
-  <div bind:this={el} class="h-80 w-full overflow-hidden rounded-lg border border-dida-border {addMode ? 'cursor-crosshair' : ''}"></div>
+  <div bind:this={el} class="h-80 w-full overflow-hidden rounded-lg border border-dida-border" class:cursor-crosshair={addMode}></div>
   {#if onCreate && placeButton}
     <button
+      type="button"
       onclick={() => (addMode = !addMode)}
       class="tap absolute right-2 top-2 z-[400] rounded border px-2 py-1 text-s font-medium shadow {addMode
         ? 'border-dida-accent bg-dida-accent-strong text-dida-on-accent'

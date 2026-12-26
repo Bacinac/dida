@@ -64,8 +64,7 @@ describe("parked vehicle", () => {
     // plate is read. Treating that as null once made the PREVIOUS car's name show
     // over a spot a different car was standing in.
     const v = parkedVehicle('{"name":"","since":"2026-08-07T16:46:00Z"}');
-    expect(v).not.toBeNull();
-    expect(v!.name).toBe("");
+    expect(v?.name).toBe("");
   });
 
   it("a named vehicle carries its name and arrival", () => {

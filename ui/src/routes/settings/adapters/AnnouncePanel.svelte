@@ -21,7 +21,7 @@
 
   onMount(async () => {
     try {
-      saved = (await api.getSettings())?.announce_lang ?? "hr";
+      saved = (await api.getSettings()).announce_lang;
       lang = saved;
     } catch (e) {
       toasts.error(errMsg(e));

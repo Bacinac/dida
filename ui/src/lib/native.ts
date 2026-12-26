@@ -1,8 +1,8 @@
-export type NativeLocationIdentity = {
+export interface NativeLocationIdentity {
   provisioned: boolean;
   userId: string | null;
   origin: string | null;
-};
+}
 
 export function nativeMatches(
   status: NativeLocationIdentity | null, userId: string | undefined, origin: string,
@@ -10,10 +10,10 @@ export function nativeMatches(
   return !!status?.provisioned && userId !== undefined && status.userId === userId && status.origin === origin;
 }
 
-type NativeTransport = {
+interface NativeTransport {
   postMessage(message: string): void;
   onmessage: ((event: { data: string }) => void) | null;
-};
+}
 
 export type NativeStatus = NativeLocationIdentity & {
   version: string;
@@ -30,7 +30,7 @@ export class NativeClient {
   constructor(private transport: NativeTransport) {
     transport.onmessage = (event) => {
       try {
-        const reply = JSON.parse(event.data);
+        const reply = JSON.parse(event.data) as { id: number; error?: string; result?: unknown };
         const entry = this.pending.get(reply.id);
         if (!entry) return;
         this.pending.delete(reply.id);
@@ -54,24 +54,24 @@ export class NativeClient {
         this.pending.delete(id);
         reject(new Error("Native request timed out"));
       }, 10_000);
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
+      this.pending.set(id, { resolve: (value) => { resolve(value as T); }, reject, timer });
       try {
         this.transport.postMessage(JSON.stringify({ id, method, args }));
       } catch (error) {
         this.pending.delete(id);
         clearTimeout(timer);
-        reject(error);
+        reject(error instanceof Error ? error : new Error(String(error)));
       }
     });
   }
 
   appVersion = () => this.call<string>("appVersion");
   status = () => this.call<NativeStatus>("status");
-  startLocationSetup = () => this.call<void>("startLocationSetup");
-  scanQr = () => this.call<void>("scanQr");
-  checkUpdate = () => this.call<void>("checkUpdate");
-  setLocale = (tag: string) => this.call<void>("setLocale", { tag });
-  syncIdentity = (userId: string, origin: string) => this.call<void>("syncIdentity", { userId, origin });
+  startLocationSetup = () => this.call<undefined>("startLocationSetup");
+  scanQr = () => this.call<undefined>("scanQr");
+  checkUpdate = () => this.call<undefined>("checkUpdate");
+  setLocale = (tag: string) => this.call<undefined>("setLocale", { tag });
+  syncIdentity = (userId: string, origin: string) => this.call<undefined>("syncIdentity", { userId, origin });
 }
 
 let client: NativeClient | null = null;

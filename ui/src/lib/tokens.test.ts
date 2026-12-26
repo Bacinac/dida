@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { need } from "./need";
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const e of readdirSync(dir)) {
@@ -37,20 +38,20 @@ describe("colour tokens", () => {
   it("text on the accent is readable (WCAG AA, 4.5:1)", () => {
     const css = readFileSync("src/app.css", "utf8");
     const tokens = new Map<string, string>();
-    for (const [, name, value] of css.matchAll(/--([\w-]+):\s*([^;]+);/g)) if (!tokens.has(name)) tokens.set(name, value.trim());
+    for (const [, name = "", value = ""] of css.matchAll(/--([\w-]+):\s*([^;]+);/g)) if (!tokens.has(name)) tokens.set(name, value.trim());
     const hex = (name: string): string | undefined => {
       const value = tokens.get(name);
-      const ref = value?.match(/^var\(--([\w-]+)\)$/);
-      return ref ? hex(ref[1]) : value?.match(/^#[0-9a-f]{6}$/i)?.[0];
+      const ref = value?.match(/^var\(--([\w-]+)\)$/)?.[1];
+      return ref ? hex(ref) : value?.match(/^#[0-9a-f]{6}$/i)?.[0];
     };
     const lum = (h: string) => {
-      const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+      const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
         .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
-    const [fill, ink] = [hex("color-dida-accent-strong"), hex("color-dida-on-accent")];
-    expect(fill && ink).toBeTruthy();
-    const [hi, lo] = [lum(fill!), lum(ink!)].sort((a, b) => b - a);
+    const fill = need(hex("color-dida-accent-strong"), "the accent's fill");
+    const ink = need(hex("color-dida-on-accent"), "the ink on the accent");
+    const [hi = 0, lo = 0] = [lum(fill), lum(ink)].sort((a, b) => b - a);
     expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(4.5);
   });
 

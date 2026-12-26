@@ -44,13 +44,13 @@ describe("who counts as a person", () => {
     // now — and the map would otherwise show them standing there.
     const [p] = persons([dev("presence:marko", "Marko", { location: "Seaside" },
                              NOW - PRESENCE_STALE_MS - 1)], NOW);
-    expect(p.stale).toBe(true);
+    expect(p?.stale).toBe(true);
   });
 
   it("a fresh fix is not", () => {
     const [p] = persons([dev("presence:marko", "Marko", { location: "Seaside" },
                              NOW - PRESENCE_STALE_MS + 60_000)], NOW);
-    expect(p.stale).toBe(false);
+    expect(p?.stale).toBe(false);
   });
 });
 
@@ -126,8 +126,8 @@ describe("the age gradient", () => {
   it("a fresh fix is gold-amber, an old one red and washed out", () => {
     const fresh = lastKnownColor(0);
     const old = lastKnownColor(24 * 3_600_000);
-    const hue = (c: string) => Number(c.match(/hsl\((\d+)/)![1]);
-    const sat = (c: string) => Number(c.match(/ (\d+)%/)![1]);
+    const hue = (c: string) => Number(/hsl\((\d+)/.exec(c)?.[1]);
+    const sat = (c: string) => Number(/ (\d+)%/.exec(c)?.[1]);
     expect(hue(fresh)).toBeGreaterThan(hue(old));
     expect(sat(fresh)).toBeGreaterThan(sat(old));
   });
@@ -135,7 +135,7 @@ describe("the age gradient", () => {
   it("most of the travel happens in the first hours", () => {
     // Cube-root, deliberately: an hour's difference has to be obvious at a glance,
     // and a linear ramp made the first three hours indistinguishable.
-    const hue = (ms: number) => Number(lastKnownColor(ms).match(/hsl\((\d+)/)![1]);
+    const hue = (ms: number) => Number(/hsl\((\d+)/.exec(lastKnownColor(ms))?.[1]);
     const firstHour = hue(0) - hue(3_600_000);
     const twelfthHour = hue(11 * 3_600_000) - hue(12 * 3_600_000);
     expect(firstHour).toBeGreaterThan(twelfthHour);

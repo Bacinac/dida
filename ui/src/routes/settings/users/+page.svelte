@@ -54,7 +54,7 @@
       .sort((a, b) => cmp(a.label, b.label)));
   const scopeOptions = $derived(
     (["entity", "area", "capability"] as const)
-      .map((sc) => ({ value: sc as string, label: t(`users.scope.${sc}`) }))
+      .map((sc) => ({ value: sc, label: t(`users.scope.${sc}`) }))
       .sort((a, b) => cmp(a.label, b.label)));
 
   let users = $state<User[]>([]);
@@ -193,9 +193,9 @@
     </div>
     <div>
       {#each users as u (u.id)}
-        {@const isUser = u.role === "user"}
+        {const isUser = $derived(u.role === "user")}
         <Row name={u.username}
-          menu={[{ label: t("common.delete"), danger: true, onpick: () => removeUser(u) }]}>
+          menu={[{ label: t("common.delete"), danger: true, onpick: () => void removeUser(u) }]}>
           {#snippet value()}<span class="text-dida-text-muted">{u.role === "admin" ? t("role.admin") : t("role.user")}</span>{/snippet}
 
           <Pairs pairs={[{ label: t("users.lastLogin"), value: u.last_login_at ? dateTime(u.last_login_at) : t("users.never") }]} />
@@ -314,6 +314,7 @@
                   <!-- Android app: one QR → guided single-button setup. -->
                   <div class="flex gap-3">
                     <div class="shrink-0 self-start rounded-lg bg-white p-2 [&>svg]:block [&>svg]:h-32 [&>svg]:w-32">
+                      <!-- eslint-disable-next-line svelte/no-at-html-tags -- the api draws this SVG itself from a link it mints; no text a user typed reaches it -->
                       {@html accSetup.qr_svg_setup}
                     </div>
                     <div class="min-w-0">
@@ -324,6 +325,7 @@
                   <!-- Web only: guests / iPhone. -->
                   <div class="flex gap-3">
                     <div class="shrink-0 self-start rounded-lg bg-white p-2 [&>svg]:block [&>svg]:h-32 [&>svg]:w-32">
+                      <!-- eslint-disable-next-line svelte/no-at-html-tags -- the api draws this SVG itself from a link it mints; no text a user typed reaches it -->
                       {@html accSetup.qr_svg}
                     </div>
                     <div class="min-w-0">

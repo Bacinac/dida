@@ -12,7 +12,7 @@
   viewBox="0 0 100 100"
   preserveAspectRatio="none"
   class="pointer-events-none absolute inset-0 z-[3] h-full w-full"
-  style="mix-blend-mode: screen"
+  style:mix-blend-mode="screen"
   aria-hidden="true"
 >
   <defs>

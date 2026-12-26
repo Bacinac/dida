@@ -28,7 +28,7 @@
   let query = $state("");
   let sets = $state<SetIcon[]>([]);
 
-  loadSetIcons().then((all) => (sets = all), (e) => toasts.error(errMsg(e)));
+  loadSetIcons().then((all) => (sets = all), (e: unknown) => { toasts.error(errMsg(e)); });
 
   const picks = $derived<Pick[]>(keywords.map((k) => ({ key: k, label: t(`remote.icon.${k}` as MessageKey) })));
   const found = $derived(searchSetIcons(sets, query));
@@ -46,7 +46,7 @@
   }
 
   function pickSet(icon: SetIcon) {
-    run(async () => {
+    void run(async () => {
       const file = setIconFile(icon.ref);
       if (!hub.iconImages[file]) await hub.saveIcon(file, await setIconPng(icon));
       await onpick(icon.ref);
@@ -58,10 +58,10 @@
     const file = input.files?.[0];
     input.value = "";
     if (!file || !uploadAs) return;
-    if (file.type !== "image/png") return toasts.error(t("remote.acts.notPng"));
-    if (file.size > ICON_MAX) return toasts.error(t("remote.acts.tooBig", { kb: formatNumber(Math.ceil(file.size / 1024)) }));
+    if (file.type !== "image/png") { toasts.error(t("remote.acts.notPng")); return; }
+    if (file.size > ICON_MAX) { toasts.error(t("remote.acts.tooBig", { kb: formatNumber(Math.ceil(file.size / 1024)) })); return; }
     const name = uploadAs;
-    run(async () => {
+    void run(async () => {
       let bin = "";
       for (const b of new Uint8Array(await file.arrayBuffer())) bin += String.fromCharCode(b);
       await hub.saveIcon(name, btoa(bin));
@@ -95,9 +95,9 @@
   {#if found.length}
     <div class="mt-2 grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-1">
       {#each found as icon (icon.ref)}
-        <button type="button" disabled={busy} title={icon.ref} onclick={() => pickSet(icon)}
+        <button type="button" disabled={busy} title={icon.ref} onclick={() => { pickSet(icon); }}
           class="flex flex-col items-center gap-1 rounded border p-1 text-xs {icon.ref === current ? 'border-dida-accent' : 'border-dida-border'}">
-          <img src={`data:image/svg+xml;base64,${btoa(icon.svg)}`} alt="" class="size-8 rounded bg-white p-0.5" />
+          <img src="data:image/svg+xml;base64,{btoa(icon.svg)}" alt="" class="size-8 rounded bg-white p-0.5" />
           <span class="w-full truncate text-dida-text-faint">{icon.ref.slice(3)}</span>
         </button>
       {/each}

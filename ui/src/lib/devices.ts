@@ -35,8 +35,10 @@ function unitName(key: string, members: Device[]): string {
   const label = devices.deviceLabel(key);
   if (label) return label;
   const head = members.find((m) => m.entityId === key) ?? members[0];
+  if (!head) return key;
   const parts = head.entityId.split(":");
-  return parts.length >= 3 ? prettify(parts[1]) : head.name;
+  const model = parts[1];
+  return parts.length >= 3 && model !== undefined ? prettify(model) : head.name;
 }
 
 export function groupDevices(devs: Device[]): DeviceUnit[] {
@@ -88,7 +90,7 @@ export function groupDevices(devs: Device[]): DeviceUnit[] {
 // physical location, like the sun clock — non-spatial, never a room, never a nag.
 const NON_SPATIAL_ADAPTERS = new Set<string>(["calendar", "contacts", "notify", "astro", "helper"]);
 const OPTIONAL_AREA_ADAPTERS = new Set<string>(["derived", "virtual"]);
-type AreaClassifiable = { type: DeviceType; adapters: string[]; site?: string | null };
+interface AreaClassifiable { type: DeviceType; adapters: string[]; site?: string | null }
 
 /** The room concept doesn't apply to this unit — hide its area picker. */
 export function areaExempt(u: AreaClassifiable): boolean {

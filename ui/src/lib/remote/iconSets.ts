@@ -59,8 +59,10 @@ export async function setIconPng(icon: SetIcon, px = SET_ICON_PX): Promise<strin
   await img.decode();
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = px;
-  canvas.getContext("2d")!.drawImage(img, 0, 0, px, px);
-  const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/png"));
+  const pen = canvas.getContext("2d");
+  if (!pen) throw new Error("the browser gave no canvas to draw the icon on");
+  pen.drawImage(img, 0, 0, px, px);
+  const blob = await new Promise<Blob | null>((ok) => { canvas.toBlob(ok, "image/png"); });
   if (!blob) throw new Error(`${icon.ref}: the browser drew no PNG`);
   let bin = "";
   for (const b of new Uint8Array(await blob.arrayBuffer())) bin += String.fromCharCode(b);

@@ -3,6 +3,7 @@
 import { ApiError, formatNumber, refusal } from "#lib/kit/index.js";
 import { t } from "#lib/i18n/index.js";
 import { tr } from "#lib/translations.svelte.js";
+import { record } from "#lib/json.js";
 
 export type ErrParams = Record<string, string | number | boolean>;
 
@@ -37,9 +38,9 @@ export function errText(code: string, params: ErrParams = {}): string | null {
 
 /** Why the api refused, read from its answer. */
 export async function refused(r: Response): Promise<ApiError> {
-  const body = await r.clone().json().catch(() => null);
+  const body = record(await r.clone().json().catch(() => null));
   if (body && typeof body.detail === "string") {
-    const params: ErrParams = body.params && typeof body.params === "object" ? body.params : {};
+    const params = (record(body.params) ?? {}) as ErrParams;
     const said = errText(body.detail, params);
     if (said !== null) return new Refused(r.status, said, body.detail, params);
   }

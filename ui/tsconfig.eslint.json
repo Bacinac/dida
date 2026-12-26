@@ -1,0 +1,13 @@
+{
+  // The program ESLint reads types from: the app's own, with the two things only its
+  // parser needs to see a `.svelte` file as TypeScript.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // package.json `imports` resolves `#lib/*` wherever the code runs; the parser
+    // follows only `paths` into a component.
+    "paths": { "#lib/*": ["./src/lib/*"] }
+  },
+  // What a component compiles to for the type checker is written in these helpers, and
+  // the parser's own reference to them does not resolve under `moduleResolution: bundler`.
+  "files": ["node_modules/svelte2tsx/svelte-shims-v4.d.ts"]
+}

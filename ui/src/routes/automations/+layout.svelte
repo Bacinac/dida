@@ -1,13 +1,15 @@
 <script lang="ts">
   // Automations chrome: the rules and their calendar/beat schedules, as two tabs.
+  import type { Snippet } from "svelte";
   import { page } from "$app/state";
+  import { resolve } from "$app/paths";
   import { t } from "#lib/i18n/index.js";
 
-  let { children } = $props();
+  let { children }: { children: Snippet } = $props();
 
   const TABS = [
-    { href: "/automations", key: "nav.automations" as const, exact: true },
-    { href: "/automations/schedules", key: "nav.schedules" as const, exact: false },
+    { href: resolve("/automations"), key: "nav.automations" as const, exact: true },
+    { href: resolve("/automations/schedules"), key: "nav.schedules" as const, exact: false },
   ];
   const path = $derived(page.url.pathname);
   const isActive = (tab: (typeof TABS)[number]) =>

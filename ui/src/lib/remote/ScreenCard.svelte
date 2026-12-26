@@ -3,6 +3,8 @@
   import { onMount } from "svelte";
   import { Card, Field, SaveButton, Select, Toggle, formatNumber, toasts, type Option } from "#lib/kit/index.js";
   import { errMsg } from "#lib/errors.js";
+  import { text } from "#lib/json.js";
+  import { need } from "#lib/need.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import type { HubPage } from "./hub.svelte.js";
   import { RENDER_BUILD } from "./renderer.js";
@@ -17,13 +19,13 @@
     try {
       const r = await fetch(`/remote-render/themes/index.json?v=${RENDER_BUILD}`);
       if (!r.ok) throw new Error(`themes/index.json: HTTP ${r.status}`);
-      themes = await r.json();
+      themes = (await r.json()) as typeof themes;
     } catch (e) {
       toasts.error(errMsg(e));
     }
   });
 
-  const cfg = $derived(hub.screenEdit!);
+  const cfg = $derived(need(hub.screenEdit, "the screen under edit"));
 
   const LANGUAGES = [
     { v: "de", n: "Deutsch" }, { v: "en", n: "English" }, { v: "es", n: "Español" },
@@ -78,7 +80,7 @@
       <Select id="scr-theme" bind:value={cfg.theme} options={themeOptions} wide />
     </Field>
     <Field id="scr-language" label={t("remote.scr.language")}>
-      <Select id="scr-language" bind:value={() => String(cfg.language ?? ""), (v) => (cfg.language = v)} options={languageOptions} wide />
+      <Select id="scr-language" bind:value={() => text(cfg.language), (v) => (cfg.language = v)} options={languageOptions} wide />
     </Field>
     <Field id="scr-brightness" label={t("remote.scr.brightness")}>
       <Select id="scr-brightness" value={String(cfg.brightness)} options={levelOptions} wide onchange={(v) => (cfg.brightness = Number(v))} />

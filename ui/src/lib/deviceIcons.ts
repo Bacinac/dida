@@ -98,7 +98,7 @@ export const DEVICE_MARKS: Record<string, string[]> = {
 
 /** The drawing for a device type or a picked icon; an unknown one is `fallback`. */
 export const deviceMarks = (type: string | null | undefined, fallback = "other"): string[] =>
-  DEVICE_MARKS[type ?? ""] ?? DEVICE_MARKS[fallback];
+  DEVICE_MARKS[type ?? ""] ?? DEVICE_MARKS[fallback] ?? [];
 
 /** What an icon is called, in the reader's language. */
 export const iconName = (name: string): string => t(`fp.iconName.${name}` as MessageKey);

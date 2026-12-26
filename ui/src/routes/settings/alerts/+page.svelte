@@ -3,7 +3,7 @@
   import { alertText } from "#lib/alerts.js";
   import { api, type AlertHistoryRow, type AlertRecipients, type AlertRule } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
-  import { Card, Input, Notice, SaveButton, Tag, Toggle, formatNumber } from "#lib/kit/index.js";
+  import { Card, Input, Notice, SaveButton, Tag, Toggle } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { dateTime } from "#lib/dt.js";
   import { SECTION_TITLE_CLASS } from "#lib/ui/index.js";
@@ -76,7 +76,7 @@
     saving = true;
     saveMsg = null;
     try {
-      const original: AlertRule[] = JSON.parse(snapshot);
+      const original = JSON.parse(snapshot) as AlertRule[];
       const byKey = new Map(original.map((o) => [o.key, o]));
       for (const rule of rules) {
         const o = byKey.get(rule.key);
@@ -151,7 +151,7 @@
       <Toggle
         size="small"
         checked={chosen.includes(target.entity_id)}
-        onclick={() => toggleRecipient(target.entity_id, !chosen.includes(target.entity_id))}
+        onclick={() => { toggleRecipient(target.entity_id, !chosen.includes(target.entity_id)); }}
         label={target.name}
       />
       <span class="min-w-0 flex-1 truncate">{target.name}</span>

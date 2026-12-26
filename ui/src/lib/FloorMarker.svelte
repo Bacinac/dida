@@ -20,10 +20,10 @@
   // treated as absent — the plan stays consistent with the adapter's expose toggles.
   const caps = $derived.by<Record<string, CapState>>(() => {
     const out: Record<string, CapState> = {};
-    for (const m of members) for (const c of Object.keys(m.caps)) if (!m.hiddenCaps.includes(c)) out[c] = m.caps[c];
+    for (const m of members) for (const [c, cs] of Object.entries(m.caps)) if (!m.hiddenCaps.includes(c)) out[c] = cs;
     return out;
   });
-  const num = (c: string): number | null => (typeof caps[c]?.value === "number" ? (caps[c].value as number) : null);
+  const num = (c: string): number | null => (typeof caps[c]?.value === "number" ? (caps[c].value) : null);
   const bool = (c: string): boolean => caps[c]?.value === true;
 
   // A device the adapter reports as unreachable: dim and desaturate the marker so
@@ -58,14 +58,14 @@
     const phase = own("text");
     const p = typeof phase === "string" ? phase.toLowerCase() : "";
     if (/finish|end|done/.test(p)) return "var(--color-dida-ok)";
-    if (/spin/.test(p)) return "hsl(270 75% 70%)";
-    if (/rinse/.test(p)) return "hsl(185 75% 50%)";
-    if (/wash/.test(p)) return "hsl(212 90% 62%)";
+    if (p.includes('spin')) return "hsl(270 75% 70%)";
+    if (p.includes('rinse')) return "hsl(185 75% 50%)";
+    if (p.includes('wash')) return "hsl(212 90% 62%)";
     return null;
   });
   // A climate unit (AC / heat pump) is "running" when its hvac_mode isn't off.
   const hvacOn = $derived.by(() => {
-    const v = caps["hvac_mode"]?.value;
+    const v = caps.hvac_mode?.value;
     return typeof v === "string" && v !== "" && v !== "off";
   });
   // A heater with stepped levels (enum: Off / Level 1 / Level 2 / …) runs WARMER as
@@ -73,8 +73,8 @@
   // heater glyphs so a generic enum (fan speed, a mode picker) doesn't run warm.
   const heatColor = $derived.by<string | null>(() => {
     if (icon !== "heater" && icon !== "patio_heater") return null;
-    const v = caps["enum"]?.value;
-    let opts = caps["enum_options"]?.value as unknown;
+    const v = caps.enum?.value;
+    let opts = caps.enum_options?.value as unknown;
     if (typeof opts === "string") { try { opts = JSON.parse(opts); } catch { opts = null; } }
     if (typeof v !== "string" || !Array.isArray(opts) || opts.length < 2) return null;
     const idx = opts.indexOf(v);
@@ -87,15 +87,15 @@
   // trip back to the dock keeps the plain accent glow, and an error burns red.
   // Docked/charging is not work — the chip stays idle.
   const vacState = $derived.by<string | null>(() => {
-    const s = caps["vacuum"]?.value;
+    const s = caps.vacuum?.value;
     return typeof s === "string" ? s : null;
   });
   const vacActive = $derived(vacState === "cleaning" || vacState === "returning" || vacState === "starting" || vacState === "error");
   const vacColor = $derived.by<string | null>(() => {
     if (vacState === "error") return "hsl(0 75% 55%)";
     if (vacState !== "cleaning") return null;
-    const v = caps["enum"]?.value;
-    let opts = caps["enum_options"]?.value as unknown;
+    const v = caps.enum?.value;
+    let opts = caps.enum_options?.value as unknown;
     if (typeof opts === "string") { try { opts = JSON.parse(opts); } catch { opts = null; } }
     const idx = typeof v === "string" && Array.isArray(opts) ? opts.indexOf(v) : -1;
     if (idx < 0 || !Array.isArray(opts) || opts.length < 2) return "hsl(150 70% 45%)"; // cleaning, mode unknown → green
@@ -106,7 +106,7 @@
   // same colour the camera wall gives BABA's occupancy fact, so the plan and the wall
   // say the same thing in the same tone.
   const sceneOn = $derived.by(() => {
-    const v = caps["scene_state"]?.value;
+    const v = caps.scene_state?.value;
     return typeof v === "string" && sceneLit(v);
   });
   // A place (P1, P2) is drawn as its NAME — whether it's taken is the colour, and the
@@ -125,12 +125,19 @@
   const occupied = $derived(presenceOccupied(presenceCaps));
   // An RGB light glows in its actual colour, not the generic accent.
   const color = $derived.by<string | null>(() => {
-    const v = caps["color_rgb"]?.value;
+    const v = caps.color_rgb?.value;
     return on && typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v : null;
   });
   // The glow colour when active: an RGB light's own colour, else a heater's warm
   // level tint — both drive the same coloured-marker path below.
   const glowColor = $derived(color ?? heatColor ?? vacColor ?? (sceneOn ? "#f59e0b" : null));
+  // The colour the marker carries over its class: a running plug's, a glow's fill, a tint.
+  const paint = $derived.by((): { border?: string; text?: string; fill?: string } => {
+    if (plug && runColor) return { border: runColor, text: runColor };
+    if (activeGlow && glowColor) return { fill: glowColor, border: glowColor };
+    if (!(plug && drawing) && !activeGlow && tint) return { border: tint, text: tint };
+    return {};
+  });
 
   const badge = $derived.by<string | null>(() => {
     if (plug) return null;                 // an appliance is JUST an icon that lights when
@@ -155,9 +162,7 @@
           : tint
             ? 'bg-black/30 shadow-black/30'
             : 'border-white/15 bg-black/30 text-white/90'}"
-  style={plug && runColor ? `border-color:${runColor}; color:${runColor}`
-       : activeGlow && glowColor ? `background:${glowColor}; border-color:${glowColor}`
-       : !(plug && drawing) && !activeGlow && tint ? `border-color:${tint}; color:${tint}` : ''}
+  style:border-color={paint.border} style:color={paint.text} style:background={paint.fill}
   title={unreachable
     ? `${name} — ${downSince ? t("card.unreachableSince", { t: clock(downSince) }) : t("card.unreachable")}`
     : heldSince ? `${name} — ${t("card.manualSince", { t: clock(heldSince) })}` : name}

@@ -6,7 +6,8 @@
   // which type.
   import { Button, Input, Row, Select, State, Toggle, type MenuItem } from "#lib/kit/index.js";
   import CapabilityControl from "#lib/CapabilityControl.svelte";
-  import { capLabel, DEVICE_TYPES, typeLabel } from "#lib/capabilities.js";
+  import { capLabel, DEVICE_TYPES, numberRange, typeLabel } from "#lib/capabilities.js";
+  import { parsedList } from "#lib/json.js";
   import { devices, type Device } from "#lib/store.svelte.js";
   import { t } from "#lib/i18n/index.js";
   import { SUBSECTION_TITLE_CLASS } from "#lib/ui/index.js";
@@ -30,21 +31,14 @@
   const cmp = (a: Device, b: Device) => a.name.localeCompare(b.name, "hr", { sensitivity: "base" });
 
   function options(f: Device, cap: string): string[] {
-    const raw = OPTION_CAP[cap] ? f.caps[OPTION_CAP[cap]]?.value : null;
-    if (typeof raw !== "string") return [];
-    try { const a = JSON.parse(raw); return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
+    const from = OPTION_CAP[cap];
+    return from ? parsedList(f.caps[from]?.value).map(String) : [];
   }
-  function range(f: Device, cap: string) {
-    const raw = cap === "number" ? f.caps["number_options"]?.value : null;
-    if (typeof raw !== "string") return undefined;
-    try {
-      const o = JSON.parse(raw);
-      return { min: o.min ?? undefined, max: o.max ?? undefined, step: o.step ?? undefined };
-    } catch { return undefined; }
-  }
+  const range = (f: Device, cap: string) =>
+    cap === "number" ? numberRange(f.caps.number_options?.value) : undefined;
 
   const buckets = $derived.by(() => {
-    const b: Record<string, Device[]> = { controls: [], settings: [], sensors: [], diagnostic: [], unsupported: [] };
+    const b = { controls: [] as Device[], settings: [] as Device[], sensors: [] as Device[], diagnostic: [] as Device[], unsupported: [] as Device[] };
     for (const f of fields) {
       if (f.capabilities.length === 0) b.unsupported.push(f);
       else if (f.category === "config") b.settings.push(f);
@@ -53,7 +47,7 @@
       else b.sensors.push(f);
     }
     b.controls.sort((p, q) => fieldRank(p) - fieldRank(q) || cmp(p, q));
-    for (const k of ["settings", "sensors", "diagnostic", "unsupported"]) b[k].sort(cmp);
+    for (const k of ["settings", "sensors", "diagnostic", "unsupported"] as const) b[k].sort(cmp);
     return (["controls", "settings", "sensors", "diagnostic", "unsupported"] as const)
       .map((k) => ({ key: k, label: t(`fields.${k}`), fields: b[k] }))
       .filter((g) => g.fields.length);
@@ -85,7 +79,7 @@
   // a presence sensor, one relay of several. A single-field device is named
   // on the device's line instead.
   const menuOf = (f: Device, caps: string[], gang: boolean): MenuItem[] =>
-    gang || (caps.length === 1 && multiEntity) ? [{ label: t("common.rename"), onpick: () => rename(f) }] : [];
+    gang || (caps.length === 1 && multiEntity) ? [{ label: t("common.rename"), onpick: () => { rename(f); } }] : [];
 </script>
 
 {#each buckets as b (b.key)}
@@ -98,20 +92,20 @@
       {/if}
     </div>
     {#each b.fields as f (f.entityId)}
-      {@const caps = realCaps(f.capabilities)}
+      {const caps = $derived(realCaps(f.capabilities))}
       {#if caps.length === 0}
         <Row name={f.name}>
           {#snippet state()}<State is="off">{t("adapters.unsupported")}</State>{/snippet}
         </Row>
       {:else}
-        {@const gang = perGang && f.exposed && isGang(f)}
+        {const gang = $derived(perGang && f.exposed && isGang(f))}
         {#each caps as c, ci (c)}
           <Row name={caps.length > 1 ? capLabel(c) : f.name} menu={ci === 0 ? menuOf(f, caps, gang) : []}>
             {#snippet head()}
               {#if ci === 0 && renaming === f.entityId}
                 <Input id="rename-{f.entityId}" bind:value={draft} placeholder={f.rawName}
                   onchange={() => saveName(f.entityId)}
-                  onkeydown={(e) => { if (e.key === "Enter") saveName(f.entityId); if (e.key === "Escape") renaming = null; }} />
+                  onkeydown={(e) => { if (e.key === "Enter") void saveName(f.entityId); if (e.key === "Escape") renaming = null; }} />
               {:else}
                 <span class="truncate">{caps.length > 1 ? capLabel(c) : f.name}</span>
               {/if}

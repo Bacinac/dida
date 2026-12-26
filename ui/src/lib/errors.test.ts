@@ -13,7 +13,7 @@ describe("a refusal of the api", () => {
     const e = await refused(answer(404, { detail: "entity.not_found", params: {} }));
     expect(e).toBeInstanceOf(Refused);
     expect(e.message).toBe(hr["err.entity.not_found"]);
-    expect((e as Refused).code).toBe("entity.not_found");
+    expect(e instanceof Refused && e.code).toBe("entity.not_found");
     i18n.locale = "en";
     expect(errText("entity.not_found")).toBe(en["err.entity.not_found"]);
   });

@@ -14,7 +14,8 @@ export function houseKey(entityId: string, taken: string[]): string {
   const base = (entityId.split(":").pop() ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, KEY_LEN) || "item";
   if (!taken.includes(base)) return base;
   for (let n = 2; ; n++) {
-    const key = base.slice(0, KEY_LEN - String(n).length) + n;
+    const count = String(n);
+    const key = base.slice(0, KEY_LEN - count.length) + count;
     if (!taken.includes(key)) return key;
   }
 }

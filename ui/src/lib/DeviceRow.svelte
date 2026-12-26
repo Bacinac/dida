@@ -25,9 +25,10 @@
   const shown = $derived(members.map((m) =>
     Object.fromEntries(Object.entries(m.caps).filter(([c]) => !m.hiddenCaps.includes(c))) as Record<string, CapState>));
   const caps = $derived(Object.assign({}, ...shown) as Record<string, CapState>);
-  const switches = $derived(members.filter((m, i) => "on_off" in shown[i]));
-  const lit = $derived(switches.filter((m) => m.caps["on_off"]?.value === true).length);
-  const value = $derived(glance(caps));
+  const switches = $derived(members.filter((_, i) => "on_off" in (shown[i] ?? {})));
+  const single = $derived(switches.length === 1 ? switches[0] : undefined);
+  const lit = $derived(switches.filter((m) => m.caps.on_off?.value === true).length);
+  const reading = $derived(glance(caps));
   const hasPresence = $derived(hasPresenceCap(shown));
   const occupied = $derived(presenceOccupied(shown));
   const unreachable = $derived(members.some((m) => !m.reachable));
@@ -50,10 +51,10 @@
     {/if}
   {/snippet}
   {#snippet value()}
-    {#if value}<span class="tabular-nums text-dida-text-muted">{value}</span>{/if}
+    {#if reading}<span class="tabular-nums text-dida-text-muted">{reading}</span>{/if}
     {#if switches.length > 1}<span class="text-s tabular-nums text-dida-text-faint">{lit}/{switches.length}</span>{/if}
-    {#if switches.length === 1}
-      <CapabilityControl entityId={switches[0].entityId} capability="on_off" cs={switches[0].caps["on_off"]} compact />
+    {#if single?.caps.on_off}
+      <CapabilityControl entityId={single.entityId} capability="on_off" cs={single.caps.on_off} compact />
     {/if}
   {/snippet}
   {@render children()}

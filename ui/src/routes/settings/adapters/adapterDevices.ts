@@ -6,8 +6,9 @@ import { devices, type Device } from "#lib/store.svelte.js";
 import { adapterLabel, capRank } from "#lib/capabilities.js";
 import { plural } from "#lib/kit/index.js";
 import { groupDevices } from "#lib/devices.js";
+import { record } from "#lib/json.js";
 
-export type DeviceGroup = { key: string; name: string; fields: Device[] };
+export interface DeviceGroup { key: string; name: string; fields: Device[] }
 
 const cmp = (a: string, b: string) => a.localeCompare(b, "hr", { sensitivity: "base" });
 
@@ -16,11 +17,12 @@ export function adapterDevices(adapter: string): DeviceGroup[] {
   for (const d of devices.list) {
     if (d.adapter !== adapter) continue;
     const key = d.deviceKey ?? d.entityId;
-    if (!groups.has(key)) groups.set(key, { key, name: "", fields: [] });
-    groups.get(key)!.fields.push(d);
+    const group = groups.get(key) ?? { key, name: "", fields: [] };
+    groups.set(key, group);
+    group.fields.push(d);
   }
   for (const g of groups.values()) {
-    g.name = groupDevices(g.fields)[0].name;
+    g.name = groupDevices(g.fields)[0]?.name ?? "";
     g.fields.sort((a, b) => cmp(a.name, b.name));
   }
   return [...groups.values()].sort((a, b) => cmp(a.name, b.name));
@@ -68,7 +70,8 @@ export function deviceKind(key: string): string {
     devices.list.filter((x) => x.deviceKey === key || x.entityId === key)
       .map((x) => x.deviceType).filter(Boolean) as string[],
   );
-  return kinds.size === 1 ? [...kinds][0] : "";
+  const [kind = "", ...others] = kinds;
+  return others.length ? "" : kind;
 }
 
 // A "gang" drives a physical load — the thing whose type one overrides. A
@@ -100,8 +103,13 @@ export const siteKey = (name: string): string =>
 
 export function cameraSite(g: DeviceGroup): string {
   for (const f of g.fields) {
-    const v = f.caps?.["camera"]?.value;
-    if (typeof v === "string") { try { return JSON.parse(v).site ?? ""; } catch { /* a broken descriptor has no site */ } }
+    const v = f.caps.camera?.value;
+    if (typeof v === "string") {
+      try {
+        const site = record(JSON.parse(v))?.site;
+        return typeof site === "string" ? site : "";
+      } catch { /* a broken descriptor has no site */ }
+    }
   }
   return "";
 }

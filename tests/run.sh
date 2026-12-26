@@ -532,6 +532,18 @@ as_me -v "$ROOT/ui:/w" -w /w node:26-slim sh -c \
   "$NPM_FRESH && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --output human && npx tsc -p src/service-worker" \
   || { echo "FAILED: ui types" >&2; exit 1; }
 
+# --- UI (eslint) — what the types allow and is wrong all the same, read in the
+# templates as well as the scripts: a promise nobody waits for, a value that may be
+# missing used as if it were there, an `any` carried through a call. The strict
+# type-checked set of typescript-eslint and every rule of eslint-plugin-svelte; a
+# warning fails as an error does, and a rule is off only in ui/eslint.config.js,
+# beside its reason.
+echo ""
+echo "== ui (eslint) =="
+as_me -v "$ROOT/ui:/w" -w /w node:26-slim sh -c \
+  "$NPM_FRESH && npm run --silent lint" \
+  || { echo "FAILED: ui lint" >&2; exit 1; }
+
 # --- UI (words) — a key built at runtime compiles whatever it names. Six kinds of
 # device-timeline event read as their raw keys for weeks because nothing held the
 # journal's vocabulary to the catalogue; this reads the backend's vocabularies too.

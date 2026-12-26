@@ -7,7 +7,7 @@
   import { api, type OpusArtist, type OpusArtistDetail, type OpusRelease } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
-  import { Button, Icon, Input, Tag } from "#lib/kit/index.js";
+  import { Button, Icon, Input, Tag, follow } from "#lib/kit/index.js";
   import { fmtTime, gradient } from "#lib/media.js";
   import type { Device } from "#lib/store.svelte.js";
 
@@ -21,7 +21,7 @@
   let bioEl = $state<HTMLElement | null>(null);
   let bioOverflows = $state(false);
   $effect(() => {
-    void artist;
+    follow(artist);
     if (bioOpen) return;
     const el = bioEl;
     if (!el) return;
@@ -32,7 +32,7 @@
   let loading = $state(false);
   let err = $state<string | null>(null);
   let nowId = $state<number | null>(null);
-  let failed = $state<Record<string, boolean>>({});
+  const failed = $state<Record<string, boolean>>({});
 
   // The shelf is a few hundred names: filtered here, so typing costs nothing.
   const shown = $derived.by(() => {
@@ -68,7 +68,7 @@
   }
   async function openRelease(id: number): Promise<void> {
     err = null;
-    failed["__d"] = false;
+    failed.__d = false;
     loading = true;
     try {
       release = await api.opusRelease(id);
@@ -88,7 +88,7 @@
 
   // Play the record from `start` (the rest follows, gapless, on the device).
   async function playFrom(start: number): Promise<void> {
-    if (!player || !release || !release.tracks.length) return;
+    if (!player || !release?.tracks.length) return;
     err = null;
     nowId = release.tracks[start]?.id ?? null;
     try {
@@ -111,7 +111,7 @@
     {#if controls}<div class="w-full shrink-0 sm:w-64">{@render controls()}</div>{/if}
   </div>
 
-  {#if artist || release}
+  {#if artist ?? release}
     <div class="mb-3 flex min-w-0 items-center gap-1.5 text-m">
       <Button size="small" onclick={back} label={t("common.back")}><Icon name="left" /></Button>
       {#if artist}<span class="truncate font-medium">{artist.name}</span>{/if}
@@ -125,10 +125,10 @@
   {#if release}
     <div class="flex items-start gap-3">
       <div class="size-24 shrink-0 overflow-hidden rounded-lg">
-        {#if art(release.cover_url, 256) && !failed["__d"]}
-          <img src={art(release.cover_url, 256)} alt="" onerror={() => (failed["__d"] = true)} class="h-full w-full object-cover" />
+        {#if art(release.cover_url, 256) && !failed.__d}
+          <img src={art(release.cover_url, 256)} alt="" onerror={() => (failed.__d = true)} class="h-full w-full object-cover" />
         {:else}
-          <div class="h-full w-full" style="background:{gradient(release.title)}"></div>
+          <div class="h-full w-full" style:background="{gradient(release.title)}"></div>
         {/if}
       </div>
       <div class="min-w-0">
@@ -145,9 +145,9 @@
         <li>
           <button
             type="button" onclick={() => playFrom(i)} disabled={!player}
-            class="tap flex w-full items-center gap-3 py-1.5 text-left hover:text-dida-accent disabled:opacity-40 {tr.id === nowId ? 'text-dida-accent' : ''}"
+            class="tap flex w-full items-center gap-3 py-1.5 text-left hover:text-dida-accent disabled:opacity-40" class:text-dida-accent={tr.id === nowId}
           >
-            <span class="w-6 shrink-0 text-right font-mono text-s text-dida-text-faint">{tr.position ?? "·"}</span>
+            <span class="w-6 shrink-0 text-right font-mono text-s text-dida-text-faint">{tr.position}</span>
             <span class="min-w-0 flex-1 truncate text-m">{tr.title}</span>
             {#if (tr.channels ?? 0) > 2}<Tag tone="quiet" kind="hires">{tr.channels}ch</Tag>{/if}
             {#if tr.duration_s}<span class="shrink-0 font-mono text-s text-dida-text-faint">{fmtTime(tr.duration_s)}</span>{/if}
@@ -156,8 +156,8 @@
       {/each}
     </ul>
   {:else if artist}
-    {@const span = artist.begin_year ? `${artist.begin_year}${artist.end_year ? `–${artist.end_year}` : ""}` : null}
-    {@const meta = [artist.country, span].filter(Boolean).join(" · ")}
+    {const span = $derived(artist.begin_year ? `${artist.begin_year}${artist.end_year ? `–${artist.end_year}` : ""}` : null)}
+    {const meta = $derived([artist.country, span].filter(Boolean).join(" · "))}
     {#if artist.image || artist.bio || meta}
       <div class="mb-5 flex gap-4 rounded-2xl border border-dida-border bg-dida-panel-2 p-4 sm:gap-5 sm:p-5">
         {#if art(artist.image, 512)}
@@ -170,7 +170,7 @@
             <button
               bind:this={bioEl}
               type="button" onclick={() => (bioOverflows || bioOpen) && (bioOpen = !bioOpen)}
-              class="relative mt-2 min-h-0 flex-1 text-left text-m leading-relaxed text-dida-text-muted {bioOverflows || bioOpen ? 'cursor-pointer' : 'cursor-default'} {bioOpen ? '' : 'overflow-hidden'}"
+              class="relative mt-2 min-h-0 flex-1 text-left text-m leading-relaxed text-dida-text-muted {bioOverflows || bioOpen ? 'cursor-pointer' : 'cursor-default'}" class:overflow-hidden={!bioOpen}
             >
               <span class="block">{artist.bio}</span>
               {#if bioOverflows && !bioOpen}
@@ -193,7 +193,7 @@
               {#if art(r.cover, 256) && !failed[`r${r.id}`]}
                 <img src={art(r.cover, 256)} alt="" loading="lazy" onerror={() => (failed[`r${r.id}`] = true)} class="h-full w-full object-cover transition group-hover:opacity-90" />
               {:else}
-                <div class="grid h-full w-full place-items-center" style="background:{gradient(r.title)}">
+                <div class="grid h-full w-full place-items-center" style:background="{gradient(r.title)}">
                   <span class="inline-flex text-white/80"><Icon name="note" size={32} /></span>
                 </div>
               {/if}
@@ -216,7 +216,7 @@
             {#if art(a.image, 256) && !failed[`a${a.id}`]}
               <img src={art(a.image, 256)} alt="" loading="lazy" onerror={() => (failed[`a${a.id}`] = true)} class="h-full w-full object-cover transition group-hover:opacity-90" />
             {:else}
-              <div class="grid h-full w-full place-items-center" style="background:{gradient(a.name)}">
+              <div class="grid h-full w-full place-items-center" style:background="{gradient(a.name)}">
                 <span class="inline-flex text-white/80"><Icon name="person" size={32} /></span>
               </div>
             {/if}

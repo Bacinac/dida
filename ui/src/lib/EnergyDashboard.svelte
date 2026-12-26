@@ -7,7 +7,7 @@
   import { errMsg } from "#lib/errors.js";
   import { devices } from "#lib/store.svelte.js";
   import { auth } from "#lib/auth.svelte.js";
-  import { Button, Icon, Input, PageActions, Select, SaveButton, Tag, formatNumber } from "#lib/kit/index.js";
+  import { Button, Icon, Input, PageActions, Select, SaveButton, Tag, formatNumber, follow } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { isoDate } from "#lib/dt.js";
   import { SECTION_TITLE_CLASS } from "#lib/ui/index.js";
@@ -45,8 +45,8 @@
     }
   }
   $effect(() => {
-    void dateStr;
-    load();
+    follow(dateStr);
+    void load();
   });
 
   const totals = $derived(data?.totals);
@@ -66,12 +66,12 @@
   const barW = Math.min(18, slot * 0.72);
   const xC = (i: number): number => PAD.l + slot * (i + 0.5);
   const byHour = $derived.by(() => {
-    const arr: (EnergyHourly["hours"][number] | null)[] = Array(24).fill(null);
+    const arr = new Array<EnergyHourly["hours"][number] | null>(24).fill(null);
     for (const h of hours) arr[new Date(h.ts).getHours()] = h;
     return arr;
   });
   const maxV = $derived(
-    Math.max(0.2, ...hours.map((h) => Math.max(h.consumption ?? 0, h.export ?? 0))),
+    Math.max(0.2, ...hours.map((h) => Math.max(h.consumption ?? 0, h.export))),
   );
   const hh = (v: number): number => (half * v) / maxV;
 
@@ -79,7 +79,7 @@
   const H2 = 150;
   const plotH2 = H2 - PAD.t - PAD.b;
   const pbase = PAD.t + plotH2;
-  const prodMax = $derived(Math.max(0.2, ...hours.map((h) => h.production ?? 0)));
+  const prodMax = $derived(Math.max(0.2, ...hours.map((h) => h.production)));
   const phh = (v: number): number => (plotH2 * v) / prodMax;
 
   // Distinct palette for the per-device consumption breakdown, kept off the
@@ -124,7 +124,7 @@
   const roleLabel = (r: string): string => t(`energy.role.${r}` as MessageKey);
 
   $effect(() => {
-    if (cfgOpen && !cfg) loadCfg();
+    if (cfgOpen && !cfg) void loadCfg();
   });
   async function loadCfg() {
     try {
@@ -163,9 +163,9 @@
 
 <div class="mb-3 flex flex-wrap items-center gap-2">
   <div class="flex items-center gap-1">
-    <Button onclick={() => shiftDay(-1)} label={t("energy.prevDay")}><Icon name="left" /></Button>
+    <Button onclick={() => { shiftDay(-1); }} label={t("energy.prevDay")}><Icon name="left" /></Button>
     <Input type="date" bind:value={dateStr} max={todayISO()} label={t("energy.day")} />
-    <Button onclick={() => shiftDay(1)} disabled={isToday} label={t("energy.nextDay")}><Icon name="right" /></Button>
+    <Button onclick={() => { shiftDay(1); }} disabled={isToday} label={t("energy.nextDay")}><Icon name="right" /></Button>
     {#if !isToday}
       <Button onclick={() => (dateStr = todayISO())}>{t("energy.today")}</Button>
     {/if}
@@ -180,7 +180,7 @@
   <p class="py-8 text-center text-m text-dida-text-muted">{t("energy.noDayData")}</p>
 {:else}
   <!-- KPI cards (this day) -->
-  {@const bal = totals.production - totals.consumption}
+  {const bal = $derived(totals.production - totals.consumption)}
   <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
     <div class="rounded-lg border border-dida-border bg-dida-panel p-3">
       <div class="text-s text-dida-text-muted">{t("energy.consumption")}</div>
@@ -228,8 +228,8 @@
       <text x="2" y={midY + 3} class="fill-dida-text-faint text-2xs">0</text>
       <text x="2" y={midY + half} class="fill-dida-text-faint text-2xs">{formatNumber(Math.round(maxV * 10) / 10, { maximumFractionDigits: 1 })}</text>
       {#each byHour as h, i (i)}
-        {#if h && h.consumption != null}
-          {@const s = h.self_consumed ?? 0}
+        {#if h?.consumption != null}
+          {const s = $derived(h.self_consumed ?? 0)}
           <!-- UP (used at home): solar self-use (amber) + grid import (rose) -->
           <rect x={xC(i) - barW / 2} y={midY - hh(s)} width={barW} height={hh(s)} class="fill-dida-production" />
           <rect x={xC(i) - barW / 2} y={midY - hh(s) - hh(h.import)} width={barW} height={hh(h.import)} class="fill-dida-import" />
@@ -265,21 +265,21 @@
 
   <!-- Third bar: each device's share of consumption (one stacked bar, per-device colours) -->
   {#if data.submeters.length && totals.consumption > 0}
-    {@const cons = totals.consumption}
-    {@const metered = data.submeters.reduce((a, s) => a + s.kwh, 0)}
-    {@const other = Math.max(0, Math.round((cons - metered) * 100) / 100)}
+    {const cons = $derived(totals.consumption)}
+    {const metered = $derived(data.submeters.reduce((a, s) => a + s.kwh, 0))}
+    {const other = $derived(Math.max(0, Math.round((cons - metered) * 100) / 100))}
     <div class="mt-3 rounded-lg border border-dida-border bg-dida-panel p-3">
       <h3 class="{SECTION_TITLE_CLASS} mb-2">{t("energy.byConsumer")}</h3>
       <div class="mb-3 flex h-6 overflow-hidden rounded bg-dida-panel-2">
         {#each data.submeters as s, i (s.device)}
-          <div title="{devLabel(s.device)}: {kwh(s.kwh)}" style="width:{(100 * s.kwh) / cons}%;background:{DEV_COLORS[i % DEV_COLORS.length]}"></div>
+          <div title="{devLabel(s.device)}: {kwh(s.kwh)}" style:width="{(100 * s.kwh) / cons}%" style:background="{DEV_COLORS[i % DEV_COLORS.length]}"></div>
         {/each}
-        <div class="bg-dida-text-faint/30" style="width:{(100 * other) / cons}%"></div>
+        <div class="bg-dida-text-faint/30" style:width="{(100 * other) / cons}%"></div>
       </div>
       <div class="flex flex-col gap-1">
         {#each data.submeters as s, i (s.device)}
           <div class="flex items-center gap-2 text-m">
-            <span class="size-2.5 shrink-0 rounded-sm" style="background:{DEV_COLORS[i % DEV_COLORS.length]}"></span>
+            <span class="size-2.5 shrink-0 rounded-sm" style:background="{DEV_COLORS[i % DEV_COLORS.length]}"></span>
             <span class="min-w-0 flex-1 truncate" title={s.device}>{devLabel(s.device)}</span>
             <span class="shrink-0 text-s text-dida-text-muted">{kwh(s.kwh)} · {Math.round((100 * s.kwh) / cons)}%</span>
           </div>

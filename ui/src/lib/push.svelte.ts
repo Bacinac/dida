@@ -46,7 +46,7 @@ class PushOptIn {
       this.#reg = await navigator.serviceWorker.register("/service-worker.js", {
         type: dev ? "module" : "classic",
       });
-      if (!("Notification" in window) || !this.#reg.pushManager) {
+      if (!("Notification" in window) || !(this.#reg as Partial<ServiceWorkerRegistration>).pushManager) {
         this.status = "unsupported"; // e.g. iOS Safari tab (not installed as PWA)
         return;
       }
@@ -93,9 +93,9 @@ class PushOptIn {
   }
 
   async #store(sub: PushSubscription): Promise<"stored" | "foreign"> {
-    const j = sub.toJSON();
-    if (!j.keys?.p256dh || !j.keys?.auth) throw new Error("subscription without keys");
-    return api.pushSubscribe({ endpoint: sub.endpoint, keys: { p256dh: j.keys.p256dh, auth: j.keys.auth } });
+    const { p256dh, auth } = sub.toJSON().keys ?? {};
+    if (!p256dh || !auth) throw new Error("subscription without keys");
+    return api.pushSubscribe({ endpoint: sub.endpoint, keys: { p256dh, auth } });
   }
 
   async disable(): Promise<void> {

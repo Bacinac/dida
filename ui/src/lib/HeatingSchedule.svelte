@@ -24,9 +24,11 @@
     slots = slots.filter((_, n) => n !== i);
   }
   function toggleDay(i: number, day: number) {
-    const days = slots[i].days.includes(day)
-      ? slots[i].days.filter((d) => d !== day)
-      : [...slots[i].days, day].sort((a, b) => a - b);
+    const slot = slots[i];
+    if (!slot) return;
+    const days = slot.days.includes(day)
+      ? slot.days.filter((d) => d !== day)
+      : [...slot.days, day].sort((a, b) => a - b);
     slots = slots.map((s, n) => (n === i ? { ...s, days } : s));
   }
   function patch(i: number, change: Partial<HeatingSlot>) {
@@ -46,18 +48,18 @@
   <div class="space-y-2">
     {#each ordered as { s, i } (i)}
       <div class="flex flex-wrap items-center gap-1.5 rounded border border-dida-border bg-dida-panel-2 p-2">
-        <Input type="time" value={s.at} label={t("heating.slotAt")} onchange={(v) => patch(i, { at: v })} />
+        <Input type="time" value={s.at} label={t("heating.slotAt")} onchange={(v) => { patch(i, { at: v }); }} />
         <Select value={s.profile} options={profiles} label={t("heating.slotProfile")}
-          onchange={(v) => patch(i, { profile: v as HeatingSlot["profile"] })} />
+          onchange={(v) => { patch(i, { profile: v }); }} />
         <div>
           <Picks
             many
             picks={DAYS.map((day) => ({ key: String(day), label: t(`day.short.${day}` as MessageKey) }))}
             chosen={s.days.map(String)}
-            onpick={(k) => toggleDay(i, Number(k))}
+            onpick={(k) => { toggleDay(i, Number(k)); }}
           />
         </div>
-        <Button size="small" onclick={() => remove(i)}>{t("common.delete")}</Button>
+        <Button size="small" onclick={() => { remove(i); }}>{t("common.delete")}</Button>
       </div>
     {/each}
     <Button size="small" onclick={add}>{t("heating.addSlot")}</Button>

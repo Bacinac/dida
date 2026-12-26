@@ -6,7 +6,7 @@
   import { SUBSECTION_TITLE_CLASS } from "#lib/ui/index.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
-  import { Icon, Tag } from "#lib/kit/index.js";
+  import { Icon, Tag, follow } from "#lib/kit/index.js";
 
   let { entityId, trackKey }: { entityId: string; trackKey: string } = $props();
 
@@ -16,8 +16,7 @@
   // (Re)load on entity or track change — the chain updates per track (a 44.1/16
   // track and a 96/24 track take the same path but read out differently).
   $effect(() => {
-    void entityId;
-    void trackKey;
+    follow(entityId, trackKey);
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
@@ -27,10 +26,10 @@
       } catch (e) {
         if (alive) error = errMsg(e);
       } finally {
-        if (alive) timer = setTimeout(refresh, 5000);
+        if (alive) timer = setTimeout(() => void refresh(), 5000);
       }
     }
-    refresh();
+    void refresh();
     return () => { alive = false; clearTimeout(timer); };
   });
 
@@ -73,10 +72,10 @@
   }
 
   // SVG path per node kind (source uses a per-source glyph).
-  const ICON: Record<string, string> = {
+  const ICON = {
     cloud: "cloud", disk: "disk", radio: "radio", external: "external",
     server: "server", link: "link", speaker: "sound", dac: "chip",
-  };
+  } as const;
   const srcIcon = (s?: string): string =>
     ICON[s === "library" ? "disk" : s === "radio" ? "radio" : s === "external" ? "external" : "cloud"];
   function nodeIcon(n: PipeNode): string {
@@ -110,7 +109,7 @@
           </div>
         {/if}
 
-        {@const measured = node.kind === "renderer" || node.kind === "dac" ? node.measured : node.measured !== false}
+        {const measured = $derived(node.kind === "renderer" || node.kind === "dac" ? node.measured : node.measured !== false)}
         <div
           class="flex min-w-0 flex-1 basis-0 flex-col gap-0.5 rounded-lg border px-1.5 py-2 text-center
                  {measured
@@ -161,7 +160,7 @@
             {:else}
               <span class="text-2xs text-dida-text-faint">—</span>
             {/if}
-          {:else if node.kind === "dac"}
+          {:else}
             {#if node.link}<span class="font-mono text-2xs uppercase tracking-wide text-dida-text-faint">{node.link} · {t("pipeline.digital")}</span>{/if}
             {#if data.health?.output}<span class="font-mono text-2xs text-dida-text-faint">{data.health.output.state}</span>{/if}
             {#if node.format}
@@ -175,7 +174,7 @@
     </div>
 
     <!-- Verdict + live output-stage status, all in one row. -->
-    {#if data.output || data.verified || data.format_match}
+    {#if data.output !== null || data.verified || data.format_match}
       <div class="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 font-mono text-2xs text-dida-text-faint">
         {#if data.verified}
           <span class="font-sans"><Tag tone="ok">

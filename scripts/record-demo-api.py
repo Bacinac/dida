@@ -152,7 +152,7 @@ def main() -> int:
             if res.status >= 400 and res.request.resource_type in ("fetch", "xhr"):
                 try:
                     body = res.json()
-                except ValueError, PlaywrightError:
+                except (ValueError, PlaywrightError):
                     body = None
                 if key not in errors:
                     print(f"    {key}: {res.status}", flush=True)

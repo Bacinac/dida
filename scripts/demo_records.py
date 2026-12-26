@@ -64,7 +64,7 @@ def _camera_sites(fixtures: dict, adapter: str) -> list[str]:
             continue
         try:
             site = json.loads(row.get("value") or "{}").get("site")
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             continue
         if site:
             sites.add(site)

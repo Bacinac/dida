@@ -27,6 +27,11 @@ lint = ["ruff>=0.16"]
 line-length = 100
 target-version = "py315"
 
+[tool.ruff.per-file-target-version]
+# The demo scripts run outside the images: on the workspace's own Python and in the
+# Playwright image (3.12), where 3.14's unparenthesized `except A, B:` is a syntax error.
+"scripts/**" = "py312"
+
 [tool.ruff.lint]
 # BLE: a broad `except` must log the traceback or re-raise, so a failure is
 # never swallowed into a one-line warning. ASYNC: no blocking call on the

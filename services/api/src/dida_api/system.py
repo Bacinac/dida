@@ -17,6 +17,7 @@ import hmac
 import json
 import logging
 import os
+from typing import Any
 
 from dida_core import ADAPTER_CONFIG
 from fastapi import APIRouter, Depends, Header, Request, Response
@@ -62,7 +63,7 @@ async def _enabled_by(app) -> dict[str, bool]:
                 exc_info=True,
             )
         return dict(getattr(app.state, "runner_enabled", None) or {})
-    enabled = {n: bool(p.get("enabled")) for n, p in profiles.items() if isinstance(p, dict)}
+    enabled = {str(n): bool(p.get("enabled")) for n, p in profiles.items() if isinstance(p, dict)}
     app.state.runner_enabled = enabled
     if getattr(app.state, "runner_silent", False):
         app.state.runner_silent = False
@@ -70,7 +71,7 @@ async def _enabled_by(app) -> dict[str, bool]:
     return enabled
 
 
-async def _gather(app) -> dict:
+async def _gather(app) -> dict[str, Any]:
     """The live health snapshot behind /system/stats — engine throughput + JetStream
     backlog + history buffer, every adapter's badge, and datastore reachability.
     Takes the app (not a Request) so the alert evaluator can reuse the exact snapshot."""
@@ -79,7 +80,7 @@ async def _gather(app) -> dict:
     ch = getattr(app.state, "ch", None)
 
     # Engine throughput + backlog + history buffer (request/reply; None if silent).
-    engine: dict | None = None
+    engine: dict[str, Any] | None = None
     try:
         resp = await bus.nc.request("dida.engine.stats", b"", timeout=1.5)
         engine = json.loads(resp.data)
@@ -92,7 +93,7 @@ async def _gather(app) -> dict:
     # Every adapter's live badge, concurrently (short timeout, fail-loud).
     names = sorted(ADAPTER_CONFIG)
     raw = await asyncio.gather(*(_adapter_status(app, n) for n in names))
-    adapters: list[dict] = []
+    adapters: list[dict[str, Any]] = []
     counts = dict.fromkeys(_STATES, 0)
     for name, st in zip(names, raw, strict=True):
         state = (st or {}).get("state") or "offline"
@@ -131,12 +132,12 @@ async def _gather(app) -> dict:
 
 
 @router.get("/system/stats")
-async def system_stats(request: Request, _user: AuthUser = Depends(current_user)) -> dict:
+async def system_stats(request: Request, _user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     """Live system health for the System page (any signed-in user; read-only ops data)."""
     return await _gather(request.app)
 
 
-def _prom(stats: dict) -> str:
+def _prom(stats: dict[str, Any]) -> str:
     lines: list[str] = []
 
     def metric(name: str, value, help_: str, typ: str = "gauge", labels: str = "") -> None:

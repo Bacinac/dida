@@ -13,10 +13,11 @@ from __future__ import annotations
 import base64
 import json
 import time
+from typing import Any
 
 import aiohttp
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 _TOKEN_URI = "https://oauth2.googleapis.com/token"
 _SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
@@ -29,10 +30,14 @@ def _b64(data: bytes) -> str:
 class FcmSender:
     """Holds one project's service account + a cached access token."""
 
-    def __init__(self, sa: dict) -> None:
+    def __init__(self, sa: dict[str, Any]) -> None:
         self.project_id: str = sa["project_id"]
         self._email: str = sa["client_email"]
-        self._key = serialization.load_pem_private_key(sa["private_key"].encode(), password=None)
+        key = serialization.load_pem_private_key(sa["private_key"].encode(), password=None)
+        if not isinstance(key, rsa.RSAPrivateKey):
+            # The token grant below signs RS256, which only an RSA key can.
+            raise TypeError(f"the service account key is {type(key).__name__}, not an RSA key")
+        self._key = key
         self._token: str | None = None
         self._exp: float = 0.0
 
@@ -64,9 +69,10 @@ class FcmSender:
             timeout=aiohttp.ClientTimeout(total=10),
         ) as resp:
             body = await resp.json()
-        self._token = body["access_token"]
+        token = str(body["access_token"])
+        self._token = token
         self._exp = now + int(body.get("expires_in", 3600))
-        return self._token
+        return token
 
     async def send(
         self,

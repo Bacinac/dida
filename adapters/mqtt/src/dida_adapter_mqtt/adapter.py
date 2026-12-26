@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from typing import Any
 from urllib.parse import urlsplit
 
 from dida_core import (
@@ -21,6 +22,10 @@ from dida_core import (
     slug,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.jsonshape import decode, is_object
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_mqtt.mapping import (
@@ -82,6 +87,10 @@ def _failure_reason(tail: str) -> str:
 class MqttAdapter:
     """Bridges an MQTT broker onto the DIDA bus. Implements `dida_core.Adapter`."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -114,23 +123,23 @@ class MqttAdapter:
             str, str | None
         ] = {}  # dev_slug -> z2m physical type (light/switch/cover/lock)
         self._typed: set[str] = set()  # dev_slugs whose main entity was announced WITH a type
-        self._active_key: tuple | None = None
-        self._consume_task: asyncio.Task | None = None
+        self._active_key: tuple[Any, ...] | None = None
+        self._consume_task: asyncio.Task[None] | None = None
         # dev_slug -> last reachability we published, so a device going quiet is
         # reported once (z2m re-publishes availability retained + on every change).
         self._reach: dict[str, bool] = {}
         # zigbee2mqtt bridge request/response correlation: z2m echoes the
         # `transaction` we stamp on a request in its response on a sibling topic,
         # which the consume loop routes back to the waiting ctl call.
-        self._pending: dict[str, asyncio.Future] = {}
+        self._pending: dict[str, asyncio.Future[Any]] = {}
         self._txn = 0
         # The mesh scan is slow and disruptive, and long enough to outlive a tunnel
         # request timeout, so it runs in the background and the UI reads the cached
         # result — a refresh kicks a new scan, a plain read returns what we have.
-        self._netmap: dict | None = None
+        self._netmap: dict[str, Any] | None = None
         self._netmap_ts = 0
         self._netmap_err = ""
-        self._netmap_task: asyncio.Task | None = None
+        self._netmap_task: asyncio.Task[None] | None = None
         # z2m's own availability setting, learned from the retained bridge/info so
         # the UI can show + toggle it without a manual config edit. None = unknown.
         self._z_avail: bool | None = None
@@ -157,7 +166,7 @@ class MqttAdapter:
                 self.status.error(str(exc) or "connection failed")
             await asyncio.sleep(10)
 
-    def _needs_apply(self, key: tuple | None) -> bool:
+    def _needs_apply(self, key: tuple[Any, ...] | None) -> bool:
         # Retry on "no live consumer", not on "key changed": a reconnect whose first
         # attempt fails leaves _active_key equal to key and no consume task at all.
         if key != self._active_key:
@@ -165,7 +174,7 @@ class MqttAdapter:
         live = self._consume_task is not None and not self._consume_task.done()
         return key is not None and not live
 
-    def _conn_key(self) -> tuple | None:
+    def _conn_key(self) -> tuple[Any, ...] | None:
         url = (self._cfg.get("mqtt_url") if self._cfg else "").strip()
         if not url:
             return None
@@ -178,7 +187,7 @@ class MqttAdapter:
         prefix = (self._cfg.get("topic_prefix") if self._cfg else "") or "zigbee2mqtt"
         return (host, parts.port or 1883, username, password, prefix)
 
-    async def _apply(self, key: tuple | None) -> None:
+    async def _apply(self, key: tuple[Any, ...] | None) -> None:
         import aiomqtt
 
         if self._consume_task is not None:
@@ -232,7 +241,7 @@ class MqttAdapter:
         not only when the device next reports. bridge/devices is retained, so this
         is the refresh: reconnect and the catalog is rebuilt immediately."""
         try:
-            devs = json.loads(raw)  # type: ignore[arg-type]
+            devs = decode(raw)
         except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             log.debug("mqtt: undecodable bridge/devices payload")
             return
@@ -294,7 +303,7 @@ class MqttAdapter:
                         category=category,
                     )
                 )
-                if options_cap:  # static control metadata (option list / bounds)
+                if options_cap and options_val is not None:  # static control metadata
                     await self._bus.publish_state(
                         StateUpdate(
                             entity_id=feid,
@@ -316,7 +325,7 @@ class MqttAdapter:
         talking about itself, which belongs in its container log and not on a
         device's timeline."""
         try:
-            entry = json.loads(raw)
+            entry = decode(raw)
         except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(entry, dict) or entry.get("level") != "error":
@@ -342,7 +351,7 @@ class MqttAdapter:
             message=f"{friendly}: {reason}",
         )
 
-    async def _zreq(self, kind: str, payload: dict, timeout_s: float) -> dict:
+    async def _zreq(self, kind: str, payload: dict[str, Any], timeout_s: float) -> dict[str, Any]:
         """Issue a zigbee2mqtt bridge request and wait for its matching response.
 
         z2m answers asynchronously on `bridge/response/<kind>`; we correlate by the
@@ -352,7 +361,7 @@ class MqttAdapter:
             raise RuntimeError("broker not connected")
         self._txn += 1
         txn = f"dida{self._txn}"
-        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[txn] = fut
         try:
             await self._client.publish(
@@ -368,9 +377,10 @@ class MqttAdapter:
         a failed scan says why on the next read instead of showing a stale map."""
         try:
             raw = await self._zreq("networkmap", {"type": "raw", "routes": routes}, 180)
-            data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
+            data = raw.get("data")
+            scanned = data.get("value") if is_object(data) else None
             slug_by_ieee = {ieee: ds for ds, ieee in self._native.items()}
-            self._netmap = shape_networkmap(data.get("value"), slug_by_ieee)
+            self._netmap = shape_networkmap(scanned, slug_by_ieee)
             self._netmap_ts = time.time_ns()
             self._netmap_err = ""
         except TimeoutError:
@@ -382,7 +392,7 @@ class MqttAdapter:
         """zigbee2mqtt publishes its full config (retained) on bridge/info. We keep
         just whether availability is on, so the UI can show + toggle it."""
         try:
-            info = json.loads(raw)  # type: ignore[arg-type]
+            info = decode(raw)
         except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(info, dict):
@@ -396,12 +406,12 @@ class MqttAdapter:
 
     def _resolve_response(self, raw: object) -> None:
         try:
-            resp = json.loads(raw)  # type: ignore[arg-type]
+            resp = decode(raw)
         except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(resp, dict):
             return
-        fut = self._pending.get(resp.get("transaction"))  # type: ignore[arg-type]
+        fut = self._pending.get(resp.get("transaction"))
         if fut is not None and not fut.done():
             fut.set_result(resp)
 
@@ -416,7 +426,7 @@ class MqttAdapter:
         except json.JSONDecodeError, TypeError:
             req = {}
         action = req.get("action")
-        result: dict = {"error": "unknown action"}
+        result: dict[str, Any] = {"error": "unknown action"}
         try:
             if action == "permit_join":
                 seconds = int(req.get("seconds", 254)) if req.get("on", True) else 0
@@ -465,7 +475,7 @@ class MqttAdapter:
         entries so pairing progress is visible live in DIDA, not only in the z2m
         console — the whole point of onboarding from here."""
         try:
-            evt = json.loads(raw)  # type: ignore[arg-type]
+            evt = decode(raw)
         except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(evt, dict) or self._bus is None:
@@ -522,7 +532,7 @@ class MqttAdapter:
         if not friendly or self._bus is None:
             return
         try:
-            payload = json.loads(raw)  # type: ignore[arg-type]
+            payload = decode(raw)
             state = payload.get("state") if isinstance(payload, dict) else payload
         except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             state = (
@@ -576,7 +586,7 @@ class MqttAdapter:
             log.warning("mqtt: consume loop ended: %s (will reconnect)", exc, exc_info=True)
 
     async def _consume_loop(self) -> None:
-        async for message in self._client.messages:
+        async for message in need(self._client, "the client").messages:
             topic = str(message.topic)
             if not topic.startswith(self._prefix + "/"):
                 continue
@@ -612,7 +622,7 @@ class MqttAdapter:
             return False
         return True
 
-    async def _ingest_state(self, friendly: str, payload: dict) -> None:
+    async def _ingest_state(self, friendly: str, payload: dict[str, Any]) -> None:
         dev_slug = slug(friendly, default="dev")
         self._friendly[dev_slug] = friendly  # also learn names from state topics
         entity_id = f"{NAMESPACE}:{dev_slug}"
@@ -636,7 +646,7 @@ class MqttAdapter:
             self._dev_caps[dev_slug] = cap_key
             await self._announce_main(dev_slug, cap_key)
         for capability, value, unit in readings:
-            await self._bus.publish_state(
+            await need(self._bus, "the bus").publish_state(
                 StateUpdate(
                     entity_id=entity_id,
                     capability=capability,
@@ -651,7 +661,9 @@ class MqttAdapter:
             )
         await self._publish_facets(dev_slug, friendly, payload, ts)
 
-    async def _publish_facets(self, dev_slug: str, friendly: str, payload: dict, ts: int) -> None:
+    async def _publish_facets(
+        self, dev_slug: str, friendly: str, payload: dict[str, Any], ts: int
+    ) -> None:
         """Every OTHER field the device reports becomes a single-cap facet
         (mqtt:<device>:<field>) grouped under the device, flagged diagnostic
         (defaults hidden). A WRITABLE field is an editable control carrying
@@ -662,7 +674,7 @@ class MqttAdapter:
             fdiag = f.category != "control"  # settings/diagnostics hidden by default
             if feid not in self._announced:
                 self._announced.add(feid)
-                await self._bus.publish_entity(
+                await need(self._bus, "the bus").publish_entity(
                     EntityInfo(
                         entity_id=feid,
                         adapter=NAMESPACE,
@@ -676,7 +688,7 @@ class MqttAdapter:
                 )
             if isinstance(f.value, bool):
                 self._facet_bool[feid] = f.value  # remember for a later `toggle`
-            await self._bus.publish_state(
+            await need(self._bus, "the bus").publish_state(
                 StateUpdate(
                     entity_id=feid,
                     capability=f.cap,
@@ -690,8 +702,8 @@ class MqttAdapter:
                     device=dev_slug,
                 )
             )
-            if f.options_cap:  # ENUM_OPTIONS / NUMBER_OPTIONS — the control's metadata
-                await self._bus.publish_state(
+            if f.options_cap and f.options_val is not None:  # the control's metadata
+                await need(self._bus, "the bus").publish_state(
                     StateUpdate(
                         entity_id=feid,
                         capability=f.options_cap,

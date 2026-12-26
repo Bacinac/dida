@@ -35,6 +35,7 @@ from dida_adapter_mqtt.mapping import (
     generic_field_spec,
     parse_exposes,
 )
+from dida_core.need import need
 
 
 # --- unit converters --------------------------------------------------------
@@ -286,14 +287,22 @@ def test_facet_category():
 
 # --- generic_field_spec: value + expose -> Facet ----------------------------
 def test_generic_field_spec_binary():
-    f = generic_field_spec(
-        "child_lock", "LOCK", Expose(type="binary", access=3, value_on="LOCK", value_off="UNLOCK")
+    f = need(
+        generic_field_spec(
+            "child_lock",
+            "LOCK",
+            Expose(type="binary", access=3, value_on="LOCK", value_off="UNLOCK"),
+        ),
+        "the facet",
     )
     assert f.cap == "boolean" and f.value is True, "value_on matched + writable -> boolean True"
-    f = generic_field_spec("tamper", True, Expose(type="binary", access=1))
+    f = need(generic_field_spec("tamper", True, Expose(type="binary", access=1)), "the facet")
     assert f.cap == "binary" and f.value is True, "read-only bool -> binary sensor"
-    f = generic_field_spec(
-        "y", "UNLOCK", Expose(type="binary", access=3, value_on="LOCK", value_off="UNLOCK")
+    f = need(
+        generic_field_spec(
+            "y", "UNLOCK", Expose(type="binary", access=3, value_on="LOCK", value_off="UNLOCK")
+        ),
+        "the facet",
     )
     assert f.cap == "boolean" and f.value is False, "value_off matched -> False"
     assert (
@@ -305,13 +314,21 @@ def test_generic_field_spec_binary():
 
 
 def test_generic_field_spec_numeric():
-    f = generic_field_spec(
-        "sensitivity", 5, Expose(type="numeric", access=3, unit="x", vmin=0, vmax=10, vstep=1)
+    f = need(
+        generic_field_spec(
+            "sensitivity", 5, Expose(type="numeric", access=3, unit="x", vmin=0, vmax=10, vstep=1)
+        ),
+        "the facet",
     )
     assert f.cap == "number" and f.value == 5.0 and f.unit == "x"
     assert f.options_cap == "number_options"
-    assert json.loads(f.options_val) == {"min": 0, "max": 10, "step": 1, "unit": "x"}
-    f = generic_field_spec("rssi", -60, Expose(type="numeric", access=1))
+    assert json.loads(need(f.options_val, "the options value")) == {
+        "min": 0,
+        "max": 10,
+        "step": 1,
+        "unit": "x",
+    }
+    f = need(generic_field_spec("rssi", -60, Expose(type="numeric", access=1)), "the facet")
     assert f.cap == "measurement" and f.value == -60.0 and f.options_cap is None, (
         "read-only -> measurement"
     )
@@ -321,14 +338,20 @@ def test_generic_field_spec_numeric():
 
 
 def test_generic_field_spec_enum_text_and_skips():
-    f = generic_field_spec("mode", "auto", Expose(type="enum", access=3, values=("auto", "eco")))
+    f = need(
+        generic_field_spec("mode", "auto", Expose(type="enum", access=3, values=("auto", "eco"))),
+        "the facet",
+    )
     assert f.cap == "enum" and f.value == "auto"
-    assert json.loads(f.options_val) == ["auto", "eco"]
-    f = generic_field_spec("state_text", "idle", Expose(type="enum", access=1, values=("idle",)))
+    assert json.loads(need(f.options_val, "the options value")) == ["auto", "eco"]
+    f = need(
+        generic_field_spec("state_text", "idle", Expose(type="enum", access=1, values=("idle",))),
+        "the facet",
+    )
     assert f.cap == "text", "read-only enum (no set access) -> plain text"
     assert generic_field_spec("linkquality", 120, None) is None, "ignored transport field skipped"
     assert generic_field_spec("anything", None, None) is None, "null value skipped"
-    f = generic_field_spec("flag", True, None)
+    f = need(generic_field_spec("flag", True, None), "the facet")
     assert f.cap == "binary" and f.value is True, "untyped bool inferred as read-only binary"
     assert generic_field_spec("blob", [1, 2], Expose(type="composite", access=3)) is None, (
         "composite / list value -> skipped"
@@ -359,23 +382,47 @@ def test_build_generic_updates():
 
 # --- facet_meta: shape-from-exposes (no value) ------------------------------
 def test_facet_meta():
-    cap, ocap, oval, name, unit, _cat = facet_meta(
-        "sensitivity",
-        Expose(type="numeric", access=3, unit="lx", vmin=0, vmax=100, vstep=5, label="Sensitivity"),
+    cap, ocap, oval, name, unit, _cat = need(
+        facet_meta(
+            "sensitivity",
+            Expose(
+                type="numeric", access=3, unit="lx", vmin=0, vmax=100, vstep=5, label="Sensitivity"
+            ),
+        ),
+        "the facet description",
     )
     assert cap == "number" and ocap == "number_options" and unit == "lx" and name == "Sensitivity"
-    assert json.loads(oval) == {"min": 0, "max": 100, "step": 5, "unit": "lx"}
-    assert facet_meta("rssi", Expose(type="numeric", access=1))[0] == "measurement", (
-        "read-only numeric"
+    assert json.loads(need(oval, "the options value")) == {
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "unit": "lx",
+    }
+    assert (
+        need(facet_meta("rssi", Expose(type="numeric", access=1)), "the facet description")[0]
+        == "measurement"
+    ), "read-only numeric"
+    cap, ocap, oval, *_ = need(
+        facet_meta("mode", Expose(type="enum", access=3, values=("a", "b"))),
+        "the facet description",
     )
-    cap, ocap, oval, *_ = facet_meta("mode", Expose(type="enum", access=3, values=("a", "b")))
-    assert cap == "enum" and ocap == "enum_options" and json.loads(oval) == ["a", "b"]
-    assert facet_meta("st", Expose(type="enum", access=1))[0] == "text", "read-only enum -> text"
-    assert facet_meta("sw", Expose(type="binary", access=3))[0] == "boolean", (
-        "writable binary -> boolean"
+    assert cap == "enum" and ocap == "enum_options"
+    assert json.loads(need(oval, "the options value")) == ["a", "b"]
+    assert (
+        need(facet_meta("st", Expose(type="enum", access=1)), "the facet description")[0] == "text"
+    ), "read-only enum -> text"
+    assert (
+        need(facet_meta("sw", Expose(type="binary", access=3)), "the facet description")[0]
+        == "boolean"
+    ), "writable binary -> boolean"
+    assert (
+        need(facet_meta("bl", Expose(type="binary", access=1)), "the facet description")[0]
+        == "binary"
+    ), "read-only binary"
+    assert (
+        need(facet_meta("note", Expose(type="text", access=1)), "the facet description")[0]
+        == "text"
     )
-    assert facet_meta("bl", Expose(type="binary", access=1))[0] == "binary", "read-only binary"
-    assert facet_meta("note", Expose(type="text", access=1))[0] == "text"
     assert facet_meta("state", Expose(type="binary")) is None, "semantic field owned by _FIELD_MAP"
     assert facet_meta("linkquality", Expose(type="numeric")) is None, "ignored field -> None"
     assert facet_meta("x", None) is None, "no expose -> None"

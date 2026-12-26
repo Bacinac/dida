@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from typing import TYPE_CHECKING, Any, cast
 
 from dida_core import (
     Bus,
@@ -17,7 +18,9 @@ from dida_core import (
     slug,
     validate_command,
 )
-from dida_core.broker import BrokerError
+from dida_core.broker import Broker, BrokerError
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_homekit.mapping import (
@@ -27,6 +30,10 @@ from dida_adapter_homekit.mapping import (
     normalize_type,
     unit_for,
 )
+
+if TYPE_CHECKING:
+    from aiohomekit.controller.ip.pairing import IpPairing
+    from aiohomekit.zeroconf import HomeKitService
 
 log = logging.getLogger("dida.adapter.homekit")
 
@@ -72,17 +79,21 @@ class HomekitAdapter:
     `dida_core.Adapter`.
     """
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker | None
+
     name = NAMESPACE
 
     def __init__(self) -> None:
         self._bus: Bus | None = None
         self.broker = None
-        self._pairings: dict[str, dict] = {}
-        self._tasks: dict[str, asyncio.Task] = {}  # alias -> run task
+        self._pairings: dict[str, dict[str, Any]] = {}
+        self._tasks: dict[str, asyncio.Task[None]] = {}  # alias -> run task
         self._controller = None
         self._zc = None
         self._browser = None
-        self._handles: dict[str, object] = {}  # alias -> aiohomekit pairing
+        self._handles: dict[str, IpPairing] = {}  # alias -> aiohomekit pairing
         # (alias, aid, iid) -> _Reading ; and per-entity diagnostic + command targets
         self._readings: dict[tuple[str, int, int], _Reading] = {}
         self._curated: set[str] = set()
@@ -92,11 +103,11 @@ class HomekitAdapter:
         self._connected: set[str] = set()  # aliases with a live session (drives the badge)
         self._reach: dict[str, bool] = {}
 
-    async def _read_pairings(self) -> dict[str, dict]:
+    async def _read_pairings(self) -> dict[str, dict[str, Any]]:
         """Pairings (adapter-managed, sealed): one blob under adapter_config — not a
         user-editable field, minted by the pairing flow."""
         try:
-            raw = await self.broker.call("stored", key="pairings")
+            raw = await need(self.broker, "the broker").call("stored", key="pairings")
             data = json.loads(raw) if raw else {}
         except (BrokerError, json.JSONDecodeError) as exc:
             # This blob is LIVE HomeKit pairing state. Undecryptable (rotated key /
@@ -107,7 +118,9 @@ class HomekitAdapter:
         return {k: v for k, v in data.items() if isinstance(v, dict)}
 
     async def _save_pairings(self) -> None:
-        await self.broker.call("store", key="pairings", value=json.dumps(self._pairings))
+        await need(self.broker, "the broker").call(
+            "store", key="pairings", value=json.dumps(self._pairings)
+        )
 
     async def start(self, bus: Bus) -> None:
         from aiohomekit import Controller
@@ -156,13 +169,13 @@ class HomekitAdapter:
             log.warning("homekit ctl failed: %s", exc, exc_info=True)
             result = {"error": str(exc)}
         if msg.reply:
-            await self._bus.nc.publish(msg.reply, json.dumps(result).encode())  # type: ignore[union-attr]
+            await need(self._bus, "the bus").nc.publish(msg.reply, json.dumps(result).encode())
 
-    async def _discover(self) -> dict:
+    async def _discover(self) -> dict[str, Any]:
         paired_ids = {str(d.get("AccessoryPairingID", "")).lower() for d in self._pairings.values()}
         devices = []
         try:
-            async for disc in self._controller.async_discover(10):  # type: ignore[union-attr]
+            async for disc in need(self._controller, "the controller").async_discover(10):
                 d = disc.description
                 unpaired = bool(int(getattr(d, "status_flags", 0)) & 0x01)
                 devices.append(
@@ -180,18 +193,21 @@ class HomekitAdapter:
             return {"error": f"discovery failed: {exc}"}
         return {"devices": devices}
 
-    async def _do_pair(self, device_id: str, pin: str, name: str) -> dict:
+    async def _do_pair(self, device_id: str, pin: str, name: str) -> dict[str, Any]:
         if not device_id or not pin:
             return {"error": "device_id and pin are required"}
-        disc = await self._controller.async_find(device_id)  # type: ignore[union-attr]
-        if disc is None:
+        from aiohomekit.exceptions import AccessoryNotFoundError
+
+        try:
+            disc = await need(self._controller, "the controller").async_find(device_id)
+        except AccessoryNotFoundError:
             return {"error": "device not found on the network"}
         alias = slug(name) if name else slug(device_id)
         if alias in self._pairings:
             return {"error": f"alias {alias!r} already paired"}
         try:
             finish = await disc.async_start_pairing(alias)
-            pairing = await finish(_normalize_pin(pin))
+            pairing = cast("IpPairing", await finish(_normalize_pin(pin)))
         except Exception as exc:
             log.warning("homekit: pairing failed", exc_info=True)
             return {"error": f"pairing failed: {exc}"}
@@ -220,7 +236,7 @@ class HomekitAdapter:
         else:
             self.status.error(f"0/{n} accessories reachable")
 
-    async def _run_pairing(self, alias: str, data: dict) -> None:
+    async def _run_pairing(self, alias: str, data: dict[str, Any]) -> None:
         while True:
             try:
                 await self._sync(alias, data)
@@ -238,17 +254,19 @@ class HomekitAdapter:
             self._reach[alias] = reachable
             await set_reachable(self._bus, slug(alias), NAMESPACE, reachable, detail=detail)
 
-    async def _follow_endpoint(self, alias: str, data: dict) -> None:
+    async def _follow_endpoint(self, alias: str, data: dict[str, Any]) -> None:
         # aiohomekit sees an accessory re-advertise on a new address or port but keeps
         # dialling the one in the pairing data. HAP accessories pick a fresh port on
         # every reboot, so without this rewrite a rebooted accessory is lost for good.
         from aiohomekit.exceptions import AccessoryNotFoundError
 
         try:
-            disc = await self._controller.async_find(data["AccessoryPairingID"], timeout=10)  # type: ignore[union-attr]
+            disc = await need(self._controller, "the controller").async_find(
+                data["AccessoryPairingID"], timeout=10
+            )
         except AccessoryNotFoundError:
             return
-        d = disc.description
+        d = cast("HomeKitService", disc.description)
         if (
             d.address == data.get("AccessoryIP")
             and d.port == data.get("AccessoryPort")
@@ -268,15 +286,17 @@ class HomekitAdapter:
         data["AccessoryPort"] = d.port
         await self._save_pairings()
 
-    async def _sync(self, alias: str, data: dict) -> None:
+    async def _sync(self, alias: str, data: dict[str, Any]) -> None:
         await self._follow_endpoint(alias, data)
         # Close the previous pairing handle before minting a new one: each retry
         # otherwise leaks a half-open HAP session object (audit HK-4).
         old = self._handles.pop(alias, None)
         if old is not None:
             with contextlib.suppress(Exception):
-                await old.close()  # type: ignore[attr-defined]
-        pairing = self._controller.load_pairing(alias, dict(data))  # type: ignore[union-attr]
+                await old.close()
+        pairing = cast(
+            "IpPairing", need(self._controller, "the controller").load_pairing(alias, dict(data))
+        )
         self._handles[alias] = pairing
         accessories = await pairing.list_accessories_and_characteristics()
         self._build_entities(alias, accessories)
@@ -303,7 +323,7 @@ class HomekitAdapter:
                 self._reconcile(alias, await pairing.get_characteristics(watch))
         raise RuntimeError("pairing disconnected")
 
-    def _reconcile(self, alias: str, chars: dict) -> None:
+    def _reconcile(self, alias: str, chars: dict[Any, Any]) -> None:
         now = time.time()
         for key, payload in chars.items():
             aid, iid = key if isinstance(key, tuple) else (key.get("aid"), key.get("iid"))
@@ -325,7 +345,7 @@ class HomekitAdapter:
             )
         self._emit(alias, chars)
 
-    def _build_entities(self, alias: str, accessories: list) -> None:
+    def _build_entities(self, alias: str, accessories: list[Any]) -> None:
         from aiohomekit.model.characteristics import CharacteristicsTypes as Cc
 
         name_uuid = Cc.NAME
@@ -365,7 +385,7 @@ class HomekitAdapter:
                         if nt == target and "pw" in (c.get("perms") or []):
                             self._writable[(entity_id, cap)] = (alias, aid, c["iid"])
 
-    def _emit(self, alias: str, chars: dict) -> None:
+    def _emit(self, alias: str, chars: dict[Any, Any]) -> None:
         if self._bus is None:
             return
         ts = time.time_ns()
@@ -452,7 +472,7 @@ class HomekitAdapter:
         self._tasks.clear()
         for pairing in self._handles.values():
             with contextlib.suppress(Exception):
-                await pairing.close()  # type: ignore[attr-defined]
+                await pairing.close()
         if self._browser is not None:
             await self._browser.async_cancel()
         if self._controller is not None:

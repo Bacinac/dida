@@ -5,6 +5,7 @@ import json
 import math
 import time
 from decimal import Decimal
+from typing import Any
 
 from dida_core import StateUpdate
 
@@ -28,7 +29,7 @@ def timestamp_ns(value, *, milliseconds: bool = False) -> int:
     return ts
 
 
-def frame_timing(body: dict) -> dict:
+def frame_timing(body: dict[str, Any]) -> dict[str, Any]:
     observed = (
         timestamp_ns(body["tst_ms"], milliseconds=True)
         if "tst_ms" in body
@@ -52,13 +53,13 @@ async def publish_ordered(
     entity_id: str,
     name: str,
     observed_ns: int,
-    values: list[tuple],
+    values: list[tuple[Any, ...]],
     *,
     event: str | None = None,
     desc: str | None = None,
     sequence: int | None = None,
     reporter: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     async with state.pool.acquire() as conn, conn.transaction():
         user_id = await conn.fetchval(
             "SELECT id FROM users WHERE username = $1 FOR UPDATE", username

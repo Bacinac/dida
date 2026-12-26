@@ -21,7 +21,38 @@ dida-core = { workspace = true }
 exclude-dependencies = ["orjson"]
 
 [dependency-groups]
-lint = ["ruff>=0.16"]
+lint = ["ruff>=0.16", "ty>=1.5"]
+
+[tool.ty.rules]
+# Every rule ty has, the ones it ships switched off or as warnings included; a rule
+# is lowered only below, beside its reason.
+all = "error"
+# A value that may be None is tested as `if host:` where an empty or zero one means
+# the same as a missing one (a blank host, an empty answer, a hold of 0 seconds), and
+# the rule has no option to keep it to the places where that is a mistake.
+truthiness-test-of-none-union = "ignore"
+
+[tool.ty.analysis]
+# A function without a return annotation is checked by what it returns instead of
+# passing as Unknown through every caller.
+return-type-inference = "always"
+# An exception is written as `ty: ignore[rule]` beside its reason; a `type: ignore`
+# names another checker's code and would silence whatever ty finds on the line.
+respect-type-ignore-comments = false
+strict-equality-semantics = true
+strict-generic-narrowing = true
+# Playwright exists only in the Playwright image deploy/demo.sh records the demo
+# in; the release pinned there has no build for the Python this check runs on.
+allowed-unresolved-imports = ["playwright.**"]
+
+[tool.ty.environment]
+# tests/test_demo_visual.py imports the demo scripts as modules, the way the demo
+# refresh runs them.
+extra-paths = ["scripts"]
+
+[tool.ty.src]
+# Runtime data of the dev stack, owned by the containers' users.
+exclude = ["state/**"]
 
 [tool.ruff]
 line-length = 100

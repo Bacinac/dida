@@ -24,9 +24,15 @@ case is one that gets deleted.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, cast
+
 import pytest
 from dida_adapter_volumio.adapter import _STALL_AFTER, Player, VolumioAdapter
 from dida_core.health import StatusReporter
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 
 class _Clock:
@@ -58,7 +64,7 @@ def rig(monkeypatch):
 
     monkeypatch.setattr(a, "_recast_radio", _recast)
 
-    status: dict = {}
+    status: dict[str, Any] = {}
 
     async def _mpd_status(player):
         if status.get("__raise__"):
@@ -234,7 +240,7 @@ def test_mpd_arguments_are_quoted():
 
 class _ReachBus:
     def __init__(self) -> None:
-        self.reach: list = []
+        self.reach: list[Any] = []
 
     async def publish_reachability(self, event) -> None:
         self.reach.append(event)
@@ -254,9 +260,9 @@ async def test_reachability_is_keyed_by_the_player_host():
     from dida_adapter_volumio.adapter import Player, VolumioAdapter
 
     a = VolumioAdapter()
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     a._player = Player("volumio:zen", "iFi Zen", "192.168.1.31")
     await a._publish_reach(False, "getState timed out")
     await a._publish_reach(False, "again")
     assert _rkeys(a._bus) == [("192.168.1.31", False)]
-    assert a._bus.reach[0].detail == "getState timed out"
+    assert fake(a._bus, _ReachBus).reach[0].detail == "getState timed out"

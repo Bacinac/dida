@@ -42,6 +42,7 @@ import json
 import logging
 import ssl
 import time
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -58,10 +59,17 @@ from dida_core import (
     slug,
     validate_command,
 )
+from dida_core.broker import Broker
 from dida_core.frigate_frames import is_no_frames_card
-from dida_core.frigate_sites import camera_key, parse_sites, site_key
+from dida_core.frigate_sites import FrigateSite, camera_key, parse_sites, site_key
+from dida_core.health import StatusReporter
+from dida_core.jsonshape import decode, is_object
+from dida_core.need import need
 from dida_core.object_classes import object_class
 from home_core.tasks import spawn
+
+if TYPE_CHECKING:
+    import aiomqtt
 
 log = logging.getLogger("dida.adapter.frigate")
 
@@ -131,6 +139,10 @@ def _text(payload: object) -> str:
 class FrigateAdapter:
     """Bridges one or more Frigate NVRs onto the DIDA bus. Implements `dida_core.Adapter`."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -140,7 +152,7 @@ class FrigateAdapter:
         self._sessions: dict[str, aiohttp.ClientSession] = {}
         self._authed: dict[str, bool] = {}
         # Per-site live MQTT clients (only sites with a local broker) + status.
-        self._clients: dict[str, object] = {}
+        self._clients: dict[str, aiomqtt.Client] = {}
         # Per-site roster status for the aggregate badge: name -> (ok, detail).
         self._site_status: dict[str, tuple[bool, str]] = {}
         # Live translation state (cameras are globally namespaced, so keyed flat).
@@ -161,7 +173,7 @@ class FrigateAdapter:
 
     # ---- config -------------------------------------------------------------
 
-    def _sites(self) -> list[dict]:
+    def _sites(self) -> list[FrigateSite]:
         return parse_sites(self._cfg.get("sites") if self._cfg else None)
 
     def _track_ttl(self) -> int:
@@ -190,12 +202,12 @@ class FrigateAdapter:
         (presence/mqtt supervise pattern): a changed broker/creds/prefix cancels
         that site's task and starts a fresh one; a removed site is torn down.
         Remote view-only sites (no `mqtt_url`) never spawn a task here."""
-        tasks: dict[str, asyncio.Task] = {}
-        keys: dict[str, tuple] = {}
+        tasks: dict[str, asyncio.Task[None]] = {}
+        keys: dict[str, tuple[Any, ...]] = {}
         try:
             while True:
                 try:
-                    await self._cfg.load()
+                    await need(self._cfg, "the config").load()
                     await self.broker.call("frigate_migrate")
                     want = {
                         s["name"]: self._conn_key(s) for s in self._sites() if s.get("mqtt_url")
@@ -227,7 +239,7 @@ class FrigateAdapter:
                 t.cancel()
             raise
 
-    def _conn_key(self, site: dict) -> tuple | None:
+    def _conn_key(self, site: FrigateSite) -> tuple[Any, ...] | None:
         url = site.get("mqtt_url", "")
         if not url:
             return None
@@ -247,7 +259,7 @@ class FrigateAdapter:
             bool(site.get("tls_insecure")),
         )
 
-    async def _consume(self, site_name: str, key: tuple) -> None:
+    async def _consume(self, site_name: str, key: tuple[Any, ...]) -> None:
         import aiomqtt
 
         host, port, username, password, prefix, tls, insecure = key
@@ -351,7 +363,7 @@ class FrigateAdapter:
 
     def _on_event(self, site_name: str, payload: object) -> None:
         try:
-            ev = json.loads(payload)  # type: ignore[arg-type]
+            ev = decode(payload)
         except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         if not isinstance(ev, dict):
@@ -462,7 +474,7 @@ class FrigateAdapter:
         """Per-camera processing rates from `frigate/stats` → `measurement` entities
         (diagnostic). Defensive: only numeric leaves under an ALREADY-known camera."""
         try:
-            data = json.loads(payload)  # type: ignore[arg-type]
+            data = decode(payload)
         except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             return
         cams = (data or {}).get("cameras") if isinstance(data, dict) else None
@@ -577,7 +589,7 @@ class FrigateAdapter:
                 self._event_ts.pop(event_key, None)
         log.info("frigate[%s]: site removed — released session + %d camera(s)", name, len(gone))
 
-    async def _refresh_site(self, site: dict) -> None:
+    async def _refresh_site(self, site: FrigateSite) -> None:
         name, base = site["name"], site["url"]
         site_name = name
         try:
@@ -602,7 +614,7 @@ class FrigateAdapter:
                     device=device,
                 )
                 zones = cam_cfg.get("zones")
-                if isinstance(zones, dict):
+                if is_object(zones):
                     self._camera_zones[camera_key(site_name, cam)] = set(zones.keys())
                     for zone in zones:
                         self._register_zone(name, cam, zone)
@@ -611,7 +623,7 @@ class FrigateAdapter:
             self._site_status[name] = (False, str(exc) or "unreachable")
             log.warning("frigate[%s]: roster refresh failed: %s", name, exc, exc_info=True)
 
-    def _session(self, site: dict) -> aiohttp.ClientSession:
+    def _session(self, site: FrigateSite) -> aiohttp.ClientSession:
         name = site["name"]
         sess = self._sessions.get(name)
         if sess is None or sess.closed:
@@ -622,7 +634,7 @@ class FrigateAdapter:
             self._sessions[name] = sess
         return sess
 
-    async def _login(self, site: dict) -> bool:
+    async def _login(self, site: FrigateSite) -> bool:
         """POST /api/login; the site session's cookie jar stores the frigate_token
         so every subsequent request carries it. Returns success."""
         user, pw = site["user"], site["password"]
@@ -643,7 +655,7 @@ class FrigateAdapter:
             log.warning("frigate[%s]: login error: %s", site["name"], exc, exc_info=True)
             return False
 
-    async def _get(self, site: dict, path: str) -> tuple[int, bytes]:
+    async def _get(self, site: FrigateSite, path: str) -> tuple[int, bytes]:
         """GET a path of the site's API, logging in first (and re-logging on a 401)
         when the site has credentials (the authenticated :8971 port)."""
         url = f"{site['url'].rstrip('/')}{path}"
@@ -658,7 +670,7 @@ class FrigateAdapter:
         async with self._session(site).get(url, timeout=timeout) as resp:
             return resp.status, await resp.read()
 
-    async def _fetch_config(self, site: dict) -> dict | None:
+    async def _fetch_config(self, site: FrigateSite) -> dict[str, Any] | None:
         status, body = await self._get(site, "/api/config")
         if status != 200:
             raise RuntimeError(f"/api/config answered HTTP {status}")

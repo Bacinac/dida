@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from typing import Any
 
 #: Written by deploy/emergency/watch.sh every few seconds while it holds the house.
 VERDICT = "/backups/emergency-takeover.json"
@@ -24,7 +25,7 @@ def holding() -> bool:
     return os.environ.get("DIDA_EMERGENCY") == "1"
 
 
-def takeover() -> dict | None:
+def takeover() -> dict[str, Any] | None:
     """How whole the takeover stands, for /healthz: None on any install that is not
     an emergency install holding the house. The house's other installation reads it
     through the house's public address, so a takeover that stands half done is

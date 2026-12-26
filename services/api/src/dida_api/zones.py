@@ -5,6 +5,8 @@ reports against; exactly one may be flagged `is_home`.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
@@ -33,7 +35,9 @@ class ZonePatch(BaseModel):
 
 
 @router.get("/zones")
-async def list_zones(request: Request, _user: AuthUser = Depends(current_user)) -> list[dict]:
+async def list_zones(
+    request: Request, _user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     rows = await request.app.state.pool.fetch(
         f"SELECT {_ZONE_COLS} FROM zones ORDER BY is_home DESC, name"  # noqa: S608
     )
@@ -43,7 +47,7 @@ async def list_zones(request: Request, _user: AuthUser = Depends(current_user)) 
 @router.post("/zones", status_code=201)
 async def create_zone(
     body: ZoneIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         if body.is_home:
             await conn.execute("UPDATE zones SET is_home = false WHERE is_home")
@@ -62,7 +66,7 @@ async def create_zone(
 @router.patch("/zones/{zone_id}")
 async def patch_zone(
     zone_id: int, body: ZonePatch, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Rename, move, resize, or (re)assign the home flag of a zone."""
     fields = body.model_dump(exclude_unset=True)
     if "name" in fields and fields["name"] is not None:

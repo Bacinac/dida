@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import time
 import urllib.parse
+from typing import TYPE_CHECKING, Any, cast
 
 import jwt
 import pytest
@@ -30,6 +31,9 @@ from dida_api.auth import AuthUser
 from dida_api.oauth import _signing_key
 from fastapi import HTTPException
 
+if TYPE_CHECKING:
+    from starlette.requests import Request
+
 SECRET = "test-app-secret-long-enough-for-hs256-x"
 KEY = "0123456789abcdef0123456789abcdef"
 ADMIN = AuthUser(id=1, username="oauthadmin", role="admin")
@@ -38,7 +42,7 @@ ADMIN = AuthUser(id=1, username="oauthadmin", role="admin")
 class _Pool:
     def __init__(self, cfg=None) -> None:
         self.cfg = cfg if cfg is not None else {}
-        self.writes: list[tuple] = []
+        self.writes: list[tuple[Any, ...]] = []
         self.val = None
         self.states = {}
 
@@ -97,7 +101,7 @@ def configured(monkeypatch):
 
 def _token_post(monkeypatch, resp):
     """Stand in for the code exchange, capturing how the client secret travelled."""
-    seen: dict = {}
+    seen: dict[str, Any] = {}
 
     class _CX:
         def __init__(self, *a, **kw):
@@ -123,7 +127,7 @@ def _reason(r):
 
 
 async def _state(pool):
-    out = await mod.login(_Request(pool), ADMIN)
+    out = await mod.login(cast("Request", _Request(pool)), ADMIN)
     return urllib.parse.parse_qs(urllib.parse.urlsplit(out["url"]).query)["state"][0]
 
 
@@ -150,7 +154,7 @@ def test_a_whitespace_key_counts_as_no_key(monkeypatch):
 
 
 async def test_the_login_state_is_signed_and_expires(configured):
-    out = await mod.login(_Request(configured), ADMIN)
+    out = await mod.login(cast("Request", _Request(configured)), ADMIN)
     q = urllib.parse.parse_qs(urllib.parse.urlsplit(out["url"]).query)
     claims = jwt.decode(
         q["state"][0], _signing_key(SECRET), algorithms=["HS256"], audience="dida.oauth"
@@ -162,15 +166,15 @@ async def test_the_login_state_is_signed_and_expires(configured):
 
 
 async def test_two_logins_do_not_reuse_the_state(configured):
-    a = await mod.login(_Request(configured), ADMIN)
-    b = await mod.login(_Request(configured), ADMIN)
+    a = await mod.login(cast("Request", _Request(configured)), ADMIN)
+    b = await mod.login(cast("Request", _Request(configured)), ADMIN)
     assert a["url"] != b["url"]
 
 
 async def test_login_refuses_before_the_adapter_is_configured():
     """A 503 with a sentence, not an authorize URL that fails at SmartThings."""
     with pytest.raises(HTTPException) as e:
-        await mod.login(_Request(_Pool({})))
+        await mod.login(cast("Request", _Request(_Pool({}))))
     assert e.value.status_code == 503
 
 
@@ -191,7 +195,7 @@ async def test_a_state_that_is_not_ours_writes_no_tokens(configured, monkeypatch
     """Forged, expired, and unsigned. The token exchange must not even be attempted
     — reaching SmartThings with an attacker's `code` is the whole attack."""
     seen = _token_post(monkeypatch, _Resp(200, {"access_token": "a", "refresh_token": "r"}))
-    r = await mod.callback(_Request(configured), code="c", state=state)
+    r = await mod.callback(cast("Request", _Request(configured)), code="c", state=state)
     assert _reason(r) == "state"
     assert seen == {}, "the code was exchanged before the state was checked"
     assert configured.writes == []
@@ -199,13 +203,13 @@ async def test_a_state_that_is_not_ours_writes_no_tokens(configured, monkeypatch
 
 async def test_a_missing_state_is_refused(configured, monkeypatch):
     seen = _token_post(monkeypatch, _Resp(200, {}))
-    r = await mod.callback(_Request(configured), code="c", state=None)
+    r = await mod.callback(cast("Request", _Request(configured)), code="c", state=None)
     assert _reason(r) == "config"
     assert seen == {}
 
 
 async def test_smartthings_own_error_is_passed_back(configured):
-    r = await mod.callback(_Request(configured), error="access_denied")
+    r = await mod.callback(cast("Request", _Request(configured)), error="access_denied")
     assert _reason(r) == "access_denied"
 
 
@@ -215,7 +219,7 @@ async def test_smartthings_own_error_is_passed_back(configured):
 async def test_the_redirect_origin_comes_from_stored_config_not_the_request(configured):
     """Nothing in the callback's query string may influence where the browser is
     sent — otherwise the connect link doubles as an open redirect on the tunnel."""
-    r = await mod.callback(_Request(configured), error="x")
+    r = await mod.callback(cast("Request", _Request(configured)), error="x")
     assert r.headers["location"].startswith("https://dida.example/settings/adapters")
 
 
@@ -246,7 +250,9 @@ async def test_the_tokens_are_stored_encrypted(configured, monkeypatch):
     _token_post(
         monkeypatch, _Resp(200, {"access_token": "at", "refresh_token": "rt", "expires_in": 86400})
     )
-    r = await mod.callback(_Request(configured), code="c", state=await _state(configured))
+    r = await mod.callback(
+        cast("Request", _Request(configured)), code="c", state=await _state(configured)
+    )
     assert _reason(r) == "connected"
     assert len(configured.writes) == 1
     stored = configured.writes[0][1][1]
@@ -256,7 +262,7 @@ async def test_the_tokens_are_stored_encrypted(configured, monkeypatch):
 async def test_the_stored_blob_carries_a_refresh_margin(configured, monkeypatch):
     """`expires_at` is set a minute EARLY on purpose: a token treated as valid up to
     its exact expiry means the refresh always races the request that needed it."""
-    captured: dict = {}
+    captured: dict[str, Any] = {}
 
     def _enc(secret, blob):
         captured.update(json.loads(blob))
@@ -267,7 +273,9 @@ async def test_the_stored_blob_carries_a_refresh_margin(configured, monkeypatch)
         monkeypatch, _Resp(200, {"access_token": "at", "refresh_token": "rt", "expires_in": 86400})
     )
     before = time.time()
-    await mod.callback(_Request(configured), code="c", state=await _state(configured))
+    await mod.callback(
+        cast("Request", _Request(configured)), code="c", state=await _state(configured)
+    )
     assert captured["refresh_token"] == "rt"
     # Anchored to a timestamp taken BEFORE the call, and to a real margin: asserting
     # `< time.time() + 86400` after the fact is true with no margin at all, because
@@ -280,14 +288,18 @@ async def test_the_client_secret_travels_as_basic_auth_not_in_the_body(configure
     SmartThings; in the Authorization header it does not."""
     monkeypatch.setattr(adapter_oauth, "encrypt_secret", lambda s, b: "enc")
     seen = _token_post(monkeypatch, _Resp(200, {"access_token": "at", "refresh_token": "rt"}))
-    await mod.callback(_Request(configured), code="c", state=await _state(configured))
+    await mod.callback(
+        cast("Request", _Request(configured)), code="c", state=await _state(configured)
+    )
     assert seen["auth"] == ("cid", "client-secret")
     assert "client_secret" not in seen["data"]
 
 
 async def test_a_failed_exchange_stores_nothing(configured, monkeypatch):
     _token_post(monkeypatch, _Resp(401, {}, text="bad client"))
-    r = await mod.callback(_Request(configured), code="c", state=await _state(configured))
+    r = await mod.callback(
+        cast("Request", _Request(configured)), code="c", state=await _state(configured)
+    )
     assert _reason(r) == "token"
     assert configured.writes == []
 
@@ -299,7 +311,9 @@ async def test_a_token_response_missing_the_refresh_token_does_not_half_connect(
     silently — the same end state as never connecting, reached a day later."""
     monkeypatch.setattr(adapter_oauth, "encrypt_secret", lambda s, b: "enc")
     _token_post(monkeypatch, _Resp(200, {"access_token": "at"}))
-    r = await mod.callback(_Request(configured), code="c", state=await _state(configured))
+    r = await mod.callback(
+        cast("Request", _Request(configured)), code="c", state=await _state(configured)
+    )
     assert _reason(r) == "token"
     assert configured.writes == []
 
@@ -310,7 +324,7 @@ async def test_a_token_response_missing_the_refresh_token_does_not_half_connect(
 async def test_disconnect_removes_only_the_tokens(configured):
     """Client id and secret survive, or reconnecting means retyping credentials
     that were registered at SmartThings against this exact redirect."""
-    await mod.disconnect(_Request(configured))
+    await mod.disconnect(cast("Request", _Request(configured)))
     sql = configured.writes[0][0]
     assert "DELETE" in sql
     assert "'_oauth'" in sql
@@ -320,12 +334,12 @@ async def test_disconnect_removes_only_the_tokens(configured):
 async def test_status_reports_configured_and_connected_separately(configured):
     """ "Not working" has two causes with different fixes — no credentials yet, or
     credentials that were never taken through the consent screen."""
-    out = await mod.status(_Request(configured))
+    out = await mod.status(cast("Request", _Request(configured)))
     assert out == {"configured": True, "connected": False}
     configured.cfg["_oauth"] = "enc"
-    assert (await mod.status(_Request(configured)))["connected"] is True
+    assert (await mod.status(cast("Request", _Request(configured))))["connected"] is True
 
 
 async def test_a_corrupt_locations_setting_does_not_break_the_card(configured):
     configured.val = "{not json"
-    assert await mod.locations(_Request(configured)) == {"locations": []}
+    assert await mod.locations(cast("Request", _Request(configured))) == {"locations": []}

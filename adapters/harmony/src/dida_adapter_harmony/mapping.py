@@ -14,6 +14,8 @@ activity and key-map parsing) out of the adapter's control flow.
 
 from __future__ import annotations
 
+from typing import Any
+
 NAMESPACE = "harmony"
 HUB_ENTITY = f"{NAMESPACE}:hub"
 # The hub's own id for "no activity" (`GET /api/activity` reports it as -1).
@@ -71,7 +73,7 @@ def remote_slot(entity_id: str) -> int | None:
     return None
 
 
-def screen_slots(rf_status: dict) -> dict[int, str]:
+def screen_slots(rf_status: dict[str, Any]) -> dict[int, str]:
     """slot -> product name for each paired remote with a screen, from
     `GET /api/rf/status`. A Companion or Smart Control has no screen and takes
     no notification (the hub answers 400 for its slot)."""
@@ -111,7 +113,8 @@ def fit_folded(text: str, limit: int) -> str:
     "..." when anything was cut."""
     if folded_len(text) <= limit:
         return text
-    out, used = [], 3
+    out: list[str] = []
+    used = 3
     for c in text:
         w = _FOLD_WIDTH.get(c, 1)
         if used + w > limit:
@@ -121,7 +124,7 @@ def fit_folded(text: str, limit: int) -> str:
     return "".join(out).rstrip() + "..."
 
 
-def activity_options(activities: dict) -> tuple[dict[str, str], list[str]]:
+def activity_options(activities: dict[str, Any] | None) -> tuple[dict[str, str], list[str]]:
     """Parse `GET /api/activities`.
 
     Returns (id -> name, ordered source options). The options are activity ids, a
@@ -137,7 +140,9 @@ def activity_options(activities: dict) -> tuple[dict[str, str], list[str]]:
     return labels, list(labels)
 
 
-def build_button_map(rf_activities: dict, activity_id: object) -> dict[str, tuple[str, str]]:
+def build_button_map(
+    rf_activities: dict[str, Any] | None, activity_id: object
+) -> dict[str, tuple[str, str]]:
     """suffix -> (deviceId, device command) for the running activity, from the
     per-activity map of `GET /api/rf-mapping` (its `activities` object).
 

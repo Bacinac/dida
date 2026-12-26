@@ -5,6 +5,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from dida_core import (
     Bus,
@@ -16,6 +17,10 @@ from dida_core import (
     host_setting,
     set_reachable,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import need
 
 from dida_adapter_opus.mapping import (
     CAPABILITIES,
@@ -47,11 +52,11 @@ class _Output:
 
     entity: str
     base: str
-    read: Callable[[dict], dict[str, object]]
+    read: Callable[[dict[str, Any]], dict[str, Value]]
     capabilities: list[str]
     name: str = ""
     announced: bool = False
-    last: dict[str, object] = field(default_factory=dict)
+    last: dict[str, Value] = field(default_factory=dict)
     reach: bool | None = None
     failures: int = 0
 
@@ -62,6 +67,10 @@ class OpusAdapter:
     with what token is the house's one statement of it — `opus_url` and
     `opus_token` under Settings → Network — not a second copy in this adapter's
     own settings. Implements `dida_core.Adapter`."""
+
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
 
     name = NAMESPACE
 
@@ -85,7 +94,7 @@ class OpusAdapter:
 
     async def _where(self) -> tuple[str, str]:
         url = (await host_setting(self.broker, "opus_url")).rstrip("/")
-        return url, await self.broker.call("setting", key="opus_token") or ""
+        return url, str(await self.broker.call("setting", key="opus_token") or "")
 
     async def _poll(self) -> None:
         while True:
@@ -103,15 +112,15 @@ class OpusAdapter:
                     if p
                 ]
                 if problems:
-                    self._gate.fail("; ".join(problems))  # type: ignore[union-attr]
+                    need(self._gate, "the failure gate").fail("; ".join(problems))
                 elif self._outputs[TV].last.get("media_transport") == "idle":
-                    self._gate.ok("OPUS is not open on the television")  # type: ignore[union-attr]
+                    need(self._gate, "the failure gate").ok("OPUS is not open on the television")
                 else:
-                    self._gate.ok("listening")  # type: ignore[union-attr]
+                    need(self._gate, "the failure gate").ok("listening")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self._gate.fail(str(exc) or type(exc).__name__)  # type: ignore[union-attr]
+                need(self._gate, "the failure gate").fail(str(exc) or type(exc).__name__)
                 log.debug("opus poll failed", exc_info=True)
             await asyncio.sleep(POLL_SECONDS)
 
@@ -142,8 +151,8 @@ class OpusAdapter:
         if out.announced and out.name == name:
             return
         out.name = name
-        await self._bus.publish_entity(
-            EntityInfo(  # type: ignore[union-attr]
+        await need(self._bus, "the bus").publish_entity(
+            EntityInfo(
                 entity_id=out.entity,
                 adapter=NAMESPACE,
                 name=name,
@@ -161,15 +170,15 @@ class OpusAdapter:
         out.reach = ok
         await set_reachable(self._bus, out.entity, NAMESPACE, ok, detail="" if ok else detail)
 
-    async def _set(self, out: _Output, capability: str, value: object) -> None:
+    async def _set(self, out: _Output, capability: str, value: Value) -> None:
         if out.last.get(capability) == value:
             return
         out.last[capability] = value
-        await self._bus.publish_state(
-            StateUpdate(  # type: ignore[union-attr]
+        await need(self._bus, "the bus").publish_state(
+            StateUpdate(
                 entity_id=out.entity,
                 capability=capability,
-                value=value,  # type: ignore[arg-type]
+                value=value,
                 adapter=NAMESPACE,
                 ts_ns=time.time_ns(),
                 unit=_UNITS.get(capability),
@@ -179,8 +188,10 @@ class OpusAdapter:
             )
         )
 
-    async def _get(self, url: str, token: str, path: str) -> dict:
-        async with self._session.get(f"{url}{path}", headers={TOKEN_HEADER: token}) as resp:  # type: ignore[union-attr]
+    async def _get(self, url: str, token: str, path: str) -> dict[str, Any]:
+        async with need(self._session, "the session").get(
+            f"{url}{path}", headers={TOKEN_HEADER: token}
+        ) as resp:
             if resp.status == 401:
                 raise RuntimeError("OPUS · Player refused the token")
             if resp.status >= 400:
@@ -188,26 +199,26 @@ class OpusAdapter:
                 raise RuntimeError(f"OPUS · Player answered {resp.status} to {path}: {said}")
             return await resp.json()
 
-    async def _post(self, url: str, token: str, path: str, body: dict) -> None:
-        async with self._session.post(
+    async def _post(self, url: str, token: str, path: str, body: dict[str, Any]) -> None:
+        async with need(self._session, "the session").post(
             f"{url}{path}", json=body, headers={TOKEN_HEADER: token}
-        ) as resp:  # type: ignore[union-attr]
+        ) as resp:
             if resp.status >= 400:
                 said = (await resp.text())[:200]
                 raise RuntimeError(f"OPUS · Player answered {resp.status} to {path}: {said}")
 
-    async def _speak(self, url: str, token: str, out: _Output, args: dict) -> None:
+    async def _speak(self, url: str, token: str, out: _Output, args: dict[str, Any]) -> None:
         """The sentence's sound, not its address: OPUS hands an amplifier only what
         it fetched itself or was given."""
         if out.entity != DAC:
             raise CommandRejected(f"{out.entity} does not speak announcements")
-        async with self._session.get(str(args.get("uri") or "")) as resp:  # type: ignore[union-attr]
+        async with need(self._session, "the session").get(str(args.get("uri") or "")) as resp:
             if resp.status >= 400:
                 raise RuntimeError(f"the announcement's sound answered {resp.status}")
             audio = await resp.content.read(ANNOUNCEMENT_MAX + 1)
         if not audio or len(audio) > ANNOUNCEMENT_MAX:
             raise CommandRejected("the announcement's sound is empty or not a sentence")
-        async with self._session.post(  # type: ignore[union-attr]
+        async with need(self._session, "the session").post(
             f"{url}{out.base}/announce",
             data=audio,
             headers={TOKEN_HEADER: token, "Content-Type": str(args.get("mime") or "audio/mpeg")},

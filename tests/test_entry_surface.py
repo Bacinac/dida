@@ -15,11 +15,15 @@ physical act the audit trail IS the safety mechanism.
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_api import entry as mod
 from dida_api.auth import AuthUser
 from fastapi import HTTPException
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 ADMIN = AuthUser(id=1, username="marko", role="admin")
 CLEANER = AuthUser(id=3, username="spremacica", role="user")
@@ -51,7 +55,7 @@ class _Pool:
 
 class _Bus:
     def __init__(self) -> None:
-        self.commands: list = []
+        self.commands: list[Any] = []
 
     async def publish_command(self, cmd):
         self.commands.append(cmd)
@@ -97,21 +101,27 @@ async def test_only_the_three_access_points_can_be_named(slot, configured):
     `True` and `state_door` to a sensor — the caller choosing which stored value
     becomes an entity id."""
     with pytest.raises(HTTPException) as e:
-        await mod.entry_action(mod.EntryActionIn(slot=slot), _Request(), user=ADMIN)
+        await mod.entry_action(
+            mod.EntryActionIn(slot=slot), cast("Request", _Request()), user=ADMIN
+        )
     assert e.value.status_code in (400, 404)
 
 
 async def test_an_unconfigured_slot_says_so_rather_than_failing_obscurely(configured):
     configured["cfg"]["car"] = ""
     with pytest.raises(HTTPException) as e:
-        await mod.entry_action(mod.EntryActionIn(slot="car"), _Request(), user=ADMIN)
+        await mod.entry_action(
+            mod.EntryActionIn(slot="car"), cast("Request", _Request()), user=ADMIN
+        )
     assert e.value.status_code == 404
 
 
 async def test_a_slot_bound_to_a_device_that_is_gone_is_a_404(configured):
     configured["cfg"]["car"] = "gate:removed"
     with pytest.raises(HTTPException) as e:
-        await mod.entry_action(mod.EntryActionIn(slot="car"), _Request(), user=ADMIN)
+        await mod.entry_action(
+            mod.EntryActionIn(slot="car"), cast("Request", _Request()), user=ADMIN
+        )
     assert e.value.status_code == 404
 
 
@@ -120,7 +130,9 @@ async def test_a_device_that_cannot_open_is_refused_not_silently_ignored(configu
     outcome on this page: the person outside waits."""
     configured["cfg"]["car"] = "sensor:only"
     with pytest.raises(HTTPException) as e:
-        await mod.entry_action(mod.EntryActionIn(slot="car"), _Request(), user=ADMIN)
+        await mod.entry_action(
+            mod.EntryActionIn(slot="car"), cast("Request", _Request()), user=ADMIN
+        )
     assert e.value.status_code == 409
 
 
@@ -130,7 +142,9 @@ async def test_a_corrupt_config_does_not_500_the_page(configured, monkeypatch):
 
     monkeypatch.setattr(mod, "get_setting", _bad)
     with pytest.raises(HTTPException) as e:
-        await mod.entry_action(mod.EntryActionIn(slot="car"), _Request(), user=ADMIN)
+        await mod.entry_action(
+            mod.EntryActionIn(slot="car"), cast("Request", _Request()), user=ADMIN
+        )
     assert e.value.status_code == 404
 
 
@@ -142,7 +156,7 @@ async def test_a_hidden_access_point_does_not_exist(configured):
     configured["cfg"]["car"] = "secret:gate"
     req = _Request()
     with pytest.raises(HTTPException) as e:
-        await mod.entry_action(mod.EntryActionIn(slot="car"), req, user=CLEANER)
+        await mod.entry_action(mod.EntryActionIn(slot="car"), cast("Request", req), user=CLEANER)
     assert e.value.status_code == 404
     assert req.bus.commands == []
 
@@ -151,7 +165,7 @@ async def test_an_ungranted_access_point_is_refused(configured):
     configured["cfg"]["car"] = "look:gate"
     req = _Request()
     with pytest.raises(HTTPException) as e:
-        await mod.entry_action(mod.EntryActionIn(slot="car"), req, user=CLEANER)
+        await mod.entry_action(mod.EntryActionIn(slot="car"), cast("Request", req), user=CLEANER)
     assert e.value.status_code == 403
     assert req.bus.commands == []
 
@@ -160,7 +174,9 @@ async def test_a_granted_user_opens_the_gate(configured):
     """The other half: a boundary that refuses the cleaner her one job is an
     outage that ends with a person locked outside."""
     req = _Request()
-    assert await mod.entry_action(mod.EntryActionIn(slot="car"), req, user=CLEANER) == {"ok": True}
+    assert await mod.entry_action(
+        mod.EntryActionIn(slot="car"), cast("Request", req), user=CLEANER
+    ) == {"ok": True}
     assert [c.entity_id for c in req.bus.commands] == ["gate:auto"]
 
 
@@ -192,7 +208,7 @@ def test_a_lock_that_also_exposes_a_relay_is_unlocked_not_energised():
 
 async def test_the_door_is_unlocked_through_its_lock_capability(configured):
     req = _Request()
-    await mod.entry_action(mod.EntryActionIn(slot="door"), req, user=ADMIN)
+    await mod.entry_action(mod.EntryActionIn(slot="door"), cast("Request", req), user=ADMIN)
     cmd = req.bus.commands[0]
     assert (cmd.capability, cmd.command) == ("lock", "unlock")
 
@@ -204,7 +220,7 @@ async def test_opening_the_door_says_who_did_it(configured):
     """An irreversible physical act. The notification is not a courtesy — it is the
     only record the household gets while it is happening."""
     req = _Request()
-    await mod.entry_action(mod.EntryActionIn(slot="door"), req, user=CLEANER)
+    await mod.entry_action(mod.EntryActionIn(slot="door"), cast("Request", req), user=CLEANER)
     notify = [c for c in req.bus.commands if c.entity_id == "notify:all"]
     assert len(notify) == 1
     assert "spremacica" in notify[0].args["message"]
@@ -214,7 +230,7 @@ async def test_the_command_records_the_person_and_the_surface(configured):
     """`user:x:entry` rather than `user:x` — the command log has to distinguish a
     tap on the entry page from a tap on the dashboard."""
     req = _Request()
-    await mod.entry_action(mod.EntryActionIn(slot="door"), req, user=CLEANER)
+    await mod.entry_action(mod.EntryActionIn(slot="door"), cast("Request", req), user=CLEANER)
     assert req.bus.commands[0].source == "user:spremacica:entry"
 
 
@@ -223,7 +239,7 @@ async def test_only_the_door_broadcasts(configured):
     to ignore the notification that matters."""
     for slot in ("car", "pedestrian"):
         req = _Request()
-        await mod.entry_action(mod.EntryActionIn(slot=slot), req, user=ADMIN)
+        await mod.entry_action(mod.EntryActionIn(slot=slot), cast("Request", req), user=ADMIN)
         assert [c.entity_id for c in req.bus.commands] == [CONFIG[slot]]
 
 
@@ -232,14 +248,14 @@ async def test_the_broadcast_is_on_unless_it_was_turned_off(configured):
     without anyone deciding to remove it."""
     configured["cfg"].pop("notify_on_open")
     req = _Request()
-    await mod.entry_action(mod.EntryActionIn(slot="door"), req, user=ADMIN)
+    await mod.entry_action(mod.EntryActionIn(slot="door"), cast("Request", req), user=ADMIN)
     assert any(c.entity_id == "notify:all" for c in req.bus.commands)
 
 
 async def test_an_admin_can_turn_the_broadcast_off(configured):
     configured["cfg"]["notify_on_open"] = False
     req = _Request()
-    await mod.entry_action(mod.EntryActionIn(slot="door"), req, user=ADMIN)
+    await mod.entry_action(mod.EntryActionIn(slot="door"), cast("Request", req), user=ADMIN)
     assert [c.entity_id for c in req.bus.commands] == ["lock:ulazna"]
 
 
@@ -247,5 +263,5 @@ async def test_the_open_is_published_before_the_broadcast(configured):
     """If the notification were first, a failure to publish it would announce a
     door that never opened."""
     req = _Request()
-    await mod.entry_action(mod.EntryActionIn(slot="door"), req, user=ADMIN)
+    await mod.entry_action(mod.EntryActionIn(slot="door"), cast("Request", req), user=ADMIN)
     assert [c.entity_id for c in req.bus.commands] == ["lock:ulazna", "notify:all"]

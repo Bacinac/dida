@@ -12,6 +12,8 @@ protocol-blind; the adapter speaks the device's own documented RPC.
 
 from __future__ import annotations
 
+from typing import Any
+
 from dida_core import CAPABILITIES, CapabilityKind
 
 Value = bool | int | float | str
@@ -34,7 +36,7 @@ def _emit(out: list[Reading], kind: CapabilityKind, value: Value, diagnostic: bo
     out.append((kind.value, value, _unit(kind), diagnostic))
 
 
-def _output_kind(ctype: str, st: dict) -> list[Reading]:
+def _output_kind(ctype: str, st: dict[str, Any]) -> list[Reading]:
     """switch / light / cover share output + power-metering fields."""
     out: list[Reading] = []
     if isinstance(st.get("output"), bool):
@@ -64,7 +66,7 @@ def _output_kind(ctype: str, st: dict) -> list[Reading]:
     return out
 
 
-def component_updates(ctype: str, st: dict) -> list[Reading]:
+def component_updates(ctype: str, st: dict[str, Any]) -> list[Reading]:
     """Map a single Shelly status component to (cap, value, unit, diagnostic).
 
     Handles partial payloads (NotifyStatus deltas) — only fields present emit.
@@ -88,8 +90,8 @@ def component_updates(ctype: str, st: dict) -> list[Reading]:
 
 
 def command_to_rpc(
-    ctype: str, cid: int, capability: str, command: str, args: dict
-) -> tuple[str, dict]:
+    ctype: str, cid: int, capability: str, command: str, args: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
     """Map a validated capability command to a Shelly RPC (method, params)."""
     if capability == CapabilityKind.ON_OFF.value:
         comp = ctype.capitalize()  # Switch / Light

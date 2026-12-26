@@ -15,11 +15,17 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast, override
 
 import pytest
 from aiohomekit.exceptions import AccessoryNotFoundError
 from dida_adapter_homekit import adapter as hk
 from dida_adapter_homekit.adapter import HomekitAdapter
+from doubles import fake
+
+if TYPE_CHECKING:
+    from aiohomekit import Controller
+    from dida_core.bus import Bus
 
 
 class _Controller:
@@ -32,15 +38,21 @@ class _Controller:
         return SimpleNamespace(description=self.found)
 
 
+class _Saving(HomekitAdapter):
+    """The adapter that counts each save of its pairings instead of storing them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.saved = 0
+
+    @override
+    async def _save_pairings(self) -> None:
+        self.saved += 1
+
+
 def _adapter(found):
-    a = HomekitAdapter()
-    a._controller = _Controller(found)
-    a.saved = 0
-
-    async def save():
-        a.saved += 1
-
-    a._save_pairings = save
+    a = _Saving()
+    a._controller = cast("Controller", _Controller(found))
     return a
 
 
@@ -125,7 +137,7 @@ class _Bus:
 
 def _zoned():
     a = HomekitAdapter()
-    a._bus = _Bus()
+    a._bus = cast("Bus", _Bus())
     a._readings[("pislivingroom", 1, 10)] = hk._Reading(
         "homekit:pislivingroom:seating",
         "Seating",
@@ -144,7 +156,7 @@ async def test_a_read_back_that_disagrees_corrects_the_state_and_says_an_event_w
     caplog.set_level("WARNING", logger="dida.adapter.homekit")
     a._reconcile("pislivingroom", {(1, 10): {"value": 0}})
     await asyncio.sleep(0)
-    assert [s.value for s in a._bus.states] == [True, False]
+    assert [s.value for s in fake(a._bus, _Bus).states] == [True, False]
     assert any("event missed" in r.message and "Seating" in r.message for r in caplog.records)
 
 
@@ -155,7 +167,7 @@ async def test_a_read_back_that_agrees_publishes_nothing_and_logs_nothing(caplog
     caplog.set_level("WARNING", logger="dida.adapter.homekit")
     a._reconcile("pislivingroom", {(1, 10): {"value": 1}})
     await asyncio.sleep(0)
-    assert [s.value for s in a._bus.states] == [True]
+    assert [s.value for s in fake(a._bus, _Bus).states] == [True]
     assert not caplog.records
 
 
@@ -164,5 +176,5 @@ async def test_the_first_reading_is_not_called_a_missed_event(caplog):
     caplog.set_level("WARNING", logger="dida.adapter.homekit")
     a._reconcile("pislivingroom", {(1, 10): {"value": 0}})
     await asyncio.sleep(0)
-    assert [s.value for s in a._bus.states] == [False]
+    assert [s.value for s in fake(a._bus, _Bus).states] == [False]
     assert not caplog.records

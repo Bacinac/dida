@@ -18,6 +18,7 @@ import logging
 import threading
 import time
 from datetime import datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import cbor2
@@ -32,6 +33,10 @@ from dida_core import (
     forget_reachable,
     set_reachable,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_samsung import credential
@@ -130,7 +135,7 @@ class Link:
         session.start_reader()
         self._session = session
 
-    def _live(self):
+    def _live(self) -> Any:  # smartthings_local ships no types
         if self._session is None:
             raise ConnectionError(f"no session with {self._host}")
         return self._session
@@ -144,7 +149,7 @@ class Link:
             raise RuntimeError(f"/{'/'.join(path)} answered CoAP code {int(code)}")
         return cbor2.loads(payload) if payload else None
 
-    def write(self, path: tuple[str, ...], body: dict) -> None:
+    def write(self, path: tuple[str, ...], body: dict[str, Any]) -> None:
         with self._guard:
             code, _ = self._live().post(list(path), cbor2.dumps(body))
         if int(code) == _UNAUTHORIZED:
@@ -168,16 +173,16 @@ class Appliance:
     def __init__(self, host: str) -> None:
         self.host = host
         self.link: Link | None = None
-        self.task: asyncio.Task | None = None
-        self.res: dict[str, dict] = {}
+        self.task: asyncio.Task[None] | None = None
+        self.res: dict[str, dict[str, Any]] = {}
         self.device_id = ""
         self.kind = ""
         self.entity = ""
         self.name = ""
-        self.announced: tuple | None = None
-        self.state: dict[str, object] = {}
+        self.announced: tuple[Any, ...] | None = None
+        self.state: dict[str, Value] = {}
         self.settings: set[str] = set()
-        self.selection: dict | None = None
+        self.selection: dict[str, Any] | None = None
         # The delay as a person set it; the appliance itself holds only a countdown.
         self.delay_mode = DELAY_OFF
         self.delay_at: int | None = None
@@ -191,6 +196,10 @@ class Appliance:
 
 
 class SamsungAdapter:
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker | None
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -201,25 +210,25 @@ class SamsungAdapter:
         self._tz = ZoneInfo("UTC")  # the house's, read at start
         self._cert = ""
         self._key = ""
-        self._known: dict[str, dict] = {}  # host → {"di", "kind"}, kept across restarts
+        self._known: dict[str, dict[str, Any]] = {}  # host → {"di", "kind"}, kept across restarts
         self._appliances: dict[str, Appliance] = {}
 
     # --- persisted, adapter-managed ----------------------------------------
 
     async def _load_credential(self) -> None:
-        raw = await self.broker.call("stored", key="_credential")
+        raw = await need(self.broker, "the broker").call("stored", key="_credential")
         blob = json.loads(raw) if raw else {}
         if blob.get("cert") and blob.get("key"):
             self._cert, self._key = blob["cert"], blob["key"]
             return
         self._cert, self._key = await asyncio.to_thread(credential.mint)
-        await self.broker.call(
+        await need(self.broker, "the broker").call(
             "store", key="_credential", value=json.dumps({"cert": self._cert, "key": self._key})
         )
         log.info("samsung: minted the client certificate")
 
     async def _load_known(self) -> None:
-        raw = await self.broker.call("stored", key="_devices")
+        raw = await need(self.broker, "the broker").call("stored", key="_devices")
         blob = json.loads(raw) if raw else {}
         self._known = blob if isinstance(blob, dict) else {}
 
@@ -227,7 +236,9 @@ class SamsungAdapter:
         entry = {"di": a.device_id, "kind": a.kind}
         if self._known.get(a.host) != entry:
             self._known[a.host] = entry
-            await self.broker.call("store", key="_devices", value=json.dumps(self._known))
+            await need(self.broker, "the broker").call(
+                "store", key="_devices", value=json.dumps(self._known)
+            )
             log.info("samsung: %s is %s %s", a.host, a.kind, a.device_id)
 
     # --- lifecycle ---------------------------------------------------------
@@ -239,7 +250,7 @@ class SamsungAdapter:
         await self._cfg.load()
         await self._load_credential()
         await self._load_known()
-        self._tz = ZoneInfo((await self.broker.call("house"))["tz"])
+        self._tz = ZoneInfo((await need(self.broker, "the broker").call("house"))["tz"])
         spawn(self._cfg.poll_loop(), log=log, name="samsung config poll")
         while True:
             await self._reconcile()
@@ -286,7 +297,7 @@ class SamsungAdapter:
         )
 
     @staticmethod
-    def _identify(a: Appliance, known: dict) -> None:
+    def _identify(a: Appliance, known: dict[str, Any]) -> None:
         if known.get("di"):
             a.device_id = str(known["di"])
             a.kind = str(known.get("kind") or "appliance")
@@ -553,7 +564,7 @@ class SamsungAdapter:
     # --- commands ----------------------------------------------------------
 
     def _delay_command(
-        self, a: Appliance, setting: str, command: Command, args: dict
+        self, a: Appliance, setting: str, command: Command, args: dict[str, Any]
     ) -> tuple[Write | None, str, int, bool]:
         """What a command on when the programme starts, or on its time, means: the
         write, if the appliance is to hear of it, and the choice and time to keep
@@ -597,8 +608,8 @@ class SamsungAdapter:
         kept: tuple[str, int, bool] | None = None
         try:
             if setting in ("delay", "delay_at"):
-                write, *held = self._delay_command(a, setting, command, args)
-                kept = (held[0], held[1], held[2])
+                write, mode, at, chosen = self._delay_command(a, setting, command, args)
+                kept = (mode, at, chosen)
             elif setting:
                 write = setting_write(setting, command.command, args, a.res)
             else:
@@ -627,11 +638,11 @@ class SamsungAdapter:
         a.wake.set()
 
     @staticmethod
-    async def _read_back(a: Appliance, write: Write) -> dict:
+    async def _read_back(a: Appliance, write: Write) -> dict[str, Any]:
         rep = None
         for delay in _READ_BACK:
             await asyncio.sleep(delay)
-            rep = await asyncio.to_thread(a.link.read, write.path)
+            rep = await asyncio.to_thread(need(a.link, "the link").read, write.path)
             if isinstance(rep, dict) and took(write, rep):
                 return rep
         raise CommandRejected("the appliance acknowledged the command and did not act on it")

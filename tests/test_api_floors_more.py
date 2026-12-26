@@ -18,6 +18,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import override
 
 import dida_api.app as appmod
 import dida_api.floors as floorsmod
@@ -52,7 +53,8 @@ class _PlanvisionHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def log_message(self, *a):  # keep the test output clean
+    @override
+    def log_message(self, format: str, *args: object) -> None:  # keep the test output clean
         pass
 
 

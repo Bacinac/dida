@@ -3,6 +3,7 @@ the player's account of the DAC, turned into the nodes the card draws."""
 
 import pytest
 from dida_api import opus, pipeline
+from dida_core.need import need
 
 
 def test_mpd_formats_read_the_way_the_card_prints_them():
@@ -25,7 +26,7 @@ async def test_the_dac_without_a_mixer_is_exclusive(monkeypatch):
         }
 
     monkeypatch.setattr(opus, "dac_now", dac_now)
-    live = await pipeline._measure_dac(None)
+    live = need(await pipeline._measure_dac(None), "the DAC measurement")
     assert live["dac"] == "iFi" and live["format"] == "44.1 kHz / 16 bit"
     assert live["bitrate"] == "697 kbps" and live["channels"] == 2
     assert live["exclusive"] and live["volume_control_disabled"]
@@ -44,7 +45,7 @@ async def test_replay_gain_or_crossfade_is_not_exclusive(monkeypatch, changed):
         }
 
     monkeypatch.setattr(opus, "dac_now", dac_now)
-    live = await pipeline._measure_dac(None)
+    live = need(await pipeline._measure_dac(None), "the DAC measurement")
     assert not live["exclusive"] and live["volume_control_disabled"]
 
 
@@ -60,7 +61,7 @@ async def test_a_software_volume_is_not_exclusive(monkeypatch):
         }
 
     monkeypatch.setattr(opus, "dac_now", dac_now)
-    assert not (await pipeline._measure_dac(None))["exclusive"]
+    assert not need(await pipeline._measure_dac(None), "the DAC measurement")["exclusive"]
 
 
 @pytest.mark.asyncio
@@ -81,7 +82,7 @@ async def test_the_players_playback_check_reaches_the_signal_path(monkeypatch):
         }
 
     monkeypatch.setattr(opus, "dac_now", dac_now)
-    assert (await pipeline._measure_dac(None))["health"] == health
+    assert need(await pipeline._measure_dac(None), "the DAC measurement")["health"] == health
 
 
 @pytest.mark.asyncio

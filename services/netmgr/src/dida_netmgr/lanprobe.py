@@ -33,6 +33,7 @@ import re
 import signal
 import socket
 import struct
+from typing import Any
 
 from dida_core import app_setting, pg_pool, run_service, set_app_setting, setup_logging
 from home_core.health import HealthMarker
@@ -88,7 +89,7 @@ def _hostname() -> str:
     return socket.gethostname()
 
 
-def _probe(address: str) -> dict:
+def _probe(address: str) -> dict[str, Any]:
     try:
         names = sorted(n for n in os.listdir("/sys/class/net") if not _DOCKER_OWN.match(n))
     except OSError:
@@ -122,7 +123,7 @@ async def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):  # graceful stop like the other services
         loop.add_signal_handler(sig, stop.set)
 
-    last: dict | None = None
+    last: dict[str, Any] | None = None
     while not stop.is_set():
         status = _probe((await app_setting(pool, "lan_ip") or "").strip())
         if status != last:  # only write on change (no needless churn)

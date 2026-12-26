@@ -5,10 +5,14 @@ import json
 import logging
 from datetime import datetime, time, timedelta
 from time import monotonic, time_ns
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from dida_core import AdapterConfig, Bus, EntityInfo, StateUpdate
+from dida_core.broker import Broker
 from dida_core.dav import Dav, DavError
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from dida_core.schedules import next_occurrence, schedule_active
 from home_core.tasks import spawn
 
@@ -44,6 +48,10 @@ class CalendarAdapter:
     BEFORE the 3rd Friday → offset −1). Implements `dida_core.Adapter`.
     """
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -60,7 +68,7 @@ class CalendarAdapter:
         self._cfg: AdapterConfig | None = None
         self._away_events: list[str] = []
         self._away_tried = -AWAY_REFRESH  # monotonic time of the last read, good or not
-        self._away_with: tuple = ()  # the settings that read was made with
+        self._away_with: tuple[Any, ...] = ()  # the settings that read was made with
         self._away_error = ""
         self._away_last: dict[str, object] = {}
 
@@ -167,7 +175,7 @@ class CalendarAdapter:
         return True
 
     @staticmethod
-    async def _read_away(settings: tuple, now: datetime, tz: ZoneInfo) -> list[str]:
+    async def _read_away(settings: tuple[Any, ...], now: datetime, tz: ZoneInfo) -> list[str]:
         url, email, password, wanted = settings
         async with Dav(url, email, password) as dav:
             calendars = await dav.collections("caldav")
@@ -253,7 +261,7 @@ class CalendarAdapter:
 
     def _announce_away(self) -> None:
         spawn(
-            self._bus.publish_entity(
+            need(self._bus, "the bus").publish_entity(
                 EntityInfo(
                     entity_id=AWAY,
                     adapter=NAMESPACE,

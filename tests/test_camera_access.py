@@ -18,11 +18,16 @@ turns a proxy into a file reader.
 from __future__ import annotations
 
 import time
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from dida_api import camera as mod
 from dida_api.camera import _snap_gc, _upstream
 from fastapi import HTTPException
+
+if TYPE_CHECKING:
+    from dida_api.auth import AuthUser
+    from starlette.requests import Request
 
 
 class _Pool:
@@ -46,7 +51,7 @@ def guard(monkeypatch):
             return hidden
 
         monkeypatch.setattr(mod, "is_hidden", _is_hidden)
-        await mod._guard(_Request(), entity_id, object())
+        await mod._guard(cast("Request", _Request()), entity_id, cast("AuthUser", object()))
 
     return run
 

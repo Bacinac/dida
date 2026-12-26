@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 import asyncpg
 from fastapi import APIRouter, Depends, Request
@@ -118,11 +119,13 @@ async def _is_last_admin(pool, user_id: int) -> bool:
     row = await pool.fetchrow("SELECT role FROM users WHERE id = $1", user_id)
     if row is None or row["role"] != "admin":
         return False
-    return await pool.fetchval("SELECT count(*) FROM users WHERE role = 'admin'") <= 1
+    return int(await pool.fetchval("SELECT count(*) FROM users WHERE role = 'admin'")) <= 1
 
 
 @router.get("/users")
-async def list_users(request: Request, _admin: AuthUser = Depends(require_admin)) -> list[dict]:
+async def list_users(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> list[dict[str, Any]]:
     rows = await request.app.state.pool.fetch(
         "SELECT u.id, u.username, u.role, u.last_login_at, u.allowed_pages, u.can_control, "
         "  COALESCE((SELECT jsonb_agg(jsonb_build_object('scope', r.scope, 'ref', r.ref) ORDER BY r.scope, r.ref) "
@@ -149,7 +152,7 @@ async def list_users(request: Request, _admin: AuthUser = Depends(require_admin)
 @router.post("/users", status_code=201)
 async def create_user(
     body: UserCreate, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     role = _norm_role(body.role)
     pw_hash = await hash_password(body.password)
     try:
@@ -238,7 +241,7 @@ async def _user_row(pool: asyncpg.Pool, user_id: int) -> asyncpg.Record:
     )
     if row is None:
         raise Refusal(404, "user.not_found")
-    return row
+    return cast("asyncpg.Record", row)
 
 
 @router.delete("/users/{user_id}/owntracks", status_code=204)
@@ -254,7 +257,7 @@ async def owntracks_revoke(
         raise Refusal(404, "user.not_found")
 
 
-async def _access_payload(pool, username: str, token: str) -> dict:
+async def _access_payload(pool, username: str, token: str) -> dict[str, Any]:
     # TWO QR codes, one job each:
     #  * setup (Android, the app) — auth/link pinned to /onboard: signs the
     #    browser in and shows ONE guided button that installs the app or opens
@@ -317,13 +320,13 @@ async def ensure_login_token(pool: asyncpg.Pool, user_id: int) -> str:
     expires = row["login_token_expires_at"]
     if not token or (expires is not None and expires <= datetime.now(UTC)):
         token = await mint_login_token(pool, user_id)
-    return token
+    return str(token)
 
 
 @router.get("/users/{user_id}/access")
 async def access_setup(
     user_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Show the current setup QR, minting one if none is live. A token past its TTL
     counts as absent, so opening this panel always yields a scannable QR."""
     pool = request.app.state.pool
@@ -337,7 +340,7 @@ async def access_setup(
 @router.post("/users/{user_id}/access")
 async def access_rotate(
     user_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     pool = request.app.state.pool
     row = await _user_row(pool, user_id)
     token = await mint_login_token(pool, user_id)

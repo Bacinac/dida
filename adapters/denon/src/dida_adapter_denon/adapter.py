@@ -21,6 +21,7 @@ import logging
 import re
 import socket
 import time
+from typing import Any
 
 from dida_core import (
     AdapterConfig,
@@ -33,6 +34,10 @@ from dida_core import (
     slug,
     ssdp_msearch,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import group, need
 from home_core.tasks import spawn
 
 from dida_adapter_denon.protocol import (
@@ -94,7 +99,7 @@ def _discover_host(iface_ip: str, timeout: float = 3.0) -> str | None:
     # Only ACT-Denon devices answer this ST, so the first reply is our AVR.
     for sender_ip, data in ssdp_msearch(iface_ip, [ACT_DENON_ST], timeout, stop_on_first=True):
         m = re.search(rb"location:\s*https?://([0-9.]+)", data, re.IGNORECASE)
-        return m.group(1).decode() if m else sender_ip
+        return group(m, 1).decode() if m else sender_ip
     return None
 
 
@@ -113,6 +118,10 @@ class Zone:
 
 
 class DenonAdapter:
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -146,7 +155,7 @@ class DenonAdapter:
         # "2" = projector, "1" = TV, "AUTO" = both. Drives an honest projector-on
         # confirm — sync on the wrong monitor must not read as "projector on".
         self._mon_out: str | None = None
-        self._proj_task: asyncio.Task | None = None
+        self._proj_task: asyncio.Task[None] | None = None
         self._proj_entity = "broadlink:projector_power"
 
     async def start(self, bus: Bus) -> None:
@@ -300,7 +309,7 @@ class DenonAdapter:
             return
         self._source_options, self._label_to_code, self._code_to_label = options, l2c, c2l
         payload = json.dumps(options)
-        for zone in (self._main, self._zone2):
+        for zone in (need(self._main, "the main zone"), need(self._zone2, "zone 2")):
             spawn(
                 self._publish(zone, "source_options", payload),
                 log=log,
@@ -365,26 +374,26 @@ class DenonAdapter:
         elif s.startswith("MV"):
             raw = parse_volume(s[2:])
             if raw is not None:
-                self._main.vol_raw = raw
-                await self._publish(self._main, "volume", vol_to_pct(raw))
-                await self._hold_volume(self._main, False, raw)
+                need(self._main, "the main zone").vol_raw = raw
+                await self._publish(need(self._main, "the main zone"), "volume", vol_to_pct(raw))
+                await self._hold_volume(need(self._main, "the main zone"), False, raw)
         elif s in ("MUON", "MUOFF"):
-            await self._publish(self._main, "mute", s == "MUON")
+            await self._publish(need(self._main, "the main zone"), "mute", s == "MUON")
         elif s.startswith("SI"):
-            await self._publish(self._main, "source", self._label_of(s[2:]))
+            await self._publish(need(self._main, "the main zone"), "source", self._label_of(s[2:]))
 
     async def _on_zone2(self, rest: str) -> None:
         if rest in ("ON", "OFF"):
             self._z2_on = rest == "ON"
             await self._emit_zone2_power()
         elif rest.startswith("MU"):
-            await self._publish(self._zone2, "mute", rest == "MUON")
+            await self._publish(need(self._zone2, "zone 2"), "mute", rest == "MUON")
         elif rest[:1].isdigit():
             raw = parse_volume(rest)
             if raw is not None:
-                self._zone2.vol_raw = raw
-                await self._publish(self._zone2, "volume", vol_to_pct(raw))
-                await self._hold_volume(self._zone2, True, raw)
+                need(self._zone2, "zone 2").vol_raw = raw
+                await self._publish(need(self._zone2, "zone 2"), "volume", vol_to_pct(raw))
+                await self._hold_volume(need(self._zone2, "zone 2"), True, raw)
         elif rest.startswith(
             ("SLP", "PS", "HPF", "QUICK", "CS", "CV", "FAVORITE", "SOUND", "STBY")
         ):
@@ -392,7 +401,7 @@ class DenonAdapter:
             #         tone frames Z2PSBAS/Z2PSTRE aren't mis-parsed as a source; STBY =
             #         auto-standby, also NOT a source. No real Zone2 source code starts "PS".
         else:
-            await self._publish(self._zone2, "source", self._label_of(rest))
+            await self._publish(need(self._zone2, "zone 2"), "source", self._label_of(rest))
 
     @staticmethod
     def _table_entry(table: dict[str, str], rest: str) -> None:
@@ -408,16 +417,18 @@ class DenonAdapter:
 
     async def _emit_main_power(self) -> None:
         on = self._pw_on and self._zm_on
-        self._requery_mute_on_wake(self._main, on, "MU?")
-        await self._publish(self._main, "on_off", on)
+        self._requery_mute_on_wake(need(self._main, "the main zone"), on, "MU?")
+        await self._publish(need(self._main, "the main zone"), "on_off", on)
 
     async def _emit_zone2_power(self) -> None:
         on = self._pw_on and self._z2_on
-        self._requery_mute_on_wake(self._zone2, on, "Z2MU?")
-        await self._publish(self._zone2, "on_off", on)
+        self._requery_mute_on_wake(need(self._zone2, "zone 2"), on, "Z2MU?")
+        await self._publish(need(self._zone2, "zone 2"), "on_off", on)
         # Zone 2 (patio) is audio-only — its power stands in for "audio playing" so the
         # floor plan can flag the patio, mirroring the main zone's video flag.
-        await self._publish(self._zone2, "media_transport", "playing" if on else "stopped")
+        await self._publish(
+            need(self._zone2, "zone 2"), "media_transport", "playing" if on else "stopped"
+        )
 
     def _requery_mute_on_wake(self, zone: Zone, on: bool, query: str) -> None:
         if on and zone.last.get("on_off") is False:
@@ -453,7 +464,7 @@ class DenonAdapter:
         await asyncio.sleep(MUTE_REQUERY_SECONDS)
         await self._send(query)
 
-    async def _publish(self, zone: Zone, capability: str, value: object) -> None:
+    async def _publish(self, zone: Zone, capability: str, value: Value) -> None:
         if zone.last.get(capability) == value:
             return
         zone.last[capability] = value
@@ -462,7 +473,7 @@ class DenonAdapter:
             StateUpdate(
                 entity_id=zone.entity_id,
                 capability=capability,
-                value=value,  # type: ignore[arg-type]
+                value=value,
                 adapter=NAMESPACE,
                 ts_ns=time.time_ns(),
                 unit=_UNITS.get(capability),
@@ -485,7 +496,7 @@ class DenonAdapter:
         except Exception as exc:
             raise CommandRejected(f"device refused: {exc}") from exc
 
-    async def _volume(self, zone: Zone, z2: bool, cmd: str, args: dict) -> None:
+    async def _volume(self, zone: Zone, z2: bool, cmd: str, args: dict[str, Any]) -> None:
         zone.want_raw = None
         if cmd == "set_volume":
             raw = pct_to_raw(int(args.get("value", 0)), self._mv_max)
@@ -498,7 +509,9 @@ class DenonAdapter:
             up = cmd == "volume_up"
             await self._send(("Z2UP" if up else "Z2DOWN") if z2 else ("MVUP" if up else "MVDOWN"))
 
-    async def _dispatch(self, zone: Zone, z2: bool, cap: str, cmd: str, args: dict) -> None:
+    async def _dispatch(
+        self, zone: Zone, z2: bool, cap: str, cmd: str, args: dict[str, Any]
+    ) -> None:
         if cap == "on_off":
             on = {"turn_on": True, "turn_off": False}.get(cmd, not bool(zone.last.get("on_off")))
             if on and not zone.last.get("on_off"):

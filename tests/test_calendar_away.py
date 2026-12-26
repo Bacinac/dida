@@ -7,12 +7,14 @@ all-day series, EXDATE, a moved occurrence, a cancelled one).
 
 import asyncio
 from datetime import datetime
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 from zoneinfo import ZoneInfo
 
 from dida_adapter_calendar import adapter as runtime
 from dida_adapter_calendar.away import away_now
 from dida_core.dav import DavError
+from doubles import fake
 
 TZ = ZoneInfo("Europe/Zagreb")
 
@@ -115,7 +117,7 @@ def _adapter(events, read=None):
     return a
 
 
-async def _published(a) -> dict:
+async def _published(a) -> dict[tuple[str, str], Any]:
     await asyncio.sleep(0)
     return {
         (u.entity_id, u.capability): u.value
@@ -131,8 +133,8 @@ async def test_the_adapter_publishes_away_and_who_from_the_calendar():
         ("calendar:away", "binary"): True,
         ("calendar:away", "text"): "Split",
     }
-    a.status.ok.assert_called_with("0 schedules, away from Ponistra")
-    a._bus.publish_entity.assert_awaited()
+    fake(a.status, Mock).ok.assert_called_with("0 schedules, away from Ponistra")
+    fake(a._bus, AsyncMock).publish_entity.assert_awaited()
 
 
 async def test_a_failed_read_keeps_the_last_good_calendar_and_turns_the_badge_red():
@@ -143,14 +145,14 @@ async def test_a_failed_read_keeps_the_last_good_calendar_and_turns_the_badge_re
     a._away_tried -= runtime.AWAY_REFRESH
     await a._evaluate()
     assert a._away_events, "the last good read is kept"
-    a.status.error.assert_called_with("away calendar: the server refused the sign-in")
+    fake(a.status, Mock).error.assert_called_with("away calendar: the server refused the sign-in")
     await a._evaluate()
     assert a._read_away.await_count == 1, "a refused sign-in is not retried every pass"
 
 
 async def test_no_away_calendar_means_no_away_entity():
     a = _adapter([])
-    a._cfg.get = lambda key, default="": default
+    fake(a._cfg, Mock).get = lambda key, default="": default
     await a._evaluate()
     assert await _published(a) == {}
-    a._read_away.assert_not_awaited()
+    fake(a._read_away, AsyncMock).assert_not_awaited()

@@ -17,6 +17,7 @@ import logging
 import time
 from collections import deque
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 from dida_core import (
@@ -28,6 +29,7 @@ from dida_core import (
 )
 from dida_core.capabilities import Value
 from dida_core.history_access import HistoryBusyError, HistoryRecoveryRequiredError, history_access
+from dida_core.need import need
 
 log = logging.getLogger("dida.engine.history")
 
@@ -81,8 +83,8 @@ class HistoryWriter:
         self._client = None
         # deque, not list: at cap during a CH outage every enqueue drops the
         # oldest row — list.pop(0) is O(n) on a 50k buffer, popleft() is O(1).
-        self._buf: deque[tuple] = deque()
-        self._pending: tuple[tuple, ...] = ()
+        self._buf: deque[tuple[Any, ...]] = deque()
+        self._pending: tuple[tuple[Any, ...], ...] = ()
         self._pending_token: str | None = None
         self._flush_lock = asyncio.Lock()
         self._dropped = 0
@@ -92,7 +94,7 @@ class HistoryWriter:
         self._day_tz: str | None = None
         self._next_day_tz_check = 0.0
 
-    def stats(self) -> dict:
+    def stats(self) -> dict[str, Any]:
         """Live buffer health for the observability surface (never blocks)."""
         return {
             "buffered": len(self._buf) + len(self._pending),
@@ -210,7 +212,13 @@ class HistoryWriter:
         self._buf.append((ts, entity_id, capability, adapter, value_num, value_str))
 
     async def insert_command(
-        self, entity_id: str, capability: str, command: str, source: str, args: dict, ts_ns: int
+        self,
+        entity_id: str,
+        capability: str,
+        command: str,
+        source: str,
+        args: dict[str, Any],
+        ts_ns: int,
     ) -> None:
         """Write ONE command audit row SYNCHRONOUSLY, raising on failure.
 
@@ -235,7 +243,9 @@ class HistoryWriter:
             if not await self._ensure(connection):
                 raise RuntimeError("clickhouse unavailable — command audit will redeliver")
             try:
-                await self._client.insert("command_history", [row], column_names=CMD_COLUMNS)
+                await need(self._client, "the client").insert(
+                    "command_history", [row], column_names=CMD_COLUMNS
+                )
             except Exception:
                 await self._close_client()
                 raise
@@ -270,7 +280,7 @@ class HistoryWriter:
 
     async def _flush_pending(self) -> bool:
         try:
-            await self._client.insert(
+            await need(self._client, "the client").insert(
                 "state_history",
                 self._pending,
                 column_names=COLUMNS,

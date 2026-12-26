@@ -3,9 +3,14 @@ environment seeds them once and is never consulted again."""
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, cast
+
 import pytest
 from dida_core import host_setting, seed_app_setting, set_app_setting
 from dida_core.db import _setting_cache
+
+if TYPE_CHECKING:
+    from asyncpg import Pool
 
 
 class FakeDB:
@@ -13,7 +18,7 @@ class FakeDB:
 
     def __init__(self, value: str | None = None) -> None:
         self.value = value
-        self.executed: list[tuple] = []
+        self.executed: list[tuple[Any, ...]] = []
 
     async def fetchval(self, _sql: str, *args):
         return self.value
@@ -94,7 +99,7 @@ async def test_a_write_invalidates_the_cached_read():
     assert await host_setting(db, "app_url") == "first"
     db.value = "second"
     assert await host_setting(db, "app_url") == "first", "the TTL is what keeps reads off the DB"
-    await set_app_setting(db, "app_url", "second")
+    await set_app_setting(cast("Pool", db), "app_url", "second")
     assert await host_setting(db, "app_url") == "second"
 
 

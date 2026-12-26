@@ -6,6 +6,7 @@ levels also drive the green→red volume tint in the media UI."""
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from dida_core import set_app_setting
 from fastapi import APIRouter, Depends, Request
@@ -37,7 +38,7 @@ class PresetsBody(BaseModel):
     presets: list[Preset] = Field(..., max_length=8)
 
 
-async def _load(pool) -> list[dict]:
+async def _load(pool) -> list[dict[str, Any]]:
     raw = await get_setting(pool, _KEY)
     if not raw:
         return _DEFAULT
@@ -49,14 +50,16 @@ async def _load(pool) -> list[dict]:
 
 
 @router.get("/media/volume-presets")
-async def list_presets(request: Request, _user: AuthUser = Depends(current_user)) -> list[dict]:
+async def list_presets(
+    request: Request, _user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     return await _load(request.app.state.pool)
 
 
 @router.put("/media/volume-presets")
 async def set_presets(
     body: PresetsBody, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     if not body.presets:
         raise Refusal(400, "volume.preset_required")
     # Store ascending by level so the buttons read low→high (green→red) left→right.

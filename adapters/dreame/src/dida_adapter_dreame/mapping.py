@@ -8,10 +8,13 @@ L40s Pro Ultra family). Pure functions — unit-testable without an account.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
+
+from dida_core.capabilities import Value
 
 # The properties one status poll reads. `did` is a local label here; the cloud
 # call rewrites it to the device id before sending.
-PROPS: list[dict] = [
+PROPS: list[dict[str, Any]] = [
     {"did": "state", "siid": 2, "piid": 1},
     {"did": "error_code", "siid": 2, "piid": 2},
     {"did": "battery_level", "siid": 3, "piid": 1},
@@ -206,7 +209,7 @@ def suction_id(option: str) -> int | None:
     return _SUCTION_BY_NAME.get(option)
 
 
-def status_caps(results: list[dict]) -> tuple[dict[str, object], str | None]:
+def status_caps(results: list[dict[str, Any]]) -> tuple[dict[str, Value], str | None]:
     """MIoT get_properties result → ({capability: value}, fault description).
 
     Only readings the device actually answered (code == 0) are mapped — a poll
@@ -217,7 +220,7 @@ def status_caps(results: list[dict]) -> tuple[dict[str, object], str | None]:
         if r.get("code") == 0 and "value" in r:
             read[r.get("did", "")] = r["value"]
 
-    caps: dict[str, object] = {}
+    caps: dict[str, Value] = {}
     state_id = read.get("state")
     if isinstance(state_id, int):
         caps["vacuum"] = _STATE.get(state_id, "idle")
@@ -345,7 +348,7 @@ EXTRAS: tuple[Extra, ...] = (
     ),
 )
 
-EXTRA_PROPS: list[dict] = [{"did": e.key, "siid": e.siid, "piid": e.piid} for e in EXTRAS]
+EXTRA_PROPS: list[dict[str, Any]] = [{"did": e.key, "siid": e.siid, "piid": e.piid} for e in EXTRAS]
 _BY_KEY: dict[str, Extra] = {e.key: e for e in EXTRAS}
 
 
@@ -359,7 +362,7 @@ def extra_options(extra: Extra) -> list[str]:
     return seen
 
 
-def extra_value(extra: Extra, raw: object) -> object | None:
+def extra_value(extra: Extra, raw: object) -> str | float | None:
     # A vocabulary decides the value whatever it is published as: `station` reads the
     # same raw numbers as an enum but is READ-ONLY, so it goes out as text — an enum
     # would render a picker whose choices nothing could honour.
@@ -370,10 +373,10 @@ def extra_value(extra: Extra, raw: object) -> object | None:
     return None
 
 
-def extra_caps(results: list[dict]) -> dict[str, object]:
+def extra_caps(results: list[dict[str, Any]]) -> dict[str, Value]:
     """Poll result → {entity suffix: value}, skipping anything the robot did not
     answer or whose raw value is outside the vocabulary we know."""
-    out: dict[str, object] = {}
+    out: dict[str, Value] = {}
     for r in results:
         extra = _BY_KEY.get(r.get("did", ""))
         if extra is None or r.get("code") != 0 or "value" not in r:

@@ -19,9 +19,14 @@ Run in an image with numpy+opencv (planvision or api):
       --entrypoint sh dida/planvision:latest -c "python -m pytest tests/test_planvision.py"
 """
 
+from typing import TYPE_CHECKING
+
 import cv2
 import numpy as np
 from dida_planvision.pipeline import extract_borders, rooms_from_borders
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 W = H = 500  # canvas
 MARGIN = 60  # wall outline inset
@@ -37,7 +42,7 @@ def _frame_raster(divider: bool = False) -> np.ndarray:
     return img
 
 
-def _valid_rect(r) -> bool:
+def _valid_rect(r: Sequence[float]) -> bool:
     x, y, w, h = r
     return len(r) == 4 and 0 <= x <= 100 and 0 <= y <= 100 and 0 < w <= 100 and 0 < h <= 100
 
@@ -68,7 +73,7 @@ def test_one_enclosed_room_from_extracted_borders():
 
 def test_hand_authored_border_frame_gives_one_room():
     # Phase-2-only path: rooms straight from a border set, no bitmap at all.
-    frame = [[10, 10, 80, 2], [10, 88, 80, 2], [10, 10, 2, 80], [88, 10, 2, 80]]
+    frame: list[list[float]] = [[10, 10, 80, 2], [10, 88, 80, 2], [10, 10, 2, 80], [88, 10, 2, 80]]
     rooms = rooms_from_borders(frame, W, H)
     assert len(rooms) == 1, f"the frame encloses one room, got {len(rooms)}"
     assert _in_pct(rooms[0])

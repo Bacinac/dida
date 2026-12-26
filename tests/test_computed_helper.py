@@ -7,7 +7,14 @@ eval_condition instead of a hand-rolled rule language, so `compute()` is just "f
 branch whose conditions hold, else default".
 """
 
+from typing import TYPE_CHECKING, Any, cast
+
 from dida_automation.__main__ import Helper
+
+if TYPE_CHECKING:
+    from asyncpg import Pool
+    from dida_automation.sandbox import StarlarkPool
+    from dida_core.bus import Bus
 
 
 def _h(definition, capability="text"):
@@ -142,7 +149,7 @@ async def test_a_slower_older_evaluation_cannot_overwrite_a_newer_value():
     eng._published = {}
     eng._last = {}
     eng._unreachable = frozenset()
-    published: list = []
+    published: list[Any] = []
 
     class FakeBus:
         async def publish_state(self, upd):
@@ -152,7 +159,7 @@ async def test_a_slower_older_evaluation_cannot_overwrite_a_newer_value():
         async def execute(self, *_a, **_k):
             return None
 
-    eng._bus, eng._pool = FakeBus(), FakePool()
+    eng._bus, eng._pool = cast("Bus", FakeBus()), cast("Pool", FakePool())
 
     gate = asyncio.Event()
 
@@ -169,7 +176,7 @@ async def test_a_slower_older_evaluation_cannot_overwrite_a_newer_value():
                 return "OLD"
             return "NEW"
 
-    eng._starlark = FakeStarlark()
+    eng._starlark = cast("StarlarkPool", FakeStarlark())
     helper = _h({"script": 'value = state("x","y")'})
     helper.bad_ref = None
 
@@ -193,13 +200,13 @@ async def test_a_helper_that_watches_nothing_is_refused_loudly():
     engine._published = {}
     engine._last = {}
     engine._unreachable = frozenset()
-    errors: list[tuple] = []
+    errors: list[tuple[Any, ...]] = []
 
     class _Pool:
         async def execute(self, _sql, *args):
             errors.append(args)
 
-    engine._pool = _Pool()
+    engine._pool = cast("Pool", _Pool())
     looped = _h(
         {
             "script": 'need = False\nfor eid in ["a:x", "b:y"]:\n    if state(eid, "motion"):\n'

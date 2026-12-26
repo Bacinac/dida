@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import pathlib
 import re
+from typing import Any
 
 import pytest
 from dida_core import STARLARK_ENTITY_FUNCS, entity_references, starlark_calls, starlark_references
@@ -163,7 +164,7 @@ class _StubPool:
     the column names — a stub that answers a shape the code never requested tests
     the stub."""
 
-    def __init__(self, tables: dict[str, list[dict]]) -> None:
+    def __init__(self, tables: dict[str, list[dict[str, Any]]]) -> None:
         self._tables = tables
 
     async def fetch(self, sql: str, *args):

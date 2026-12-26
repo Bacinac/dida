@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import re
 
+from dida_core.capabilities import Value
+
 NAMESPACE = "dlna"
 
 # NATS subjects (dida.state.<entity_id>) can't contain spaces/dots/wildcards.
 _SLUG = re.compile(r"[^a-z0-9_-]+")
 
 
-def entity_id(friendly_name: str) -> str:
+def entity_id(friendly_name: str | None) -> str:
     """Stable, subject-safe entity_id from a renderer's friendly name."""
     slug = _SLUG.sub("_", (friendly_name or "").strip().lower()).strip("_") or "renderer"
     return f"{NAMESPACE}:{slug}"
@@ -54,14 +56,14 @@ def _clean(text: object) -> str | None:
     return s
 
 
-def read_renderer(dmr) -> dict[str, object]:
+def read_renderer(dmr) -> dict[str, Value]:
     """Snapshot a DmrDevice into {capability: value} for the canonical caps.
 
     Only includes a capability when the renderer actually reports it, so we
     never publish a phantom value. Volume is rescaled 0..1 → 0..100; durations
     are whole seconds.
     """
-    out: dict[str, object] = {
+    out: dict[str, Value] = {
         "media_transport": normalise_transport(getattr(dmr, "transport_state", None))
     }
 

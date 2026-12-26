@@ -19,6 +19,7 @@ import base64
 import json
 import re
 import secrets
+from typing import Any
 
 _API = "https://api.cloudflare.com/client/v4"
 _NAME_RE = re.compile(r"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
@@ -53,7 +54,7 @@ class CfError(RuntimeError):
     pass
 
 
-def _result(payload: dict, what: str) -> dict | list:
+def _result(payload: dict[str, Any], what: str) -> Any:
     if not payload.get("success"):
         errs = (
             "; ".join(str(e.get("message", e)) for e in payload.get("errors", []))
@@ -85,14 +86,14 @@ class CfApi:
             raise CfError(
                 "the token can see no account — scope it Account → Cloudflare Tunnel:Edit"
             )
-        return accounts[0]["id"]
+        return str(accounts[0]["id"])
 
     async def create_tunnel(self, account_id: str, name: str, secret: str) -> str:
         r = await self._client.post(
             f"/accounts/{account_id}/cfd_tunnel",
             json={"name": name, "tunnel_secret": secret, "config_src": "local"},
         )
-        return _result(r.json(), "create tunnel")["id"]
+        return str(_result(r.json(), "create tunnel")["id"])
 
     async def zone_id(self, zone: str) -> str:
         r = await self._client.get("/zones", params={"name": zone})
@@ -101,7 +102,7 @@ class CfApi:
             raise CfError(
                 f"zone {zone!r} is not on this account — scope the token Zone → DNS:Edit for it"
             )
-        return zones[0]["id"]
+        return str(zones[0]["id"])
 
     async def ensure_dns(self, zone_id: str, hostname: str, tunnel_id: str) -> None:
         """Upsert the proxied CNAME a tunnel route needs. Idempotent: an existing

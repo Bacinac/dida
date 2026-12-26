@@ -10,6 +10,7 @@ import re
 import signal
 import time
 from dataclasses import dataclass
+from typing import Any
 
 import asyncpg
 import msgspec
@@ -35,6 +36,8 @@ from dida_core import (
     validate_definition,
     validate_state,
 )
+from dida_core.automations import Snapshot
+from dida_core.capabilities import Value
 from dida_core.liveness import serve_liveness
 from home_core.health import HealthMarker
 from home_core.tasks import spawn
@@ -177,7 +180,9 @@ class Helper:
         "script",
     )
 
-    def __init__(self, entity_id: str, name: str, capability: str, definition: dict) -> None:
+    def __init__(
+        self, entity_id: str, name: str, capability: str, definition: dict[str, Any]
+    ) -> None:
         self.entity_id = entity_id
         self.name = name
         self.capability = capability
@@ -198,7 +203,7 @@ class Helper:
         # DB-inserted definition; the API blocks it on write).
         self.bad_ref = next((e for e, _ in self.inputs if e.split(":", 1)[0] in _COMPUTED_NS), None)
 
-    def compute(self, snapshot: dict) -> object:
+    def compute(self, snapshot: Snapshot) -> object:
         """The helper's value for this state snapshot: the advanced script's result,
         or the first branch whose conditions all hold, else the default. PURE."""
         for conds, value in self.branches:
@@ -222,13 +227,13 @@ class AutomationEngine:
         # Pending `for_seconds` hold timers, keyed by (rule id, trigger index) —
         # a rule may have several held triggers, each with its own timer. A
         # qualifying report (re)starts the timer; the value moving away cancels it.
-        self._pending: dict[tuple[int, int], asyncio.Task] = {}
+        self._pending: dict[tuple[int, int], asyncio.Task[None]] = {}
         # Last seen value per (entity_id, capability), a mirror of current_state
         # maintained from the event firehose. Triggers fire on TRANSITIONS, not on
         # every report: without this, an adapter re-publishing an unchanged value
         # (z2m battery checkin, esphome reconnect re-announce, astro restart) would
         # re-fire `to=` rules and restart every hold timer. Seeded at boot.
-        self._last: dict[tuple[str, str], object] = {}
+        self._last: dict[tuple[str, str], Value] = {}
         # Last value we PUBLISHED for each computed helper, kept separate from
         # self._last. It dedups the bus (don't re-emit an unchanged helper on every
         # input tick) WITHOUT pre-empting transition detection: self._last must be
@@ -264,7 +269,7 @@ class AutomationEngine:
         self._manual = ManualOverrides(bus, pool)
         self._house = HouseButtons(bus, pool, self._manual.note_command)
 
-    def _snapshot(self) -> dict[tuple[str, str], object]:
+    def _snapshot(self) -> dict[tuple[str, str], Value]:
         if not self._unreachable:
             return dict(self._last)
         return {k: v for k, v in self._last.items() if k[0] not in self._unreachable}
@@ -645,7 +650,8 @@ class AutomationEngine:
         # A transition = the value differs from what we last saw. Computed ONCE
         # per event, before any per-rule work, so rules sharing a trigger all see
         # the same answer; self._last is updated only after the loop.
-        prev = self._last.get(key, _MISSING)
+        before = self._last.get(key)
+        prev = _MISSING if before is None else before
         changed = prev is _MISSING or prev != update.value
         # BUTTON is a MOMENTARY event (a remote keypress), not a settled state.
         # zigbee2mqtt publishes `action` only on an actual press — never re-sent on
@@ -672,7 +678,6 @@ class AutomationEngine:
             for tidx, trig in enumerate(rule.defn.triggers):
                 if trig.entity_id != update.entity_id or trig.capability != update.capability:
                     continue
-                before = None if prev is _MISSING else prev
                 if trig.for_seconds:
                     # Held trigger: (re)start on a fresh transition, cancel when it
                     # moves away (stale may cancel too — safe side), never fire now.
@@ -975,15 +980,8 @@ class AutomationEngine:
         self._firing.add(rule.id)
         try:
             if rule.ast is not None:
-                synthetic = StateUpdate(
-                    entity_id="",
-                    capability="",
-                    value=None,
-                    adapter="manual",
-                    ts_ns=time.time_ns(),
-                )
                 ran = await asyncio.wait_for(
-                    self._run_starlark(rule, None, synthetic, by_hand=True), timeout=timeout
+                    self._run_starlark(rule, None, None, by_hand=True), timeout=timeout
                 )
             else:
                 ran = await asyncio.wait_for(self._run_actions(rule, by_hand=True), timeout=timeout)
@@ -1011,7 +1009,7 @@ class AutomationEngine:
             self._release(rule)
 
     async def _run_starlark(
-        self, rule: Rule, trig, update: StateUpdate, *, by_hand: bool = False
+        self, rule: Rule, trig, update: StateUpdate | None, *, by_hand: bool = False
     ) -> bool:
         # Snapshot current state so the hermetic script can read it via state().
         # Use the in-memory last-value cache — a faithful mirror of current_state
@@ -1020,9 +1018,9 @@ class AutomationEngine:
         # first) — instead of a per-fire full-table SELECT on the hot firing path.
         snapshot = self._snapshot()
         event = {
-            "entity_id": update.entity_id,
-            "capability": update.capability,
-            "value": update.value,
+            "entity_id": update.entity_id if update else "",
+            "capability": update.capability if update else "",
+            "value": update.value if update else None,
             # Which trigger fired — lets a multi-trigger script branch (ON/OFF in
             # one rule). Empty for a manual run or a trigger with no id set.
             "trigger_id": trig.id if trig is not None else "",
@@ -1228,7 +1226,9 @@ class AutomationEngine:
 _PROBE_VALUES = (True, False, 0, 1)
 
 
-async def _dry_run(engine: AutomationEngine, script: str, trig: dict) -> tuple[list, dict | None]:
+async def _dry_run(
+    engine: AutomationEngine, script: str, trig: dict[str, Any]
+) -> tuple[list[Any], dict[str, Any] | None]:
     """Every command the script would emit across the probe values, or the error."""
     rows = await engine._pool.fetch("SELECT entity_id, capability, value FROM current_state")
     snapshot = {
@@ -1241,7 +1241,7 @@ async def _dry_run(engine: AutomationEngine, script: str, trig: dict) -> tuple[l
     # bool-only probe would skip them and miss a bad command. Tolerate per-value
     # type errors (an int fed to a string-script); only a script that errors on
     # EVERY input is genuinely broken.
-    emitted: list = []
+    emitted: list[Any] = []
     run_errs: list[str] = []
     # `trigger_id` must be present in the probe event: the live runtime always
     # injects it, and the multi-trigger branching pattern (`event["trigger_id"]`)
@@ -1272,7 +1272,7 @@ async def _dry_run(engine: AutomationEngine, script: str, trig: dict) -> tuple[l
     return list(unique.values()), None
 
 
-async def _invalid_commands(engine: AutomationEngine, emitted: list) -> list[str]:
+async def _invalid_commands(engine: AutomationEngine, emitted: list[Any]) -> list[str]:
     """The entity must exist AND expose the capability, then the command/args must
     be legal for it — so a typo'd entity_id (the #1 Starlark mistake) is caught,
     not just a bad command."""
@@ -1304,7 +1304,7 @@ _CHECK_FAILURES = {
 }
 
 
-def _failed(reason: str, details: list[str] | None = None) -> dict:
+def _failed(reason: str, details: list[str] | None = None) -> dict[str, Any]:
     details = details or []
     return {
         "ok": False,
@@ -1314,7 +1314,7 @@ def _failed(reason: str, details: list[str] | None = None) -> dict:
     }
 
 
-async def _check_script(engine: AutomationEngine, data: bytes) -> dict:
+async def _check_script(engine: AutomationEngine, data: bytes) -> dict[str, Any]:
     """Compile + dry-run a Starlark script and return the verdict — the editor's
     "Check" button and AI-Starlark drafting call this. run() COLLECTS the commands
     the script would emit without publishing them, so no device is driven; each is

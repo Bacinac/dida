@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 import pytest
@@ -35,7 +36,7 @@ SEEDED = {
 }
 
 
-def _login(role: str) -> dict:
+def _login(role: str) -> dict[str, Any]:
     return {
         "host": os.environ["POSTGRES_HOST"],
         "port": int(os.environ.get("POSTGRES_PORT", "5432")),

@@ -24,11 +24,15 @@ import json
 import os
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from dida_core import Bus
 from dida_core.broker import Broker
+
+if TYPE_CHECKING:
+    from aiohomekit.controller.ip.pairing import IpPairing
 
 # Accessory identity (same for every controller); only the iOSDevice* differ.
 _ACCESSORY_KEYS = (
@@ -70,7 +74,7 @@ async def main() -> None:
     await asyncio.sleep(3)  # let the mDNS cache populate so the accessory resolves
     try:
         for alias, src_data in src.items():
-            pairing = controller.load_pairing(f"_src_{alias}", dict(src_data))
+            pairing = cast("IpPairing", controller.load_pairing(f"_src_{alias}", dict(src_data)))
             ltsk_hex, ltpk_hex = _gen_keypair()
             dida_id = str(uuid.uuid4())
             await pairing.add_pairing(dida_id, ltpk_hex, "User")

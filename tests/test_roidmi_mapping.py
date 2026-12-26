@@ -18,10 +18,16 @@ import struct
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_adapter_roidmi.mapping import FAN_OPTIONS, fan_id, status_caps
 from dida_adapter_roidmi.miio import MiioClient, MiioError
+from dida_core.need import need
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 
 def _r(did, value, code=0):
@@ -66,7 +72,7 @@ def test_status_caps_fault_only_in_error_state():
     caps, fault = status_caps([_r("state", 7), _r("error_code", 13)])
     assert caps["vacuum"] == "error" and fault == "dustbin full"
     _, fault = status_caps([_r("state", 7), _r("error_code", 999)])
-    assert "999" in fault, "an uncatalogued code still names itself"
+    assert "999" in need(fault, "the fault"), "an uncatalogued code still names itself"
     _, fault = status_caps([_r("state", 6), _r("error_code", 13)])
     assert fault is None, "a stale error code without the error state is not a fault"
 
@@ -238,7 +244,7 @@ def test_a_lost_action_reply_is_not_retried(monkeypatch):
 
 class _ReachBus:
     def __init__(self) -> None:
-        self.reach: list = []
+        self.reach: list[Any] = []
 
     async def publish_reachability(self, event) -> None:
         self.reach.append(event)
@@ -258,7 +264,7 @@ async def test_reachability_follows_the_poll_and_is_edge_triggered():
     from dida_adapter_roidmi.adapter import RoidmiAdapter
 
     a = RoidmiAdapter()
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     a._key = ("192.168.20.23", "token")
     await a._publish_reach(False, "no reply")
     await a._publish_reach(False, "still")
@@ -270,7 +276,7 @@ async def test_reachability_without_a_host_publishes_nothing():
     from dida_adapter_roidmi.adapter import RoidmiAdapter
 
     a = RoidmiAdapter()
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     a._key = None
     await a._publish_reach(False, "x")
-    assert a._bus.reach == []
+    assert fake(a._bus, _ReachBus).reach == []

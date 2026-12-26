@@ -199,6 +199,18 @@ $RUN dida/base:latest -c "uv lock --check --offline --directory /w \
   && /tmp/tools/bin/ruff check --no-cache --quiet --select F811 --config 'lint.dummy-variable-rgx = \"^_+\$\"' ." \
   || { echo "FAILED: uv.lock is stale (run uv lock), ruff found an error or a file is not formatted (ruff format)" >&2; exit 1; }
 
+# Types, over the whole Python tree, tests and scripts included: ty at the version
+# the lock pins, against an environment that holds every workspace package and what
+# the tests import, so a name is checked against the library the images run. Every
+# rule is an error ([tool.ty] in the root pyproject), and a rule is off only there,
+# with its reason beside it.
+echo "== ty check =="
+$RUN dida/base:latest -c "export UV_PROJECT_ENVIRONMENT=/tmp/types \
+  && uv sync -q --frozen --all-packages --group lint --directory /w \
+  && env -u UV_CONSTRAINT -u UV_OVERRIDE uv pip install -q --python /tmp/types/bin/python $PYDEPS \
+  && /tmp/types/bin/ty check --python /tmp/types --no-progress --output-format concise" \
+  || { echo "FAILED: ty found a type error" >&2; exit 1; }
+
 echo "== core + capability + auth + permissions + energy + history + retention (api image) =="
 $RUN dida/api:latest -c "$INSTALL; export PYTHONPATH=$PP_API:/w/services/runner/src:/w/adapters/astro/src:/w/adapters/solar/src:/w/adapters/iammeter/src:/w/adapters/peer/src:/w/adapters/landroid/src:/w/adapters/virtual/src:/w/services/planvision/src COVERAGE_FILE=/w/$COVN/.coverage.api; \
   python -m pytest -q --no-header --cov=dida_core --cov=home_core --cov=dida_api \

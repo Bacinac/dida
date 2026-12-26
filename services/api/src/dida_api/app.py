@@ -7,7 +7,7 @@ import os
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from anthropic import APIError
@@ -270,7 +270,7 @@ app.add_middleware(
 
 
 @app.get("/healthz")
-async def healthz() -> dict:
+async def healthz() -> dict[str, Any]:
     # Unauthenticated on purpose — container healthcheck + tunnel origin probe.
     # `ok` stays true on a half takeover: it says the api answers, and Caddy keeps
     # the emergency install as the house's upstream only while it does.
@@ -292,7 +292,7 @@ _REVISION_FILE = os.environ.get("DIDA_REVISION_FILE", "/app/revision.json")
 
 
 @app.get("/version")
-def version() -> dict:
+def version() -> dict[str, Any]:
     # Unauthenticated (like /healthz). Single source: revision.json, stamped from
     # git by the push hook (scripts/gen-revision.sh) and bind-mounted read-only.
     # Read per request so a push refreshes it without restarting the API.
@@ -462,7 +462,7 @@ async def auth_link(
 
 
 @app.get("/me/owntracks")
-async def my_owntracks(user: AuthUser = Depends(current_user)) -> dict:
+async def my_owntracks(user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     """Self-service OwnTracks location config for the signed-in user. The
     onboarding page turns `inline_url` into a one-tap `owntracks:///config` import,
     so a family member sets up location sharing from their own phone without an
@@ -570,7 +570,9 @@ class PresenceReportIn(BaseModel):
 
 
 @app.post("/presence/report")
-async def presence_report(body: PresenceReportIn, user: AuthUser = Depends(current_user)) -> dict:
+async def presence_report(
+    body: PresenceReportIn, user: AuthUser = Depends(current_user)
+) -> dict[str, Any]:
     """A logged-in DIDA app reports this device's position. Identity is the
     session user — the shared publisher (`dida_api.presence`, also behind the
     OwnTracks HTTP receiver) resolves the zone and publishes onto the bus, so
@@ -590,7 +592,7 @@ async def presence_report(body: PresenceReportIn, user: AuthUser = Depends(curre
 
 
 @app.get("/presence/last-locations")
-async def presence_last_locations(user: AuthUser = Depends(current_user)) -> dict:
+async def presence_last_locations(user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     """Per presence entity, the last GPS-geolocated zone (Island House, Coast
     House, Home-via-GPS …) and when. Lets the UI show "Island House · 09:28" once
     the live signal lapses instead of a bare 'away'.
@@ -626,7 +628,7 @@ class PresenceHiddenIn(BaseModel):
 
 
 @app.get("/presence/hidden")
-async def presence_hidden_get(user: AuthUser = Depends(current_user)) -> dict:
+async def presence_hidden_get(user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     """Which presence people the household curated OUT of the presence panel — a
     GLOBAL display choice (distinct from the per-user view boundary in
     visibility.py). Everyone reads the same set; only an admin edits it (below).
@@ -643,11 +645,11 @@ async def presence_hidden_get(user: AuthUser = Depends(current_user)) -> dict:
 @app.put("/presence/hidden")
 async def presence_hidden_put(
     body: PresenceHiddenIn, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Set the hidden-from-presence list. Only `presence:*` entity_ids are stored —
     the panel is presence-scoped, so a stray id can't smuggle in a non-presence
     entity."""
-    hidden = sorted({e for e in body.hidden if isinstance(e, str) and e.startswith("presence:")})
+    hidden = sorted({e for e in body.hidden if e.startswith("presence:")})
     await set_app_setting(app.state.pool, "presence_hidden", json.dumps(hidden))
     return {"hidden": hidden}
 
@@ -656,7 +658,7 @@ async def presence_hidden_put(
 
 
 @app.get("/state")
-async def state(user: AuthUser = Depends(current_user)) -> list[dict]:
+async def state(user: AuthUser = Depends(current_user)) -> list[dict[str, Any]]:
     rows = await app.state.pool.fetch(
         "SELECT entity_id, capability, value, unit, updated_at "
         "FROM current_state ORDER BY entity_id, capability"
@@ -679,7 +681,7 @@ class CommandIn(BaseModel):
 
 
 @app.post("/command")
-async def command(body: CommandIn, user: AuthUser = Depends(current_user)) -> dict:
+async def command(body: CommandIn, user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     """Act on a device. Validated at the boundary (fail loud) and published to
     the bus; the owning adapter translates it to native protocol. We never write
     state here — the resulting value comes back through the normal device →

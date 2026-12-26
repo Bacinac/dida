@@ -14,8 +14,10 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from dida_core import CAPABILITIES, CapabilityKind
+from dida_core.jsonshape import is_array, is_object
 
 Value = bool | int | float | str
 
@@ -154,7 +156,7 @@ def declared_caps(exposes: dict[str, Expose]) -> set[str]:
     }
 
 
-def build_state_updates(payload: dict) -> list[tuple[str, Value, str | None]]:
+def build_state_updates(payload: dict[str, Any]) -> list[tuple[str, Value, str | None]]:
     """Map a z2m device payload to (capability, value, unit) tuples."""
     out: list[tuple[str, Value, str | None]] = []
     for field, (kind, conv) in _FIELD_MAP.items():
@@ -179,7 +181,9 @@ _SETPOINT_FIELDS = tuple(
 )
 
 
-def command_to_mqtt(capability: str, command: str, args: dict, exposes: dict[str, Expose]) -> dict:
+def command_to_mqtt(
+    capability: str, command: str, args: dict[str, Any], exposes: dict[str, Expose]
+) -> dict[str, Any]:
     """Map a validated capability command to a z2m `set` payload. `exposes` is the
     device's definition: a setpoint is written to the field the device actually has."""
     if capability == CapabilityKind.ON_OFF.value:
@@ -254,10 +258,10 @@ def parse_exposes(exposes: object) -> dict[str, Expose]:
     out: dict[str, Expose] = {}
 
     def walk(lst: object) -> None:
-        if not isinstance(lst, list):
+        if not is_array(lst):
             return
         for e in lst:
-            if not isinstance(e, dict):
+            if not is_object(e):
                 continue
             if isinstance(e.get("features"), list):
                 walk(e["features"])
@@ -409,7 +413,7 @@ def generic_field_spec(field: str, value: object, expose: Expose | None) -> Face
     ):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
-        if w:
+        if expose is not None and w:
             opts = {
                 k: v
                 for k, v in (
@@ -452,7 +456,7 @@ def generic_field_spec(field: str, value: object, expose: Expose | None) -> Face
     return None  # composite / list / unknown — skip
 
 
-def build_generic_updates(payload: dict, exposes: dict[str, Expose]) -> list[Facet]:
+def build_generic_updates(payload: dict[str, Any], exposes: dict[str, Expose]) -> list[Facet]:
     """Every non-semantic field in a payload -> a Facet (control or sensor)."""
     out: list[Facet] = []
     for field, value in payload.items():
@@ -528,11 +532,11 @@ def generic_command(
     field: str,
     capability: str,
     command: str,
-    args: dict,
+    args: dict[str, Any],
     expose: Expose | None,
     *,
     current: bool | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Convert a facet control command to a z2m `{field: value}` /set payload.
 
     `current` is the field's last known boolean value; it resolves a `toggle`
@@ -556,7 +560,7 @@ def generic_command(
     raise ValueError(f"no facet set mapping for {capability}/{command}")
 
 
-def shape_networkmap(value: object, slug_by_ieee: dict[str, str]) -> dict:
+def shape_networkmap(value: object, slug_by_ieee: dict[str, str]) -> dict[str, Any]:
     """Reduce zigbee2mqtt's raw networkmap to what the UI graph needs.
 
     z2m's `type: raw` payload is a node list (each with its routing table and a
@@ -564,7 +568,7 @@ def shape_networkmap(value: object, slug_by_ieee: dict[str, str]) -> dict:
     one node per device — typed coordinator/router/end-device and tied to our own
     device slug when the ieee is one we know — and one link per relation carrying
     its link quality, the single number a person reads off a mesh map."""
-    if not isinstance(value, dict):
+    if not is_object(value):
         return {"nodes": [], "links": []}
     nodes = []
     for n in value.get("nodes") or []:

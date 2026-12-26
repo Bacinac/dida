@@ -52,7 +52,7 @@ def _load() -> dict[str, tuple[str, str]]:
     # Read once, at import: the tool's topic enum is built from it, and a missing
     # directory is a broken image that should not start.
     index = json.loads((HELP_DIR / "index.json").read_text(encoding="utf-8"))
-    topics = {
+    topics: dict[str, tuple[str, str]] = {
         e["slug"]: (
             e["summary"]["en"],
             (HELP_DIR / f"{e['slug']}.en.md").read_text(encoding="utf-8").strip(),

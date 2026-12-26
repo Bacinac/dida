@@ -21,10 +21,11 @@ Design (mirrors how capabilities are the rigid contract):
 from __future__ import annotations
 
 import asyncio
+import builtins
 import logging
 import os
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from dida_core.crypto import derive_fernet
@@ -977,7 +978,7 @@ class AdapterConfig:
     def get(self, key: str, default: str = "") -> str:
         return self._values.get(key) or default
 
-    def int(self, key: str, default: int = 0) -> int:
+    def int(self, key: str, default: builtins.int = 0) -> builtins.int:
         raw = self._values.get(key) or default
         try:
             return int(raw)
@@ -1050,7 +1051,7 @@ async def house_timezone(pool) -> ZoneInfo:
         return ZoneInfo(_HOUSE_TZ_DEFAULT)
 
 
-def local_str(ts, tz: ZoneInfo, *, with_date: bool = True) -> str:
+def local_str(ts: datetime | None, tz: ZoneInfo, *, with_date: bool = True) -> str:
     """A timestamp as the household reads it. Naive input is assumed UTC, which is
     what every DIDA store hands back."""
     if ts is None:

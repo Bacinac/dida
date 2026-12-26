@@ -13,14 +13,14 @@ from dida_planvision.pipeline import (
 from fastapi import HTTPException
 from PIL import Image
 
-FRAME = [[10, 10, 80, 1], [10, 89, 80, 1], [10, 10, 1, 80], [89, 10, 1, 80]]
+FRAME: list[list[float]] = [[10, 10, 80, 1], [10, 89, 80, 1], [10, 10, 1, 80], [89, 10, 1, 80]]
 
 
 def test_large_canvas_retains_percent_geometry_at_bounded_resolution():
     assert rooms_from_borders(FRAME, 8192, 8192) == rooms_from_borders(FRAME, 1024, 1024)
-    borders = [*FRAME, [50, 10, 1, 80]]
-    left = [[10, 10], [50, 10], [50, 90], [10, 90]]
-    right = [[50, 10], [90, 10], [90, 90], [50, 90]]
+    borders: list[list[float]] = [*FRAME, [50, 10, 1, 80]]
+    left: list[list[float]] = [[10, 10], [50, 10], [50, 90], [10, 90]]
+    right: list[list[float]] = [[50, 10], [90, 10], [90, 90], [50, 90]]
     assert erase_border_between(borders, left, right, 8192, 8192) == erase_border_between(
         borders, left, right, 1024, 1024
     )

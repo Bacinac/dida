@@ -23,6 +23,8 @@ from __future__ import annotations
 import json
 import re
 
+from dida_core.need import group
+
 # Keys whose VALUE is an entity_id, wherever they appear in a stored structure.
 # `entity` and `entity_id` are both in use: the typed automation model and the
 # entity-picker config field settled on different names, and both are persisted.
@@ -177,7 +179,7 @@ def rewrite_starlark(script: str, mapping: dict[str, str]) -> str:
         new = mapping.get(eid)
         if new is None:
             return m.group(0)
-        return m.group(0)[: -(len(eid) + 1)] + new + m.group(1)
+        return m.group(0)[: -(len(eid) + 1)] + new + group(m, 1)
 
     return _CALL.sub(sub, script or "")
 
@@ -261,7 +263,7 @@ _STEP = re.compile(r"\.[a-z_]+|\[\]|\{\}|@")
 
 
 def _steps(path: str) -> list[str]:
-    return _STEP.findall(path)
+    return [m.group(0) for m in _STEP.finditer(path)]
 
 
 def _found(value, steps: list[str], out: set[str]) -> None:
@@ -336,4 +338,4 @@ def setting_references(key: str, raw: str | None) -> set[str]:
 def rewrite_setting(key: str, raw: str, mapping: dict[str, str]) -> str:
     value, is_json = _decoded(raw)
     new = rewrite_paths(value, SETTING_REFERENCES.get(key, ()), mapping)
-    return json.dumps(new) if is_json else new
+    return json.dumps(new) if is_json else str(new)

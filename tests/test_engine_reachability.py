@@ -11,6 +11,8 @@ prove the method calls itself.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, cast
+
 from dida_core import (
     Bus,
     EntityInfo,
@@ -22,12 +24,16 @@ from dida_core import (
 )
 from dida_engine.__main__ import Engine
 
+if TYPE_CHECKING:
+    from dida_engine.history import HistoryWriter
+    from nats.aio.client import Client as NATSClient
+
 
 class StubBus:
     encode_event = staticmethod(Bus.encode_event)
 
     def __init__(self) -> None:
-        self.journals: list = []
+        self.journals: list[Any] = []
 
     async def publish_raw(self, subject, payload):
         pass
@@ -79,7 +85,7 @@ def _kinds(bus):
 
 async def test_a_device_starts_reachable():
     pool = await _fresh()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine)
         assert (
@@ -93,7 +99,7 @@ async def test_a_device_starts_reachable():
 async def test_an_unreachable_verdict_is_recorded_and_journalled():
     pool = await _fresh()
     bus = StubBus()
-    engine = Engine(bus, pool, StubHistory())
+    engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine)
         await engine.on_reachability(
@@ -117,7 +123,7 @@ async def test_reachable_since_moves_only_on_a_change():
     repeated verdict must NOT reset it — otherwise a device that flaps its status
     text (without changing reachable) looks freshly down every time."""
     pool = await _fresh()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine)
         await engine.on_reachability(
@@ -142,7 +148,7 @@ async def test_a_repeated_verdict_does_not_re_journal():
     redelivery or a second adapter must not double the timeline."""
     pool = await _fresh()
     bus = StubBus()
-    engine = Engine(bus, pool, StubHistory())
+    engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine)
         for _ in range(3):
@@ -157,7 +163,7 @@ async def test_a_repeated_verdict_does_not_re_journal():
 async def test_recovery_is_recorded_and_journalled():
     pool = await _fresh()
     bus = StubBus()
-    engine = Engine(bus, pool, StubHistory())
+    engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine)
         await engine.on_reachability(
@@ -179,7 +185,7 @@ async def test_a_verdict_for_an_unknown_device_is_dropped():
     """The device row is created by state/announce. A reachability ping for a device
     the engine has never seen must not conjure an adapter-less, entity-less ghost."""
     pool = await _fresh()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await engine.on_reachability(
             ReachabilityEvent(ts_ns=1, device_key="rch_ghost", adapter="rch", reachable=False)
@@ -193,7 +199,7 @@ async def test_a_verdict_for_an_unknown_device_is_dropped():
 
 async def test_a_verdict_for_a_removed_device_is_ignored():
     pool = await _fresh()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine)
         engine._removed.add("rch_dev")
@@ -219,7 +225,7 @@ async def test_a_silent_adapter_takes_its_devices_down():
     pool = await _fresh()
     await _fresh_liveness(pool)
     bus = StubBus()
-    engine = Engine(bus, pool, StubHistory())
+    engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
     await _announce(engine)
     await engine.on_heartbeat("rch")
     assert await pool.fetchval("SELECT alive FROM adapter_liveness WHERE adapter = 'rch'") is True
@@ -242,7 +248,7 @@ async def test_an_engine_restart_is_not_a_silence():
     pool = await _fresh()
     await _fresh_liveness(pool)
     bus = StubBus()
-    engine = Engine(bus, pool, StubHistory())
+    engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
     await _announce(engine)
     await engine.judge_liveness()  # no heartbeat yet, but the engine only just started
     assert await pool.fetchval("SELECT alive FROM adapter_liveness WHERE adapter = 'rch'") is None
@@ -254,14 +260,14 @@ async def test_bus_heartbeats_for_every_namespace_it_speaks_for():
 
     from dida_core import Bus, ReachabilityEvent, StateUpdate
 
-    sent: list = []
+    sent: list[Any] = []
 
     class NC:
         async def publish(self, subject, payload):
             sent.append((subject, payload))
 
     bus = Bus("nats://x", name="t", user="t")
-    bus._nc = NC()
+    bus._nc = cast("NATSClient", NC())
     await bus.publish_entity(EntityInfo(entity_id="a:1", adapter="frigate", capabilities=[]))
     await bus.publish_entity(
         EntityInfo(entity_id="b:1", adapter="frigate-seaside", capabilities=[])
@@ -287,7 +293,7 @@ async def test_an_adapter_cannot_write_into_another_namespace():
     it into its own column."""
     pool = await _fresh()
     bus = StubBus()
-    engine = Engine(bus, pool, StubHistory())
+    engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine)
         await engine.on_state(
@@ -317,7 +323,7 @@ async def test_an_adapter_cannot_write_into_another_namespace():
 
 async def test_presence_is_written_by_gps_and_by_wifi():
     pool = await _fresh()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         for ts, adapter in ((1, "presence"), (2, "unifi")):
             await engine.on_state(
@@ -340,7 +346,7 @@ async def test_grouping_into_a_device_does_not_take_it_over():
     silence alternated between two owners."""
     pool = await _fresh()
     bus = StubBus()
-    engine = Engine(bus, pool, StubHistory())
+    engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine)
         await engine.on_entity_info(

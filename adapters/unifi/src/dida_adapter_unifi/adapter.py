@@ -6,6 +6,7 @@ import logging
 import ssl
 import time
 import urllib.request
+from typing import Any
 
 from dida_core import (
     AdapterConfig,
@@ -16,6 +17,9 @@ from dida_core import (
     fetch_presence_locations,
     slug,
 )
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 log = logging.getLogger("dida.adapter.unifi")
@@ -24,7 +28,7 @@ NAMESPACE = "unifi"  # source; owns presence:<user> + unifi:<device> entities
 _API = "/proxy/network/integration/v1"
 
 
-def _parse_people(raw: str) -> list[dict]:
+def _parse_people(raw: str) -> list[dict[str, Any]]:
     """One person per line: `user: label [| mac1, mac2]`.
 
     Give MACs and they are the identity — the addresses here are locally
@@ -33,7 +37,7 @@ def _parse_people(raw: str) -> list[dict]:
     the client name is editable in the controller and is not even unique (a
     household regularly has two clients under one name). Without MACs the label
     falls back to matching the client name, which is enough to get started."""
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     for line in (raw or "").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
@@ -71,6 +75,10 @@ class UnifiAdapter:
     Read-only. Implements `dida_core.Adapter`.
     """
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     # GPS sources (OwnTracks / the web app) write the SAME presence:<user> entities.
@@ -93,7 +101,7 @@ class UnifiAdapter:
         self._verify = False
         self._site = "Home"
         self._site_id = ""
-        self._people: list[dict] = []
+        self._people: list[dict[str, Any]] = []
         self._aps: dict[str, str] = {}  # device id -> name, refreshed with the device poll
         self._last_pub: dict[tuple[str, str], tuple[object, float]] = {}
         self._recon = PresenceReconciler(grace_seconds=self._GRACE_S)
@@ -136,7 +144,7 @@ class UnifiAdapter:
 
     # ── HTTP ──────────────────────────────────────────────────────────────────
 
-    def _get(self, path: str) -> dict:
+    def _get(self, path: str) -> dict[str, Any]:
         ctx = ssl.create_default_context()
         if not self._verify:
             # The controller serves its own certificate on the LAN; the hop is
@@ -233,7 +241,7 @@ class UnifiAdapter:
             )
 
     @staticmethod
-    def _match(clients: list[dict], person: dict) -> dict | None:
+    def _match(clients: list[dict[str, Any]], person: dict[str, Any]) -> dict[str, Any] | None:
         """MACs win outright when configured: they identify the device even if the
         client was renamed or never named. The label is the fallback."""
         if person["macs"]:
@@ -285,7 +293,7 @@ class UnifiAdapter:
             self.status.ok(" · ".join(good))
 
     async def _pub_presence(
-        self, person: dict, online: bool, current: dict[str, tuple[str, float]]
+        self, person: dict[str, Any], online: bool, current: dict[str, tuple[str, float]]
     ) -> None:
         """Publish this person's network verdict through the shared reconciler, which
         owns the GPS-grace arbitration and the refresh dedupe."""
@@ -297,7 +305,7 @@ class UnifiAdapter:
             online,
             self._site,
             current,
-            refresh_seconds=self._cfg.int("refresh_seconds", 240),
+            refresh_seconds=need(self._cfg, "the config").int("refresh_seconds", 240),
         )
         if value is None:
             return
@@ -330,7 +338,7 @@ class UnifiAdapter:
         prev = self._last_pub.get(key)
         # Re-publish an unchanged value at least this often so the UI's staleness
         # window never flags an actively-confirmed state.
-        refresh = self._cfg.int("refresh_seconds", 240)
+        refresh = need(self._cfg, "the config").int("refresh_seconds", 240)
         if not force and prev is not None and prev[0] == value and (now - prev[1]) < refresh:
             return
         self._last_pub[key] = (value, now)

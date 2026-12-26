@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from typing import TYPE_CHECKING, Any
 
 from dida_core import (
     AdapterConfig,
@@ -14,7 +15,13 @@ from dida_core import (
     StateUpdate,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
+
+if TYPE_CHECKING:
+    from msmart.device import AirConditioner
 
 log = logging.getLogger("dida.adapter.midea")
 
@@ -31,21 +38,25 @@ class MideaAdapter:
     the same connection. Implements `dida_core.Adapter`.
     """
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
         self._cfg: AdapterConfig | None = None
-        self._active_key: tuple | None = None
+        self._active_key: tuple[Any, ...] | None = None
         self._bus: Bus | None = None
-        self._dev = None
+        self._dev: AirConditioner | None = None
         self._lock = asyncio.Lock()
         self._last: dict[str, object] = {}
-        self._mode_to_str: dict = {}
-        self._str_to_mode: dict = {}
-        self._fan_to_str: dict = {}
-        self._str_to_fan: dict = {}
+        self._mode_to_str: dict[Any, str] = {}
+        self._str_to_mode: dict[str, Any] = {}
+        self._fan_to_str: dict[Any, str] = {}
+        self._str_to_fan: dict[str, Any] = {}
 
-    def _conn_key(self) -> tuple | None:
+    def _conn_key(self) -> tuple[Any, ...] | None:
         """AC access (host, id, token, k1, port) from the DB, or None if unset."""
         host = (self._cfg.get("host") if self._cfg else "").strip()
         dev_id = (self._cfg.get("id") if self._cfg else "").strip()
@@ -115,7 +126,7 @@ class MideaAdapter:
                     self.status.error(str(exc) or "AC unreachable")
             await asyncio.sleep(self._cfg.int("poll_seconds", 30) if self._cfg else 30)
 
-    async def _apply(self, AC, key: tuple | None) -> None:
+    async def _apply(self, AC, key: tuple[Any, ...] | None) -> None:
         self._dev = None
         self._active_key = key
         if key is None:
@@ -136,30 +147,32 @@ class MideaAdapter:
             self._active_key = None  # force a retry on the next tick
 
     def _hvac_mode(self) -> str:
-        if not self._dev.power_state:
+        if not need(self._dev, "the device").power_state:
             return "off"
-        return self._mode_to_str.get(self._dev.operational_mode, "auto")
+        return self._mode_to_str.get(need(self._dev, "the device").operational_mode, "auto")
 
     def _publish(self) -> None:
         readings = {
             "hvac_mode": self._hvac_mode(),
-            "fan_mode": self._fan_to_str.get(self._dev.fan_speed, "auto"),
+            "fan_mode": self._fan_to_str.get(need(self._dev, "the device").fan_speed, "auto"),
             # Metadata: the modes/fans THIS AC supports, so the UI dropdowns list
             # the device's real set (not the full canonical one), like esphome climate.
             "hvac_mode_options": json.dumps(["off", *self._str_to_mode]),
             "fan_mode_options": json.dumps(list(dict.fromkeys(self._fan_to_str.values()))),
         }
-        if self._dev.target_temperature is not None:
-            readings["target_temperature"] = float(self._dev.target_temperature)
-        if self._dev.indoor_temperature is not None:
-            readings["temperature"] = float(self._dev.indoor_temperature)
+        target = need(self._dev, "the device").target_temperature
+        if target is not None:
+            readings["target_temperature"] = float(target)
+        indoor = need(self._dev, "the device").indoor_temperature
+        if indoor is not None:
+            readings["temperature"] = float(indoor)
         for cap, value in readings.items():
             if self._last.get(cap) == value:
                 continue
             self._last[cap] = value
             unit = "°C" if cap in ("temperature", "target_temperature") else None
             spawn(
-                self._bus.publish_state(
+                need(self._bus, "the bus").publish_state(
                     StateUpdate(
                         entity_id=ENTITY_ID,
                         capability=cap,
@@ -203,17 +216,18 @@ class MideaAdapter:
 
     def _apply_command(self, command: Command) -> None:
         cap, args = command.capability, command.args
+        dev = need(self._dev, "the device")
         if cap == "hvac_mode":  # set_hvac_mode
             mode = str(args.get("value"))
             if mode == "off":
-                self._dev.power_state = False
+                dev.power_state = False
             else:
-                self._dev.power_state = True
-                self._dev.operational_mode = self._str_to_mode[mode]
+                dev.power_state = True
+                dev.operational_mode = self._str_to_mode[mode]
         elif cap == "target_temperature":  # set_temperature
-            self._dev.target_temperature = float(args.get("value"))
+            dev.target_temperature = float(args["value"])
         elif cap == "fan_mode":  # set_fan_mode
-            self._dev.fan_speed = self._str_to_fan[str(args.get("value"))]
+            dev.fan_speed = self._str_to_fan[str(args.get("value"))]
 
     async def stop(self) -> None:
         if self._dev is not None:

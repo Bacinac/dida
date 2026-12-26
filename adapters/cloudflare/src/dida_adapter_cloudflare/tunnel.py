@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import re
 from io import StringIO
+from typing import Any
 
+from dida_core.need import group
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
@@ -35,10 +37,10 @@ _yaml.indent(mapping=2, sequence=4, offset=2)
 
 def _service_host(origin: str) -> str:
     m = re.match(r"^[a-z0-9+.-]+://([^/:]+)", origin.strip(), re.I)
-    return m.group(1) if m else ""
+    return group(m, 1) if m else ""
 
 
-def _host_key(host: str) -> tuple:
+def _host_key(host: str) -> tuple[Any, ...]:
     """Order origin hosts the way a person reads them: .11 before .100, not the
     string order that would put .100 first and reshuffle a file nobody edited."""
     parts = host.split(".")
@@ -47,7 +49,7 @@ def _host_key(host: str) -> tuple:
     return (1, (), host)
 
 
-def parse_config(text: str, zone: str) -> tuple[dict, list[dict]]:
+def parse_config(text: str, zone: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """`config.yml` → (meta, rows). The catch-all is structural, not a route, so it
     is dropped here and re-added on render; an entry without a hostname is the
     catch-all in every file cloudflared accepts."""
@@ -56,7 +58,7 @@ def parse_config(text: str, zone: str) -> tuple[dict, list[dict]]:
         "tunnel": doc.get("tunnel", ""),
         "credentials-file": doc.get("credentials-file", ""),
     }
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for entry in doc.get("ingress") or []:
         if not isinstance(entry, dict):
             continue
@@ -79,7 +81,7 @@ def parse_config(text: str, zone: str) -> tuple[dict, list[dict]]:
     return meta, rows
 
 
-def render_config(meta: dict, rows: list[dict], zone: str) -> str:
+def render_config(meta: dict[str, Any], rows: list[dict[str, Any]], zone: str) -> str:
     """Rows → `config.yml`, grouped by the origin host with a comment header, the
     way the file has always read. Comments never reach cloudflared's parser; they
     keep the file legible to whoever opens it on the box."""

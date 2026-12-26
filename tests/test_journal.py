@@ -22,13 +22,17 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import get_args
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 import pytest
 from dida_core.events import JOURNAL_SUBJECT, JournalEvent, journal_subject
 from dida_core.health import StatusReporter
 from dida_core.journal import _MAX_DATA, _MAX_MESSAGE, SEVERITIES, JournalKind, emit_journal
 from dida_journal.__main__ import COLUMNS, JournalWriter
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 
 class FakeBus:
@@ -82,7 +86,7 @@ async def test_emit_downgrades_an_unknown_severity_instead_of_failing():
     # A typo must not become a ClickHouse value the timeline can't style — but it
     # also must not lose the event. Recorded as info, complaint goes to the log.
     bus = FakeBus()
-    await emit_journal(bus, "reconnect", severity="URGENT!!", source="adapter:mqtt")
+    await emit_journal(bus, "online", severity="URGENT!!", source="adapter:mqtt")
     assert bus.published[0].severity == "info"
     assert "URGENT!!" not in bus.published[0].severity
 
@@ -128,7 +132,7 @@ async def test_emit_never_raises_on_unserialisable_detail():
 
 class FakeCH:
     def __init__(self, explode: bool = False) -> None:
-        self.rows: list[tuple[str, list, list]] = []
+        self.rows: list[tuple[str, list[Any], list[Any]]] = []
         self.closed = False
         self._explode = explode
 
@@ -252,7 +256,7 @@ async def test_status_reporter_journals_only_transitions():
 
     bus = FakeBus()
     rep = StatusReporter("mqtt")
-    rep._bus = bus  # what serve(bus) does
+    rep._bus = cast("Bus", bus)  # what serve(bus) does
 
     rep.connecting("dialing")
     rep.ok("connected to broker")
@@ -273,7 +277,7 @@ async def test_status_reporter_journals_an_error_as_offline():
 
     bus = FakeBus()
     rep = StatusReporter("shelly")
-    rep._bus = bus
+    rep._bus = cast("Bus", bus)
     rep.ok()
     rep.error("auth rejected")
     await asyncio.sleep(0)
@@ -304,10 +308,10 @@ def test_status_reporter_off_loop_records_the_state_and_skips_the_journal():
     from dida_core.health import StatusReporter
 
     rep = StatusReporter("govee")
-    rep._bus = FakeBus()
+    rep._bus = cast("Bus", FakeBus())
     rep.ok("2 devices")  # must not raise
     assert rep.snapshot()["state"] == "ok"
-    assert rep._bus.published == [], "nothing journalled without a loop to run it on"
+    assert fake(rep._bus, FakeBus).published == [], "nothing journalled without a loop to run it on"
 
 
 @pytest.mark.asyncio
@@ -433,7 +437,7 @@ async def test_two_consumers_racing_to_connect_build_exactly_one_client():
         return c
 
     w = JournalWriter()
-    orig, mod.ch_client = mod.ch_client, slow_client
+    orig, mod.ch_client = mod.ch_client, cast("Any", slow_client)  # in the module function's place
     try:
         a, b = await asyncio.gather(w._ensure(), w._ensure())
     finally:
@@ -476,7 +480,7 @@ def _journal_calls():
 
 def _assigned(fn, name: str) -> list[ast.expr]:
     """Every value the function gives `name`, unpacked assignments included."""
-    out = []
+    out: list[ast.expr] = []
     for node in ast.walk(fn):
         if not isinstance(node, ast.Assign):
             continue
@@ -484,11 +488,11 @@ def _assigned(fn, name: str) -> list[ast.expr]:
             if isinstance(target, ast.Name) and target.id == name:
                 out.append(node.value)
             elif isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple):
-                out += [
+                out.extend(
                     v
                     for t, v in zip(target.elts, node.value.elts, strict=True)
                     if isinstance(t, ast.Name) and t.id == name
-                ]
+                )
     return out
 
 
@@ -527,4 +531,6 @@ def test_the_bounded_kinds_are_in_the_vocabulary():
         for n in baba.body
         if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") == "PLACE_KINDS"
     )
-    assert {c.value for c in place.elts} <= kinds
+    assert isinstance(place, ast.Tuple), "PLACE_KINDS is no longer a tuple literal"
+    assert {c.value for c in place.elts if isinstance(c, ast.Constant)} <= kinds
+    assert all(isinstance(c, ast.Constant) for c in place.elts)

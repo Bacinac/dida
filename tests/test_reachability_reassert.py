@@ -14,6 +14,7 @@ Run in any DIDA image:
 """
 
 import asyncio
+from typing import override
 
 import pytest
 from dida_core import reachability
@@ -88,6 +89,7 @@ async def test_the_loop_survives_a_bus_that_is_down():
     it — the next tick tries again."""
 
     class Broken(_Bus):
+        @override
         async def publish_reachability(self, ev):
             raise RuntimeError("bus down")
 

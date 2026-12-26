@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import time
 import types
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import jwt
@@ -25,6 +26,10 @@ import pytest
 from dida_api import broker, camera, clip, commands, opus
 from dida_api.auth import AuthUser
 from dida_api.errors import Refusal
+from starlette.responses import StreamingResponse
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 SECRET = "clip-test-secret-0123456789abcdef0123456789abcdef"
 GO2RTC = "http://198.51.100.11:11984"
@@ -137,11 +142,11 @@ async def test_no_film_link_without_opus(monkeypatch):
         await clip.mint(_Pool(), SECRET, "opus:movie:7")
 
 
-def _forge(claims: dict, key: bytes | str | None = None, alg="HS256") -> str:
+def _forge(claims: dict[str, Any], key: bytes | str | None = None, alg="HS256") -> str:
     return jwt.encode(claims, key if key is not None else clip._key(SECRET), algorithm=alg)
 
 
-def _good() -> dict:
+def _good() -> dict[str, Any]:
     return {"aud": clip.AUDIENCE, "src": "baba:gate", "exp": int(time.time()) + 60}
 
 
@@ -160,7 +165,7 @@ def _good() -> dict:
         ),
         pytest.param(lambda: _forge({**_good(), "src": "harmony:hub"}), id="source out of scope"),
         pytest.param(lambda: _forge({**_good(), "src": ["baba:gate"]}), id="source not a string"),
-        pytest.param(lambda: jwt.encode(_good(), None, algorithm="none"), id="unsigned"),
+        pytest.param(lambda: jwt.encode(_good(), "", algorithm="none"), id="unsigned"),
         pytest.param(
             lambda: _forge(_good())[:-2] + ("AA" if not _forge(_good()).endswith("AA") else "BB"),
             id="altered",
@@ -173,14 +178,14 @@ async def test_a_link_that_is_not_ours_opens_nothing(make):
     assert clip.source_of(SECRET, token) is None
     pool = _Pool()
     with pytest.raises(Refusal) as refused:
-        await clip.serve_clip(token, _request(pool=pool))
+        await clip.serve_clip(token, cast("Request", _request(pool=pool)))
     assert refused.value.status_code == 404
     assert pool.asked == [], "nothing is looked up for a link that is not ours"
 
 
 async def test_a_good_camera_link_opens_its_camera():
     token = _token(await clip.mint(_Pool(), SECRET, "baba:gate"))
-    reply = await clip.serve_clip(token, _request("HEAD"))
+    reply = await clip.serve_clip(token, cast("Request", _request("HEAD")))
     assert reply.status_code == 200 and reply.media_type == "video/mp4"
 
 
@@ -208,8 +213,9 @@ async def test_the_house_token_goes_to_opus_and_never_back(monkeypatch):
         clip.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(upstream), **kw)
     )
     token = _token(await clip.mint(_Pool(), SECRET, "opus:movie:7"))
-    reply = await clip.serve_clip(token, _request(headers={"range": "bytes=0-11"}))
-    body = b"".join([chunk async for chunk in reply.body_iterator])
+    reply = await clip.serve_clip(token, cast("Request", _request(headers={"range": "bytes=0-11"})))
+    assert isinstance(reply, StreamingResponse)
+    body = b"".join([c async for c in reply.body_iterator if isinstance(c, bytes)])
 
     (sent,) = asked
     assert sent.url.path == "/api/play/movie/7/stream"
@@ -256,7 +262,7 @@ async def test_a_person_without_cameras_cannot_put_one_in_a_corner(monkeypatch):
 
     class _Bus:
         def __init__(self) -> None:
-            self.commands: list = []
+            self.commands: list[Any] = []
 
         async def publish_command(self, cmd):
             self.commands.append(cmd)

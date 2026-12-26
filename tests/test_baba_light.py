@@ -11,6 +11,7 @@ Run inside the baba adapter image (has aiohttp + dida_adapter_baba):
 
 import asyncio
 import json
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from conftest import FakeBroker
@@ -18,6 +19,14 @@ from dida_adapter_baba.adapter import BabaAdapter, _light_values
 from dida_core import Command, CommandRejected
 from dida_core.baba_sites import BabaSite, site_key
 from dida_core.capabilities import CapabilityError, classify_device_type, validate_state
+from dida_core.need import need
+from doubles import fake
+
+if TYPE_CHECKING:
+    from aiohttp import ClientSession
+    from dida_core.adapter_config import AdapterConfig
+    from dida_core.broker import Broker
+    from dida_core.bus import Bus
 
 CAM = "b9e15771-a6de-44f0-b578-1bd3718d6360"  # west
 LAMP = f"baba:{CAM}:light"
@@ -50,13 +59,15 @@ class _Session:
     """Stands in for aiohttp. Answers from a script and records every call, so a
     test can assert on what went out as well as on what came back."""
 
-    def __init__(self, *answers):
-        self.answers = list(answers)
+    def __init__(self, *answers: Any):
+        self.answers: list[Any] = list(answers)
         self.calls: list[tuple[str, str, object]] = []
 
     def _next(self, method, url, body):
         self.calls.append((method, url, body))
-        answer = self.answers.pop(0) if self.answers else _Resp(200, {"on": False, "bright": 0})
+        answer: Any = (
+            self.answers.pop(0) if self.answers else _Resp(200, {"on": False, "bright": 0})
+        )
         return answer() if callable(answer) else answer
 
     def get(self, url, **_kw):
@@ -85,8 +96,8 @@ def _adapter(*answers):
     from dida_adapter_baba.adapter import _Site
 
     a = BabaAdapter()
-    a._bus = _Bus()
-    a._session = _Session(*answers)
+    a._bus = cast("Bus", _Bus())
+    a._session = cast("ClientSession", _Session(*answers))
     site = _Site(
         BabaSite(
             **{
@@ -124,16 +135,18 @@ async def test_the_lamp_is_its_own_entity_beside_the_camera():
     answered: a switch for a lamp that is not there is worse than no switch."""
     a, site = _adapter(_Resp(200, {"on": True, "bright": 10, "mode": 3}))
     state = await a._read_light(site, CAM)
-    a._publish_light(CAM, *state)
+    a._publish_light(CAM, *need(state, "the light state"))
     await _settle()
-    assert a._bus.entities == [(LAMP, ["on_off", "brightness", "binary"])]
+    assert fake(a._bus, _Bus).entities == [(LAMP, ["on_off", "brightness", "binary"])]
     assert classify_device_type(["on_off", "brightness"]) == "light"
     assert classify_device_type(["camera", "motion", "person_count", "object_class"]) != "light", (
         "the camera stays a camera — its own capabilities are untouched"
     )
-    assert (LAMP, "on_off", True) in a._bus.states
-    assert (LAMP, "brightness", 10) in a._bus.states
-    assert a._session.calls[0][1] == f"http://198.51.100.11:8080/cameras/{CAM}/light"
+    assert (LAMP, "on_off", True) in fake(a._bus, _Bus).states
+    assert (LAMP, "brightness", 10) in fake(a._bus, _Bus).states
+    assert (
+        fake(a._session, _Session).calls[0][1] == f"http://198.51.100.11:8080/cameras/{CAM}/light"
+    )
 
 
 @pytest.mark.asyncio
@@ -149,7 +162,7 @@ async def test_a_no_lamp_answer_is_rested_but_not_final():
     a, site = _adapter(_Resp(404))
     assert await a._read_light(site, CAM) is None
     assert a._has_light[CAM] is False
-    assert a._bus.entities == [], "nothing is announced for a camera with no lamp"
+    assert fake(a._bus, _Bus).entities == [], "nothing is announced for a camera with no lamp"
     assert a._lamp_recheck[CAM] > _t.monotonic(), "and it is not asked again right away"
     from dida_adapter_baba.adapter import _NO_LIGHT_RECHECK_S
 
@@ -165,14 +178,14 @@ async def test_a_camera_that_did_not_answer_is_not_a_lamp_that_is_off():
     a, site = _adapter(
         _Resp(200, {"on": True, "bright": 10}), _Resp(502, text="camera did not answer")
     )
-    a._publish_light(CAM, *await a._read_light(site, CAM))
+    a._publish_light(CAM, *need(await a._read_light(site, CAM), "the light state"))
     await _settle()
-    before = list(a._bus.states)
+    before = list(fake(a._bus, _Bus).states)
 
     with pytest.raises(RuntimeError):
         await a._read_light(site, CAM)
     await _settle()
-    assert a._bus.states == before, "a failed read publishes nothing at all"
+    assert fake(a._bus, _Bus).states == before, "a failed read publishes nothing at all"
     assert a._light_state[CAM] == (True, 10), "and the last thing the device said still stands"
     assert CAM not in a._has_light or a._has_light[CAM] is True, (
         "a camera that did not answer is not written off as lampless"
@@ -186,26 +199,34 @@ async def test_the_roster_prune_leaves_the_lamp_alone():
     a minute later, losing the room and floor-plan place it was given. A zone, which
     IS roster catalog, must still be prunable."""
     a, site = _adapter()
-    a.broker = FakeBroker(
-        entities=[
-            {"entity_id": f"baba:{CAM}", "device_key": f"baba:{CAM}"},
-            {"entity_id": LAMP, "device_key": f"baba:{CAM}"},
-            {"entity_id": f"baba:{CAM}:zone:gone", "device_key": f"baba:{CAM}"},
-        ],
-        forget={"kept": 0},
+    a.broker = cast(
+        "Broker",
+        FakeBroker(
+            entities=[
+                {"entity_id": f"baba:{CAM}", "device_key": f"baba:{CAM}"},
+                {"entity_id": LAMP, "device_key": f"baba:{CAM}"},
+                {"entity_id": f"baba:{CAM}:zone:gone", "device_key": f"baba:{CAM}"},
+            ],
+            forget={"kept": 0},
+        ),
     )
-    a._cfg = type(
-        "C",
-        (),
-        {
-            "get": lambda self, k, d="": (
-                '[{"name": "Kuća", "nats_url": "nats://x:4222"}]' if k == "sites" else d
-            )
-        },
-    )()
+    a._cfg = cast(
+        "AdapterConfig",
+        type(
+            "C",
+            (),
+            {
+                "get": lambda self, k, d="": (
+                    '[{"name": "Kuća", "nats_url": "nats://x:4222"}]' if k == "sites" else d
+                )
+            },
+        )(),
+    )
     site.live_subs = set()  # the roster declares neither the lamp nor the dead zone
     await a._prune_stale()
-    forgotten = [e for a in a.broker.asked("forget") for e in a.get("entity_ids", ())]
+    forgotten = [
+        e for a in fake(a.broker, FakeBroker).asked("forget") for e in a.get("entity_ids", ())
+    ]
     assert forgotten == [f"baba:{CAM}:zone:gone"], "the zone goes, the lamp stays"
 
 
@@ -217,13 +238,13 @@ async def test_burning_travels_apart_from_armed():
         _Resp(200, {"on": True, "bright": 50, "lit": False}),
         _Resp(200, {"on": True, "bright": 50, "lit": True}),
     )
-    a._publish_light(CAM, *await a._read_light(site, CAM))
+    a._publish_light(CAM, *need(await a._read_light(site, CAM), "the light state"))
     await _settle()
-    assert (LAMP, "on_off", True) in a._bus.states
-    assert (LAMP, "binary", False) in a._bus.states, "armed and dark"
-    a._publish_light(CAM, *await a._read_light(site, CAM))
+    assert (LAMP, "on_off", True) in fake(a._bus, _Bus).states
+    assert (LAMP, "binary", False) in fake(a._bus, _Bus).states, "armed and dark"
+    a._publish_light(CAM, *need(await a._read_light(site, CAM), "the light state"))
     await _settle()
-    assert (LAMP, "binary", True) in a._bus.states, "and now burning"
+    assert (LAMP, "binary", True) in fake(a._bus, _Bus).states, "and now burning"
 
 
 @pytest.mark.asyncio
@@ -233,11 +254,11 @@ async def test_an_answer_without_lit_is_not_a_dark_lamp():
     a, site = _adapter(
         _Resp(200, {"on": True, "bright": 10}), _Resp(200, {"on": False, "bright": 0})
     )
-    a._publish_light(CAM, *await a._read_light(site, CAM))
+    a._publish_light(CAM, *need(await a._read_light(site, CAM), "the light state"))
     await a.handle_command(_cmd("on_off", "turn_off"))
     await _settle()
-    assert (LAMP, "on_off", False) in a._bus.states, "the write itself was mirrored"
-    assert [s for s in a._bus.states if s[1] == "binary"] == []
+    assert (LAMP, "on_off", False) in fake(a._bus, _Bus).states, "the write itself was mirrored"
+    assert [s for s in fake(a._bus, _Bus).states if s[1] == "binary"] == []
 
 
 @pytest.mark.asyncio
@@ -248,9 +269,9 @@ async def test_what_is_published_is_what_the_device_did():
     a, _ = _adapter(_Resp(200, {"on": False, "bright": 0}))
     await a.handle_command(_cmd("on_off", "turn_on"))
     await _settle()
-    method, _url, body = a._session.calls[0]
+    method, _url, body = fake(a._session, _Session).calls[0]
     assert (method, body) == ("POST", {"on": True}), "we asked for on"
-    assert (LAMP, "on_off", False) in a._bus.states, "and published what came back"
+    assert (LAMP, "on_off", False) in fake(a._bus, _Bus).states, "and published what came back"
 
 
 @pytest.mark.asyncio
@@ -260,12 +281,12 @@ async def test_toggle_before_the_lamp_was_ever_read_does_nothing():
     a, _ = _adapter()
     await a.handle_command(_cmd("on_off", "toggle"))
     await _settle()
-    assert a._session.calls == []
+    assert fake(a._session, _Session).calls == []
 
     a._light_state[CAM] = (True, 10)
     await a.handle_command(_cmd("on_off", "toggle"))
     await _settle()
-    assert a._session.calls[0][2] == {"on": False}
+    assert fake(a._session, _Session).calls[0][2] == {"on": False}
 
 
 @pytest.mark.asyncio
@@ -276,8 +297,8 @@ async def test_brightness_alone_neither_lights_nor_darkens_the_lamp():
     a._light_state[CAM] = (False, 10)
     await a.handle_command(_cmd("brightness", "set_brightness", value=60))
     await _settle()
-    assert a._session.calls[0][2] == {"on": False, "bright": 60}
-    assert (LAMP, "brightness", 60) in a._bus.states
+    assert fake(a._session, _Session).calls[0][2] == {"on": False, "bright": 60}
+    assert (LAMP, "brightness", 60) in fake(a._bus, _Bus).states
 
 
 @pytest.mark.asyncio
@@ -287,7 +308,7 @@ async def test_a_refused_write_is_never_published_as_success():
     a, _ = _adapter(_Resp(502, text="GetWhiteLed: camera did not answer"))
     await a.handle_command(_cmd("on_off", "turn_on"))
     await _settle()
-    assert a._bus.states == [] and a._bus.entities == []
+    assert fake(a._bus, _Bus).states == [] and fake(a._bus, _Bus).entities == []
 
 
 @pytest.mark.asyncio
@@ -302,7 +323,7 @@ async def test_everything_that_is_not_the_lamp_is_still_read_only():
                 Command(entity_id=eid, capability="on_off", command="turn_on", ts_ns=0)
             )
     await _settle()
-    assert a._session.calls == []
+    assert fake(a._session, _Session).calls == []
 
 
 def test_a_light_state_without_on_is_not_a_light_state():
@@ -365,7 +386,7 @@ async def test_an_answer_clears_the_complaint():
     await a._poll_light(site, CAM)  # the camera answers
     await _settle()
     assert CAM not in a._light_fails and CAM not in a._light_said
-    assert (LAMP, "on_off", True) in a._bus.states
+    assert (LAMP, "on_off", True) in fake(a._bus, _Bus).states
 
     a._light_unanswered(CAM, site, RuntimeError("HTTP 502"))
     assert a._light_fails[CAM] == 1, "the count — and the complaint — start again"
@@ -387,7 +408,7 @@ async def test_the_camera_says_how_much_light_it_has():
 
     await a._on_state(a._sites[site_key("Kuća")], Msg())
     await _settle()
-    assert (f"baba:{CAM}", "light_condition", "dark") in a._bus.states
+    assert (f"baba:{CAM}", "light_condition", "dark") in fake(a._bus, _Bus).states
     validate_state("light_condition", "dark")
     with pytest.raises(CapabilityError):
         validate_state("light_condition", "pitch black")
@@ -410,7 +431,7 @@ async def test_an_absent_band_is_not_darkness():
         await _settle()
 
     await feed({"camera_id": CAM, "camera_name": "West", "light_condition": "dark"})
-    before = [s for s in a._bus.states if s[1] == "light_condition"]
+    before = [s for s in fake(a._bus, _Bus).states if s[1] == "light_condition"]
     await feed({"camera_id": CAM, "camera_name": "West", "motion": True})
-    after = [s for s in a._bus.states if s[1] == "light_condition"]
+    after = [s for s in fake(a._bus, _Bus).states if s[1] == "light_condition"]
     assert after == before, "no field, no verdict — nothing is published"

@@ -18,6 +18,7 @@ import json
 import logging
 import socket
 import time
+from typing import Any
 
 import aiohttp
 from dida_core import (
@@ -30,7 +31,10 @@ from dida_core import (
     forget_reachable,
     set_reachable,
 )
-from dida_core.broker import BrokerError
+from dida_core.broker import Broker, BrokerError
+from dida_core.health import StatusReporter
+from dida_core.jsonshape import is_object
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_samsungtv.mapping import (
@@ -76,6 +80,10 @@ _SETTLE_POLLS = (1.0, 2.0, 3.0, 5.0, 8.0)
 
 
 class SamsungTVAdapter:
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker | None
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -86,11 +94,11 @@ class SamsungTVAdapter:
         self._host = ""
         self._name = ""
         self._entity = ""
-        self._device: dict = {}  # learned while on: duid + mac
+        self._device: dict[str, Any] = {}  # learned while on: duid + mac
         self._token: str | None = None
-        self._announced: tuple | None = None
+        self._announced: tuple[Any, ...] | None = None
         self._on: bool | None = None  # None until the TV has answered or stayed silent long enough
-        self._published: tuple | None = None
+        self._published: tuple[Any, ...] | None = None
         self._reachable = False
         self._misses = 0
         self._dark_since: float | None = None
@@ -101,19 +109,19 @@ class SamsungTVAdapter:
     # --- persisted, adapter-managed ----------------------------------------
 
     async def _load_private(self) -> None:
-        raw = await self.broker.call("stored", key="_device")
+        raw = await need(self.broker, "the broker").call("stored", key="_device")
         if raw:
             with contextlib.suppress(json.JSONDecodeError, TypeError):
                 blob = json.loads(raw)
                 self._device = blob if isinstance(blob, dict) else {}
         try:
-            self._token = await self.broker.call("stored", key="_token")
+            self._token = await need(self.broker, "the broker").call("stored", key="_token")
         except BrokerError as exc:
             log.error("samsungtv: _token unreadable (%s) — the TV will prompt again", exc)
             self._token = None
 
     async def _save(self, key: str, value: str) -> None:
-        await self.broker.call("store", key=key, value=value)
+        await need(self.broker, "the broker").call("store", key=key, value=value)
 
     # --- lifecycle ---------------------------------------------------------
 
@@ -183,7 +191,7 @@ class SamsungTVAdapter:
             self._pair_tried = False
         self._report(info, on)
 
-    def _report(self, info: dict | None, on: bool) -> None:
+    def _report(self, info: dict[str, Any] | None, on: bool) -> None:
         if info is None and not self._device:
             self.status.connecting(f"waiting for the TV to answer on {self._host}")
         elif self._refused:
@@ -199,7 +207,7 @@ class SamsungTVAdapter:
         else:
             self.status.ok(f"{self._name} · {'on' if on else 'off'}")
 
-    async def _describe(self) -> dict | None:
+    async def _describe(self) -> dict[str, Any] | None:
         from samsungtvws.async_rest import SamsungTVAsyncRest
 
         assert self._session is not None
@@ -211,7 +219,7 @@ class SamsungTVAdapter:
         except Exception as exc:
             log.debug("samsungtv: %s not answering: %s", self._host, exc, exc_info=True)
             return None
-        return info if isinstance(info, dict) else None
+        return info if is_object(info) else None
 
     async def _renderer_up(self) -> bool:
         try:
@@ -225,7 +233,7 @@ class SamsungTVAdapter:
             await writer.wait_closed()
         return True
 
-    async def _learn(self, info: dict) -> None:
+    async def _learn(self, info: dict[str, Any]) -> None:
         learned = {**self._device, **identity(info)}
         if learned != self._device:
             self._device = learned

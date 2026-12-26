@@ -9,11 +9,16 @@ would need NATS + ClickHouse — by wiring app.state directly: the routes read
 app.state.pool / .secret_key, so that is all they need.
 """
 
+from typing import TYPE_CHECKING, cast
+
 import dida_api.app as appmod
 from dida_api.auth import SESSION_COOKIE
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from home_core.auth import hash_password
 from httpx import ASGITransport, AsyncClient
+
+if TYPE_CHECKING:
+    from starlette.websockets import WebSocket
 
 
 class StubBus:
@@ -179,7 +184,7 @@ async def test_signing_out_ends_that_session_and_no_other():
             },
             phone_token,
         )
-        assert await appmod._authenticate_ws(foreign) is None
+        assert await appmod._authenticate_ws(cast("WebSocket", foreign)) is None
         assert foreign.events == [4403], "another site's page is refused at the handshake"
 
         own = FakeSocket(
@@ -190,11 +195,11 @@ async def test_signing_out_ends_that_session_and_no_other():
             },
             phone_token,
         )
-        user = await appmod._authenticate_ws(own)
+        user = await appmod._authenticate_ws(cast("WebSocket", own))
         assert user is not None and user.username == "itcarol" and own.events == []
 
         headless = FakeSocket({"host": "api:8090"}, phone_token)
-        assert await appmod._authenticate_ws(headless) is not None
+        assert await appmod._authenticate_ws(cast("WebSocket", headless)) is not None
 
         revoked = FakeSocket(
             {
@@ -204,7 +209,7 @@ async def test_signing_out_ends_that_session_and_no_other():
             },
             signed_out,
         )
-        assert await appmod._authenticate_ws(revoked) is None
+        assert await appmod._authenticate_ws(cast("WebSocket", revoked)) is None
         assert revoked.events == ["accept", 4401], "the browser must see 4401 to go to sign-in"
 
     await pool.execute("DELETE FROM users WHERE username = 'itcarol'")

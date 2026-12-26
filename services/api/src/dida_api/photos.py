@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import logging
 import re
+from typing import Any
 
 import anyio
 from fastapi import APIRouter, Depends, Query, Request
@@ -44,7 +45,7 @@ async def photo_user(user: AuthUser = Depends(current_user)) -> AuthUser:
 
 def _for_panel(data: bytes) -> bytes:
     img = Image.open(io.BytesIO(data)).convert("RGB")
-    img.thumbnail((_MAX_EDGE, _MAX_EDGE), Image.LANCZOS)
+    img.thumbnail((_MAX_EDGE, _MAX_EDGE), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     img.save(out, format="JPEG", quality=85, optimize=True)
     return out.getvalue()
@@ -56,7 +57,7 @@ async def photos_random(
     response: Response,
     count: int = Query(30, ge=1, le=100),
     user: AuthUser = Depends(photo_user),
-) -> dict:
+) -> dict[str, Any]:
     """A batch of random household photographs (id, when, place and country
     code). The panel fetches this list, then pixels via /photos/{id}/preview —
     two steps so it can preload the next photo."""
@@ -65,7 +66,7 @@ async def photos_random(
     if not await opus.configured(pool):
         raise Refusal(404, "photos_not_configured")
     try:
-        drawn = await opus.get(pool, "/photos/wall", count=count)
+        drawn = await opus.get_object(pool, "/photos/wall", count=count)
     except opus.OpusUnavailable as exc:
         log.warning("photos: %s", exc)
         raise Refusal(502, "photos.source_unavailable") from None

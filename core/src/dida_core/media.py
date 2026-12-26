@@ -16,6 +16,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+from typing import Any
+
+from dida_core.need import group
 
 log = logging.getLogger("dida.media")
 
@@ -49,7 +52,7 @@ _EXT = {
 }
 
 
-async def radio_stations(bus, timeout_s: float = 3.0) -> list[dict] | None:
+async def radio_stations(bus, timeout_s: float = 3.0) -> list[dict[str, Any]] | None:
     """The stations as the api currently has them from OPUS — `[{id, name, url,
     logo, genre}]` — or None when nothing answered. None is not an empty list:
     an adapter keeps its last snapshot on a blip rather than forgetting every
@@ -114,4 +117,4 @@ def icy_stream_title(url: str) -> str:
         log.debug("stream title of %s unreadable", url, exc_info=True)
         return ""
     m = re.search(r"StreamTitle='([^']*)'", block)
-    return m.group(1).strip() if m else ""
+    return group(m, 1).strip() if m else ""

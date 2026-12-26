@@ -30,6 +30,7 @@ import re
 import socket
 import time
 from collections.abc import Awaitable, Callable, Iterable
+from typing import Any
 
 log = logging.getLogger("dida.discovery")
 
@@ -41,7 +42,7 @@ MAX_SCAN_ADDRESSES = 1024
 
 
 async def answer_discover(
-    bus, msg, name: str, discover: Callable[[list[str]], Awaitable[dict]]
+    bus, msg, name: str, discover: Callable[[list[str]], Awaitable[dict[str, Any]]]
 ) -> None:
     """Answer a `dida.discover.<name>` request with what `discover(subnets)` found;
     a failure goes back to the asker as {"error": …}."""
@@ -113,7 +114,7 @@ async def local_ip(source=None) -> str:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 9))  # no packet is sent — a connected UDP socket resolves the route
-        return s.getsockname()[0]
+        return str(s.getsockname()[0])
     except OSError:
         return "0.0.0.0"
     finally:

@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from typing import Any
 
 from dida_core import (
     AdapterConfig,
@@ -18,6 +19,9 @@ from dida_core import (
     subnet_hosts,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_shelly.mapping import command_to_rpc, component_updates
@@ -50,6 +54,10 @@ class ShellyAdapter:
     Implements `dida_core.Adapter`.
     """
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -60,7 +68,7 @@ class ShellyAdapter:
         self._live: set[str] = set()  # dev_ids with a LIVE websocket (drives the badge)
         self._last: dict[tuple[str, str], object] = {}  # (entity_id, cap) -> value (dedupe)
         self._curated: set[str] = set()  # entity_ids that have a primary (non-diagnostic) cap
-        self._tasks: dict[str, asyncio.Task] = {}  # ip -> per-device run task
+        self._tasks: dict[str, asyncio.Task[None]] = {}  # ip -> per-device run task
         self._down_ticks = 0  # consecutive supervise ticks with zero live devices
 
     async def start(self, bus: Bus) -> None:
@@ -116,7 +124,7 @@ class ShellyAdapter:
     async def _on_discover(self, msg) -> None:
         await answer_discover(self._bus, msg, "shelly", self._discover)
 
-    async def _discover(self, subnets: list[str]) -> dict:
+    async def _discover(self, subnets: list[str]) -> dict[str, Any]:
         """Unicast /shelly probe across the configured IoT subnet(s) — works over
         routing, so DIDA needn't share the devices' L2. mDNS is added when it can."""
         from dida_core import mdns_browse
@@ -147,7 +155,7 @@ class ShellyAdapter:
 
         async def probe(ip: str) -> tuple[str, str] | None:
             try:
-                async with self._session.get(  # type: ignore[union-attr]
+                async with need(self._session, "the session").get(
                     f"http://{ip}/shelly", timeout=aiohttp.ClientTimeout(total=1.2)
                 ) as r:
                     if r.status == 200:
@@ -159,13 +167,15 @@ class ShellyAdapter:
 
         return await probe_hosts(hosts, probe)
 
-    async def _rpc(self, ip: str, method: str, params: dict | None = None) -> dict:
+    async def _rpc(
+        self, ip: str, method: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         import aiohttp
 
-        body: dict = {"id": 1, "method": method}
+        body: dict[str, Any] = {"id": 1, "method": method}
         if params is not None:
             body["params"] = params
-        async with self._session.post(  # type: ignore[union-attr]
+        async with need(self._session, "the session").post(
             f"http://{ip}/rpc", json=body, timeout=aiohttp.ClientTimeout(total=8)
         ) as resp:
             data = await resp.json()
@@ -209,10 +219,10 @@ class ShellyAdapter:
         self._live.add(dev_id)
         log.info("shelly %s connected: %s (%s)", ip, dev_name, info.get("model", "?"))
 
-        # ws_connect takes ClientWSTimeout, NOT ClientTimeout — the wrong type
-        # raised a DeprecationWarning on connect and a TypeError on the close path.
-        async with self._session.ws_connect(  # type: ignore[union-attr]
-            f"ws://{ip}/rpc", heartbeat=55, timeout=aiohttp.ClientWSTimeout(ws_close=10)
+        # No timeout argument: aiohttp's own default already gives the close 10 s,
+        # and a ClientTimeout passed here raised a TypeError on the close path.
+        async with need(self._session, "the session").ws_connect(
+            f"ws://{ip}/rpc", heartbeat=55
         ) as ws:
             # The device pushes NotifyStatus only to a peer that has sent it a frame
             # with a `src`; a silent socket receives nothing and every change waits
@@ -245,7 +255,7 @@ class ShellyAdapter:
                     break
         raise RuntimeError("websocket closed")  # -> reconnect + full resync
 
-    def _emit(self, dev_id: str, status: dict) -> None:
+    def _emit(self, dev_id: str, status: dict[str, Any]) -> None:
         dev = self._devices.get(dev_id)
         if dev is None or self._bus is None:
             return

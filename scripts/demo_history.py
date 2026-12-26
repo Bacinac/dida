@@ -21,7 +21,7 @@ def replace_history(
     insert: Callable[[str, bytes], None],
     hourly: bytes,
     raw: bytes,
-    pause_writer: Callable[[], AbstractContextManager],
+    pause_writer: Callable[[], AbstractContextManager[object]],
 ) -> None:
     if query(
         "SELECT name FROM system.tables WHERE database='dida' AND name LIKE 'demo_refresh_%'"
@@ -32,7 +32,11 @@ def replace_history(
     suffix = uuid4().hex
     staging = {table: f"demo_refresh_{suffix}_{table}" for table in TABLES}
     previous = {table: f"{temporary}_previous" for table, temporary in staging.items()}
-    cleanup = True
+
+    def drop() -> None:
+        for temporary in (*staging.values(), *previous.values()):
+            query(f"DROP TABLE IF EXISTS dida.{temporary} SYNC")
+
     try:
         for table, temporary in staging.items():
             create_staging(query, table, temporary)
@@ -62,9 +66,8 @@ def replace_history(
                 )
             cutover(query, staging, previous)
     except HistoryRollbackError:
-        cleanup = False
+        raise  # its tables are what the recovery reads: they stay
+    except BaseException:
+        drop()
         raise
-    finally:
-        if cleanup:
-            for temporary in (*staging.values(), *previous.values()):
-                query(f"DROP TABLE IF EXISTS dida.{temporary} SYNC")
+    drop()

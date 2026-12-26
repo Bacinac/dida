@@ -14,6 +14,7 @@ arbitrary `ecowitt:<anything>:*` entities.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from dida_adapter_ecowitt.adapter import (
@@ -25,6 +26,12 @@ from dida_adapter_ecowitt.adapter import (
     _mph_to_ms,
     _num,
 )
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.adapter_config import AdapterConfig
+    from dida_core.bus import Bus
+    from dida_core.health import StatusReporter
 
 # --- unit conversions ---------------------------------------------------------
 
@@ -95,10 +102,10 @@ class StubStatus:
 
 def _adapter(stations: str | None = None):
     a = EcowittAdapter()
-    a._cfg = {"stations": stations} if stations is not None else {}
-    a._pinned_station = None
+    a._cfg = cast("AdapterConfig", {"stations": stations} if stations is not None else {})
+    a._pinned_station = ""
     a._rejected_warned = set()
-    a.status = StubStatus()
+    a.status = cast("StatusReporter", StubStatus())
     return a
 
 
@@ -117,7 +124,7 @@ def test_an_explicit_allowlist_wins_over_pinning():
     assert a._push_allowed("gw2000a") is True
     assert a._push_allowed("wh2650") is True
     assert a._push_allowed("intruder") is False
-    assert a._pinned_station is None, "pinning is not used when an allowlist exists"
+    assert a._pinned_station == "", "pinning is not used when an allowlist exists"
 
 
 def test_the_allowlist_tolerates_spacing_and_empty_entries():
@@ -139,7 +146,7 @@ class StubBus:
 
 def _emitting(stations=None):
     a = _adapter(stations)
-    a._bus = StubBus()
+    a._bus = cast("Bus", StubBus())
     return a
 
 
@@ -159,12 +166,12 @@ async def test_a_push_becomes_metric_capabilities_on_one_named_device():
     )
     for _ in range(6):
         await asyncio.sleep(0)
-    by = {(u.entity_id, u.capability): u.value for u in a._bus.states}
+    by = {(u.entity_id, u.capability): u.value for u in fake(a._bus, StubBus).states}
     assert by[("ecowitt:gw2000a:outdoor", "temperature")] == 20.0, "converted, not raw °F"
     assert by[("ecowitt:gw2000a:indoor", "temperature")] == 21.11
     assert by[("ecowitt:gw2000a:outdoor", "humidity")] == 55.0
     # outdoor + indoor are facets of ONE station → one card
-    assert {u.device for u in a._bus.states} == {"ecowitt:gw2000a"}
+    assert {u.device for u in fake(a._bus, StubBus).states} == {"ecowitt:gw2000a"}
 
 
 @pytest.mark.asyncio
@@ -178,7 +185,7 @@ async def test_a_firmware_suffix_does_not_rename_every_entity():
         a._emit_push({"model": model, "tempf": "68"})
         for _ in range(4):
             await asyncio.sleep(0)
-        assert a._bus.states[0].entity_id == "ecowitt:easyweatherpro:outdoor", model
+        assert fake(a._bus, StubBus).states[0].entity_id == "ecowitt:easyweatherpro:outdoor", model
 
 
 @pytest.mark.asyncio
@@ -191,7 +198,7 @@ async def test_a_rejected_station_emits_NOTHING_and_warns_once(caplog):
         a._emit_push({"model": "intruder", "tempf": "69"})
         for _ in range(4):
             await asyncio.sleep(0)
-    assert a._bus.states == [], "an unallowed station cannot mint entities"
+    assert fake(a._bus, StubBus).states == [], "an unallowed station cannot mint entities"
     warned = [r for r in caplog.records if "intruder" in r.getMessage()]
     assert len(warned) == 1, "loud once, then quiet — a spamming host must not flood the log"
 
@@ -204,7 +211,7 @@ async def test_missing_and_unparseable_fields_are_skipped_not_published_as_junk(
     a._emit_push({"model": "gw", "tempf": "", "humidity": None, "baromrelin": "n/a", "uv": "3"})
     for _ in range(4):
         await asyncio.sleep(0)
-    caps = {u.capability for u in a._bus.states}
+    caps = {u.capability for u in fake(a._bus, StubBus).states}
     assert caps == {"uv_index"}, "only the field that actually carried a value"
 
 
@@ -232,7 +239,7 @@ async def test_a_station_that_stops_uploading_is_reported_gone():
     from dida_adapter_ecowitt.adapter import PUSH_STALE_S, EcowittAdapter
 
     a = EcowittAdapter()
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     a._last_push["ws2900"] = _t.monotonic() - (PUSH_STALE_S + 1)
     a._reach["ws2900"] = True
 
@@ -242,7 +249,7 @@ async def test_a_station_that_stops_uploading_is_reported_gone():
         if quiet > PUSH_STALE_S:
             await a._reach_verdict(station, False, f"no upload for {int(quiet // 60)} min")
 
-    assert a._bus.verdicts == [("ecowitt:ws2900", False, "no upload for 5 min")]
+    assert fake(a._bus, _ReachBus).verdicts == [("ecowitt:ws2900", False, "no upload for 5 min")]
 
 
 @pytest.mark.asyncio
@@ -252,7 +259,7 @@ async def test_a_station_nobody_has_ever_heard_from_is_not_late():
     from dida_adapter_ecowitt.adapter import EcowittAdapter
 
     a = EcowittAdapter()
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     assert a._last_push == {}, "nothing is watched until it has spoken once"
 
 
@@ -261,11 +268,11 @@ async def test_the_verdict_is_published_on_the_change_only():
     from dida_adapter_ecowitt.adapter import EcowittAdapter
 
     a = EcowittAdapter()
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     await a._reach_verdict("gw2000a", True)
     await a._reach_verdict("gw2000a", True)
     await a._reach_verdict("gw2000a", False, "no answer")
-    assert a._bus.verdicts == [
+    assert fake(a._bus, _ReachBus).verdicts == [
         ("ecowitt:gw2000a", True, ""),
         ("ecowitt:gw2000a", False, "no answer"),
     ], "a repeat says nothing; a change says it once"

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from typing import Any, cast
 
 from anthropic import APIError, APIStatusError
 from dida_core import DEVICE_TYPES as DEVICE_TYPES  # re-export (single source of truth)
@@ -29,7 +30,7 @@ def assistant_failure(exc: APIError) -> str:
     return failure_text("anthropic", status, exc.message)
 
 
-def as_list(v: object) -> list:
+def as_list(v: object) -> list[Any]:
     """jsonb column → list, whether the pool decodes it (list) or returns text."""
     if isinstance(v, list):
         return v
@@ -42,7 +43,9 @@ def as_list(v: object) -> list:
 
 
 async def get_setting(pool, key: str) -> str | None:
-    return await pool.fetchval("SELECT value FROM app_settings WHERE key = $1", key)
+    return cast(
+        "str | None", await pool.fetchval("SELECT value FROM app_settings WHERE key = $1", key)
+    )
 
 
 async def stored_api_key(pool, name: str) -> str | None:

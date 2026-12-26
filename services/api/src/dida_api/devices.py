@@ -7,6 +7,8 @@ brings the device back on its own.
 
 from __future__ import annotations
 
+from typing import Any
+
 import msgspec
 from dida_core.db import DELETE_DEVICE_ENTITIES
 from dida_core.events import DeviceRestored
@@ -28,7 +30,9 @@ class DevicePatch(BaseModel):
 
 
 @router.get("/devices")
-async def devices_list(request: Request, user: AuthUser = Depends(current_user)) -> list[dict]:
+async def devices_list(
+    request: Request, user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     """Physical-device metadata for the caller's visible entities."""
     pool = request.app.state.pool
     rows = await pool.fetch(
@@ -48,7 +52,7 @@ async def devices_list(request: Request, user: AuthUser = Depends(current_user))
 @router.patch("/devices/{key}")
 async def patch_device(
     key: str, body: DevicePatch, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Device-level edits. `name` sets the LABEL (one devices row, entities' own
     names untouched). `area_id` sets the ROOM for the whole device (all its
     entities). Only fields present in the request are applied."""
@@ -95,7 +99,7 @@ async def patch_device(
 @router.get("/devices/removed")
 async def removed_devices(
     request: Request, _admin: AuthUser = Depends(require_admin)
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Devices someone removed, newest first. Without this the block list is
     invisible: a device that refuses to come back looks like a broken adapter."""
     rows = await request.app.state.pool.fetch(

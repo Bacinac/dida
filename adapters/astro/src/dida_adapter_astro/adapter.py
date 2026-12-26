@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from dida_core import AdapterConfig, Bus, Command, FailureGate, StateUpdate
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
 
 from dida_adapter_astro.mapping import sun_phase
 
@@ -29,6 +31,10 @@ class AstroAdapter:
     "here" is — only altitude/tz/cadence come from the DB config. A pure READ
     source. Implements `dida_core.Adapter`.
     """
+
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
 
     name = NAMESPACE
 

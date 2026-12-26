@@ -29,7 +29,7 @@ def placeholders(text: str) -> set[str]:
 
 
 def _name(call: ast.Call) -> str:
-    return getattr(call.func, "id", getattr(call.func, "attr", ""))
+    return str(getattr(call.func, "id", getattr(call.func, "attr", "")))
 
 
 def worded(source: str) -> list[int]:
@@ -44,7 +44,7 @@ def worded(source: str) -> list[int]:
 def refusals(source: str) -> list[tuple[int, str | None, set[str] | None]]:
     """(line, code, params) of every Refusal built; the code is None when it is not
     a literal, the params None when they cannot be read from the call."""
-    out = []
+    out: list[tuple[int, str | None, set[str] | None]] = []
     for n in ast.walk(ast.parse(source)):
         if not (isinstance(n, ast.Call) and _name(n) == "Refusal"):
             continue
@@ -55,7 +55,7 @@ def refusals(source: str) -> list[tuple[int, str | None, set[str] | None]]:
         names = (
             None
             if any(k.arg is None for k in n.keywords)
-            else {k.arg for k in n.keywords} - {"headers"}
+            else {k.arg for k in n.keywords if k.arg is not None} - {"headers"}
         )
         out.append((n.lineno, literal, names))
     return out

@@ -25,6 +25,7 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 from adb_shell.exceptions import (
     AdbConnectionError,
@@ -43,8 +44,10 @@ from dida_core import (
     local_ip,
     set_reachable,
 )
-from dida_core.broker import BrokerError
-from dida_core.capabilities import CapabilityError, validate_state
+from dida_core.broker import Broker, BrokerError
+from dida_core.capabilities import CapabilityError, Value, validate_state
+from dida_core.health import StatusReporter
+from dida_core.need import group, need
 from home_core.tasks import spawn
 from PIL import Image
 
@@ -59,6 +62,7 @@ from dida_adapter_androidtv.mapping import (
     SCREEN_ENTITY,
     TRANSPORT_METHODS,
     TRANSPORT_STATE,
+    App,
     app_friendly,
     app_link,
     app_options,
@@ -126,6 +130,10 @@ def _write_snapshot(slug: str, data: bytes) -> None:
 class AndroidTVAdapter:
     """Bridges one Android TV box onto the DIDA bus via python-androidtv (ADB)."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -135,7 +143,7 @@ class AndroidTVAdapter:
         self._entity: str | None = None
         self._name = "Shield"
         self._host = ""
-        self._apps: list[dict] = []
+        self._apps: list[App] = []
         self._last: dict[tuple[str, str], object] = {}
         self._connected = False
         self._reach: bool | None = None  # last reachability we published (edge-trigger)
@@ -147,11 +155,11 @@ class AndroidTVAdapter:
         self._snap_hash: str | None = None  # last screencap JPEG digest (art dedupe)
         self._snap_v = 0  # cache-buster bumped only when the image changes
         self._retry: asyncio.Event | None = None
-        self._run_task: asyncio.Task | None = None
+        self._run_task: asyncio.Task[None] | None = None
 
     # --- ADB keypair (encrypted, adapter-managed) --------------------------
 
-    async def _load_key(self) -> dict | None:
+    async def _load_key(self) -> dict[str, Any] | None:
         try:
             token = await self.broker.call("stored", key="_adb_key")
         except BrokerError as exc:
@@ -266,7 +274,9 @@ class AndroidTVAdapter:
     async def _connect_once(self) -> bool:
         from androidtv.androidtv.androidtv_async import AndroidTVAsync
 
-        await self._cfg.load()  # honour a just-saved host without waiting for the poll
+        await need(
+            self._cfg, "the config"
+        ).load()  # honour a just-saved host without waiting for the poll
         self._apply_cfg()
         if not self._host:
             self.status.error("no host IP")
@@ -279,7 +289,9 @@ class AndroidTVAdapter:
             # walks over and accepts it (with "Always allow"), instead of timing
             # out at 15s and re-prompting on the next retry. auth_timeout_s governs
             # the auth read; the poll's own reads keep the normal (short) timeout.
-            ok = await atv.adb_connect(auth_timeout_s=float(self._cfg.int("auth_timeout_s", 60)))
+            ok = await atv.adb_connect(
+                auth_timeout_s=float(need(self._cfg, "the config").int("auth_timeout_s", 60))
+            )
         except Exception as exc:
             log.info("androidtv adb_connect to %s failed: %s", self._host, exc, exc_info=True)
             ok = False
@@ -343,7 +355,7 @@ class AndroidTVAdapter:
                 if fails >= 2 or isinstance(exc, _LINK_ERRORS):
                     await self._lose_link("connection lost")
                     return
-            await asyncio.sleep(max(2, self._cfg.int("poll_seconds", 10)))
+            await asyncio.sleep(max(2, need(self._cfg, "the config").int("poll_seconds", 10)))
 
     async def _poll_once(self) -> None:
         # update() -> (state, current_app, running_apps, audio_output_device,
@@ -351,9 +363,9 @@ class AndroidTVAdapter:
         # lazy=False so current_app is fetched even during a screensaver (Immich's
         # ambient photo mode reads as a screensaver → lazy=True would drop it and
         # leave source/media_title stale).
-        state, current_app, _running, _audio_out, is_muted, vol, _hdmi = await self._atv.update(
-            get_running_apps=False, lazy=False
-        )
+        state, current_app, _running, _audio_out, is_muted, vol, _hdmi = await need(
+            self._atv, "the ADB link"
+        ).update(get_running_apps=False, lazy=False)
         on = state is not None and state not in ("off", "standby")
         # python-androidtv's state/current_app are flaky on Android 11+ — correct them
         # with direct dumpsys probes (screen power + resumed activity) so on/off and
@@ -401,7 +413,7 @@ class AndroidTVAdapter:
         python-androidtv's `state` on Android 11+ (which can wrongly read 'off')."""
         raw = None
         with contextlib.suppress(Exception):
-            raw = await self._atv.adb_shell(
+            raw = await need(self._atv, "the ADB link").adb_shell(
                 "dumpsys power | grep -iE 'mWakefulness|Display Power|mScreenOn'"
             )
         if not raw:
@@ -422,12 +434,12 @@ class AndroidTVAdapter:
         ):
             raw = None
             with contextlib.suppress(Exception):
-                raw = await self._atv.adb_shell(query)
+                raw = await need(self._atv, "the ADB link").adb_shell(query)
             if not raw:
                 continue
             m = re.search(r"([a-z][a-z0-9_.]+\.[a-z0-9_]+)/", raw)
             if m:
-                return m.group(1)
+                return group(m, 1)
         return None
 
     async def _pull_now_playing(self) -> None:
@@ -436,7 +448,7 @@ class AndroidTVAdapter:
         Jellyfin/Kodi…). Live-TV apps often publish none → keep the app label."""
         raw = None
         with contextlib.suppress(Exception):
-            raw = await self._atv.adb_shell("dumpsys media_session")
+            raw = await need(self._atv, "the ADB link").adb_shell("dumpsys media_session")
         np = parse_media_session(raw or "")
         if np and np.get("title"):
             # The media session supplies its own art → skip the heavy per-poll ADB
@@ -520,8 +532,8 @@ class AndroidTVAdapter:
 
     async def _pull_apps(self) -> None:
         try:
-            leanback = await self._atv.adb_shell(LEANBACK_QUERY) or ""
-            launcher = await self._atv.adb_shell(LAUNCHER_QUERY) or ""
+            leanback = await need(self._atv, "the ADB link").adb_shell(LEANBACK_QUERY) or ""
+            launcher = await need(self._atv, "the ADB link").adb_shell(LAUNCHER_QUERY) or ""
         except Exception as exc:
             log.warning("androidtv: app pull failed: %s", exc, exc_info=True)
             return
@@ -532,9 +544,9 @@ class AndroidTVAdapter:
         if not pkgs:
             log.warning("androidtv: no launchable apps found on device")
             return
-        merged = merge_pulled(sorted(pkgs), parse_apps(self._cfg.get("apps")))
+        merged = merge_pulled(sorted(pkgs), parse_apps(need(self._cfg, "the config").get("apps")))
         await self.broker.call("store", key="apps", value=json.dumps(merged, ensure_ascii=False))
-        await self._cfg.load()
+        await need(self._cfg, "the config").load()
         self._apps = merged
         log.info("androidtv: pulled %d launchable app(s) from %s", len(merged), self._host)
 
@@ -599,7 +611,7 @@ class AndroidTVAdapter:
                     await self._publish(CORNER_ENTITY, cap, value)
         await self._publish(self._entity, "source_options", app_options(self._apps))
 
-    async def _publish(self, eid: str | None, cap: str, value: object) -> None:
+    async def _publish(self, eid: str | None, cap: str, value: Value) -> None:
         if eid is None:
             return
         k = (eid, cap)
@@ -611,7 +623,7 @@ class AndroidTVAdapter:
             StateUpdate(
                 entity_id=eid,
                 capability=cap,
-                value=value,  # type: ignore[arg-type]
+                value=value,
                 adapter=NAMESPACE,
                 ts_ns=time.time_ns(),
                 unit=_UNITS.get(cap),
@@ -671,13 +683,15 @@ class AndroidTVAdapter:
         try:
             want = tvapp.artifact_version()
             self._app_seen = want
-            have = tvapp.installed_version(await self._atv.adb_shell(tvapp.VERSION_QUERY) or "")
+            have = tvapp.installed_version(
+                await need(self._atv, "the ADB link").adb_shell(tvapp.VERSION_QUERY) or ""
+            )
             if want is None and have is None:
                 log.warning("androidtv: no %s — %s takes no notifications", tvapp.APK, self._name)
                 return False
             if want is not None and (have is None or have < want):
-                await self._atv.adb_push(str(tvapp.APK), tvapp.DEVICE_APK)
-                out = await self._atv.adb_shell(tvapp.INSTALL) or ""
+                await need(self._atv, "the ADB link").adb_push(str(tvapp.APK), tvapp.DEVICE_APK)
+                out = await need(self._atv, "the ADB link").adb_shell(tvapp.INSTALL) or ""
                 if "Success" not in out:
                     log.error(
                         "androidtv: DIDA TV app %s not installed on %s: %s",
@@ -689,7 +703,7 @@ class AndroidTVAdapter:
                 log.info(
                     "androidtv: DIDA TV app %s installed on %s (was %s)", want, self._name, have
                 )
-            await self._atv.adb_shell(tvapp.ALLOW_OVERLAY)
+            await need(self._atv, "the ADB link").adb_shell(tvapp.ALLOW_OVERLAY)
             return True
         except _LINK_ERRORS:
             raise
@@ -735,7 +749,7 @@ class AndroidTVAdapter:
         await self._publish(SCREEN_ENTITY, "notify_state", state)
         await self._publish(SCREEN_ENTITY, "notify_error", error)
 
-    async def _notify(self, args: dict) -> None:
+    async def _notify(self, args: dict[str, Any]) -> None:
         if not self._app_ready:
             raise CommandRejected(f"the DIDA TV app is not on {self._name}")
         message = str(args.get("message") or "")
@@ -750,13 +764,15 @@ class AndroidTVAdapter:
             return
         image = await self._frame_url(str(args.get("image") or ""))
         try:
-            out = await self._atv.adb_shell(
+            out = await need(self._atv, "the ADB link").adb_shell(
                 tvapp.broadcast(message, str(args.get("title") or ""), image)
             )
             code, word = tvapp.result(out or "")
             if code == tvapp.SHOWN:
                 await asyncio.sleep(tvapp.SETTLE_S)
-                if not (await self._atv.adb_shell(tvapp.ALIVE_QUERY) or "").strip():
+                if not (
+                    await need(self._atv, "the ADB link").adb_shell(tvapp.ALIVE_QUERY) or ""
+                ).strip():
                     code, word = 0, "the app was stopped right after drawing the card"
         except _LINK_ERRORS:
             await self._publish_notify("failed", "remote")
@@ -774,11 +790,13 @@ class AndroidTVAdapter:
         await self._publish(CORNER_ENTITY, "corner_state", state)
         await self._publish(CORNER_ENTITY, "corner_error", error)
 
-    async def _corner_order(self, order: dict) -> tuple[int, dict]:
-        code, word = tvapp.result(await self._atv.adb_shell(tvapp.corner(order)) or "")
+    async def _corner_order(self, order: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        code, word = tvapp.result(
+            await need(self._atv, "the ADB link").adb_shell(tvapp.corner(order)) or ""
+        )
         return code, tvapp.corner_status(word)
 
-    async def _corner_command(self, cap: str, cmd: str, args: dict) -> None:
+    async def _corner_command(self, cap: str, cmd: str, args: dict[str, Any]) -> None:
         if not self._app_ready:
             raise CommandRejected(f"the DIDA TV app is not on {self._name}")
         if cap == "corner" and cmd == "show":
@@ -879,8 +897,8 @@ class AndroidTVAdapter:
             log.info("androidtv: closing a corner on %s that this run did not open", self._name)
             await self._corner_order({"op": "close"})
 
-    async def _dispatch(self, cap: str, cmd: str, args: dict) -> None:
-        atv = self._atv
+    async def _dispatch(self, cap: str, cmd: str, args: dict[str, Any]) -> None:
+        atv = need(self._atv, "the ADB link")
         if cap == "on_off":
             on = bool(self._last.get((self._entity, "on_off")))
             if cmd == "turn_on" or (cmd == "toggle" and not on):
@@ -983,7 +1001,7 @@ class AndroidTVAdapter:
             log.warning("androidtv ctl failed: %s", exc, exc_info=True)
             result = {"error": str(exc)}
         if msg.reply:
-            await self._bus.nc.publish(msg.reply, json.dumps(result).encode())  # type: ignore[union-attr]
+            await need(self._bus, "the bus").nc.publish(msg.reply, json.dumps(result).encode())
 
     async def stop(self) -> None:
         if self._run_task is not None:

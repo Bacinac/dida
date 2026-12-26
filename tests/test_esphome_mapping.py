@@ -25,6 +25,7 @@ from dida_adapter_esphome.mapping import (
     send_command,
 )
 from dida_core import CapabilityKind
+from dida_core.need import need
 
 
 def info(cls, **attrs):
@@ -47,37 +48,53 @@ def test_parse_hex():
 
 # --- map_entity: Info class -> EntityMap ------------------------------------
 def test_map_entity():
-    em = map_entity(info("SwitchInfo", key=1, object_id="relay"))
+    em = need(map_entity(info("SwitchInfo", key=1, object_id="relay")), "the entity map")
     assert em.etype == "switch" and em.caps == ["on_off"], "SwitchInfo -> switch/on_off"
 
-    em = map_entity(
-        info(
-            "SensorInfo", key=2, object_id="t", device_class="temperature", unit_of_measurement="°C"
-        )
+    em = need(
+        map_entity(
+            info(
+                "SensorInfo",
+                key=2,
+                object_id="t",
+                device_class="temperature",
+                unit_of_measurement="°C",
+            )
+        ),
+        "the entity map",
     )
     assert em.caps == ["temperature"] and em.unit == "°C", "SensorInfo device_class temperature"
 
     # no device_class → unit fallback ("W" -> power)
-    em = map_entity(
-        info("SensorInfo", key=3, object_id="p", device_class=None, unit_of_measurement="W")
+    em = need(
+        map_entity(
+            info("SensorInfo", key=3, object_id="p", device_class=None, unit_of_measurement="W")
+        ),
+        "the entity map",
     )
     assert em.caps == ["power"], "SensorInfo unit W -> power (device_class fallback)"
 
-    em = map_entity(info("BinarySensorInfo", key=4, object_id="pir", device_class="motion"))
+    em = need(
+        map_entity(info("BinarySensorInfo", key=4, object_id="pir", device_class="motion")),
+        "the entity map",
+    )
     assert em.caps == ["motion"], "BinarySensorInfo motion -> motion"
 
     # a light with brightness + RGB (legacy flags path)
-    em = map_entity(
-        info(
-            "LightInfo",
-            key=5,
-            object_id="lamp",
-            supported_color_modes=[],
-            legacy_supports_brightness=True,
-            legacy_supports_color_temperature=False,
-            legacy_supports_rgb=True,
-            effects=[],
-        )
+    em = need(
+        map_entity(
+            info(
+                "LightInfo",
+                key=5,
+                object_id="lamp",
+                supported_color_modes=[],
+                legacy_supports_brightness=True,
+                legacy_supports_color_temperature=False,
+                legacy_supports_rgb=True,
+                effects=[],
+            )
+        ),
+        "the entity map",
     )
     assert "on_off" in em.caps and "brightness" in em.caps and "color_rgb" in em.caps, (
         "LightInfo brightness+rgb -> caps"
@@ -85,22 +102,28 @@ def test_map_entity():
     assert em.has_brightness is True and em.has_rgb is True, "light EntityMap flags set"
 
     # color-mode BITS path (brightness=2, color_temp=8): a light reporting mode 10
-    em = map_entity(
-        info(
-            "LightInfo",
-            key=6,
-            object_id="l2",
-            supported_color_modes=[10],
-            legacy_supports_brightness=False,
-            legacy_supports_color_temperature=False,
-            effects=[],
-        )
+    em = need(
+        map_entity(
+            info(
+                "LightInfo",
+                key=6,
+                object_id="l2",
+                supported_color_modes=[10],
+                legacy_supports_brightness=False,
+                legacy_supports_color_temperature=False,
+                effects=[],
+            )
+        ),
+        "the entity map",
     )
     assert "brightness" in em.caps and "color_temp" in em.caps, (
         "color-mode bits 2|8 -> brightness+color_temp"
     )
 
-    em = map_entity(info("CoverInfo", key=7, object_id="blind", supports_position=True))
+    em = need(
+        map_entity(info("CoverInfo", key=7, object_id="blind", supports_position=True)),
+        "the entity map",
+    )
     assert em.etype == "cover" and em.supports_position is True, "CoverInfo supports_position"
 
     assert map_entity(info("CameraInfo", key=9, object_id="cam")) is None, (
@@ -114,15 +137,22 @@ def dmap(readings):
 
 
 def test_decode_state():
-    sw = map_entity(info("SwitchInfo", key=1, object_id="relay"))
+    sw = need(map_entity(info("SwitchInfo", key=1, object_id="relay")), "the entity map")
     assert decode_state(sw, SimpleNamespace(state=True)) == [("on_off", True, None)], (
         "switch state True"
     )
 
-    sensor = map_entity(
-        info(
-            "SensorInfo", key=2, object_id="t", device_class="temperature", unit_of_measurement="°C"
-        )
+    sensor = need(
+        map_entity(
+            info(
+                "SensorInfo",
+                key=2,
+                object_id="t",
+                device_class="temperature",
+                unit_of_measurement="°C",
+            )
+        ),
+        "the entity map",
     )
     assert decode_state(sensor, SimpleNamespace(state="21.5")) == [("temperature", 21.5, "°C")], (
         "sensor '21.5' -> 21.5"
@@ -135,17 +165,20 @@ def test_decode_state():
         "missing_state -> skipped"
     )
 
-    light = map_entity(
-        info(
-            "LightInfo",
-            key=5,
-            object_id="lamp",
-            supported_color_modes=[],
-            legacy_supports_brightness=True,
-            legacy_supports_color_temperature=True,
-            legacy_supports_rgb=True,
-            effects=[],
-        )
+    light = need(
+        map_entity(
+            info(
+                "LightInfo",
+                key=5,
+                object_id="lamp",
+                supported_color_modes=[],
+                legacy_supports_brightness=True,
+                legacy_supports_color_temperature=True,
+                legacy_supports_rgb=True,
+                effects=[],
+            )
+        ),
+        "the entity map",
     )
     d = dmap(
         decode_state(
@@ -160,7 +193,10 @@ def test_decode_state():
     assert d["color_temp"] == (4000, "K"), "light color_temp 250 mireds -> 4000 K"
     assert d["color_rgb"] == ("#FF0000", None), "light rgb (1,0,0) -> #FF0000"
 
-    cover = map_entity(info("CoverInfo", key=7, object_id="blind", supports_position=True))
+    cover = need(
+        map_entity(info("CoverInfo", key=7, object_id="blind", supports_position=True)),
+        "the entity map",
+    )
     assert decode_state(cover, SimpleNamespace(position=0.5)) == [("open_close", 50, "%")], (
         "cover position 0.5 -> 50 %"
     )
@@ -168,13 +204,16 @@ def test_decode_state():
 
 # --- map_entity: the remaining ESPHome Info classes -------------------------
 def test_map_entity_text_and_measurement_fallback():
-    em = map_entity(info("TextSensorInfo", key=10, object_id="ver"))
+    em = need(map_entity(info("TextSensorInfo", key=10, object_id="ver")), "the entity map")
     assert em.etype == "text" and em.caps == [CapabilityKind.TEXT.value], "TextSensorInfo -> text"
 
     # a plain sensor with no device_class AND no recognised unit -> generic
     # MEASUREMENT fallback (a readable sensor is never dropped)
-    em = map_entity(
-        info("SensorInfo", key=11, object_id="x", device_class=None, unit_of_measurement=None)
+    em = need(
+        map_entity(
+            info("SensorInfo", key=11, object_id="x", device_class=None, unit_of_measurement=None)
+        ),
+        "the entity map",
     )
     assert em.caps == [CapabilityKind.MEASUREMENT.value] and em.unit is None, (
         "unknown sensor -> measurement fallback"
@@ -183,17 +222,20 @@ def test_map_entity_text_and_measurement_fallback():
 
 def test_map_entity_light_effects():
     # supported_color_modes bit 35 = ON_OFF|BRIGHTNESS|RGB (1|2|32)
-    em = map_entity(
-        info(
-            "LightInfo",
-            key=12,
-            object_id="strip",
-            supported_color_modes=[35],
-            legacy_supports_brightness=False,
-            legacy_supports_color_temperature=False,
-            legacy_supports_rgb=False,
-            effects=["None", "Rainbow", "Pulse"],
-        )
+    em = need(
+        map_entity(
+            info(
+                "LightInfo",
+                key=12,
+                object_id="strip",
+                supported_color_modes=[35],
+                legacy_supports_brightness=False,
+                legacy_supports_color_temperature=False,
+                legacy_supports_rgb=False,
+                effects=["None", "Rainbow", "Pulse"],
+            )
+        ),
+        "the entity map",
     )
     assert "brightness" in em.caps and "color_rgb" in em.caps, "mode 35 -> brightness+rgb bits"
     assert "color_temp" not in em.caps, "mode 35 has no color-temp bit"
@@ -202,17 +244,20 @@ def test_map_entity_light_effects():
 
 
 def test_map_entity_number():
-    em = map_entity(
-        info(
-            "NumberInfo",
-            key=13,
-            object_id="setpoint",
-            min_value=5.0,
-            max_value=30.0,
-            step=0.5,
-            unit_of_measurement="°C",
-            mode=None,
-        )
+    em = need(
+        map_entity(
+            info(
+                "NumberInfo",
+                key=13,
+                object_id="setpoint",
+                min_value=5.0,
+                max_value=30.0,
+                step=0.5,
+                unit_of_measurement="°C",
+                mode=None,
+            )
+        ),
+        "the entity map",
     )
     assert em.etype == "number"
     assert em.caps == [CapabilityKind.NUMBER.value, CapabilityKind.NUMBER_OPTIONS.value]
@@ -223,41 +268,53 @@ def test_map_entity_number():
 
 
 def test_map_entity_select():
-    em = map_entity(info("SelectInfo", key=14, object_id="preset", options=["Eco", "Boost"]))
+    em = need(
+        map_entity(info("SelectInfo", key=14, object_id="preset", options=["Eco", "Boost"])),
+        "the entity map",
+    )
     assert em.etype == "select"
     assert em.caps == [CapabilityKind.ENUM.value, CapabilityKind.ENUM_OPTIONS.value]
     assert em.options == ["Eco", "Boost"]
 
 
 def test_map_entity_button():
-    em = map_entity(info("ButtonInfo", key=15, object_id="restart"))
+    em = need(map_entity(info("ButtonInfo", key=15, object_id="restart")), "the entity map")
     assert em.etype == "button" and em.caps == [CapabilityKind.PRESS.value]
 
 
 def test_map_entity_fan():
-    em = map_entity(
-        info("FanInfo", key=16, object_id="fan", supports_speed=True, supported_speed_count=3)
+    em = need(
+        map_entity(
+            info("FanInfo", key=16, object_id="fan", supports_speed=True, supported_speed_count=3)
+        ),
+        "the entity map",
     )
     assert em.etype == "fan" and CapabilityKind.FAN_SPEED.value in em.caps
     assert em.fan_speed_count == 3
 
     # a fan with no speed control -> just on_off, no fan_speed cap
-    em = map_entity(
-        info("FanInfo", key=17, object_id="fan2", supports_speed=False, supported_speed_count=0)
+    em = need(
+        map_entity(
+            info("FanInfo", key=17, object_id="fan2", supports_speed=False, supported_speed_count=0)
+        ),
+        "the entity map",
     )
     assert em.caps == ["on_off"] and em.fan_speed_count == 0
 
 
 def test_map_entity_climate():
-    em = map_entity(
-        info(
-            "ClimateInfo",
-            key=18,
-            object_id="ac",
-            supported_modes=["cool", "heat", "off"],
-            supported_fan_modes=["auto", "low"],
-            supports_current_temperature=True,
-        )
+    em = need(
+        map_entity(
+            info(
+                "ClimateInfo",
+                key=18,
+                object_id="ac",
+                supported_modes=["cool", "heat", "off"],
+                supported_fan_modes=["auto", "low"],
+                supports_current_temperature=True,
+            )
+        ),
+        "the entity map",
     )
     assert em.etype == "climate"
     for c in (
@@ -274,15 +331,18 @@ def test_map_entity_climate():
     assert em.has_current_temp is True
 
     # no fan modes and no current-temp sensor -> leaner cap set
-    em = map_entity(
-        info(
-            "ClimateInfo",
-            key=19,
-            object_id="ac2",
-            supported_modes=["auto"],
-            supported_fan_modes=[],
-            supports_current_temperature=False,
-        )
+    em = need(
+        map_entity(
+            info(
+                "ClimateInfo",
+                key=19,
+                object_id="ac2",
+                supported_modes=["auto"],
+                supported_fan_modes=[],
+                supports_current_temperature=False,
+            )
+        ),
+        "the entity map",
     )
     assert "fan_mode" not in em.caps and "temperature" not in em.caps
     assert em.has_current_temp is False
@@ -324,28 +384,34 @@ def test_is_diagnostic():
 
 # --- decode_state: the remaining entity types -------------------------------
 def test_decode_state_binary_and_text():
-    b = map_entity(info("BinarySensorInfo", key=1, object_id="door", device_class="door"))
+    b = need(
+        map_entity(info("BinarySensorInfo", key=1, object_id="door", device_class="door")),
+        "the entity map",
+    )
     assert decode_state(b, SimpleNamespace(state=True)) == [("contact", True, None)], (
         "binary_sensor decodes to its class capability"
     )
 
-    text = map_entity(info("TextSensorInfo", key=2, object_id="ver"))
+    text = need(map_entity(info("TextSensorInfo", key=2, object_id="ver")), "the entity map")
     assert decode_state(text, SimpleNamespace(state="1.2.3")) == [("text", "1.2.3", None)]
     assert decode_state(text, SimpleNamespace(state=None)) == [], "text None -> skipped"
 
 
 def test_decode_state_light_effects_and_ct_guard():
-    light = map_entity(
-        info(
-            "LightInfo",
-            key=3,
-            object_id="strip",
-            supported_color_modes=[],
-            legacy_supports_brightness=True,
-            legacy_supports_color_temperature=True,
-            legacy_supports_rgb=False,
-            effects=["Rainbow"],
-        )
+    light = need(
+        map_entity(
+            info(
+                "LightInfo",
+                key=3,
+                object_id="strip",
+                supported_color_modes=[],
+                legacy_supports_brightness=True,
+                legacy_supports_color_temperature=True,
+                legacy_supports_rgb=False,
+                effects=["Rainbow"],
+            )
+        ),
+        "the entity map",
     )
     d = dmap(
         decode_state(
@@ -360,14 +426,17 @@ def test_decode_state_light_effects_and_ct_guard():
 
 
 def test_decode_state_cover_without_position():
-    cover = map_entity(info("CoverInfo", key=4, object_id="blind", supports_position=False))
+    cover = need(
+        map_entity(info("CoverInfo", key=4, object_id="blind", supports_position=False)),
+        "the entity map",
+    )
     assert decode_state(cover, SimpleNamespace(position=0.5)) == [], (
         "cover with no position support -> no open_close reading"
     )
 
 
 def test_decode_state_lock():
-    lock = map_entity(info("LockInfo", key=5, object_id="door"))
+    lock = need(map_entity(info("LockInfo", key=5, object_id="door")), "the entity map")
     assert decode_state(lock, SimpleNamespace(state=int(api.LockState.LOCKED))) == [
         ("lock", True, None)
     ], "LockState LOCKED -> lock True"
@@ -377,17 +446,20 @@ def test_decode_state_lock():
 
 
 def test_decode_state_number_and_select():
-    num = map_entity(
-        info(
-            "NumberInfo",
-            key=6,
-            object_id="sp",
-            min_value=0.0,
-            max_value=100.0,
-            step=1.0,
-            unit_of_measurement="%",
-            mode=None,
-        )
+    num = need(
+        map_entity(
+            info(
+                "NumberInfo",
+                key=6,
+                object_id="sp",
+                min_value=0.0,
+                max_value=100.0,
+                step=1.0,
+                unit_of_measurement="%",
+                mode=None,
+            )
+        ),
+        "the entity map",
     )
     out = dmap(decode_state(num, SimpleNamespace(state="42")))
     assert out["number"] == (42.0, "%"), "number '42' -> 42.0"
@@ -395,7 +467,10 @@ def test_decode_state_number_and_select():
     assert decode_state(num, SimpleNamespace(state="bad")) == [], "non-numeric number -> skipped"
     assert decode_state(num, SimpleNamespace(state=float("inf"))) == [], "inf number -> skipped"
 
-    sel = map_entity(info("SelectInfo", key=7, object_id="preset", options=["Eco", "Boost"]))
+    sel = need(
+        map_entity(info("SelectInfo", key=7, object_id="preset", options=["Eco", "Boost"])),
+        "the entity map",
+    )
     out = dmap(decode_state(sel, SimpleNamespace(state="Eco")))
     assert out["enum"] == ("Eco", None)
     assert json.loads(out["enum_options"][0]) == ["Eco", "Boost"]
@@ -403,8 +478,11 @@ def test_decode_state_number_and_select():
 
 
 def test_decode_state_fan():
-    fan = map_entity(
-        info("FanInfo", key=8, object_id="fan", supports_speed=True, supported_speed_count=4)
+    fan = need(
+        map_entity(
+            info("FanInfo", key=8, object_id="fan", supports_speed=True, supported_speed_count=4)
+        ),
+        "the entity map",
     )
     out = dmap(decode_state(fan, SimpleNamespace(state=True, speed_level=2)))
     assert out["on_off"] == (True, None)
@@ -412,15 +490,18 @@ def test_decode_state_fan():
 
 
 def test_decode_state_climate():
-    clim = map_entity(
-        info(
-            "ClimateInfo",
-            key=9,
-            object_id="ac",
-            supported_modes=["cool", "heat"],
-            supported_fan_modes=["auto", "low"],
-            supports_current_temperature=True,
-        )
+    clim = need(
+        map_entity(
+            info(
+                "ClimateInfo",
+                key=9,
+                object_id="ac",
+                supported_modes=["cool", "heat"],
+                supported_fan_modes=["auto", "low"],
+                supports_current_temperature=True,
+            )
+        ),
+        "the entity map",
     )
     out = dmap(
         decode_state(
@@ -457,12 +538,14 @@ def test_decode_state_climate():
 
 
 def test_decode_state_button_is_write_only():
-    btn = map_entity(info("ButtonInfo", key=10, object_id="restart"))
+    btn = need(map_entity(info("ButtonInfo", key=10, object_id="restart")), "the entity map")
     assert decode_state(btn, SimpleNamespace(state=True)) == [], "button has no readable state"
 
 
 def test_an_event_is_a_momentary_button_carrying_its_type():
-    ev = map_entity(info("EventInfo", key=11, object_id="downstairs_button"))
+    ev = need(
+        map_entity(info("EventInfo", key=11, object_id="downstairs_button")), "the entity map"
+    )
     assert ev.etype == "event" and ev.caps == [CapabilityKind.BUTTON.value]
     assert decode_state(ev, SimpleNamespace(event_type="press")) == [("button", "press", None)]
     assert decode_state(ev, SimpleNamespace(event_type="")) == []

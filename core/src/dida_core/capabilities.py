@@ -27,8 +27,10 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum, StrEnum
+from typing import Any
 
 # A capability value is always one of these scalar types on the wire.
 Value = bool | int | float | str
@@ -324,7 +326,7 @@ class CapabilitySpec:
     is_json: bool = False  # value must parse as JSON (metadata blobs)
     max_len: int = 4096
 
-    def validate(self, value: Value) -> Value:
+    def validate(self, value: object) -> Value:
         """Return the value if valid for this capability, else raise.
 
         Booleans are checked before int because `bool` is a subclass of `int`
@@ -1144,7 +1146,7 @@ def _spec(capability: str) -> CapabilitySpec:
     return CAPABILITIES[kind]
 
 
-def validate_state(capability: str, value: Value) -> Value:
+def validate_state(capability: str, value: object) -> Value:
     """Validate an inbound state update at the bus boundary.
 
     Returns the normalised value on success; raises `CapabilityError` on any
@@ -1203,7 +1205,7 @@ def validate_runtime_options(capability: str, value: Value, options: str | None)
 
 
 def validate_command_args(
-    capability: str, command: str, args: dict | None, options: str | None = None
+    capability: str, command: str, args: dict[str, Any] | None, options: str | None = None
 ) -> None:
     """Validate a command AND its arguments before it's published to the bus.
 
@@ -1237,7 +1239,7 @@ def validate_command_args(
         validate_runtime_options(capability, args["value"], options)
 
 
-def setter_command(capability: str, value: Value) -> tuple[str, dict] | None:
+def setter_command(capability: str, value: Value) -> tuple[str, dict[str, Any]] | None:
     """The (command, args) that drives `capability` back to `value`, or None if the
     capability has no settable state (a sensor, or a momentary verb like press /
     play / notify) and so doesn't belong in a scene snapshot.
@@ -1416,7 +1418,7 @@ _ADAPTER_TYPE: dict[str, str] = {
 }
 
 
-def classify_device_type(capabilities: object) -> str:
+def classify_device_type(capabilities: Iterable[str] | None) -> str:
     """DIDA's canonical device type from an entity's capability set (mirrors the
     frontend deviceType()). Order matters: actuators before the sensor catch-all.
     Always returns a concrete type ("other" as the last resort)."""
@@ -1444,7 +1446,7 @@ def classify_device_type(capabilities: object) -> str:
     return "other"
 
 
-def resolve_device_type(adapter_hint: str | None, capabilities: object) -> str:
+def resolve_device_type(adapter_hint: str | None, capabilities: Iterable[str] | None) -> str:
     """The value to SEED entities.device_type with: the adapter's native type
     hint mapped onto our canonical vocabulary, else classified from capabilities.
     Never null — every entity gets a concrete type."""

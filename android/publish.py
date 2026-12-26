@@ -17,10 +17,11 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 ROOT = Path(__file__).parent
 # Only Play-distributed apps. DIDA Auto is on Play by force (AA IoT templated
@@ -63,6 +64,10 @@ def access_token(client: httpx.Client) -> str:
     )
     signing_input = f"{header}.{claims}".encode()
     key = serialization.load_pem_private_key(sa["private_key"].encode(), password=None)
+    if not isinstance(key, rsa.RSAPrivateKey):
+        sys.exit(
+            f"the service account key is {type(key).__name__}, not the RSA key RS256 signs with"
+        )
     jwt = f"{header}.{claims}." + _b64(key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256()))
     r = client.post(
         sa["token_uri"],
@@ -73,10 +78,10 @@ def access_token(client: httpx.Client) -> str:
     )
     if r.status_code != 200:
         sys.exit(f"token exchange failed: {r.status_code} {r.text}")
-    return r.json()["access_token"]
+    return str(r.json()["access_token"])
 
 
-def publish(client: httpx.Client, headers: dict, module: str, pkg: str) -> None:
+def publish(client: httpx.Client, headers: dict[str, Any], module: str, pkg: str) -> None:
     aab = ROOT / "dist" / f"dida-{module}.aab"
     meta = ROOT / "dist" / f"{module}.json"
     if not aab.is_file() or not meta.is_file():

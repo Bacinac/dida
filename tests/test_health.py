@@ -8,8 +8,13 @@ Run inside the api image (dida_core installed):
 """
 
 import json
+from typing import TYPE_CHECKING, cast
 
 from dida_core.health import STATUS_SUBJECT_PREFIX, StatusReporter, status_subject
+from dida_core.need import need
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus as RealBus
 
 # --- status_subject ---------------------------------------------------------
 
@@ -87,11 +92,11 @@ async def test_status_reporter_serve_replies_with_snapshot():
     reporter = StatusReporter("mqtt")
     reporter.ok("connected to broker")
     bus = _FakeBus()
-    await reporter.serve(bus)
+    await reporter.serve(cast("RealBus", bus))
     assert bus.nc.subject == status_subject("mqtt"), "subscribes on dida.status.<adapter>"
     msg = _FakeMsg()
-    await bus.nc.cb(msg)  # simulate a status request arriving
-    data = json.loads(msg.payload.decode())
+    await need(bus.nc.cb, "the handler")(msg)  # simulate a status request arriving
+    data = json.loads(need(msg.payload, "the payload").decode())
     assert data["state"] == "ok", "reply carries the current state"
     assert data["detail"] == "connected to broker", "reply carries the current detail"
     assert isinstance(data["since"], float), "reply carries the since timestamp"
@@ -121,7 +126,7 @@ async def test_liveness_answers_with_the_age_of_the_services_own_marker(tmp_path
 
     marker = HealthMarker("dida", "automation", path=tmp_path / "m")
     bus = Bus()
-    await serve_liveness(bus, "automation", marker)
+    await serve_liveness(cast("RealBus", bus), "automation", marker)
     cb = bus.cbs[liveness_subject("automation")]
 
     msg = Msg()

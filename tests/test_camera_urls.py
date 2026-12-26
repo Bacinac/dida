@@ -24,6 +24,7 @@ import json
 
 from dida_api.camera import _origin, _scaled, _site_creds, _within
 from dida_core.baba_sites import BabaSite, site_of
+from dida_core.need import need
 
 SITES = json.dumps(
     [
@@ -93,7 +94,7 @@ def test_baba_credentials_are_matched_on_the_cameras_SITE():
     """Entity ids stay flat across installs, so the site name is the only thing that
     says which house this camera is in."""
     sites = [_site("Kuća", "k1"), _site("Seaside", "m1")]
-    assert site_of(sites, "Seaside").peer_key == "m1"
+    assert need(site_of(sites, "Seaside"), "the baba site").peer_key == "m1"
 
 
 def test_an_unknown_site_gets_NOTHING_rather_than_the_first_install():
@@ -105,7 +106,7 @@ def test_an_unknown_site_gets_NOTHING_rather_than_the_first_install():
 
 def test_a_site_less_descriptor_falls_back_ONLY_when_there_is_one_install():
     """The single-location setup that predates the list keeps working…"""
-    assert site_of([_site("Kuća", "k1")], "").peer_key == "k1"
+    assert need(site_of([_site("Kuća", "k1")], ""), "the baba site").peer_key == "k1"
 
 
 def test_a_site_less_descriptor_with_SEVERAL_installs_gets_nothing():

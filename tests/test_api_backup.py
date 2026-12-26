@@ -32,13 +32,18 @@ import os
 import tarfile
 import tempfile
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, cast
 
 import dida_api.app as appmod
 import dida_api.backup as backup
 from dida_api.common import get_setting
 from dida_core import apply_migrations, jsonb_init, pg_pool, set_app_setting
+from dida_core.need import need
 from home_core.auth import hash_password
 from httpx import ASGITransport, AsyncClient
+
+if TYPE_CHECKING:
+    import asyncpg
 
 
 class StubBus:
@@ -49,7 +54,7 @@ class StubBus:
         pass
 
 
-async def _setup() -> object:
+async def _setup() -> asyncpg.Pool:
     """Fresh pool + migrations + a known admin and a known non-admin, app.state wired."""
     pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(pool, "db/migrations")
@@ -215,13 +220,13 @@ async def test_backup_schedule_get_put_roundtrip():
             assert r.json()["config"]["keep"] == 10, "rejected write left the prior schedule intact"
 
             # Editing the schedule preserves an existing last_run (doesn't reset the clock).
-            stored = await get_setting(pool, "backup_schedule")
+            stored = need(await get_setting(pool, "backup_schedule"), "the setting")
             sched = json.loads(stored)
             sched["config"]["last_run"] = "2026-01-01T00:00:00+00:00"
             await set_app_setting(pool, "backup_schedule", json.dumps(sched))
             r = await c.put("/system/backup/schedule", json=payload)
             assert r.status_code == 200
-            after = json.loads(await get_setting(pool, "backup_schedule"))
+            after = json.loads(need(await get_setting(pool, "backup_schedule"), "the setting"))
             assert after["config"]["last_run"] == "2026-01-01T00:00:00+00:00", (
                 "last_run preserved across edit"
             )
@@ -443,7 +448,7 @@ async def test_scheduler_maybe_run_and_run_kind():
 
         class _App:
             class state:  # a stand-in for app.state
-                pass
+                pool: asyncpg.Pool
 
         app = _App()
         app.state.pool = pool
@@ -462,7 +467,7 @@ async def test_scheduler_maybe_run_and_run_kind():
         assert len(cfg_files) == 1, "a scheduled config backup was written"
         with open(os.path.join(tmpdir, cfg_files[0]), "rb") as f:
             assert f.read(5) == b"PGDMP", "the scheduled file is a genuine pg_dump archive"
-        persisted = json.loads(await get_setting(pool, "backup_schedule"))
+        persisted = json.loads(need(await get_setting(pool, "backup_schedule"), "the setting"))
         assert persisted["config"].get("last_run"), "config last_run persisted after the run"
         assert not persisted["history"].get("last_run"), (
             "the failed history kind did not record a run"
@@ -472,7 +477,9 @@ async def test_scheduler_maybe_run_and_run_kind():
         first_last_run = persisted["config"]["last_run"]
         await backup._maybe_run(app)
         assert (
-            json.loads(await get_setting(pool, "backup_schedule"))["config"]["last_run"]
+            json.loads(need(await get_setting(pool, "backup_schedule"), "the setting"))["config"][
+                "last_run"
+            ]
             == first_last_run
         )
 
@@ -530,7 +537,7 @@ async def test_scheduler_maybe_run_and_run_kind():
                     raise _aio.CancelledError
 
         real_asyncio = backup.asyncio
-        backup.asyncio = _SleepShim()
+        backup.asyncio = cast("Any", _SleepShim())  # in the module's place
         try:
             cancelled = False
             try:

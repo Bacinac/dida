@@ -5,6 +5,7 @@ import ipaddress
 import json
 import logging
 import time
+from typing import Any, cast
 
 from dida_core import (
     AdapterConfig,
@@ -20,6 +21,10 @@ from dida_core import (
     slug,
     subnet_hosts,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_esphome.mapping import (
@@ -58,6 +63,10 @@ class EsphomeAdapter:
     auto-reconnecting connection per node — a node reboot/Wi-Fi blip only blanks
     that node, and the whole adapter is isolated in its own container."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -67,13 +76,13 @@ class EsphomeAdapter:
         self._conns: dict[str, DeviceConn] = {}  # key -> DeviceConn
         self._sig: dict[str, str] = {}  # key -> config signature
         self._routing: dict[str, tuple[DeviceConn, EntityMap]] = {}  # entity_id -> (conn, em)
-        self._state: dict[tuple[str, str], object] = {}  # (entity_id, cap) -> value
+        self._state: dict[tuple[str, str], Value] = {}  # (entity_id, cap) -> value
         self._unit: dict[tuple[str, str], str | None] = {}  # (entity_id, cap) -> unit
         self._unexposed: set[str] = set()  # entity_ids the user turned off (don't publish state)
         # Per-node liveness, keyed by device_key (slug), surfaced to the UI so a
         # node that can't connect fails LOUD (why) instead of a silent "Connecting…".
         self._status: dict[
-            str, dict
+            str, dict[str, Any]
         ] = {}  # slug -> {state, code, reason, since, entities, host, name}
         self._reach: dict[str, bool] = {}  # slug -> last reachability we published (edge-trigger)
 
@@ -101,7 +110,7 @@ class EsphomeAdapter:
         return (self._cfg.get("config") if self._cfg else "").strip()
 
     @staticmethod
-    def _parse_config(raw: str) -> list[dict] | None:
+    def _parse_config(raw: str) -> list[dict[str, Any]] | None:
         """Parsed node list, [] for a genuinely EMPTY config, None for a BROKEN
         one. The distinction is the fail-loud guard: a typo saved in the textarea
         (or an undecryptable blob after a key rotation) must NOT read as "no
@@ -140,7 +149,7 @@ class EsphomeAdapter:
                     self.status.error("config JSON invalid")
                     await asyncio.sleep(10)
                     continue
-                desired: dict[str, dict] = {}
+                desired: dict[str, dict[str, Any]] = {}
                 for dev in parsed:
                     desired[dev.get("name") or dev["host"]] = dev
                 for key, dev in desired.items():
@@ -190,7 +199,7 @@ class EsphomeAdapter:
             route = self._routing.get(eid)
             em = route[1] if route else None
             spawn(
-                self._bus.publish_state(
+                need(self._bus, "the bus").publish_state(
                     StateUpdate(
                         entity_id=eid,
                         capability=cap,
@@ -217,13 +226,13 @@ class EsphomeAdapter:
             req = json.loads(msg.data) if msg.data else {}
         except json.JSONDecodeError, TypeError:
             req = {}
-        result: dict = {"error": "unknown action"}
+        result: dict[str, Any] = {"error": "unknown action"}
         if req.get("action") == "status":
             result = {"nodes": self._status}
         if msg.reply and self._bus is not None:
             await self._bus.nc.publish(msg.reply, json.dumps(result).encode())
 
-    async def _discover(self, subnets: list[str]) -> dict:
+    async def _discover(self, subnets: list[str]) -> dict[str, Any]:
         """mDNS (names, when DIDA shares the device L2) + a unicast port-6053 probe
         across the configured subnet(s) (works over routing; name unknown → the
         user fills name + noise_psk)."""
@@ -273,7 +282,7 @@ class EsphomeAdapter:
             found |= set(await probe_hosts(misses, api_port(3.0), 128))
         return sorted(found, key=ipaddress.ip_address)
 
-    async def _add_device(self, key: str, dev: dict) -> None:
+    async def _add_device(self, key: str, dev: dict[str, Any]) -> None:
         from aioesphomeapi import APIClient, ReconnectLogic
 
         name = dev.get("name") or dev["host"]
@@ -299,7 +308,7 @@ class EsphomeAdapter:
             on_connect=lambda c=conn: self._on_connect(c),
             on_disconnect=lambda expected, c=conn: self._on_disconnect(c, expected),
             on_connect_error=lambda err, c=conn: self._on_connect_error(c, err),
-            zeroconf_instance=self._azc.zeroconf,
+            zeroconf_instance=need(self._azc, "zeroconf").zeroconf,
             name=name,
         )
         await conn.reconnect.start()
@@ -377,7 +386,9 @@ class EsphomeAdapter:
         dev_name: str | None = None
         try:
             di = await conn.client.device_info()
-            dev_name = getattr(di, "friendly_name", "") or getattr(di, "name", "") or None
+            dev_name = cast(
+                "str | None", getattr(di, "friendly_name", "") or getattr(di, "name", "") or None
+            )
         except Exception:
             log.debug("esphome: device info unreadable", exc_info=True)
             pass
@@ -394,7 +405,7 @@ class EsphomeAdapter:
                 # Unsupported type (camera, date, …): announce it (no caps) so the UI
                 # lists it as a field DIDA can't expose yet — then skip routing/state.
                 etype = type(info).__name__.removesuffix("Info").lower()
-                await self._bus.publish_entity(
+                await need(self._bus, "the bus").publish_entity(
                     EntityInfo(
                         entity_id=entity_id,
                         adapter=NAMESPACE,
@@ -413,7 +424,7 @@ class EsphomeAdapter:
             self._routing[entity_id] = (conn, em)
             # Announce the entity (catalog) so it shows even before/without state
             # (e.g. a write-only press button) and carries its full capability set.
-            await self._bus.publish_entity(
+            await need(self._bus, "the bus").publish_entity(
                 EntityInfo(
                     entity_id=entity_id,
                     adapter=NAMESPACE,
@@ -469,7 +480,7 @@ class EsphomeAdapter:
                 # a toggle sent to it still knows which way to go.
                 continue
             spawn(
-                self._bus.publish_state(
+                need(self._bus, "the bus").publish_state(
                     StateUpdate(
                         entity_id=entity_id,
                         capability=cap,

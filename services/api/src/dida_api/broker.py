@@ -24,7 +24,7 @@ import time
 import zlib
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from cryptography.fernet import Fernet, InvalidToken
 from dida_core import house_timezone, set_app_setting
@@ -90,7 +90,7 @@ def _own(adapter: str, entity_id: str) -> None:
         raise Refused(f"{entity_id} is not in {adapter}'s namespace")
 
 
-def _in_reach(adapter: str, where: list[str], args: list) -> None:
+def _in_reach(adapter: str, where: list[str], args: list[Any]) -> None:
     """Scope a read of entities or their state to the namespaces the adapter may read."""
     args.append(sorted(readable(adapter)))
     where.append(f"split_part(entity_id, ':', 1) = ANY(${len(args)}::text[])")
@@ -99,7 +99,7 @@ def _in_reach(adapter: str, where: list[str], args: list) -> None:
 # --- ops ------------------------------------------------------------------
 
 
-async def _config(ctx: Ctx, adapter: str, of: str | None = None) -> dict:
+async def _config(ctx: Ctx, adapter: str, of: str | None = None) -> dict[str, Any]:
     of = of or adapter
     if of not in readable(adapter):
         raise Refused(f"{of}'s config is not open to {adapter}")
@@ -107,8 +107,11 @@ async def _config(ctx: Ctx, adapter: str, of: str | None = None) -> dict:
 
 
 async def _stored(ctx: Ctx, adapter: str, key: str) -> str | None:
-    value = await ctx.pool.fetchval(
-        "SELECT value FROM adapter_config WHERE adapter = $1 AND key = $2", adapter, key
+    value = cast(
+        "str | None",
+        await ctx.pool.fetchval(
+            "SELECT value FROM adapter_config WHERE adapter = $1 AND key = $2", adapter, key
+        ),
     )
     if value is None or not _sealed(adapter, key):
         return value
@@ -150,7 +153,7 @@ async def _store_if_current(ctx: Ctx, adapter: str, key: str, current: str, valu
     return True
 
 
-async def _frigate_migrate(ctx: Ctx, adapter: str) -> dict:
+async def _frigate_migrate(ctx: Ctx, adapter: str) -> dict[str, Any]:
     from dida_api.frigate_identity import migrate_sites
 
     return await migrate_sites(ctx.pool, ctx.secret)
@@ -162,7 +165,7 @@ async def _entities(
     prefix: str | None = None,
     capability: str | None = None,
     own: bool = False,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     where, args = [], []
     _in_reach(adapter, where, args)
     if own:
@@ -190,7 +193,7 @@ async def _forget(
     device_keys: list[str] | None = None,
     prefix: str | None = None,
     keep_placed: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """Drop this adapter's entities and their live values. `keep_placed` keeps the
     row of one somebody put on the floor plan or in a room — the operator's work,
     which a reversible change at the source must not spend."""
@@ -250,7 +253,7 @@ async def _state(
     entity_ids: list[str] | None = None,
     prefix: str | None = None,
     capabilities: list[str] | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     where, args = [], []
     if entity_ids is not None:
         args.append(list(entity_ids))
@@ -283,7 +286,10 @@ async def _state(
 async def _setting(ctx: Ctx, adapter: str, key: str) -> str | None:
     if not _may_read_setting(adapter, key):
         raise Refused(f"setting {key} is not open to {adapter}")
-    value = await ctx.pool.fetchval("SELECT value FROM app_settings WHERE key = $1", key)
+    value = cast(
+        "str | None",
+        await ctx.pool.fetchval("SELECT value FROM app_settings WHERE key = $1", key),
+    )
     if value and key in _SEALED_SETTINGS:
         return decrypt_secret(ctx.secret, value, adapter=adapter, key=key, raise_on_error=True)
     return value
@@ -308,41 +314,49 @@ async def _take_setting(ctx: Ctx, adapter: str, key: str) -> str | None:
     """Read-and-clear: a request somebody else sets and this adapter consumes."""
     if adapter not in _OWNED_SETTINGS.get(key, ()):
         raise Refused(f"setting {key} is not {adapter}'s")
-    return await ctx.pool.fetchval("DELETE FROM app_settings WHERE key = $1 RETURNING value", key)
+    return cast(
+        "str | None",
+        await ctx.pool.fetchval("DELETE FROM app_settings WHERE key = $1 RETURNING value", key),
+    )
 
 
-async def _house(ctx: Ctx, adapter: str) -> dict:
+async def _house(ctx: Ctx, adapter: str) -> dict[str, Any]:
     return {"tz": (await house_timezone(ctx.pool)).key}
 
 
-async def _zones(ctx: Ctx, adapter: str) -> list[dict]:
+async def _zones(ctx: Ctx, adapter: str) -> list[dict[str, Any]]:
     rows = await ctx.pool.fetch(
         "SELECT name, latitude, longitude, radius_m, is_home FROM zones ORDER BY name"
     )
     return [dict(r) for r in rows]
 
 
-async def _people(ctx: Ctx, adapter: str) -> dict:
+async def _people(ctx: Ctx, adapter: str) -> dict[str, Any]:
     rows = await ctx.pool.fetch("SELECT name, born_on FROM people WHERE announce ORDER BY name")
     total = await ctx.pool.fetchval("SELECT count(*) FROM people")
     return {"announced": [dict(r) for r in rows], "total": int(total)}
 
 
 async def _store_book(
-    ctx: Ctx, adapter: str, book: list[dict], source: str, prune: bool = False, retire: str = ""
-) -> dict:
+    ctx: Ctx,
+    adapter: str,
+    book: list[dict[str, Any]],
+    source: str,
+    prune: bool = False,
+    retire: str = "",
+) -> dict[str, Any]:
     for entry in book:
         if entry.get("born"):
             entry["born"] = dt.date.fromisoformat(entry["born"])
     return await store_book(ctx.pool, book, source=source, prune=prune, retire=retire)
 
 
-async def _schedules(ctx: Ctx, adapter: str) -> list[dict]:
+async def _schedules(ctx: Ctx, adapter: str) -> list[dict[str, Any]]:
     rows = await ctx.pool.fetch("SELECT id, name, params, enabled FROM schedules ORDER BY id")
     return [dict(r) for r in rows]
 
 
-async def _virtual_entities(ctx: Ctx, adapter: str) -> list[dict]:
+async def _virtual_entities(ctx: Ctx, adapter: str) -> list[dict[str, Any]]:
     rows = await ctx.pool.fetch(
         "SELECT entity_id, name, capability, options, category, default_value FROM virtual_entities"
     )
@@ -359,7 +373,7 @@ async def _signing_key(ctx: Ctx, adapter: str, key: str) -> str | None:
         return None
 
 
-async def _push_routes(ctx: Ctx, adapter: str) -> dict:
+async def _push_routes(ctx: Ctx, adapter: str) -> dict[str, Any]:
     """Everything notify sends through: the signing keys (decrypted) and every
     login's web-push subscriptions and app tokens."""
     webpush = await ctx.pool.fetch(
@@ -429,12 +443,14 @@ def _has(capability: str) -> str:
     return f"EXISTS (SELECT 1 FROM current_state cs WHERE cs.entity_id = e.entity_id AND cs.capability = '{capability}')"  # noqa: S608
 
 
-async def _voice(ctx: Ctx, adapter: str, activities: list[str] | None = None) -> dict:
+async def _voice(ctx: Ctx, adapter: str, activities: list[str] | None = None) -> dict[str, Any]:
     """What the Matter bridge exposes, with the values it starts from. Postgres
     decides what is voiced (`voice_effective`: a rule plus a per-entity override), so
     neither the bridge nor the UI restates the rule."""
 
-    async def kind(where: str, capabilities: list[str], *args: Any, name: str = "e.name") -> dict:
+    async def kind(
+        where: str, capabilities: list[str], *args: Any, name: str = "e.name"
+    ) -> dict[str, Any]:
         entities = await ctx.pool.fetch(
             f"SELECT e.entity_id, {name} AS name, e.device_type FROM entities e WHERE {where} ORDER BY e.entity_id",  # noqa: S608
             *args,
@@ -574,7 +590,7 @@ def _jsonable(v: Any) -> Any:
     raise TypeError(f"{type(v).__name__} is not JSON serializable")
 
 
-async def answer(ctx: Ctx, adapter: str, request: dict) -> dict:
+async def answer(ctx: Ctx, adapter: str, request: dict[str, Any]) -> dict[str, Any]:
     op = request.get("op")
     entry = OPS.get(op or "")
     if entry is None:

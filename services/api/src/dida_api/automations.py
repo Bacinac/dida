@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 from anthropic import APIError
 from dida_core import CapabilityError, validate_definition
@@ -30,7 +31,7 @@ _COLS = "id, name, enabled, definition, last_triggered_at, last_error, created_a
 
 class AutomationIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=128)
-    definition: dict
+    definition: dict[str, Any]
     enabled: bool = True
 
 
@@ -45,10 +46,10 @@ class SynthesizeIn(BaseModel):
 
 class CheckScriptIn(BaseModel):
     script: str = Field(..., min_length=1, max_length=20000)
-    trigger: dict | None = None
+    trigger: dict[str, Any] | None = None
 
 
-def _validate_def_or_400(definition: dict) -> None:
+def _validate_def_or_400(definition: dict[str, Any]) -> None:
     try:
         validate_definition(definition)
     except CapabilityError as exc:
@@ -65,7 +66,7 @@ def _validate_def_or_400(definition: dict) -> None:
 @router.get("")
 async def list_automations(
     request: Request, _admin: AuthUser = Depends(require_admin)
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     rows = await request.app.state.pool.fetch(f"SELECT {_COLS} FROM automations ORDER BY id")  # noqa: S608
     return [dict(r) for r in rows]
 
@@ -76,7 +77,7 @@ async def list_runs(
     limit: int = 100,
     automation_id: int | None = None,
     _admin: AuthUser = Depends(require_admin),
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Recent automation runs (append-only log), newest first — the full history,
     not just each rule's LAST run. Optionally filter to one rule via automation_id.
     Admin-only for the same reason as list_automations (a run row carries the rule
@@ -102,7 +103,7 @@ async def list_runs(
 @router.post("", status_code=201)
 async def create_automation(
     body: AutomationIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     _validate_def_or_400(body.definition)
     # Pass the dict directly: the pool's jsonb codec (encoder=json.dumps)
     # serialises it. Calling json.dumps here too would double-encode it.
@@ -122,7 +123,7 @@ async def update_automation(
     body: AutomationIn,
     request: Request,
     _admin: AuthUser = Depends(require_admin),
-) -> dict:
+) -> dict[str, Any]:
     _validate_def_or_400(body.definition)
     row = await request.app.state.pool.fetchrow(
         f"UPDATE automations SET name = $2, enabled = $3, definition = $4::jsonb, "  # noqa: S608
@@ -145,7 +146,7 @@ async def update_automation(
 # translate it to HTTP, the tool layer hands it to the model.
 
 
-async def set_enabled(pool, automation_id: int, enabled: bool) -> dict:
+async def set_enabled(pool, automation_id: int, enabled: bool) -> dict[str, Any]:
     """Toggle enabled. Re-enabling also clears a tripped breaker's last_error."""
     row = await pool.fetchrow(
         f"UPDATE automations SET enabled = $2, updated_at = now(), "  # noqa: S608
@@ -159,7 +160,7 @@ async def set_enabled(pool, automation_id: int, enabled: bool) -> dict:
     return dict(row)
 
 
-async def run_now(pool, bus, automation_id: int) -> dict:
+async def run_now(pool, bus, automation_id: int) -> dict[str, Any]:
     """Force-run a rule's actions, skipping trigger + conditions.
 
     The engine owns execution — we only publish the request, so the actions go out
@@ -181,7 +182,7 @@ async def set_automation_enabled(
     body: EnabledPatch,
     request: Request,
     _admin: AuthUser = Depends(require_admin),
-) -> dict:
+) -> dict[str, Any]:
     """Toggle enabled. Re-enabling also clears a tripped breaker's last_error."""
     try:
         return await set_enabled(request.app.state.pool, automation_id, body.enabled)
@@ -203,7 +204,7 @@ async def delete_automation(
 @router.post("/synthesize")
 async def synthesize_automation(
     body: SynthesizeIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Draft an automation from a natural-language description — Claude synthesises
     it, the boundary validates it, but it is NOT saved. mode='typed' →
     Trigger→Condition→Action; mode='starlark' → a Layer-2 script, sandbox-checked
@@ -234,7 +235,7 @@ async def synthesize_automation(
 @router.post("/{automation_id}/explain")
 async def explain_automation_endpoint(
     automation_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Plain-language explanation of a rule + a 'would it fire now / why not'
     diagnosis grounded in the live state of the entities it observes."""
     chat = await llm_for(request.app.state, "chat")
@@ -248,7 +249,7 @@ async def explain_automation_endpoint(
 @router.post("/{automation_id}/run")
 async def run_automation_now(
     automation_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Force-run a rule's actions now (skip trigger + conditions), like HA's 'Run'.
     NOTE: this drives real devices (running the gate rule opens the gate)."""
     try:
@@ -262,7 +263,7 @@ async def run_automation_now(
 @router.post("/check-script")
 async def check_script(
     body: CheckScriptIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Compile + dry-run a Starlark script via the automation service (which owns
     the sandbox) and return {ok, error?, commands?}. The editor's Check button
     calls this so a script is validated — syntax AND the commands it would emit,

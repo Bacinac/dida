@@ -44,7 +44,7 @@ async def _seed(pool) -> int:
         "INSERT INTO zones (name, latitude, longitude, radius_m) "
         "VALUES ('zzonboard_zone', 45.3, 14.5, 150)",
     )
-    return uid
+    return int(uid)
 
 
 async def test_setup_qr_auto_signs_in_as_the_assigned_name_and_provisions_location():

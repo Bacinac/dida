@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 ENV = "DIDA_REMOTE_FIXTURES"
 
@@ -27,11 +28,11 @@ def folder() -> Path:
     return path
 
 
-def load(name: str) -> object:
+def load(name: str) -> Any:
     return json.loads((folder() / name).read_text(encoding="utf-8"))
 
 
-def frames(name: str) -> list[dict]:
+def frames(name: str) -> list[dict[str, Any]]:
     """One WebSocket frame per line of an .ndjson recording."""
     lines = (folder() / name).read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines if line.strip()]

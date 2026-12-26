@@ -52,7 +52,7 @@ class Broker:
     def adapter(self) -> str:
         return self._adapter
 
-    def _seal(self, op: str, args: dict) -> bytes:
+    def _seal(self, op: str, args: dict[str, Any]) -> bytes:
         return self._fernet.encrypt(
             json.dumps({"op": op, "args": args}, default=_jsonable).encode()
         )

@@ -26,6 +26,7 @@ import logging
 import os
 import signal
 from datetime import UTC, datetime
+from typing import Any
 
 from dida_core import (
     CORE,
@@ -67,7 +68,7 @@ class JournalWriter:
         # the first production run, by the log viewer this same commit added.
         self._connecting = asyncio.Lock()
 
-    def stats(self) -> dict:
+    def stats(self) -> dict[str, Any]:
         return {
             "written": self._written,
             "failed": self._failed,
@@ -75,10 +76,8 @@ class JournalWriter:
         }
 
     async def _ensure(self):
-        if self._client is not None:
-            return self._client
-        async with self._connecting:
-            if self._client is None:  # another consumer may have won the race
+        async with self._connecting:  # free at once unless another consumer is connecting
+            if self._client is None:
                 self._client = await ch_client()
         return self._client
 

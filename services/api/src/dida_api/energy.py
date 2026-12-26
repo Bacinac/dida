@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from dida_core import set_app_setting
@@ -98,12 +99,12 @@ def _suggest_roles(ids: list[str]) -> dict[str, str]:
     return out
 
 
-def _effective(entity_id: str, saved: dict, sugg: dict) -> str:
+def _effective(entity_id: str, saved: dict[str, Any], sugg: dict[str, Any]) -> str:
     r = saved.get(entity_id)
-    return r if r in ROLES else sugg.get(entity_id, "ignore")
+    return str(r if r in ROLES else sugg.get(entity_id, "ignore"))
 
 
-async def load_roles(pool) -> dict:
+async def load_roles(pool) -> dict[str, Any]:
     """Saved entity→role map from app_settings (only valid roles kept)."""
     raw = await pool.fetchval("SELECT value FROM app_settings WHERE key = $1", SETTING_KEY)
     if not raw:
@@ -115,7 +116,7 @@ async def load_roles(pool) -> dict:
     return {k: v for k, v in d.items() if v in ROLES} if isinstance(d, dict) else {}
 
 
-async def save_roles(pool, roles: dict) -> None:
+async def save_roles(pool, roles: dict[str, Any]) -> None:
     clean = {str(k): v for k, v in roles.items() if v in ROLES}
     await set_app_setting(pool, SETTING_KEY, json.dumps(clean))
 
@@ -208,7 +209,7 @@ async def _power_daily(
     return out
 
 
-async def list_meters(ch, pool, saved: dict) -> list[dict]:
+async def list_meters(ch, pool, saved: dict[str, Any]) -> list[dict[str, Any]]:
     """Every registered energy-metering entity + its suggested and effective role —
     the config UI. A counter no longer in the registry only carries history, so it is
     left out (roles are still suggested over ALL ids, as `query_energy` does). A
@@ -250,7 +251,7 @@ async def _power_window(ch, pids: list[str], frm: int, to: int) -> dict[str, tup
     return {e: (float(k), float(pk)) for e, k, pk in res.result_rows}
 
 
-async def query_energy_hourly(ch, saved: dict, frm: int, to: int) -> dict:
+async def query_energy_hourly(ch, saved: dict[str, Any], frm: int, to: int) -> dict[str, Any]:
     """Per-HOUR energy balance over the [frm, to) unix-second window (one local day).
     Consumption is drawn UP, production DOWN on the client; time axis is hourly."""
     ids = await _energy_entities(ch)
@@ -287,7 +288,7 @@ async def query_energy_hourly(ch, saved: dict, frm: int, to: int) -> dict:
         return agg
 
     imp_h, exp_h, sol_h = hourly(imp), hourly(exp), hourly(sol)
-    hour_rows: list[dict] = []
+    hour_rows: list[dict[str, Any]] = []
     tot = {
         "import": 0.0,
         "export": 0.0,
@@ -312,14 +313,14 @@ async def query_energy_hourly(ch, saved: dict, frm: int, to: int) -> dict:
                 "consumption": c,
             }
         )
-        if metered:
+        if c is not None and self_c is not None:
             tot["import"] += i
             tot["export"] += x
             tot["production"] += p
             tot["consumption"] += c
             tot["self_consumed"] += self_c
 
-    totals = {k: round(v, 2) for k, v in tot.items()}
+    totals: dict[str, Any] = {k: round(v, 2) for k, v in tot.items()}
     totals["self_sufficiency"] = (
         round(100 * tot["self_consumed"] / tot["consumption"], 1)
         if tot["consumption"] > 0
@@ -371,8 +372,8 @@ def _daily(per: dict[str, list[tuple[date, float]]], entities: list[str]) -> dic
 
 def _balance(
     imp_d: dict[date, float], exp_d: dict[date, float], sol_d: dict[date, float], start: date
-) -> tuple[list[dict], dict, set[date]]:
-    day_rows: list[dict] = []
+) -> tuple[list[dict[str, Any]], dict[str, Any], set[date]]:
+    day_rows: list[dict[str, Any]] = []
     tot = {
         "import": 0.0,
         "export": 0.0,
@@ -404,7 +405,7 @@ def _balance(
                 "consumption": c,
             }
         )
-        if metered:
+        if c is not None and self_c is not None:
             metered_set.add(d)
             tot["import"] += i
             tot["export"] += x
@@ -412,7 +413,7 @@ def _balance(
             tot["consumption"] += c
             tot["self_consumed"] += self_c
 
-    totals = {k: round(v, 1) for k, v in tot.items()}
+    totals: dict[str, Any] = {k: round(v, 1) for k, v in tot.items()}
     totals["self_sufficiency"] = (
         round(100 * tot["self_consumed"] / tot["consumption"], 1)
         if tot["consumption"] > 0
@@ -431,7 +432,7 @@ async def _submeters(
     metered_set: set[date],
     start: date,
     tz: ZoneInfo,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Sub-meter breakdown, per DEVICE, over the same metered window so shares are
     comparable to consumption. Day by day, a counter read that day is the device's
     own integration and wins: the power sensor reports only on change, so its hourly
@@ -480,7 +481,7 @@ async def _submeters(
     return submeters
 
 
-async def query_energy(ch, days: int, saved: dict, tz: ZoneInfo) -> dict:
+async def query_energy(ch, days: int, saved: dict[str, Any], tz: ZoneInfo) -> dict[str, Any]:
     """Per-day energy balance for the house over the last `days` of its local days."""
     days = max(1, min(days, MAX_DAYS))
     start = datetime.now(tz).date() - timedelta(days=days - 1)

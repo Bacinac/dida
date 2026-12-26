@@ -19,9 +19,15 @@ debugged for hours in the wrong place.
 Runs against the throwaway Postgres the runner spins up for the engine suite.
 """
 
+from typing import TYPE_CHECKING, cast
+
 import msgspec
 from dida_core import EntityInfo, StateUpdate, apply_migrations, jsonb_init, pg_pool
 from dida_engine.__main__ import Engine
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
+    from dida_engine.history import HistoryWriter
 
 PREFIX = "zzlife:"
 
@@ -55,7 +61,7 @@ async def _fresh():
     await apply_migrations(pool, "db/migrations")
     await _clean(pool)
     bus = StubBus()
-    return pool, bus, Engine(bus, pool, StubHistory())
+    return pool, bus, Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
 
 
 async def _clean(pool):
@@ -88,7 +94,7 @@ async def test_load_removed_rebuilds_the_tombstone_set_from_the_database():
 
     # …and a fresh Engine over the same DB sees the same set — this is what makes
     # the periodic reload safe rather than a source of drift.
-    eng2 = Engine(_bus, pool, StubHistory())
+    eng2 = Engine(cast("Bus", _bus), pool, cast("HistoryWriter", StubHistory()))
     await eng2.load_removed()
     assert eng2._removed == eng._removed
 

@@ -30,10 +30,12 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import datetime
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import asyncpg
 from dida_core import AdapterConfig, Bus, StateUpdate, app_setting, prepare_command
+from dida_core.capabilities import Value
 from dida_core.heating import (
     OFF,
     PRESENCE_CAPS,
@@ -679,7 +681,10 @@ class HeatingController:
         it is switched back to its own."""
         select, feed = f"{valve}:temperature_sensor_select", f"{valve}:external_temperature_input"
         limits = _options(state, feed, "number")
-        if not isinstance(limits, dict) or _options(state, select, "enum") is None:
+        if not isinstance(limits, dict):
+            return
+        offered = _options(state, select, "enum")
+        if offered is None:
             return
         temperature = self._mean_temperature(room.sensors, state)
         if temperature is not None:
@@ -691,7 +696,7 @@ class HeatingController:
             )
             await self._feed(room, feed, want, state)
         source = "remote_temperature" if temperature is not None else "local_temperature"
-        if source not in _options(state, select, "enum"):
+        if source not in offered:
             room.status = ST_VALVE_ERROR
             if select not in self._valve_errors:
                 self._valve_errors.add(select)
@@ -833,7 +838,7 @@ class HeatingController:
         )
 
     async def _command(
-        self, entity_id: str, capability: str, command: str, args: dict, room: Room | None
+        self, entity_id: str, capability: str, command: str, args: dict[str, Any], room: Room | None
     ) -> None:
         source = f"heating:{room.name}" if room is not None else "heating"
         await self._bus.publish_command(
@@ -863,7 +868,7 @@ class HeatingController:
         if boiler is not None:
             await self._emit("heating:system", "binary", boiler is True, "Heating")
 
-    async def _emit(self, entity_id: str, capability: str, value: object, name: str) -> None:
+    async def _emit(self, entity_id: str, capability: str, value: Value, name: str) -> None:
         """Publish a decision, deduped: unchanged values would otherwise re-enter the
         history firehose every tick and bury the transitions that matter."""
         key = (entity_id, capability)
@@ -874,7 +879,7 @@ class HeatingController:
             StateUpdate(
                 entity_id=entity_id,
                 capability=capability,
-                value=value,  # type: ignore[arg-type]
+                value=value,
                 adapter="heating",
                 ts_ns=time.time_ns(),
                 name=f"Heating {name}" if entity_id != "heating:system" else "Heating",
@@ -975,14 +980,15 @@ def _echoes(reported: object, want: object) -> bool:
     return reported == want
 
 
-def _options(state: _State, entity_id: str, capability: str) -> object:
+def _options(state: _State, entity_id: str, capability: str) -> dict[str, Any] | list[Any] | None:
     """A facet's published limits — the `number_options` dict or `enum_options` list —
     or None when the device does not expose that facet at all."""
     raw = state.value(entity_id, f"{capability}_options")
     try:
-        return json.loads(raw) if isinstance(raw, str) else None
+        found = json.loads(raw) if isinstance(raw, str) else None
     except ValueError:
         return None
+    return cast("dict[str, Any] | list[Any] | None", found)
 
 
 def _json(raw: str) -> object:

@@ -23,11 +23,12 @@ import pathlib
 import re
 import sys
 import unicodedata
+from typing import Any
 
 from demo_records import record_leaks
 
 
-def _load_anon() -> dict:
+def _load_anon() -> dict[str, Any]:
     """Real people/places to refuse — gitignored (see demo/anon.example.json).
     Missing config is a hard stop: a gate with no patterns would pass everything,
     the worst possible failure for a privacy gate."""

@@ -12,13 +12,14 @@ httpx.AsyncClient — no network.
 
 import io
 import struct
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import dida_api.app as appmod
 import dida_api.opus as opus
 import dida_api.photos as photos
 from dida_api.auth import TOKEN_TTL, encode_session_token, ensure_wallpanel, fetch_user_by_username
 from dida_core import apply_migrations, jsonb_init, pg_pool
+from dida_core.need import need
 from home_core.auth import hash_password
 from httpx import ASGITransport, AsyncClient, ConnectError
 from PIL import Image
@@ -71,7 +72,7 @@ class StubPlayer:
     """Stands in for the httpx.AsyncClient dida_api.opus builds — records every
     request with the address and headers it was built with."""
 
-    calls: ClassVar[list[tuple[str, dict | None, dict]]] = []
+    calls: ClassVar[list[tuple[str, dict[str, Any] | None, dict[str, Any]]]] = []
     fail = False
 
     def __init__(self, base_url="", headers=None, **kw):
@@ -204,7 +205,7 @@ async def test_photos_come_from_opus(monkeypatch):
         assert len(StubPlayer.calls) == count
 
     await ensure_wallpanel(pool)
-    panel = await fetch_user_by_username(pool, "wallpanel")
+    panel = need(await fetch_user_by_username(pool, "wallpanel"), "the auth user")
     token = encode_session_token(
         panel.id, appmod.app.state.secret_key, token_version=panel.token_version, ttl=TOKEN_TTL
     )

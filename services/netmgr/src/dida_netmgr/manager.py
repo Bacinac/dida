@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import re
+from typing import Any
 
 from dida_core import emit_journal, set_app_setting
 from home_core.health import HealthMarker
@@ -107,14 +108,14 @@ class NetManager:
     def __init__(self, pool, bus=None) -> None:
         self._pool = pool
         self._bus = bus  # journal only; netmgr's real job must not depend on the bus
-        self._last_status: dict | None = None  # write-on-change guard for vlan_status
+        self._last_status: dict[str, Any] | None = None  # write-on-change guard for vlan_status
 
     def set_journal_bus(self, bus) -> None:
         self._bus = bus
 
     # --- Docker API over the unix socket ----------------------------------
 
-    async def _docker(self, method: str, path: str, body: dict | None = None):
+    async def _docker(self, method: str, path: str, body: dict[str, Any] | None = None):
         import aiohttp
 
         conn = aiohttp.UnixConnector(path=DOCKER_SOCK)
@@ -173,7 +174,7 @@ class NetManager:
         prefix = self._dummy_subnet(vid).rsplit(".", 1)[0] + "."  # '10.240.20.'
         return cidr.split("/", 1)[0].startswith(prefix)
 
-    async def _network(self, vid: int) -> dict | None:
+    async def _network(self, vid: int) -> dict[str, Any] | None:
         st, body = await self._docker("GET", f"/networks/{self._net(vid)}")
         if st == 404:
             return None
@@ -181,7 +182,9 @@ class NetManager:
             raise RuntimeError(f"Inspect {self._net(vid)} failed ({st}): {body}")
         return json.loads(body)
 
-    async def _add(self, vid: int, cfg: dict | None = None, *, parent: str | None = None) -> None:
+    async def _add(
+        self, vid: int, cfg: dict[str, Any] | None = None, *, parent: str | None = None
+    ) -> None:
         cfg = cfg or {}
         parent = parent or f"{await parent_nic(self._pool)}.{vid}"
         network = await self._network(vid)
@@ -205,7 +208,7 @@ class NetManager:
         ):
             raise RuntimeError(f"Network {self._net(vid)} does not match parent {parent}")
         before = await self._iface_names()
-        connect: dict = {"Container": CONTAINER}
+        connect: dict[str, Any] = {"Container": CONTAINER}
         mac = (cfg.get("mac") or "").strip()
         if mac:  # a fixed MAC → the router can pin a reserved DHCP lease to it
             connect["EndpointConfig"] = {"MacAddress": mac}
@@ -308,7 +311,7 @@ class NetManager:
         nets = json.loads(body).get("NetworkSettings", {}).get("Networks", {}) if st == 200 else {}
         mac_iface = await self._mac_to_iface()
         addrs = await self._addr_by_iface()
-        status: dict[str, dict] = {}
+        status: dict[str, dict[str, Any]] = {}
         for vid in sorted(desired):
             mac = (nets.get(self._net(vid), {}).get("MacAddress") or "").lower()
             iface = mac_iface.get(mac, "")
@@ -323,7 +326,7 @@ class NetManager:
         await set_app_setting(self._pool, "vlan_status", json.dumps(status))
         self._last_status = status
 
-    async def _journal_status_change(self, status: dict[str, dict]) -> None:
+    async def _journal_status_change(self, status: dict[str, dict[str, Any]]) -> None:
         """Record VLAN and lease transitions. This method is already the fleet's
         change detector — it exists because the status is only worth writing when
         it differs — so hanging the journal off it costs one diff and can never
@@ -377,7 +380,7 @@ class NetManager:
             if t.strip().isdigit() and _valid_vlan(int(t.strip()))
         }
 
-    async def _vlan_config(self) -> dict:
+    async def _vlan_config(self) -> dict[str, Any]:
         """Per-VLAN {mac, hostname} overrides (from the UI), keyed by vlan id (str)."""
         raw = (
             await self._pool.fetchval("SELECT value FROM app_settings WHERE key = 'vlan_config'")
@@ -399,7 +402,7 @@ class NetManager:
                 out[int(name[len(NET_PREFIX) :])] = (n.get("MacAddress") or "").lower()
         return out
 
-    async def _ensure_dhcp(self, desired: set[int], config: dict) -> None:
+    async def _ensure_dhcp(self, desired: set[int], config: dict[str, Any]) -> None:
         """After a restart Docker reattaches the macvlan iface but the lease is
         gone — and it re-applies its IPAM placeholder (the dummy subnet) to the
         iface. That placeholder is not a real lease, so treat it like an empty
@@ -461,7 +464,7 @@ class NetManager:
             return None
         for n in (json.loads(body).get("NetworkSettings", {}).get("Networks", {}) or {}).values():
             if n.get("IPAddress"):
-                return n["IPAddress"]
+                return str(n["IPAddress"])
         return None
 
     async def _forward(self, listen_port: int, target: str, target_port: int) -> None:

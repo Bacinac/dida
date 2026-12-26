@@ -14,6 +14,8 @@ every value type, the Starlark layer, typed-rule rejections, and condition
 (leaf + group) validation including the numeric-ordering guard.
 """
 
+from typing import Any
+
 import pytest
 from dida_core.automations import (
     AutomationDef,
@@ -167,7 +169,7 @@ def test_validate_definition_typed_rejections():
         )
 
 
-def _typed(conditions):
+def _typed(conditions) -> dict[str, Any]:
     return {
         "triggers": [{"entity_id": "x:pir", "capability": "occupancy", "to": True}],
         "conditions": conditions,

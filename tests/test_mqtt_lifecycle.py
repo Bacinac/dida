@@ -27,9 +27,18 @@ import json
 import sys
 import types
 import typing
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_adapter_mqtt.adapter import MqttAdapter
+from dida_core.need import need
+from doubles import fake
+
+if TYPE_CHECKING:
+    import aiomqtt
+    from dida_core.adapter_config import AdapterConfig
+    from dida_core.bus import Bus
+    from dida_core.health import StatusReporter
 
 PREFIX = "zigbee2mqtt"
 
@@ -60,14 +69,14 @@ class _Msg:
 class _FakeClient:
     """An aiomqtt client that records what happened to it."""
 
-    instances: typing.ClassVar[list] = []
+    instances: typing.ClassVar[list[Any]] = []
 
     def __init__(self, **kw) -> None:
         self.kw = kw
         self.subscribed: list[str] = []
         self.entered = self.exited = False
         self.fail_connect = False
-        self.queue: list = []
+        self.queue: list[Any] = []
         _FakeClient.instances.append(self)
 
     async def __aenter__(self):
@@ -98,7 +107,7 @@ class _FakeClient:
 def fake_aiomqtt(monkeypatch):
     _FakeClient.instances.clear()
     mod = types.ModuleType("aiomqtt")
-    mod.Client = _FakeClient
+    monkeypatch.setattr(mod, "Client", _FakeClient, raising=False)
     monkeypatch.setitem(sys.modules, "aiomqtt", mod)
     return mod
 
@@ -129,9 +138,9 @@ class _Status:
 
 def _adapter(cfg=None):
     a = MqttAdapter()
-    a._cfg = cfg or _Cfg()
-    a._bus = object()
-    a.status = _Status()
+    a._cfg = cast("AdapterConfig", cfg or _Cfg())
+    a._bus = cast("Bus", object())
+    a.status = cast("StatusReporter", _Status())
     return a
 
 
@@ -179,7 +188,7 @@ def test_a_url_without_a_host_is_no_connection():
 
 def test_the_default_port_and_prefix_are_applied():
     a = _adapter(_Cfg(mqtt_url="mqtt://broker"))
-    host, port, _u, _p, prefix = a._conn_key()
+    host, port, _u, _p, prefix = need(a._conn_key(), "the connection key")
     assert (host, port, prefix) == ("broker", 1883, PREFIX)
 
 
@@ -193,8 +202,8 @@ async def test_a_successful_connect_subscribes_to_the_prefix():
     assert client.entered
     assert client.subscribed == [f"{PREFIX}/#"]
     assert a._active_key == a._conn_key()
-    assert a.status.last()[0] == "ok", "a live broker must show as connected"
-    a._consume_task.cancel()
+    assert fake(a.status, _Status).last()[0] == "ok", "a live broker must show as connected"
+    need(a._consume_task, "the task").cancel()
 
 
 async def test_the_credentials_reach_the_client():
@@ -202,7 +211,7 @@ async def test_the_credentials_reach_the_client():
     await a._apply(a._conn_key())
     assert _FakeClient.instances[-1].kw["username"] == "marko"
     assert _FakeClient.instances[-1].kw["password"] == "s3cret"
-    a._consume_task.cancel()
+    need(a._consume_task, "the task").cancel()
 
 
 async def test_a_FAILED_connect_at_boot_is_retried(monkeypatch):
@@ -228,8 +237,9 @@ async def test_a_FAILED_reconnect_after_a_live_connection_is_retried(monkeypatch
     a = _adapter()
     key = a._conn_key()
     await a._apply(key)
-    a._consume_task.cancel()
-    await asyncio.gather(a._consume_task, return_exceptions=True)
+    task = need(a._consume_task, "the task")
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
     assert a._needs_apply(key), "a lost connection was not noticed"
 
     async def _boom(self):
@@ -247,7 +257,7 @@ async def test_a_live_connection_is_left_alone():
     key = a._conn_key()
     await a._apply(key)
     assert not a._needs_apply(key)
-    a._consume_task.cancel()
+    need(a._consume_task, "the task").cancel()
 
 
 async def test_an_unconfigured_broker_is_not_retried():
@@ -260,7 +270,7 @@ async def test_a_changed_broker_is_applied():
     a = _adapter()
     await a._apply(a._conn_key())
     assert a._needs_apply(_adapter(_Cfg(mqtt_url="mqtt://other-broker:1883"))._conn_key())
-    a._consume_task.cancel()
+    need(a._consume_task, "the task").cancel()
 
 
 async def test_a_failed_connect_closes_the_half_open_client(monkeypatch):
@@ -285,8 +295,8 @@ async def test_a_failed_connect_is_visible_as_an_error(monkeypatch):
 
     monkeypatch.setattr(_FakeClient, "__aenter__", _boom)
     await a._apply(a._conn_key())
-    state, detail = a.status.last()
-    assert state == "error" and "connect failed" in detail
+    state, detail = fake(a.status, _Status).last()
+    assert state == "error" and "connect failed" in need(detail, "the detail")
 
 
 async def test_no_broker_configured_is_idle_not_error():
@@ -294,8 +304,8 @@ async def test_no_broker_configured_is_idle_not_error():
     sends someone looking for a fault that does not exist."""
     a = _adapter(_Cfg(mqtt_url=""))
     await a._apply(None)
-    state, detail = a.status.last()
-    assert state == "idle" and "no broker" in detail
+    state, detail = fake(a.status, _Status).last()
+    assert state == "idle" and "no broker" in need(detail, "the detail")
     assert a._active_key is None
 
 
@@ -307,13 +317,13 @@ async def test_the_old_consumer_is_awaited_before_the_new_client_opens():
     go to the one about to be discarded, and those frames are device state."""
     a = _adapter()
     await a._apply(a._conn_key())
-    first_task, first_client = a._consume_task, _FakeClient.instances[-1]
+    first_task, first_client = need(a._consume_task, "the task"), _FakeClient.instances[-1]
 
     await a._apply(a._conn_key())
     assert first_task.done(), "the previous consume task was left running"
     assert first_client.exited, "the previous client was left open"
     assert a._consume_task is not first_task
-    a._consume_task.cancel()
+    need(a._consume_task, "the task").cancel()
 
 
 async def test_reconnecting_replaces_the_client_rather_than_reusing_it():
@@ -322,7 +332,7 @@ async def test_reconnecting_replaces_the_client_rather_than_reusing_it():
     first = _FakeClient.instances[-1]
     await a._apply(a._conn_key())
     assert _FakeClient.instances[-1] is not first
-    a._consume_task.cancel()
+    need(a._consume_task, "the task").cancel()
 
 
 async def test_a_dead_consumer_is_what_makes_the_supervisor_reconnect():
@@ -331,7 +341,7 @@ async def test_a_dead_consumer_is_what_makes_the_supervisor_reconnect():
     the condition the supervisor loop tests."""
     a = _adapter()
     await a._apply(a._conn_key())
-    task = a._consume_task
+    task = need(a._consume_task, "the task")
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     dead = a._consume_task is not None and a._consume_task.done()
@@ -347,10 +357,10 @@ async def test_a_lost_connection_is_reported_not_swallowed():
         raise OSError("broker went away")
 
     a._consume_loop = _boom
-    a._client = object()
+    a._client = cast("aiomqtt.Client", object())
     await a._consume()
-    state, detail = a.status.last()
-    assert state == "error" and "connection lost" in detail
+    state, detail = fake(a.status, _Status).last()
+    assert state == "error" and "connection lost" in need(detail, "the detail")
 
 
 async def test_a_cancelled_consumer_does_not_report_a_fault():
@@ -362,10 +372,10 @@ async def test_a_cancelled_consumer_does_not_report_a_fault():
         raise asyncio.CancelledError
 
     a._consume_loop = _cancelled
-    a._client = object()
+    a._client = cast("aiomqtt.Client", object())
     with pytest.raises(asyncio.CancelledError):
         await a._consume()
-    assert not [c for c in a.status.calls if c[0] == "error"]
+    assert not [c for c in fake(a.status, _Status).calls if c[0] == "error"]
 
 
 # --- which topics are state ------------------------------------------------------
@@ -508,7 +518,8 @@ async def _journalled(a, msgs):
     async def _emit(bus, kind, **kw):
         events.append({"kind": kind, **kw})
 
-    real, mod.emit_journal = mod.emit_journal, _emit
+    real = mod.emit_journal
+    mod.emit_journal = cast("Any", _emit)  # in the journal's place
     try:
         await a._consume_loop()
     finally:

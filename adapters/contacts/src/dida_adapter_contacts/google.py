@@ -14,6 +14,8 @@ uploaded through the API; it stays the way in when this one is refused.
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 from dida_core.people import parse_birthday
 
@@ -37,17 +39,17 @@ async def access_token(client_id: str, client_secret: str, refresh_token: str) -
         # are a revoked grant and a seven-day death in "Testing", and only the body
         # says which.
         raise RuntimeError(f"Google refused the refresh token: {resp.text[:200]}")
-    return resp.json()["access_token"]
+    return str(resp.json()["access_token"])
 
 
-async def read_book(client_id: str, client_secret: str, refresh_token: str) -> list[dict]:
+async def read_book(client_id: str, client_secret: str, refresh_token: str) -> list[dict[str, Any]]:
     """Everybody in the book who has a name and a birthday.
 
     Complete or not at all: a half-read page set is returned to nobody, because
     the caller prunes against it and a short read would look like people leaving.
     """
     token = await access_token(client_id, client_secret, refresh_token)
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     page = None
     async with httpx.AsyncClient(timeout=60) as client:
         while True:

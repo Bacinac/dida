@@ -19,6 +19,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import Any, cast
+
+from dida_core.jsonshape import is_array, is_object
 
 log = logging.getLogger("dida.adapter.dreame")
 
@@ -83,7 +86,7 @@ class DreameCloud:
     def _url(self, path: str) -> str:
         return f"https://{self._country}.iot.dreame.tech:{_PORT}{path}"
 
-    def _post(self, path: str, data: bytes | None, headers: dict[str, str]) -> dict:
+    def _post(self, path: str, data: bytes | None, headers: dict[str, str]) -> dict[str, Any]:
         req = urllib.request.Request(self._url(path), data=data, method="POST")
         for key, value in headers.items():
             req.add_header(key, value)
@@ -102,7 +105,7 @@ class DreameCloud:
 
     # ── auth ──────────────────────────────────────────────────────────────────
 
-    def _grant(self, form: str) -> dict:
+    def _grant(self, form: str) -> dict[str, Any]:
         return self._post(
             "/dreame-auth/oauth/token",
             form.encode(),
@@ -116,11 +119,11 @@ class DreameCloud:
             },
         )
 
-    def _accept(self, data: dict) -> None:
+    def _accept(self, data: dict[str, Any]) -> None:
         token = data.get("access_token")
         if not token:
             raise DreameCloudError(f"login rejected: {json.dumps(data)[:200]}")
-        self._token = token
+        self._token = str(token)
         self._refresh_token = data.get("refresh_token", "")
         self._tenant = data.get("tenant_id") or self._tenant
         self._uid = str(data.get("uid") or self._uid)
@@ -156,7 +159,7 @@ class DreameCloud:
 
     # ── api ───────────────────────────────────────────────────────────────────
 
-    def _api(self, path: str, body: dict | None = None) -> dict:
+    def _api(self, path: str, body: dict[str, Any] | None = None) -> Any:
         self._ensure_token()
         data = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
         out = self._post(
@@ -175,11 +178,11 @@ class DreameCloud:
             raise DreameCloudError(f"{path}: code {out.get('code')} {out.get('msg', '')}".strip())
         return out.get("data") or {}
 
-    def devices(self) -> list[dict]:
+    def devices(self) -> list[dict[str, Any]]:
         data = self._api("/dreame-user-iot/iotuserbind/device/listV2")
         return list(((data.get("page") or {}).get("records")) or [])
 
-    def bind(self, record: dict) -> None:
+    def bind(self, record: dict[str, Any]) -> None:
         """Pin the client to one robot. The command endpoint is sharded per device
         (the record's bindDomain names the shard); talking to the wrong shard
         answers with an empty result instead of an error."""
@@ -205,10 +208,10 @@ class DreameCloud:
         data = self._api(f"/dreame-iot-com{self._suffix}/device/sendCommand", payload)
         return data.get("result")
 
-    def get_properties(self, props: list[dict]) -> list[dict]:
+    def get_properties(self, props: list[dict[str, Any]]) -> list[dict[str, Any]]:
         params = [{"did": self._did, "siid": p["siid"], "piid": p["piid"]} for p in props]
         result = self._send("get_properties", params)
-        if not isinstance(result, list):
+        if not is_array(result):
             raise DreameCloudError("get_properties returned no result")
         # Re-attach the caller's labels: the reply preserves request order but
         # carries only siid/piid, and the mapping layer keys off the label.
@@ -219,7 +222,7 @@ class DreameCloud:
             out.append(row)
         return out
 
-    def action(self, siid: int, aiid: int, params: list[dict] | None = None) -> None:
+    def action(self, siid: int, aiid: int, params: list[dict[str, Any]] | None = None) -> None:
         result = self._send(
             "action", {"did": self._did, "siid": siid, "aiid": aiid, "in": params or []}
         )
@@ -235,7 +238,7 @@ class DreameCloud:
 
     @staticmethod
     def _check_operation(result: object, method: str) -> None:
-        if not isinstance(result, dict) or type(result.get("code")) is not int:
+        if not is_object(result) or type(result.get("code")) is not int:
             raise DreameCloudError(f"{method} returned no operation status")
         if result["code"] != 0:
             raise DreameCloudError(f"{method} refused with code {result['code']}")
@@ -253,7 +256,7 @@ class DreameCloud:
         The checksum is how we know the house has been remapped or a room renamed:
         the property is one small call, the file behind it is not."""
         result = self._send("get_properties", [{"did": self._did, "siid": siid, "piid": piid}])
-        if not isinstance(result, list) or not result or result[0].get("code") != 0:
+        if not is_array(result) or not result or result[0].get("code") != 0:
             raise DreameCloudError("the robot did not answer with its map")
         try:
             info = json.loads(result[0]["value"])
@@ -274,6 +277,6 @@ class DreameCloud:
         req = urllib.request.Request(url)
         try:
             with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-                return resp.read()
+                return cast("bytes", resp.read())
         except OSError as exc:
             raise DreameCloudError(f"map download failed: {exc}") from exc

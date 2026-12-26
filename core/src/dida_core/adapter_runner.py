@@ -133,7 +133,7 @@ async def run_adapter(adapter) -> None:
     spawn(reassert_loop(bus), log=log, name=f"reachability re-assert {name}")
     start_task = asyncio.create_task(adapter.start(bus))
 
-    def _on_start_done(t: asyncio.Task) -> None:
+    def _on_start_done(t: asyncio.Task[None]) -> None:
         # A start() that crashes early must fail loud (and trigger shutdown),
         # not hang the process until an external SIGTERM.
         if not t.cancelled() and t.exception() is not None:

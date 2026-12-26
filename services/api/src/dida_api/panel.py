@@ -17,6 +17,7 @@ import json
 import logging
 import re
 from datetime import UTC, datetime
+from typing import Any, cast
 
 from dida_core import set_app_setting
 from fastapi import APIRouter, Depends, Request
@@ -42,7 +43,7 @@ _ENTITY_RE = re.compile(r"^[a-zA-Z0-9_:.-]{1,128}$")
 # The panel's display behaviour, with its shipped defaults. A stored blob is
 # merged OVER these, so a new field added here appears on every panel without a
 # migration, and a partial/corrupt stored value never leaves a field undefined.
-DEFAULTS: dict = {
+DEFAULTS: dict[str, Any] = {
     "idle_s": 120,  # no touch for this long → screensaver
     "photo_interval_s": 20,  # screensaver: seconds per photo
     "transition": "kenburns",  # photo transition: kenburns | fade | none
@@ -51,7 +52,7 @@ DEFAULTS: dict = {
 }
 
 
-async def get_panel_config(pool) -> dict:
+async def get_panel_config(pool) -> dict[str, Any]:
     """The effective panel config: shipped defaults with the stored blob merged
     over them. Shared by the panel and the settings page, so both agree on one
     source of truth."""
@@ -127,11 +128,14 @@ async def _panel_room(pool) -> int | None:
     dev = cfg.get("panel_device").strip()
     if not dev:
         return None
-    return await pool.fetchval("SELECT area_id FROM entities WHERE entity_id = $1", dev)
+    return cast(
+        "int | None",
+        await pool.fetchval("SELECT area_id FROM entities WHERE entity_id = $1", dev),
+    )
 
 
 @router.get("/panel/config")
-async def panel_config(request: Request, _user: AuthUser = Depends(current_user)) -> dict:
+async def panel_config(request: Request, _user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     """The panel's display config. Any authed user reads it (the wallpanel needs
     it at boot); only an admin changes it via PUT. `room_area_id` (read-only) is
     the panel's own area, so Settings can scope the presence picker to that room."""

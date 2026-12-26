@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from typing import Any
 
 from dida_core import (
     Bus,
@@ -14,6 +15,9 @@ from dida_core import (
     StateUpdate,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.need import need
 
 log = logging.getLogger("dida.adapter.virtual")
 
@@ -21,7 +25,7 @@ NAMESPACE = "virtual"
 RELOAD_INTERVAL = 3.0
 
 
-def _initial_value(capability: str, options: list | None, default=None):
+def _initial_value(capability: str, options: list[Any] | None, default=None):
     # A seeded default (virtual_entities.default_value) wins — it lets a config helper
     # ship with a sensible value (a 23:00 quiet-hours boundary) instead of the type's
     # bare zero. Only used when the helper has no state yet; the user's later edit is
@@ -49,19 +53,23 @@ class VirtualAdapter:
     Implements `dida_core.Adapter`.
     """
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker | None
+
     name = NAMESPACE
 
     def __init__(self) -> None:
         self._bus: Bus | None = None
         self.broker = None
-        self._defs: dict[str, dict] = {}  # entity_id -> {name, capability, options}
+        self._defs: dict[str, dict[str, Any]] = {}  # entity_id -> {name, capability, options}
         self._values: dict[str, object] = {}  # entity_id -> current main value (toggle cache)
         self._opts_pub: dict[str, str] = {}  # entity_id -> last published enum_options json
         self._cat_pub: dict[
             str, str
         ] = {}  # entity_id -> last published category (re-announce on change)
         self._info_pub: dict[
-            str, tuple
+            str, tuple[Any, ...]
         ] = {}  # entity_id -> last announced (name, category, capabilities)
 
     async def start(self, bus: Bus) -> None:
@@ -85,7 +93,7 @@ class VirtualAdapter:
             await asyncio.sleep(RELOAD_INTERVAL)
 
     async def _reload(self) -> None:
-        rows = await self.broker.call("virtual_entities")
+        rows = await need(self.broker, "the broker").call("virtual_entities")
         self._defs = {
             r["entity_id"]: {
                 "name": r["name"],
@@ -98,7 +106,7 @@ class VirtualAdapter:
         }
         seeded = {
             (r["entity_id"], r["capability"]): r["value"]
-            for r in await self.broker.call("state", prefix=f"{NAMESPACE}:")
+            for r in await need(self.broker, "the broker").call("state", prefix=f"{NAMESPACE}:")
         }
         for eid, d in self._defs.items():
             cap = d["capability"]
@@ -141,7 +149,7 @@ class VirtualAdapter:
                     await self._publish(eid, "number_options", nopts, d["name"], d["category"])
                     self._opts_pub[eid] = nopts
 
-    async def _announce(self, entity_id: str, d: dict) -> None:
+    async def _announce(self, entity_id: str, d: dict[str, Any]) -> None:
         # A state update creates the entity without a device_type, which the engine
         # otherwise fills only at its own start — until then a switch made in
         # Settings is invisible to the Matter bridge and so to Google.
@@ -203,7 +211,7 @@ class VirtualAdapter:
             else:  # toggle
                 cur = self._values.get(command.entity_id)
                 if cur is None:
-                    rows = await self.broker.call(
+                    rows = await need(self.broker, "the broker").call(
                         "state", entity_ids=[command.entity_id], capabilities=[cap]
                     )
                     cur = rows[0]["value"] if rows else None
@@ -220,15 +228,15 @@ class VirtualAdapter:
             value = str(value)
         elif cap == "number":
             try:
-                value = float(command.args.get("value"))
-            except (TypeError, ValueError) as exc:
+                value = float(command.args["value"])
+            except (KeyError, TypeError, ValueError) as exc:
                 raise CommandRejected(f"set_value needs a number, got {command.args!r}") from exc
         elif cap == "time":
             # minutes since midnight; the capability spec clamps the range on validate,
             # but reject a non-integer here so we never publish a bogus value.
             try:
-                value = int(command.args.get("value"))
-            except (TypeError, ValueError) as exc:
+                value = int(command.args["value"])
+            except (KeyError, TypeError, ValueError) as exc:
                 raise CommandRejected(
                     f"set_time needs minutes-since-midnight, got {command.args!r}"
                 ) from exc

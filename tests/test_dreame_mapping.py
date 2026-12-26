@@ -19,6 +19,7 @@ from dida_adapter_dreame.mapping import (
     status_caps,
     suction_id,
 )
+from dida_core.need import need
 
 
 def _r(did, value, code=0):
@@ -76,7 +77,7 @@ def test_status_caps_fault_only_in_error_state():
     caps, fault = status_caps([_r("state", 4), _r("error_code", 128)])
     assert caps["vacuum"] == "error" and fault == "dock error"
     _, fault = status_caps([_r("state", 4), _r("error_code", 9999)])
-    assert "9999" in fault, "an uncatalogued code still names itself"
+    assert "9999" in need(fault, "the fault"), "an uncatalogued code still names itself"
     _, fault = status_caps([_r("state", 6), _r("error_code", 128)])
     assert fault is None, "a lingering code without the error state is not a fault"
 
@@ -376,7 +377,9 @@ def test_rooms_come_out_of_the_grid_with_their_middles():
     cells[15] = 2 | 0x80  # a wall cell belongs to no room
     frame = decode_map(_map_bytes(cells=cells, extra={"seg_inf": {"1": {"type": 4}}}))
     assert [r.id for r in frame.rooms] == [1]
-    assert frame.room(1).name == "Kitchen" and frame.room(1).centre == (25.0, 0.0)
+    assert need(frame.room(1), "the room").name == "Kitchen" and need(
+        frame.room(1), "the room"
+    ).centre == (25.0, 0.0)
     assert frame.room(9) is None
 
 
@@ -455,7 +458,10 @@ def test_an_unreadable_placement_is_loud_and_an_empty_one_is_simply_absent():
     assert Placement.load("") is None
     with pytest.raises(MapError):
         Placement.load("{not json")
-    laid = Placement.load('{"x": 1, "y": 2, "w": 30, "rotation": 90, "mirrored": true}')
+    laid = need(
+        Placement.load('{"x": 1, "y": 2, "w": 30, "rotation": 90, "mirrored": true}'),
+        "the placement",
+    )
     assert (laid.x, laid.y, laid.w, laid.rotation, laid.mirrored) == (1, 2, 30, 90, True)
 
 
@@ -482,7 +488,9 @@ def test_the_picture_is_cropped_to_what_the_robot_has_seen():
     frame = decode_map(_map_bytes(cells=cells, extra={"seg_inf": {"1": {"type": 1}}}))
     assert (frame.width, frame.height) == (1, 1), "cropped to the driven cell"
     assert frame.origin == (100, 50), "and the origin moved with the crop"
-    assert frame.room(1).centre == (100.0, 50.0), "so a room's middle still lands in millimetres"
+    assert need(frame.room(1), "the room").centre == (100.0, 50.0), (
+        "so a room's middle still lands in millimetres"
+    )
 
 
 def test_a_map_with_nothing_driven_says_so():
@@ -644,8 +652,8 @@ def test_each_map_keeps_its_own_arrangement():
         '{"Downstairs": {"x": 1, "y": 2, "w": 30, "floor": "ground"}, '
         '"Upstairs": {"x": 5, "y": 6, "w": 40, "floor": "upstairs"}}'
     )
-    assert Placement.load(store, "Downstairs").floor == "ground"
-    assert Placement.load(store, "Upstairs").w == 40
+    assert need(Placement.load(store, "Downstairs"), "the placement").floor == "ground"
+    assert need(Placement.load(store, "Upstairs"), "the placement").w == 40
     assert Placement.load(store, "Attic") is None, "a map never laid down has no arrangement"
 
 
@@ -654,8 +662,8 @@ def test_the_single_map_shape_still_reads():
     current then — it must not read as nothing."""
     from dida_adapter_dreame.area import Placement
 
-    assert Placement.load('{"x": 1, "y": 2, "w": 30}', "Downstairs").w == 30
-    assert Placement.load('{"x": 1, "y": 2, "w": 30}', "Upstairs").w == 30
+    assert need(Placement.load('{"x": 1, "y": 2, "w": 30}', "Downstairs"), "the placement").w == 30
+    assert need(Placement.load('{"x": 1, "y": 2, "w": 30}', "Upstairs"), "the placement").w == 30
 
 
 def test_every_saved_map_is_offered_not_only_the_one_under_the_robot():

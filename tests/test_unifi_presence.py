@@ -6,6 +6,7 @@ no presence at all.
 """
 
 from dida_adapter_unifi.adapter import UnifiAdapter, _parse_people
+from dida_core.need import need
 
 CLIENTS = [
     {
@@ -44,14 +45,16 @@ def test_ignores_a_line_without_a_client_name():
 
 def test_falls_back_to_the_name_when_no_mac_is_configured():
     person = _parse_people("marko: mobile marko")[0]
-    assert UnifiAdapter._match(CLIENTS, person)["macAddress"] == "BA:00:53:00:02:29"
+    assert (
+        need(UnifiAdapter._match(CLIENTS, person), "the match")["macAddress"] == "BA:00:53:00:02:29"
+    )
 
 
 def test_a_configured_mac_identifies_the_device_whatever_it_is_called():
     # The controller's client name is editable and not unique; the MAC is what the
     # household's phones have actually held for years.
     person = _parse_people("marko: whatever | ba:00:53:00:02:29")[0]
-    assert UnifiAdapter._match(CLIENTS, person)["name"] == "Mobile Marko"
+    assert need(UnifiAdapter._match(CLIENTS, person), "the match")["name"] == "Mobile Marko"
 
 
 def test_absent_client_is_no_match():
@@ -71,7 +74,9 @@ def test_mac_picks_one_of_two_clients_sharing_a_name():
         },
     ]
     person = _parse_people("marko: Mobile Marko | 22:00:53:00:f3:29")[0]
-    assert UnifiAdapter._match(clients, person)["macAddress"] == "22:00:53:00:F3:29"
+    assert (
+        need(UnifiAdapter._match(clients, person), "the match")["macAddress"] == "22:00:53:00:F3:29"
+    )
 
     absent = _parse_people("marko: Mobile Marko | 00:00:00:00:00:01")[0]
     assert UnifiAdapter._match(clients, absent) is None
@@ -79,7 +84,7 @@ def test_mac_picks_one_of_two_clients_sharing_a_name():
 
 def test_match_carries_the_access_point_so_the_zone_is_known():
     person = _parse_people("ana: Mobile Ana")[0]
-    assert UnifiAdapter._match(CLIENTS, person)["uplinkDeviceId"] == "ap-up"
+    assert need(UnifiAdapter._match(CLIENTS, person), "the match")["uplinkDeviceId"] == "ap-up"
 
 
 def test_a_failure_streak_is_said_once_and_the_recovery_once(caplog):

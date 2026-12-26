@@ -10,6 +10,7 @@ import ipaddress
 import re
 import socket
 import struct
+from typing import Any
 
 from dida_core.ids import slug
 
@@ -22,7 +23,7 @@ def entity_id(name: str) -> str:
     return f"{NAMESPACE}:{slug(name, default='tv')}"
 
 
-def stated_power(info: dict | None) -> bool | None:
+def stated_power(info: dict[str, Any] | None) -> bool | None:
     """Power as the TV states it. Models from 2019 on report `PowerState` and keep
     answering in standby, so that field decides; older ones say nothing (None) and
     the adapter has to look for itself."""
@@ -30,7 +31,7 @@ def stated_power(info: dict | None) -> bool | None:
     return None if state is None else str(state).lower() == "on"
 
 
-def identity(info: dict | None) -> dict:
+def identity(info: dict[str, Any] | None) -> dict[str, Any]:
     """What the TV says about itself that DIDA keeps across its being off: the
     immutable device id (the rename-proof native key) and the MAC a wake packet
     needs, both of which are only readable while it answers."""

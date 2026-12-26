@@ -10,6 +10,8 @@ until it is set, and mirrored counters that never enter this house's energy tota
 Pure — no bus, no HTTP. Runs in the api image via the working-tree path.
 """
 
+from typing import TYPE_CHECKING, cast
+
 import pytest
 from dida_adapter_peer.adapter import (
     PeerAdapter,
@@ -23,6 +25,12 @@ from dida_adapter_peer.adapter import (
 )
 from dida_api.energy import _suggest_roles
 from dida_core import Command, CommandRejected
+from doubles import fake
+
+if TYPE_CHECKING:
+    from aiohttp import ClientSession
+    from dida_core.bus import Bus as RealBus
+    from dida_core.health import StatusReporter
 
 CABIN = (
     '[{"name": "Cabin", "api_url": "https://example.org/api/", "username": "peer", '
@@ -123,7 +131,7 @@ class _Status:
 
 def _adapter_with_cabin(patterns=("iammeter:*",)):
     a = PeerAdapter()
-    a.status = _Status()
+    a.status = cast("StatusReporter", _Status())
     site = _Site(
         {
             "name": "Cabin",
@@ -147,10 +155,10 @@ async def test_a_command_reaches_the_location_that_owns_the_entity():
     a, site = _adapter_with_cabin()
     sent = []
 
-    async def record(s, rid, c):
-        sent.append((s.key, rid, c.command))
+    async def record(site: _Site, remote_id: str, command: Command) -> None:
+        sent.append((site.key, remote_id, command.command))
 
-    a._post_command = record  # type: ignore[assignment]
+    a._post_command = record
     await a.handle_command(_cmd("peer:cabin_iammeter_meter:power"))
     assert sent == [("cabin", "iammeter:meter:power", "turn_on")], "mapped back to the remote id"
     assert site.cmd_error == ""
@@ -163,10 +171,10 @@ async def test_a_command_for_an_unmirrored_entity_is_refused_not_forwarded():
     a, _ = _adapter_with_cabin()
     sent = []
 
-    async def record(_s, rid, _c):
-        sent.append(rid)
+    async def record(site: _Site, remote_id: str, command: Command) -> None:
+        sent.append(remote_id)
 
-    a._post_command = record  # type: ignore[assignment]
+    a._post_command = record
     for eid in ("peer:cabin_panasonic_ac:power", "peer:other_x:y"):
         with pytest.raises(CommandRejected, match="not mirrored"):
             await a.handle_command(_cmd(eid))
@@ -178,14 +186,14 @@ async def test_a_rejected_command_goes_red_instead_of_doing_nothing_quietly():
     only symptom is a control that silently does nothing."""
     a, site = _adapter_with_cabin()
 
-    async def boom(_s, _rid, _c):
+    async def boom(*_a: object, **_k: object) -> None:
         raise RuntimeError("the peer user may not control this device")
 
-    a._post_command = boom  # type: ignore[assignment]
+    a._post_command = boom
     with pytest.raises(CommandRejected, match="may not control"):
         await a.handle_command(_cmd("peer:cabin_iammeter_meter:power"))
     assert "may not control" in site.cmd_error
-    assert a.status.state == "error", "a rejected command must reach the badge"
+    assert fake(a.status, _Status).state == "error", "a rejected command must reach the badge"
 
 
 def test_a_mirrored_meter_is_not_this_house_energy():
@@ -213,7 +221,7 @@ async def test_a_mirrored_device_is_announced_as_standing_at_its_location():
         async def publish_entity(self, info):
             announced.append(info)
 
-    a._bus = Bus()
+    a._bus = cast("RealBus", Bus())
     await a._announce(
         site,
         "iammeter:meter:power",
@@ -276,11 +284,11 @@ class _Session:
 
 def _watcher(*answers):
     a = PeerAdapter()
-    a.status = _Status()
+    a.status = cast("StatusReporter", _Status())
     [cfg] = parse_sites(WATCH)
     site = _Site(cfg)
     a._sites = {site.key: site}
-    a._session = _Session(*answers)
+    a._session = cast("ClientSession", _Session(*answers))
     return a, site
 
 
@@ -290,13 +298,16 @@ async def test_a_watched_api_goes_red_after_two_misses_and_clears_on_one_answer(
     first good answer clears it, and that resolves the alert."""
     a, site = _watcher(_Resp(502, None), _Resp(502, None), _Resp(200, {"ok": True}))
     await a._watch_once(site)
-    assert a.status.state == "ok" and site.fails == 1, "one miss stays green"
+    assert fake(a.status, _Status).state == "ok" and site.fails == 1, "one miss stays green"
     await a._watch_once(site)
-    assert a.status.state == "error"
-    assert a.status.detail == "Home: API not answering (HTTP 502)"
+    assert fake(a.status, _Status).state == "error"
+    assert fake(a.status, _Status).detail == "Home: API not answering (HTTP 502)"
     await a._watch_once(site)
-    assert a.status.state == "ok" and a.status.detail == "Home: API answering"
-    assert a._session.urls == ["https://example.net/api/healthz"] * 3
+    assert (
+        fake(a.status, _Status).state == "ok"
+        and fake(a.status, _Status).detail == "Home: API answering"
+    )
+    assert fake(a._session, _Session).urls == ["https://example.net/api/healthz"] * 3
 
 
 async def test_a_house_held_half_by_its_emergency_install_goes_red():
@@ -305,11 +316,12 @@ async def test_a_house_held_half_by_its_emergency_install_goes_red():
     half = {"ok": True, "emergency": {"whole": False, "down": ["engine", "adapter-notify"]}}
     a, site = _watcher(_Resp(200, half), _Resp(200, half))
     await a._watch_once(site)
-    assert a.status.state == "ok", "one reading is a blip, as a miss is"
+    assert fake(a.status, _Status).state == "ok", "one reading is a blip, as a miss is"
     await a._watch_once(site)
-    assert a.status.state == "error"
+    assert fake(a.status, _Status).state == "error"
     assert (
-        a.status.detail == "Home: emergency install holding it, not running: engine, adapter-notify"
+        fake(a.status, _Status).detail
+        == "Home: emergency install holding it, not running: engine, adapter-notify"
     )
 
 
@@ -317,9 +329,12 @@ async def test_a_house_held_whole_by_its_emergency_install_stays_green_and_says_
     whole = {"ok": True, "emergency": {"whole": True, "down": []}}
     a, site = _watcher(_Resp(200, whole), _Resp(200, {"ok": True}))
     await a._watch_once(site)
-    assert a.status.state == "ok" and a.status.detail == "Home: emergency install holding it"
+    assert (
+        fake(a.status, _Status).state == "ok"
+        and fake(a.status, _Status).detail == "Home: emergency install holding it"
+    )
     await a._watch_once(site)
-    assert a.status.detail == "Home: API answering", "the house is back"
+    assert fake(a.status, _Status).detail == "Home: API answering", "the house is back"
 
 
 async def test_a_page_in_front_of_the_api_is_not_the_api():
@@ -328,14 +343,14 @@ async def test_a_page_in_front_of_the_api_is_not_the_api():
     a, site = _watcher(_Resp(200, ValueError("html")), _Resp(200, {"ok": False}))
     await a._watch_once(site)
     await a._watch_once(site)
-    assert a.status.detail == "Home: API not answering (not the DIDA api)"
+    assert fake(a.status, _Status).detail == "Home: API not answering (not the DIDA api)"
 
 
 async def test_a_timeout_names_itself():
     a, site = _watcher(TimeoutError(), TimeoutError())
     await a._watch_once(site)
     await a._watch_once(site)
-    assert a.status.detail == "Home: API not answering (timed out)"
+    assert fake(a.status, _Status).detail == "Home: API not answering (timed out)"
 
 
 def test_a_watch_beside_a_mirror_reports_both():
@@ -343,5 +358,5 @@ def test_a_watch_beside_a_mirror_reports_both():
     home = _Site(parse_sites(WATCH)[0])
     a._sites[home.key] = home
     a._report()
-    assert a.status.state == "ok"
-    assert a.status.detail == "Cabin: 1/55 · Home: API answering"
+    assert fake(a.status, _Status).state == "ok"
+    assert fake(a.status, _Status).detail == "Cabin: 1/55 · Home: API answering"

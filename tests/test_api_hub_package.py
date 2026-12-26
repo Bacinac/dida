@@ -20,6 +20,7 @@ import io
 import json
 import tarfile
 from pathlib import Path
+from typing import Any
 
 import dida_api.app as appmod
 import dida_api.harmony_hub as harmony_hub
@@ -83,7 +84,7 @@ class Hub:
     with `apply` and recorded."""
 
     def __init__(self):
-        self.status = {
+        self.status: dict[str, Any] = {
             "ok": True,
             "current_version": "4.0.0",
             "version": "4.0.0",
@@ -102,7 +103,7 @@ class Hub:
                 "message": "Software update started",
             },
         )
-        self.applied: list[dict] = []
+        self.applied: list[dict[str, Any]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.method == "GET" and request.url.path == "/api/update-status":

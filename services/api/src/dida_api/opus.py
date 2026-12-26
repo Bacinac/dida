@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import time
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -53,7 +54,7 @@ _kept: str | None = None
 
 _client: httpx.AsyncClient | None = None
 _client_for: tuple[str, str] | None = None
-_stations: tuple[float, list[dict]] = (0.0, [])
+_stations: tuple[float, list[dict[str, Any]]] = (0.0, [])
 
 
 async def base(pool) -> str:
@@ -91,7 +92,7 @@ async def _http(pool) -> httpx.AsyncClient:
     return _client
 
 
-async def _answered(pool, path: str, params: dict) -> httpx.Response:
+async def _answered(pool, path: str, params: dict[str, Any]) -> httpx.Response:
     http = await _http(pool)
     try:
         resp = await http.get(path, params=params or None)
@@ -106,8 +107,13 @@ async def _answered(pool, path: str, params: dict) -> httpx.Response:
     return resp
 
 
-async def get(pool, path: str, **params) -> dict | list:
+async def get(pool, path: str, **params) -> dict[str, Any] | list[Any]:
     return (await _answered(pool, path, params)).json()
+
+
+async def get_object(pool, path: str, **params) -> dict[str, Any]:
+    """An answer that is an object, as OPUS gives everywhere but for the artist list."""
+    return cast("dict[str, Any]", await get(pool, path, **params))
 
 
 async def fetch(pool, path: str) -> bytes:
@@ -122,7 +128,7 @@ class OpusRefused(Exception):
         self.status = status
 
 
-async def post(pool, path: str, body: dict) -> dict:
+async def post(pool, path: str, body: dict[str, Any]) -> dict[str, Any]:
     http = await _http(pool)
     try:
         resp = await http.post(path, json=body)
@@ -141,25 +147,26 @@ async def post(pool, path: str, body: dict) -> dict:
     return resp.json() if resp.content else {}
 
 
-async def artists(pool) -> list[dict]:
-    return [_artist(a) for a in await get(pool, "/library/music")]
+async def artists(pool) -> list[dict[str, Any]]:
+    listed = cast("list[dict[str, Any]]", await get(pool, "/library/music"))
+    return [_artist(a) for a in listed]
 
 
-async def artist(pool, artist_id: int) -> dict:
-    return await get(pool, f"/library/artist/{artist_id}")
+async def artist(pool, artist_id: int) -> dict[str, Any]:
+    return await get_object(pool, f"/library/artist/{artist_id}")
 
 
-async def release(pool, release_id: int, prefer: str = "stereo") -> dict:
-    return await get(pool, f"/library/release/{release_id}", prefer=prefer)
+async def release(pool, release_id: int, prefer: str = "stereo") -> dict[str, Any]:
+    return await get_object(pool, f"/library/release/{release_id}", prefer=prefer)
 
 
-async def queue(pool, kind: str, item_id: int, prefer: str = "stereo") -> dict:
+async def queue(pool, kind: str, item_id: int, prefer: str = "stereo") -> dict[str, Any]:
     """A record, a song or a station as the devices can be handed it: every row
     with the ticketed address its bytes are fetched from."""
-    return await get(pool, "/play/queue", kind=kind, id=item_id, prefer=prefer)
+    return await get_object(pool, "/play/queue", kind=kind, id=item_id, prefer=prefer)
 
 
-async def stations(pool) -> list[dict]:
+async def stations(pool) -> list[dict[str, Any]]:
     """The stations, in the player's order, kept for a minute: the tuner, the
     adapters classifying what a box is playing and the browse page all ask, and
     none of them needs an answer fresher than that."""
@@ -176,13 +183,16 @@ async def stations(pool) -> list[dict]:
         if kept:
             return kept
         raise
-    rows = [_station(s) for s in (found.get("stations") if isinstance(found, dict) else [])]
+    listed = found.get("stations") if isinstance(found, dict) else []
+    if listed is None:
+        raise OpusUnavailable("OPUS answered /radio/stations without its stations")
+    rows = [_station(s) for s in listed]
     _stations = (now, rows)
     await _keep_stations(pool, rows)
     return rows
 
 
-async def _keep_stations(pool, rows: list[dict]) -> None:
+async def _keep_stations(pool, rows: list[dict[str, Any]]) -> None:
     """Written only when the list changed, so the row's age says when it did."""
     global _kept
     if _kept is None:
@@ -193,14 +203,14 @@ async def _keep_stations(pool, rows: list[dict]) -> None:
         _kept = raw
 
 
-async def _kept_stations(pool) -> list[dict]:
+async def _kept_stations(pool) -> list[dict[str, Any]]:
     raw = await app_setting(pool, STATIONS_KEY)
     if not raw:
         raise OpusAway("the house kept no station list before it fell")
     return json.loads(raw)
 
 
-async def station(pool, station_id: int) -> dict:
+async def station(pool, station_id: int) -> dict[str, Any]:
     """One station of the kept list, as a queue row a device can be handed."""
     found = next((s for s in await _kept_stations(pool) if s["id"] == station_id), None)
     if found is None:
@@ -208,7 +218,7 @@ async def station(pool, station_id: int) -> dict:
     return {"uri": found["url"], "title": found["name"], "art": ""}
 
 
-def _artist(a: dict) -> dict:
+def _artist(a: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": a["id"],
         "name": a.get("title") or "",
@@ -219,7 +229,7 @@ def _artist(a: dict) -> dict:
     }
 
 
-def _station(s: dict) -> dict:
+def _station(s: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": s["id"],
         "name": s.get("title") or "",
@@ -249,27 +259,27 @@ async def art(pool, picture_id: int, w: int) -> httpx.Response:
         raise OpusUnavailable(f"OPUS did not answer for a picture: {exc}") from exc
 
 
-async def lyrics(pool, track_id: int) -> dict:
-    return await get(pool, f"/play/track/{track_id}/lyrics")
+async def lyrics(pool, track_id: int) -> dict[str, Any]:
+    return await get_object(pool, f"/play/track/{track_id}/lyrics")
 
 
-async def tv_now(pool) -> dict:
+async def tv_now(pool) -> dict[str, Any]:
     """What the player says its television is doing, and whether it is open at all."""
-    return await get(pool, "/tv/now")
+    return await get_object(pool, "/tv/now")
 
 
-async def dac_now(pool) -> dict:
+async def dac_now(pool) -> dict[str, Any]:
     """What the player's DAC is playing, in the format it was measured and fed."""
-    return await get(pool, "/dac/now")
+    return await get_object(pool, "/dac/now")
 
 
-async def tv_links(pool) -> list[dict]:
-    return (await get(pool, "/tv/links")).get("links") or []
+async def tv_links(pool) -> list[dict[str, Any]]:
+    return (await get_object(pool, "/tv/links")).get("links") or []
 
 
-async def tv_items(pool, key: str, lang: str) -> list[dict]:
-    return (await get(pool, f"/tv/items/{key}", lang=lang)).get("items") or []
+async def tv_items(pool, key: str, lang: str) -> list[dict[str, Any]]:
+    return (await get_object(pool, f"/tv/items/{key}", lang=lang)).get("items") or []
 
 
-async def tv_open(pool, body: dict) -> dict:
+async def tv_open(pool, body: dict[str, Any]) -> dict[str, Any]:
     return await post(pool, "/tv/open", body)

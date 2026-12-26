@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from threading import Lock
+from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException
 
@@ -38,7 +39,7 @@ def _pipeline():
         _pipeline_lock.release()
 
 
-def _dims(body: dict) -> tuple[int, int]:
+def _dims(body: dict[str, Any]) -> tuple[int, int]:
     """Validated pixel canvas (w, h): both are REQUIRED and must be 1..MAX_CANVAS, else
     400. These endpoints carry no image to size from, so a missing/zero w or h has no
     sane default — coercing it (was `or 1000`) silently returns rooms for a canvas the
@@ -54,7 +55,7 @@ def _dims(body: dict) -> tuple[int, int]:
 
 
 @app.get("/healthz")
-def healthz() -> dict:
+def healthz() -> dict[str, Any]:
     return {"ok": True}
 
 
@@ -62,7 +63,7 @@ def healthz() -> dict:
 # them in FastAPI's threadpool, so a long pipeline can't block the event loop (and
 # starve /healthz). FastAPI populates the raw/JSON body params before calling.
 @app.post("/borders")
-def borders(data: bytes = Body(b"", media_type="application/octet-stream")) -> dict:
+def borders(data: bytes = Body(b"", media_type="application/octet-stream")) -> dict[str, Any]:
     """Phase 1: the border skeleton as [x, y, w, h] rectangles in % — the editable draft."""
     if not data:
         raise HTTPException(400, "empty body")
@@ -77,7 +78,7 @@ def borders(data: bytes = Body(b"", media_type="application/octet-stream")) -> d
 
 
 @app.post("/rooms-from-borders")
-def rooms_from_borders_ep(body: dict = Body(...)) -> dict:
+def rooms_from_borders_ep(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     """Phase 2: rooms are the regions enclosed by the borders. Body = {"borders":
     [[x,y,w,h],…] in %, "w": px, "h": px}. No image — the borders are the whole truth."""
     w, h = _dims(body)
@@ -86,7 +87,7 @@ def rooms_from_borders_ep(body: dict = Body(...)) -> dict:
 
 
 @app.post("/erase-border")
-def erase_border_ep(body: dict = Body(...)) -> dict:
+def erase_border_ep(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     """Merge two adjacent rooms by ERASING the border between them (borders = source of
     truth). Body = {"borders": [[x,y,w,h],…] %, "polys": [A, B] %, "w", "h"} → the
     thinned set + the erased pieces (removed == [] means the rooms are not adjacent)."""

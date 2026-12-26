@@ -5,6 +5,7 @@ import math
 import re
 from collections.abc import Iterator
 from datetime import date, timedelta
+from typing import Any
 
 RECURRENCES = {"once", "daily", "weekly", "monthly", "yearly"}
 _YMD = re.compile(r"\d{4}-\d{1,2}-\d{1,2}")
@@ -19,7 +20,7 @@ def _date(value: object) -> date | None:
     return date(*(int(part) for part in text.split("-")))
 
 
-def interval_for(params: dict) -> int:
+def interval_for(params: dict[str, Any]) -> int:
     interval = params.get("interval", 1)
     if type(interval) is not int or interval < 1:
         raise ValueError("interval must be an integer greater than zero")
@@ -28,7 +29,7 @@ def interval_for(params: dict) -> int:
     return interval
 
 
-def validate_pattern(params: dict) -> None:
+def validate_pattern(params: dict[str, Any]) -> None:
     if params.get("recurrence_type") not in RECURRENCES:
         raise ValueError(f"recurrence_type must be one of {sorted(RECURRENCES)}")
     interval_for(params)
@@ -51,7 +52,7 @@ def in_yearly_window(today: date, start: tuple[int, int], end: tuple[int, int]) 
     return start <= md <= end if start <= end else md >= start or md <= end
 
 
-def recurrence_matches(day: date, params: dict, start: date) -> bool:
+def recurrence_matches(day: date, params: dict[str, Any], start: date) -> bool:
     interval = interval_for(params)
     recurrence = params.get("recurrence_type", "daily")
     if recurrence == "once":
@@ -80,7 +81,7 @@ def recurrence_matches(day: date, params: dict, start: date) -> bool:
     return False
 
 
-def schedule_active(today: date, params: dict) -> bool:
+def schedule_active(today: date, params: dict[str, Any]) -> bool:
     start = _date(params.get("start_date")) or today
     anchor = today - timedelta(days=int(params.get("day_offset", 0) or 0))
     if anchor < start:
@@ -93,7 +94,7 @@ def schedule_active(today: date, params: dict) -> bool:
     return recurrence_matches(anchor, params, start)
 
 
-def _candidates(probe: date, start: date, params: dict) -> Iterator[date]:
+def _candidates(probe: date, start: date, params: dict[str, Any]) -> Iterator[date]:
     interval = interval_for(params)
     recurrence = params.get("recurrence_type", "daily")
     probe = max(probe, start)
@@ -142,7 +143,7 @@ def _candidates(probe: date, start: date, params: dict) -> Iterator[date]:
                 yield candidate
 
 
-def next_occurrence(today: date, params: dict) -> str | None:
+def next_occurrence(today: date, params: dict[str, Any]) -> str | None:
     start = _date(params.get("start_date")) or today
     offset = int(params.get("day_offset", 0) or 0)
     ordinal = today.toordinal() - offset

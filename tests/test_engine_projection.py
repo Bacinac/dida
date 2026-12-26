@@ -13,10 +13,14 @@ import asyncio
 import contextlib
 import json
 import time
+from typing import TYPE_CHECKING, cast
 
 import msgspec
 from dida_core import Bus, StateUpdate, apply_migrations, jsonb_init, pg_pool
 from dida_engine.__main__ import Engine, OutboxRelay
+
+if TYPE_CHECKING:
+    from dida_engine.history import HistoryWriter
 
 _decode = msgspec.msgpack.Decoder(StateUpdate).decode
 
@@ -66,7 +70,7 @@ async def test_next_occurrence_clear_replaces_the_persisted_date_and_is_publishe
     try:
         await pool.execute("DELETE FROM current_state WHERE entity_id=$1", eid)
         bus, history = StubBus(), StubHistory()
-        engine = Engine(bus, pool, history)
+        engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", history))
         for value, stamp in [("2026-10-05", 1000), ("", 2000)]:
             await engine.on_state(
                 StateUpdate(
@@ -100,7 +104,7 @@ async def test_engine_projection_and_ts_ns_idempotency():
     await pool.execute("DELETE FROM state_outbox")
 
     bus, hist = StubBus(), StubHistory()
-    eng = Engine(bus, pool, hist)
+    eng = Engine(cast("Bus", bus), pool, cast("HistoryWriter", hist))
 
     async def queued():
         return await pool.fetchval("SELECT count(*) FROM state_outbox")
@@ -162,7 +166,7 @@ async def test_engine_rejects_oversized_metadata():
     pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(pool, "db/migrations")
     await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:meta:1'")
-    eng = Engine(StubBus(), pool, StubHistory())
+    eng = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
 
     huge = "x" * 600  # > _MAX_META (512)
     await eng.on_state(
@@ -204,7 +208,7 @@ async def test_engine_rejects_far_future_ts_ns():
     pool = await pg_pool(min_size=1, max_size=4, init=jsonb_init)
     await apply_migrations(pool, "db/migrations")
     await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:skew:1'")
-    eng = Engine(StubBus(), pool, StubHistory())
+    eng = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
 
     future = time.time_ns() + 10 * 60 * 1_000_000_000  # 10 min ahead → > the 5 min bound
     await eng.on_state(
@@ -244,7 +248,7 @@ async def test_state_and_its_announcement_commit_together():
     await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:pub:1'")
     await pool.execute("DELETE FROM state_outbox")
 
-    eng = Engine(StubBus(), pool, StubHistory())
+    eng = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     await eng.on_state(
         StateUpdate(
             entity_id="test:pub:1",
@@ -277,7 +281,7 @@ async def test_a_publish_that_never_happened_is_not_lost():
     await pool.execute("DELETE FROM state_outbox")
 
     down = StubBus(fail_publish=True)
-    eng = Engine(down, pool, StubHistory())
+    eng = Engine(cast("Bus", down), pool, cast("HistoryWriter", StubHistory()))
     await eng.on_state(
         StateUpdate(
             entity_id="test:pub:2",
@@ -287,7 +291,7 @@ async def test_a_publish_that_never_happened_is_not_lost():
             ts_ns=1000,
         )
     )
-    relay = OutboxRelay(down, pool)
+    relay = OutboxRelay(cast("Bus", down), pool)
     with contextlib.suppress(RuntimeError):  # bus down; run() logs + retries — row must survive
         await relay.drain_once()
     assert await pool.fetchval("SELECT count(*) FROM state_outbox") == 1, (
@@ -296,7 +300,7 @@ async def test_a_publish_that_never_happened_is_not_lost():
 
     # The bus comes back: the SAME event is announced, nothing re-projected.
     up = StubBus()
-    assert await OutboxRelay(up, pool).drain_once() == 1
+    assert await OutboxRelay(cast("Bus", up), pool).drain_once() == 1
     assert await pool.fetchval("SELECT count(*) FROM state_outbox") == 0, "drained once published"
     assert _decode(up.published[0][1]).value == 21.0, "the event survived the outage intact"
 
@@ -311,7 +315,7 @@ async def test_a_relay_that_cannot_drain_is_reported_stuck():
     await pool.execute("DELETE FROM state_outbox")
 
     down = StubBus(fail_publish=True)
-    await Engine(down, pool, StubHistory()).on_state(
+    await Engine(cast("Bus", down), pool, cast("HistoryWriter", StubHistory())).on_state(
         StateUpdate(
             entity_id="test:pub:5",
             capability="temperature",
@@ -320,13 +324,13 @@ async def test_a_relay_that_cannot_drain_is_reported_stuck():
             ts_ns=1000,
         )
     )
-    relay = OutboxRelay(down, pool)
+    relay = OutboxRelay(cast("Bus", down), pool)
     relay._drained_at -= 31
     with contextlib.suppress(RuntimeError):
         await relay.drain_once()
     assert relay.stuck(), "a relay whose drains keep failing takes the engine's health with it"
 
-    relay._bus = StubBus()
+    relay._bus = cast("Bus", StubBus())
     assert await relay.drain_once() == 1 and not relay.stuck(), "one completed drain clears it"
 
     await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:pub:5'")
@@ -341,7 +345,7 @@ async def test_rows_are_kept_until_the_bus_confirms_the_flush():
     await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:pub:3'")
     await pool.execute("DELETE FROM state_outbox")
 
-    eng = Engine(StubBus(), pool, StubHistory())
+    eng = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     await eng.on_state(
         StateUpdate(
             entity_id="test:pub:3",
@@ -353,7 +357,7 @@ async def test_rows_are_kept_until_the_bus_confirms_the_flush():
     )
     unflushed = StubBus(fail_flush=True)
     with contextlib.suppress(RuntimeError):
-        await OutboxRelay(unflushed, pool).drain_once()
+        await OutboxRelay(cast("Bus", unflushed), pool).drain_once()
     assert await pool.fetchval("SELECT count(*) FROM state_outbox") == 1, (
         "published but not flushed is NOT delivered — the row stays until it is"
     )
@@ -372,7 +376,7 @@ async def test_a_duplicate_redelivery_queues_no_second_announcement():
     await pool.execute("DELETE FROM current_state WHERE entity_id = 'test:pub:4'")
     await pool.execute("DELETE FROM state_outbox")
 
-    eng = Engine(StubBus(), pool, StubHistory())
+    eng = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     same = StateUpdate(
         entity_id="test:pub:4", capability="temperature", value=23.0, adapter="test", ts_ns=1000
     )
@@ -397,7 +401,7 @@ async def test_drain_publishes_in_projection_order():
     await pool.execute("DELETE FROM state_outbox")
 
     bus = StubBus()
-    eng = Engine(bus, pool, StubHistory())
+    eng = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
     for i, temp in enumerate((10.0, 11.0, 12.0), start=1):
         await eng.on_state(
             StateUpdate(
@@ -408,7 +412,7 @@ async def test_drain_publishes_in_projection_order():
                 ts_ns=1000 + i,
             )
         )
-    assert await OutboxRelay(bus, pool).drain_once() == 3
+    assert await OutboxRelay(cast("Bus", bus), pool).drain_once() == 3
     assert [_decode(p).value for _, p in bus.published] == [10.0, 11.0, 12.0], (
         "announced in the order they were projected"
     )
@@ -430,14 +434,14 @@ async def test_a_failed_drain_round_does_not_kill_the_relay():
     await pool.execute("DELETE FROM state_outbox")
 
     bus = StubBus(fail_publish=True)
-    eng = Engine(bus, pool, StubHistory())
+    eng = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
     await eng.on_state(
         StateUpdate(
             entity_id="test:pub:9", capability="temperature", value=13.0, adapter="test", ts_ns=2000
         )
     )
 
-    relay = OutboxRelay(bus, pool)
+    relay = OutboxRelay(cast("Bus", bus), pool)
     stop = asyncio.Event()
     task = asyncio.create_task(relay.run(stop))
     await asyncio.sleep(0.3)

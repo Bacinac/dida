@@ -33,6 +33,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 from dida_core.adapter_config import decrypt_secret
@@ -167,7 +168,7 @@ async def _credentials(pool) -> tuple[str, str, str]:
         secret, rows.get("client_secret", ""), adapter="contacts", key="client_secret"
     )
     blob = json.loads(decrypt_secret(secret, rows["_oauth"], adapter="contacts", key="_oauth"))
-    return rows.get("client_id", ""), client_secret, blob.get("refresh_token", "")
+    return str(rows.get("client_id", "")), client_secret, str(blob.get("refresh_token", ""))
 
 
 async def _token(pool) -> str:
@@ -190,11 +191,11 @@ async def _token(pool) -> str:
         # Read-only grants reach every proposal and none of the writes. Saying so
         # here beats a 403 from the middle of an apply, half a list in.
         raise Refusal(409, "google.read_only")
-    return r.json()["access_token"]
+    return str(r.json()["access_token"])
 
 
-async def _book(token: str) -> list[dict]:
-    out: list[dict] = []
+async def _book(token: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
     page = None
     async with httpx.AsyncClient(timeout=60) as c:
         while True:
@@ -234,18 +235,18 @@ async def _labels(token: str) -> dict[str, str]:
 # ── reading a person ──────────────────────────────────────────────────────────
 
 
-def _name(person: dict) -> dict:
+def _name(person: dict[str, Any]) -> dict[str, Any]:
     return (person.get("names") or [{}])[0]
 
 
-def _display(person: dict) -> str:
+def _display(person: dict[str, Any]) -> str:
     n = _name(person)
-    return n.get("displayName") or " ".join(
-        x for x in (n.get("givenName"), n.get("familyName")) if x
+    return str(
+        n.get("displayName") or " ".join(x for x in (n.get("givenName"), n.get("familyName")) if x)
     )
 
 
-def _etag(person: dict) -> str:
+def _etag(person: dict[str, Any]) -> str:
     """The person's OWN etag, which is the one an update is checked against.
 
     A contact carries two: `person.etag` and `metadata.sources[].etag`. They look
@@ -253,12 +254,12 @@ def _etag(person: dict) -> str:
     with 400 "Request person.etag is different than the current person.etag",
     which reads like a stale-cache problem and is not one. Established against the
     live API, because the reference text says the other thing."""
-    return person.get("etag") or (person.get("metadata") or {}).get("sources", [{}])[0].get(
-        "etag", ""
+    return str(
+        person.get("etag") or (person.get("metadata") or {}).get("sources", [{}])[0].get("etag", "")
     )
 
 
-def _own_labels(person: dict) -> list[str]:
+def _own_labels(person: dict[str, Any]) -> list[str]:
     return [
         m["contactGroupMembership"]["contactGroupResourceName"]
         for m in (person.get("memberships") or [])
@@ -267,7 +268,7 @@ def _own_labels(person: dict) -> list[str]:
     ]
 
 
-def _label_names(person: dict, labels: dict[str, str]) -> list[str]:
+def _label_names(person: dict[str, Any], labels: dict[str, str]) -> list[str]:
     """The person's labels by the name a person reads, not by resource id."""
     mine = set(_own_labels(person))
     return [name for name, rid in labels.items() if rid in mine]
@@ -297,13 +298,15 @@ class Proposal(BaseModel):
     labels: list[str] = Field(default_factory=list)
     applicable: bool = True
     sure: bool = True
-    payload: dict = Field(default_factory=dict)
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 # ── the four checks ───────────────────────────────────────────────────────────
 
 
-def _empty_proposals(book: list[dict], labels: dict[str, str] | None = None) -> list[Proposal]:
+def _empty_proposals(
+    book: list[dict[str, Any]], labels: dict[str, str] | None = None
+) -> list[Proposal]:
     """A card with a name on it and nothing else. It cannot ring, write, or have
     a birthday wished — whatever it was for is no longer in it."""
     out = []
@@ -332,14 +335,14 @@ def _empty_proposals(book: list[dict], labels: dict[str, str] | None = None) -> 
     return out
 
 
-def _duplicate_findings(book: list[dict]) -> list[Proposal]:
+def _duplicate_findings(book: list[dict[str, Any]]) -> list[Proposal]:
     """Pairs worth a second look, by the three things that actually repeat: the
     name, an address, a number. Reported only — Google's own merge is the tool."""
 
     def _digits(v: str) -> str:
         return re.sub(r"\D", "", v)[-8:]
 
-    buckets: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    buckets: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for p in book:
         if _display(p):
             buckets[("name", plain(_display(p)))].append(p)
@@ -351,7 +354,7 @@ def _duplicate_findings(book: list[dict]) -> list[Proposal]:
             if len(d) >= 6:
                 buckets[("phone", d)].append(p)
 
-    seen: set[frozenset] = set()
+    seen: set[frozenset[str]] = set()
     out = []
     for (why, value), people in sorted(buckets.items()):
         names = {p["resourceName"] for p in people}
@@ -377,15 +380,15 @@ def _duplicate_findings(book: list[dict]) -> list[Proposal]:
     return out
 
 
-def _label_proposals(book: list[dict], labels: dict[str, str]) -> list[Proposal]:
+def _label_proposals(book: list[dict[str, Any]], labels: dict[str, str]) -> list[Proposal]:
     """Everybody filed under nothing, sorted by the one thing the card already
     says about them: a company, or an address that belongs to one."""
     work, private = labels.get("Work"), labels.get("Private")
     if not (work and private):
         return []
 
-    def _about(p: dict) -> str:
-        bits = [e["value"] for e in (p.get("emailAddresses") or []) if e.get("value")]
+    def _about(p: dict[str, Any]) -> str:
+        bits: list[str] = [e["value"] for e in (p.get("emailAddresses") or []) if e.get("value")]
         bits += [n["value"] for n in (p.get("phoneNumbers") or []) if n.get("value")]
         return " · ".join(bits[:3])
 
@@ -419,7 +422,7 @@ def _label_proposals(book: list[dict], labels: dict[str, str]) -> list[Proposal]
 
 
 async def _spelling_proposals(
-    author: Llm | None, book: list[dict], labels: dict[str, str]
+    author: Llm | None, book: list[dict[str, Any]], labels: dict[str, str]
 ) -> list[Proposal]:
     candidates = [p for p in book if _display(p) and not _has_diacritics(_display(p))]
     if author is None or not candidates:
@@ -545,7 +548,7 @@ class ApplyIn(BaseModel):
 _DERIVED_NAME = ("metadata", "displayName", "displayNameLastFirst", "unstructuredName")
 
 
-def _rename(person: dict, given: str, family: str) -> dict:
+def _rename(person: dict[str, Any], given: str, family: str) -> dict[str, Any]:
     """The person's name with two fields changed and everything else kept.
 
     `updateMask=names` replaces the WHOLE name, so sending just given and family
@@ -556,7 +559,7 @@ def _rename(person: dict, given: str, family: str) -> dict:
     return {**kept, "givenName": given, "familyName": family}
 
 
-def _extra_name(person: dict) -> str:
+def _extra_name(person: dict[str, Any]) -> str:
     """Anything in the name beyond given and family, for the row to show. Hiding
     it is how it got deleted."""
     kept = {
@@ -576,12 +579,14 @@ def _extra_name(person: dict) -> str:
 _WRITE_MASK = "names,birthdays"
 
 
-def _birthdays_of(person: dict) -> list[dict]:
+def _birthdays_of(person: dict[str, Any]) -> list[dict[str, Any]]:
     """The birthdays as they stand, without Google's own metadata."""
     return [{"date": d["date"]} for d in (person.get("birthdays") or []) if d.get("date")]
 
 
-def _write_body(person: dict, given: str, family: str, born: list[dict] | None) -> dict:
+def _write_body(
+    person: dict[str, Any], given: str, family: str, born: list[dict[str, Any]] | None
+) -> dict[str, Any]:
     """One contact's write. Complete by construction: both masked fields, always."""
     return {
         "etag": _etag(person),
@@ -590,7 +595,7 @@ def _write_body(person: dict, given: str, family: str, born: list[dict] | None) 
     }
 
 
-def _born_of(person: dict) -> tuple[str, str]:
+def _born_of(person: dict[str, Any]) -> tuple[str, str]:
     """(YYYY-MM-DD, what Google actually holds). A birthday with no year comes
     back as the raw text, because that is a thing to SEE and complete, not a date
     to invent — and the year is the whole reason the house keeps these."""
@@ -606,7 +611,7 @@ def _born_of(person: dict) -> tuple[str, str]:
     return "", str(days[0].get("text") or "")
 
 
-def _parse_born(value: str) -> dict | None:
+def _parse_born(value: str) -> dict[str, Any] | None:
     """ "YYYY-MM-DD" into Google's shape, or None when it is not a whole date."""
     parts = value.strip().split("-")
     if len(parts) != 3:
@@ -623,7 +628,7 @@ def _parse_born(value: str) -> dict | None:
 
 
 @router.get("/survey")
-async def survey(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def survey(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """What the book looks like, without spending a model call on it."""
     token = await _token(request.app.state.pool)
     book = await _book(token)
@@ -644,7 +649,7 @@ async def survey(request: Request, _admin: AuthUser = Depends(require_admin)) ->
 
 
 @router.post("/proposals")
-async def proposals(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def proposals(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """The whole book, with the corrections already filled in.
 
     Nothing here has touched Google: this reads the book and asks a model about
@@ -715,11 +720,13 @@ async def proposals(request: Request, _admin: AuthUser = Depends(require_admin))
 
 @dataclass
 class _Plan:
-    by_id: dict[str, dict]
+    by_id: dict[str, dict[str, Any]]
     labels: dict[str, str]
     done: list[str] = field(default_factory=list)
-    failed: list[dict] = field(default_factory=list)
-    write: dict[str, dict] = field(default_factory=dict)  # person → the complete body to send
+    failed: list[dict[str, Any]] = field(default_factory=list)
+    write: dict[str, dict[str, Any]] = field(
+        default_factory=dict
+    )  # person → the complete body to send
     remove: list[str] = field(default_factory=list)
     add_to_label: defaultdict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     drop_from_label: defaultdict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
@@ -730,7 +737,9 @@ class _Plan:
         self.failed.append({"id": rid, "who": who, "code": code, "detail": detail[:200]})
 
 
-def _born_change(item: ApplyItem, person: dict) -> tuple[bool, list[dict] | None, str | None]:
+def _born_change(
+    item: ApplyItem, person: dict[str, Any]
+) -> tuple[bool, list[dict[str, Any]] | None, str | None]:
     """(moved, new birthdays, error). An empty list clears the date on purpose."""
     born_now, _ = _born_of(person)
     if item.born.strip() == born_now:
@@ -743,7 +752,7 @@ def _born_change(item: ApplyItem, person: dict) -> tuple[bool, list[dict] | None
     return True, [{"date": date}], None
 
 
-def _plan_filing(plan: _Plan, item: ApplyItem, person: dict) -> None:
+def _plan_filing(plan: _Plan, item: ApplyItem, person: dict[str, Any]) -> None:
     target = item.target.strip()
     if not target:
         return
@@ -789,7 +798,7 @@ def _plan_item(plan: _Plan, item: ApplyItem) -> None:
     _plan_filing(plan, item, person)
 
 
-async def _send_writes(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
+async def _send_writes(c: httpx.AsyncClient, head: dict[str, Any], plan: _Plan) -> None:
     # One call for the lot. A hundred and forty-eight sequential writes ran
     # into Google's per-minute quota and came back as a wall of 429s.
     ids = list(plan.write)
@@ -819,7 +828,7 @@ async def _send_writes(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
                 plan.fail(rid, "google", str(exc))
 
 
-async def _send_removals(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
+async def _send_removals(c: httpx.AsyncClient, head: dict[str, Any], plan: _Plan) -> None:
     for start in range(0, len(plan.remove), _BATCH_WRITE):
         chunk = plan.remove[start : start + _BATCH_WRITE]
         try:
@@ -835,7 +844,7 @@ async def _send_removals(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
                 plan.fail(rid, "google", str(exc))
 
 
-async def _send_filing(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
+async def _send_filing(c: httpx.AsyncClient, head: dict[str, Any], plan: _Plan) -> None:
     # Leaving before joining: briefly in both is tidier than briefly in
     # neither, if the second call is the one that fails.
     for group, people in plan.drop_from_label.items():
@@ -866,7 +875,9 @@ async def _send_filing(c: httpx.AsyncClient, head: dict, plan: _Plan) -> None:
 
 
 @router.post("/apply")
-async def apply(body: ApplyIn, request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def apply(
+    body: ApplyIn, request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Write the rows that differ from the book, and nothing else.
 
     The book is read again first. That is what turns a stale row into a loud

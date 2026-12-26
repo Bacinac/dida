@@ -17,6 +17,7 @@ service evaluates it and publishes `helper:<slug>`, surfacing eval errors via la
 from __future__ import annotations
 
 import re
+from typing import Any
 
 import asyncpg
 import msgspec
@@ -46,7 +47,7 @@ _STATE_CALL = re.compile(r"""state\(\s*["']([^"']+)["']""")  # state("eid", …)
 class HelperIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=128)
     capability: str = "text"
-    definition: dict = Field(default_factory=dict)  # {branches, default, script?}
+    definition: dict[str, Any] = Field(default_factory=dict)  # {branches, default, script?}
     enabled: bool = True
 
 
@@ -102,7 +103,9 @@ def _validate(body: HelperIn) -> None:
 
 
 @router.get("")
-async def list_helpers(request: Request, _user: AuthUser = Depends(current_user)) -> list[dict]:
+async def list_helpers(
+    request: Request, _user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     rows = await request.app.state.pool.fetch(f"SELECT {_COLS} FROM computed_helpers ORDER BY name")  # noqa: S608
     return [dict(r) for r in rows]
 
@@ -110,7 +113,7 @@ async def list_helpers(request: Request, _user: AuthUser = Depends(current_user)
 @router.post("", status_code=201)
 async def create_helper(
     body: HelperIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     _validate(body)
     import json
 
@@ -134,7 +137,7 @@ async def create_helper(
 @router.put("/{helper_id}")
 async def update_helper(
     helper_id: int, body: HelperIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     _validate(body)
     import json
 

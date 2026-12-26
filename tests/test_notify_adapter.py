@@ -14,6 +14,8 @@ losable extra (the camera frame) can take the message down with it.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, cast, override
+
 import pytest
 from conftest import FakeBroker
 from dida_adapter_notify.adapter import (
@@ -23,38 +25,62 @@ from dida_adapter_notify.adapter import (
     _parse_targets,
 )
 from dida_core import Command, CommandRejected
+from doubles import fake
+
+if TYPE_CHECKING:
+    import aiohttp
+    from dida_adapter_notify.fcm import FcmSender
+    from dida_core.broker import Broker
+    from dida_core.bus import Bus as RealBus
 
 
 def cmd(entity_id, command="notify", capability="notify", **args):
     return Command(entity_id=entity_id, capability=capability, command=command, ts_ns=1, args=args)
 
 
+class _Recording(NotifyAdapter):
+    """The adapter with every send kept instead of made, and no camera to ask."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent_ntfy: list[tuple[str, str, object, str | None]] = []
+        self.sent_push: list[tuple[dict[str, Any], str, object, str | None]] = []
+        self.sent_fcm: list[tuple[str, str, object, str | None]] = []
+
+    @override
+    async def _send_ntfy(
+        self, topic: str, message: str, title: object, image: str | None = None
+    ) -> bool:
+        self.sent_ntfy.append((topic, message, title, image))
+        return True
+
+    @override
+    async def _send_webpush(
+        self, sub: dict[str, Any], message: str, title: object, image: str | None = None
+    ) -> bool:
+        self.sent_push.append((sub, message, title, image))
+        return True
+
+    @override
+    async def _send_fcm(
+        self, token: str, message: str, title: object, image: str | None = None
+    ) -> bool:
+        self.sent_fcm.append((token, message, title, image))
+        return True
+
+    @override
+    async def _snapshot_url(self, camera: str) -> str | None:
+        return None
+
+
 def _adapter(topics=None, webpush=None, fcm=None):
-    a = NotifyAdapter()
+    a = _Recording()
     a._topics = topics if topics is not None else {}
     a._webpush = webpush if webpush is not None else {}
     a._fcm = fcm if fcm is not None else {}
     if fcm:
-        a._fcm_sender = object()  # non-None so routing counts FCM as reachable
-    a.sent_ntfy, a.sent_push, a.sent_fcm = [], [], []
-
-    async def fake_ntfy(topic, message, title, image):
-        a.sent_ntfy.append((topic, message, title, image))
-        return True
-
-    async def fake_push(sub, message, title, image):
-        a.sent_push.append((sub, message, title, image))
-        return True
-
-    async def fake_fcm(token, message, title, image):
-        a.sent_fcm.append((token, message, title, image))
-        return True
-
-    async def no_snapshot(camera):
-        return None
-
-    a._send_ntfy, a._send_webpush, a._snapshot_url = fake_ntfy, fake_push, no_snapshot
-    a._send_fcm = fake_fcm
+        # non-None so routing counts FCM as reachable
+        a._fcm_sender = cast("FcmSender", object())
     return a
 
 
@@ -176,7 +202,7 @@ async def test_the_camera_frame_reaches_every_channel():
         fcm={"notify:alex": ["tok"]},
     )
 
-    async def snapshot(camera):
+    async def snapshot(camera: str) -> str | None:
         return "/api/snap/frame.jpg"
 
     a._snapshot_url = snapshot
@@ -213,7 +239,7 @@ async def test_an_unroutable_notification_is_rejected_not_swallowed():
 async def test_a_notification_no_route_delivered_is_rejected():
     a = _adapter(topics={"notify:alex": "t-alex"})
 
-    async def refused(*_a):
+    async def refused(*_a: object, **_k: object) -> bool:
         a._last_error = "ntfy HTTP 403"
         return False
 
@@ -238,7 +264,7 @@ async def test_the_snapshot_helper_swallows_its_own_failure():
             async def request(*_a, **_k):
                 raise TimeoutError("no reply")
 
-    a._bus = Bus()
+    a._bus = cast("RealBus", Bus())
     assert await a._snapshot_url("cam:front") is None
 
 
@@ -246,7 +272,7 @@ async def test_the_snapshot_helper_swallows_its_own_failure():
 async def test_a_notification_still_goes_out_when_the_camera_is_dead():
     a = _adapter(topics={"notify:alex": "t-alex"})
 
-    async def dead_camera(camera):
+    async def dead_camera(camera: str) -> str | None:
         return None
 
     a._snapshot_url = dead_camera
@@ -280,7 +306,7 @@ def _wake_broker(fixes, tracked):
     """The api's side of the watchdog: the presence entities, and every current value
     under them — the GPS fixes AND the network adapters' always-fresh `location`, so
     asking for the wrong capability would read every phone as alive."""
-    rows = [
+    rows: list[dict[str, Any]] = [
         {"entity_id": e, "capability": c, "value": 0.0, "age": age}
         for e, age in fixes.items()
         for c in ("latitude", "longitude")
@@ -318,11 +344,11 @@ def _waker(tokens, fixes, result="ok", tracked=None):
     if tracked is None:
         tracked = {f"presence:{u}" for u, _, _ in tokens}
     a = NotifyAdapter()
-    a.broker = _wake_broker(fixes, tracked)
+    a.broker = cast("Broker", _wake_broker(fixes, tracked))
     a._fcm_rows = [{"username": u, "token": t, "user_agent": ua} for u, t, ua in tokens]
-    a._session = object()
+    a._session = cast("aiohttp.ClientSession", object())
     a._fcm = {"notify:ema": ["tok-ema"]}  # non-empty: the roster gate
-    a._fcm_sender = _Sender(result)
+    a._fcm_sender = cast("FcmSender", _Sender(result))
     return a
 
 
@@ -336,7 +362,7 @@ async def test_a_phone_silent_for_hours_is_woken():
     # can rescue a phone in another country. This push is the only way in.
     a = _waker([("ema", "tok-ema", CURRENT_UA)], {"presence:ema": _ago(50)})
     await a._wake_dark_phones()
-    assert a._fcm_sender.sent == [("tok-ema", {"type": "wake_location"})]
+    assert fake(a._fcm_sender, _Sender).sent == [("tok-ema", {"type": "wake_location"})]
 
 
 @pytest.mark.asyncio
@@ -344,14 +370,14 @@ async def test_a_phone_that_never_reported_is_woken_too():
     # No latitude row at all — a tracker that was provisioned and never armed.
     a = _waker([("ema", "tok-ema", CURRENT_UA)], {})
     await a._wake_dark_phones()
-    assert a._fcm_sender.sent
+    assert fake(a._fcm_sender, _Sender).sent
 
 
 @pytest.mark.asyncio
 async def test_a_reporting_phone_is_left_alone():
     a = _waker([("ema", "tok-ema", CURRENT_UA)], {"presence:ema": _ago(0.1)})
     await a._wake_dark_phones()
-    assert a._fcm_sender.sent == []
+    assert fake(a._fcm_sender, _Sender).sent == []
 
 
 @pytest.mark.asyncio
@@ -363,7 +389,7 @@ async def test_freshness_comes_from_gps_not_the_network_verdict():
         [("ema", "tok-ema", CURRENT_UA)], {"presence:ema": _ago(50), "presence:marko": _ago(0.1)}
     )
     await a._wake_dark_phones()
-    assert [t for t, _ in a._fcm_sender.sent] == ["tok-ema"]
+    assert [t for t, _ in fake(a._fcm_sender, _Sender).sent] == ["tok-ema"]
 
 
 @pytest.mark.asyncio
@@ -374,14 +400,14 @@ async def test_a_phone_that_cannot_answer_is_not_hammered():
     await a._wake_dark_phones()
     await a._wake_dark_phones()
     await a._wake_dark_phones()
-    assert len(a._fcm_sender.sent) == 1
+    assert len(fake(a._fcm_sender, _Sender).sent) == 1
 
 
 @pytest.mark.asyncio
 async def test_a_dead_token_is_pruned_while_waking():
     a = _waker([("ema", "tok-ema", CURRENT_UA)], {"presence:ema": _ago(50)}, result="gone")
     await a._wake_dark_phones()
-    assert a.broker.asked("push_prune") == [{"fcm_token": "tok-ema"}]
+    assert fake(a.broker, FakeBroker).asked("push_prune") == [{"fcm_token": "tok-ema"}]
 
 
 @pytest.mark.asyncio
@@ -391,7 +417,7 @@ async def test_without_a_service_account_no_wake_is_attempted():
     a = _waker([("ema", "tok-ema", CURRENT_UA)], {"presence:ema": _ago(50)})
     sender, a._fcm_sender = a._fcm_sender, None
     await a._wake_dark_phones()
-    assert sender.sent == []
+    assert fake(sender, _Sender).sent == []
 
 
 def test_the_app_build_is_read_out_of_the_user_agent():
@@ -409,7 +435,7 @@ async def test_an_app_too_old_to_understand_the_wake_is_not_sent_one():
     # for a fault its owner cannot fix from the notification shade.
     a = _waker([("ema", "tok-ema", "DIDA-App/v0.1.775 (Android)")], {"presence:ema": _ago(50)})
     await a._wake_dark_phones()
-    assert a._fcm_sender.sent == []
+    assert fake(a._fcm_sender, _Sender).sent == []
 
 
 @pytest.mark.asyncio
@@ -418,7 +444,7 @@ async def test_a_phone_whose_location_is_not_tracked_is_left_alone():
     # presence entity, no ping — the person was never on that map.
     a = _waker([("tomo", "tok-tomo", CURRENT_UA)], {}, tracked=set())
     await a._wake_dark_phones()
-    assert a._fcm_sender.sent == []
+    assert fake(a._fcm_sender, _Sender).sent == []
 
 
 # --- what the alert watchdog asks: who can actually be reached -----------------
@@ -464,17 +490,17 @@ def _screens_broker(state=()):
 
 async def test_a_device_reporting_notify_state_becomes_a_target_named_by_its_id():
     a = _adapter()
-    a.broker = _screens_broker()
+    a.broker = cast("Broker", _screens_broker())
     await a._load_screens()
     assert a._screens == {SCREEN_TARGET: (SCREEN, "Elite")}
-    assert a.broker.asked("entities") == [{"capability": "notify_state"}]
+    assert fake(a.broker, FakeBroker).asked("entities") == [{"capability": "notify_state"}]
     assert a.routes() == [SCREEN_TARGET]
 
 
 async def test_a_notification_to_a_screen_is_handed_to_its_device():
     a = _adapter()
-    a.broker = _screens_broker()
-    a._bus = _CommandBus()
+    a.broker = cast("Broker", _screens_broker())
+    a._bus = cast("RealBus", _CommandBus())
     await a._load_screens()
     await a.handle_command(
         Command(
@@ -486,7 +512,7 @@ async def test_a_notification_to_a_screen_is_handed_to_its_device():
             source="automation:7:bell",
         )
     )
-    [sent] = a._bus.commands
+    [sent] = fake(a._bus, _CommandBus).commands
     assert (sent.entity_id, sent.capability, sent.command) == (SCREEN, "notify", "notify")
     assert sent.args == {"message": "Zvono", "title": "Ulaz"}
     assert sent.source == "automation:7:bell", "the trail keeps who asked"
@@ -494,8 +520,8 @@ async def test_a_notification_to_a_screen_is_handed_to_its_device():
 
 async def test_the_screen_gets_the_minted_frame_path_not_a_camera():
     a = _adapter()
-    a.broker = _screens_broker()
-    a._bus = _CommandBus()
+    a.broker = cast("Broker", _screens_broker())
+    a._bus = cast("RealBus", _CommandBus())
     await a._load_screens()
 
     async def snap(camera):
@@ -503,24 +529,27 @@ async def test_the_screen_gets_the_minted_frame_path_not_a_camera():
 
     a._snapshot_url = snap
     await a.handle_command(cmd(SCREEN_TARGET, message="Zvono", camera="baba:door"))
-    assert a._bus.commands[0].args["image"] == "/api/snap/abcdefghijklmnop.jpg"
+    assert fake(a._bus, _CommandBus).commands[0].args["image"] == "/api/snap/abcdefghijklmnop.jpg"
 
 
 async def test_notify_all_reaches_the_screen_too():
     a = _adapter(topics={"notify:alex": "t-alex"})
-    a.broker = _screens_broker()
-    a._bus = _CommandBus()
+    a.broker = cast("Broker", _screens_broker())
+    a._bus = cast("RealBus", _CommandBus())
     await a._load_screens()
     await a.handle_command(cmd(ALL_ENTITY, message="Alarm"))
     assert len(a.sent_ntfy) == 1
-    assert [c.entity_id for c in a._bus.commands] == [SCREEN]
+    assert [c.entity_id for c in fake(a._bus, _CommandBus).commands] == [SCREEN]
 
 
 async def test_a_screens_own_namespace_is_never_a_screen():
     a = _adapter()
-    a.broker = FakeBroker(
-        entities=lambda **_: [{"entity_id": "notify:x", "name": "x", "friendly": "x"}],
-        state=lambda **_: [],
+    a.broker = cast(
+        "Broker",
+        FakeBroker(
+            entities=lambda **_: [{"entity_id": "notify:x", "name": "x", "friendly": "x"}],
+            state=lambda **_: [],
+        ),
     )
     await a._load_screens()
     assert a._screens == {}
@@ -528,11 +557,14 @@ async def test_a_screens_own_namespace_is_never_a_screen():
 
 async def _failures_after(reason):
     a = _adapter()
-    a.broker = _screens_broker(
-        state=[
-            {"entity_id": SCREEN, "capability": "notify_state", "value": "failed", "age": 3.0},
-            {"entity_id": SCREEN, "capability": "notify_error", "value": reason, "age": 3.0},
-        ]
+    a.broker = cast(
+        "Broker",
+        _screens_broker(
+            state=[
+                {"entity_id": SCREEN, "capability": "notify_state", "value": "failed", "age": 3.0},
+                {"entity_id": SCREEN, "capability": "notify_error", "value": reason, "age": 3.0},
+            ]
+        ),
     )
     await a._load_screens()
     return a._screen_failures()
@@ -550,11 +582,14 @@ async def test_a_screen_that_was_asleep_is_no_failure():
 
 async def test_a_shown_notification_leaves_no_failure():
     a = _adapter()
-    a.broker = _screens_broker(
-        state=[
-            {"entity_id": SCREEN, "capability": "notify_state", "value": "shown", "age": 3.0},
-            {"entity_id": SCREEN, "capability": "notify_error", "value": "", "age": 3.0},
-        ]
+    a.broker = cast(
+        "Broker",
+        _screens_broker(
+            state=[
+                {"entity_id": SCREEN, "capability": "notify_state", "value": "shown", "age": 3.0},
+                {"entity_id": SCREEN, "capability": "notify_error", "value": "", "age": 3.0},
+            ]
+        ),
     )
     await a._load_screens()
     assert a._screen_failures() == []

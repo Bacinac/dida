@@ -19,6 +19,7 @@ import re
 import subprocess
 
 import pytest
+from dida_core.need import need
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 UPGRADE = ROOT / "deploy" / "upgrade.sh"
@@ -50,7 +51,7 @@ def _pattern() -> str:
     src = UPGRADE.read_text()
     m = re.search(r"grep -qiE '([^']+)'", src)
     assert m, "upgrade.sh no longer greps migrations for destructive statements"
-    return m.group(1)
+    return str(m.group(1))
 
 
 def _is_destructive(path: pathlib.Path) -> bool:
@@ -203,7 +204,7 @@ def test_uv_is_given_a_timeout_that_fits_the_slow_link():
     for path in (ROOT / "docker/base.Dockerfile", ROOT / "services/planvision/Dockerfile"):
         text = path.read_text()
         assert "UV_HTTP_TIMEOUT" in text, f"{path.name} has no download timeout"
-        value = int(re.search(r"UV_HTTP_TIMEOUT=(\d+)", text).group(1))
+        value = int(need(re.search(r"UV_HTTP_TIMEOUT=(\d+)", text), "the match").group(1))
         assert value >= 120, f"{path.name}: {value}s is still a fast-link assumption"
 
 
@@ -320,7 +321,7 @@ def test_ci_checks_the_catalog_before_building_and_test_images_cannot_be_pulled(
 
 
 def test_incus_transport_passes_stdin_and_leaves_shell_syntax_to_the_guest():
-    remote = re.search(r"(?ms)^remote\(\).*?^}$", PROD.read_text()).group(0)
+    remote = need(re.search(r"(?ms)^remote\(\).*?^}$", PROD.read_text()), "the match").group(0)
     script = (
         remote
         + r"""
@@ -396,7 +397,9 @@ flock -n "$REPO_ROOT/.deploy.lock.home" true
 
 def _health_bad(tmp_path, services: str | None, ps: str) -> str:
     """`health_bad` from the real script, run against a stand-in `docker`."""
-    body = re.search(r"^health_bad\(\) \{\n.*?^\}\n", UPGRADE.read_text(), re.S | re.M).group(0)
+    body = need(
+        re.search(r"^health_bad\(\) \{\n.*?^\}\n", UPGRADE.read_text(), re.S | re.M), "the match"
+    ).group(0)
     fake = tmp_path / "docker"
     answer = "exit 1" if services is None else f"printf '%s\\n' {services}"
     fake.write_text(f"""#!/bin/sh

@@ -19,6 +19,7 @@ import datetime
 import io
 import re
 import unicodedata
+from typing import Any
 
 __all__ = [
     "age_turning",
@@ -81,7 +82,7 @@ def _vcard_lines(text: str):
         yield name.rpartition(".")[2].strip().upper(), found, value.strip()
 
 
-def _vcard_birthday(value: str, params: dict) -> tuple[datetime.date | None, str]:
+def _vcard_birthday(value: str, params: dict[str, Any]) -> tuple[datetime.date | None, str]:
     """The birth date, and what the card says when it has no year."""
     found = re.fullmatch(r"(\d{4}|--)-?(\d{2})-?(\d{2})", value.split("T")[0])
     if not found:
@@ -94,7 +95,7 @@ def _vcard_birthday(value: str, params: dict) -> tuple[datetime.date | None, str
     return parse_birthday(year, month, day), value
 
 
-def from_vcard(text: str) -> list[dict]:
+def from_vcard(text: str) -> list[dict[str, Any]]:
     """Everybody in a vCard stream who has a name and a birthday, with the card's UID
     as the contact it came from."""
     out, card = [], {}
@@ -119,7 +120,7 @@ def from_vcard(text: str) -> list[dict]:
     return out
 
 
-def from_csv(text: str) -> list[dict]:
+def from_csv(text: str) -> list[dict[str, Any]]:
     out = []
     for row in csv.DictReader(io.StringIO(text)):
         name = (
@@ -140,7 +141,7 @@ def from_csv(text: str) -> list[dict]:
     return out
 
 
-def read_export(text: str) -> list[dict]:
+def read_export(text: str) -> list[dict[str, Any]]:
     """contacts.google.com exports vCard or CSV — the path that needs no consent
     screen and no token, kept as the way in when OAuth is refused or expired."""
     return from_vcard(text) if "BEGIN:VCARD" in text.upper() else from_csv(text)
@@ -195,8 +196,8 @@ def digest(people: list[tuple[str, datetime.date]], today: datetime.date, within
 
 
 async def store_book(
-    pool, book: list[dict], *, source: str, prune: bool = False, retire: str = ""
-) -> dict:
+    pool, book: list[dict[str, Any]], *, source: str, prune: bool = False, retire: str = ""
+) -> dict[str, Any]:
     """Fold a contacts book into `people`, and report what it did.
 
     Matched on the contact it came from where that is known, and on the name
@@ -215,7 +216,7 @@ async def store_book(
     """
     rows = await pool.fetch("SELECT id, name, plain_name, born_on, contact_id, source FROM people")
     by_contact = {r["contact_id"]: r for r in rows if r["contact_id"]}
-    by_plain: dict[str, list] = {}
+    by_plain: dict[str, list[Any]] = {}
     for r in rows:
         by_plain.setdefault(r["plain_name"], []).append(r)
 

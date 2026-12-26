@@ -14,6 +14,7 @@ boundary, exactly like a bad capability value.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from typing import Literal
 
 import msgspec
@@ -24,6 +25,9 @@ from dida_core.capabilities import (
     validate_command_args,
     validate_state,
 )
+
+#: The house's current values by (entity, capability), as a rule or a helper reads them.
+type Snapshot = Mapping[tuple[str, str], Value]
 
 # Comparison operators allowed in a (leaf) condition.
 OPERATORS: frozenset[str] = frozenset({"==", "!=", "<", "<=", ">", ">="})
@@ -218,14 +222,14 @@ def _validate_condition(cond: Condition) -> None:
         _validate_condition(sub)
 
 
-def eval_condition(cond: Condition, snapshot: dict[tuple[str, str], Value]) -> bool:
+def eval_condition(cond: Condition, snapshot: Snapshot) -> bool:
     """Evaluate a condition against a state snapshot. Only a DEFINITE true fires:
     an indeterminate result (a leaf whose entity has no value) is not a pass, so a
     rule is never armed on unknown data."""
     return _eval_tristate(cond, snapshot) is True
 
 
-def _eval_tristate(cond: Condition, snapshot: dict[tuple[str, str], Value]) -> bool | None:
+def _eval_tristate(cond: Condition, snapshot: Snapshot) -> bool | None:
     """Three-valued (Kleene) evaluation: True / False / None(=unknown). A missing
     leaf value is UNKNOWN, not False — the difference matters under `not`, where the
     old two-valued logic turned an unknown into a pass (`not all([False]) == True`),

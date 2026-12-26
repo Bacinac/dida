@@ -22,11 +22,12 @@ from __future__ import annotations
 import json
 import struct
 import sys
+from typing import Any, BinaryIO
 
 from dida_automation.starlark_runtime import StarlarkError, compile_script, run, run_value
 
 
-def _read_frame(f) -> bytes | None:
+def _read_frame(f: BinaryIO) -> bytes | None:
     hdr = f.read(4)
     if len(hdr) < 4:
         return None  # EOF → the pool closed our stdin → shut down cleanly
@@ -41,7 +42,7 @@ def _write_frame(f, payload: bytes) -> None:
     f.flush()
 
 
-def _handle(req: dict) -> dict:
+def _handle(req: dict[str, Any]) -> dict[str, Any]:
     snapshot = {(str(e), str(c)): v for e, c, v in req.get("snapshot", [])}
     try:
         ast = compile_script(req["script"])

@@ -7,6 +7,7 @@ fetch from). Stored as one encrypted JSON array under the frigate adapter's
 from __future__ import annotations
 
 import json
+from typing import TypedDict
 from urllib.parse import urlsplit
 
 from dida_core.ids import slug
@@ -20,7 +21,23 @@ def camera_key(site: str, camera: str) -> str:
     return f"{site_key(site)}:{slug(camera)}"
 
 
-def parse_sites(raw: str | None) -> list[dict]:
+class FrigateSite(TypedDict):
+    """One configured location, every field filled."""
+
+    name: str
+    url: str
+    user: str
+    password: str
+    go2rtc: str
+    mqtt_url: str
+    mqtt_user: str
+    mqtt_password: str
+    topic_prefix: str
+    tls: bool
+    tls_insecure: bool
+
+
+def parse_sites(raw: str | None) -> list[FrigateSite]:
     """The configured locations. Stored as one JSON array (encrypted, since each
     holds a password) exactly like the esphome node list. A site needs at least a
     `url`; `name` defaults to the URL's host so a location always has a label."""
@@ -32,7 +49,7 @@ def parse_sites(raw: str | None) -> list[dict]:
         return []
     if not isinstance(arr, list):
         return []
-    out: list[dict] = []
+    out: list[FrigateSite] = []
     for d in arr:
         if not isinstance(d, dict):
             continue

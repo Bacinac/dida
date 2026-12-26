@@ -106,7 +106,7 @@ async def hidden_for(pool: asyncpg.Pool, user: AuthUser) -> set[str]:
     allowed = await page_allowed_ids(pool, user)
     if allowed is None:
         return hidden
-    all_ids = {r["entity_id"] for r in await pool.fetch("SELECT entity_id FROM entities")}
+    all_ids: set[str] = {r["entity_id"] for r in await pool.fetch("SELECT entity_id FROM entities")}
     return hidden | (all_ids - allowed)
 
 

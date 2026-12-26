@@ -9,6 +9,7 @@ the recurrence is expanded here.
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
+from typing import cast, overload
 from zoneinfo import ZoneInfo
 
 from dateutil.rrule import rrulestr
@@ -19,6 +20,10 @@ __all__ = ["away_now"]
 Moment = date | datetime
 
 
+@overload
+def _local(value: datetime, tz: ZoneInfo) -> datetime: ...
+@overload
+def _local(value: date, tz: ZoneInfo) -> date: ...
 def _local(value: Moment, tz: ZoneInfo) -> Moment:
     if isinstance(value, datetime):
         return value.replace(tzinfo=tz) if value.tzinfo is None else value.astimezone(tz)
@@ -27,16 +32,16 @@ def _local(value: Moment, tz: ZoneInfo) -> Moment:
 
 def _end(event, start: Moment, tz: ZoneInfo) -> Moment:
     if (given := event.get("DTEND")) is not None:
-        return _local(given.dt, tz)
+        return _local(cast("Moment", given.dt), tz)
     if (duration := event.get("DURATION")) is not None:
-        return start + duration.dt
+        return start + cast("timedelta", duration.dt)
     return start + timedelta(days=1) if not isinstance(start, datetime) else start
 
 
 def _moments(prop, tz: ZoneInfo) -> list[Moment]:
     if prop is None:
         return []
-    out = []
+    out: list[Moment] = []
     for each in prop if isinstance(prop, list) else [prop]:
         out += [_local(v.dt, tz) for v in each.dts if isinstance(v.dt, date)]
     return out
@@ -67,7 +72,9 @@ def _starts(event, start: Moment, length: timedelta, now: datetime, tz: ZoneInfo
     point = now if timed else datetime.combine(now.date(), time())
     found: list[Moment] = [start]
     if (recur := event.get("RRULE")) is not None:
-        hits = _rule(recur, start, tz).between(point - length, point, inc=True)
+        hits = cast(
+            "list[datetime]", _rule(recur, start, tz).between(point - length, point, inc=True)
+        )
         found = [hit if timed else hit.date() for hit in hits]
     found += _moments(event.get("RDATE"), tz)
     gone = set(_moments(event.get("EXDATE"), tz))

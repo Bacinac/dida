@@ -5,9 +5,14 @@ bridge) at once rather than at the engine's next start."""
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING, Any, cast
 
 from dida_adapter_virtual.adapter import VirtualAdapter
 from dida_core import EntityInfo, StateUpdate
+
+if TYPE_CHECKING:
+    from dida_core.broker import Broker
+    from dida_core.bus import Bus
 
 
 class _Bus:
@@ -22,9 +27,9 @@ class _Bus:
 
 
 class _Broker:
-    def __init__(self, helpers: list[dict]) -> None:
+    def __init__(self, helpers: list[dict[str, Any]]) -> None:
         self.helpers = helpers
-        self.state: list[dict] = []
+        self.state: list[dict[str, Any]] = []
 
     async def call(self, method: str, **_kw):
         if method == "virtual_entities":
@@ -32,7 +37,9 @@ class _Broker:
         return self.state
 
 
-def _helper(entity_id: str, capability: str, name: str, options=None, category="control") -> dict:
+def _helper(
+    entity_id: str, capability: str, name: str, options=None, category="control"
+) -> dict[str, Any]:
     return {
         "entity_id": entity_id,
         "name": name,
@@ -43,10 +50,10 @@ def _helper(entity_id: str, capability: str, name: str, options=None, category="
     }
 
 
-def _adapter(helpers: list[dict]) -> tuple[VirtualAdapter, _Bus, _Broker]:
+def _adapter(helpers: list[dict[str, Any]]) -> tuple[VirtualAdapter, _Bus, _Broker]:
     adapter, bus, broker = VirtualAdapter(), _Bus(), _Broker(helpers)
-    adapter._bus = bus
-    adapter.broker = broker
+    adapter._bus = cast("Bus", bus)
+    adapter.broker = cast("Broker", broker)
     return adapter, bus, broker
 
 

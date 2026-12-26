@@ -7,15 +7,19 @@ the api image.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 from dida_api import opus, radio_tuner
+from dida_core.need import need
 
 
 class Pool:
     """`app_settings` as a dict and `entities` as a list — what these paths read."""
 
-    def __init__(self, settings: dict | None = None, heos: list[str] | None = None) -> None:
+    def __init__(
+        self, settings: dict[str, Any] | None = None, heos: list[str] | None = None
+    ) -> None:
         self.settings = dict(settings or {})
         self.heos = list(heos or [])
 
@@ -34,7 +38,7 @@ class Pool:
 
 class Bus:
     def __init__(self) -> None:
-        self.published: list = []
+        self.published: list[Any] = []
 
     async def publish_command(self, cmd):
         self.published.append(cmd)
@@ -119,7 +123,9 @@ async def test_next_plays_the_kept_station_on_heos(monkeypatch, fresh_opus, hold
         ts_ns=1,
         source="rule:72",
     )
-    await radio_tuner.relay_command(pool, bus, cmd, await radio_tuner.resolve_target(pool))
+    await radio_tuner.relay_command(
+        pool, bus, cmd, need(await radio_tuner.resolve_target(pool), "the target")
+    )
     assert bus.published == [
         ("heos:marantz", "media_transport", "play_media", "http://radio.test/yammat")
     ]

@@ -36,6 +36,7 @@ from dida_core import (
     readable_capabilities,
     validate_definition,
 )
+from dida_core.need import need
 from fastapi import HTTPException
 
 from dida_api.ai import Llm
@@ -515,7 +516,7 @@ class AssistantCtx:
     # running — the tool then says so rather than reporting "no alerts", which is
     # the same sentence a broken watchdog would produce.
     alert_evaluator: Any | None = None
-    actions: list[dict] = field(default_factory=list)
+    actions: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def _restricted(self) -> bool:
@@ -588,9 +589,13 @@ async def _list_entities(
         "WHERE e.diagnostic = false "
         "ORDER BY e.entity_id"
     )
-    hidden = await hidden_entity_ids(ctx.pool, ctx.user) if ctx._restricted else set()
+    hidden = (
+        await hidden_entity_ids(ctx.pool, need(ctx.user, "the caller"))
+        if ctx._restricted
+        else set()
+    )
     options = await _fetch_options(ctx.pool)
-    out = []
+    out: list[dict[str, Any]] = []
     for r in rows:
         if r["entity_id"] in hidden:
             continue  # never reveal an entity the user isn't allowed to see
@@ -605,7 +610,7 @@ async def _list_entities(
         caps = r["capabilities"] or []
         if capability and capability not in caps:
             continue
-        item = {
+        item: dict[str, Any] = {
             "entity_id": r["entity_id"],
             "name": r["name"],
             "room": r["room"],
@@ -649,7 +654,7 @@ async def _get_state(
     room: str | None = None,
     capability: str | None = None,
     device_type: str | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Current values, filtered by any combination of entity / room / capability /
     type.
 
@@ -678,14 +683,18 @@ async def _get_state(
         device_type,
     )
     if ctx._restricted:
-        hidden = await hidden_entity_ids(ctx.pool, ctx.user)
+        hidden = await hidden_entity_ids(ctx.pool, need(ctx.user, "the caller"))
         return [dict(r) for r in rows if r["entity_id"] not in hidden]
     return [dict(r) for r in rows]
 
 
 async def _send_command(
-    ctx: AssistantCtx, entity_id: str, capability: str, command: str, args: dict | None = None
-) -> dict:
+    ctx: AssistantCtx,
+    entity_id: str,
+    capability: str,
+    command: str,
+    args: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     try:
         await dispatch_command(
             ctx.pool,
@@ -801,7 +810,7 @@ async def synthesize_definition(
     raise CapabilityError(f"the rule does not pass validation: {last_err}")
 
 
-async def _check_script(bus: Bus | None, script: str, trig: dict) -> dict:
+async def _check_script(bus: Bus | None, script: str, trig: dict[str, Any]) -> dict[str, Any]:
     """Ask the automation service (owns the sandbox) to compile + dry-run the
     script and validate the commands it would emit. Returns {ok, error?, commands?}."""
     if bus is None:  # no bus wired (shouldn't happen for the editor path)
@@ -871,7 +880,7 @@ Every timestamp you are given is ALREADY the household's local time — repeat i
 written and never convert it."""
 
 
-def _condition_entity_ids(conditions: list[dict]) -> list[str]:
+def _condition_entity_ids(conditions: list[dict[str, Any]]) -> list[str]:
     """Collect leaf entity_ids from conditions (flat leaves + nested and/or/not)."""
     out: list[str] = []
     for c in conditions or []:
@@ -931,15 +940,17 @@ async def explain_automation(chat: Llm, pool: asyncpg.Pool, automation_id: int) 
         system=_EXPLAIN_SYSTEM,
         messages=[{"role": "user", "content": ctx_txt}],
     )
-    return "".join(b.text for b in resp.content if b.type == "text").strip()
+    return "".join(str(b.text) for b in resp.content if b.type == "text").strip()
 
 
-async def _create_automation(ctx: AssistantCtx, name: str, description: str) -> dict:
+async def _create_automation(ctx: AssistantCtx, name: str, description: str) -> dict[str, Any]:
     # Creating an automation is an admin-only capability everywhere else (the REST
     # /automations POST requires admin); the assistant must not be a side door.
     if ctx._restricted:
         raise CapabilityError("only an administrator can create automations")
-    definition = await synthesize_definition(ctx.author, ctx.pool, description)
+    definition = await synthesize_definition(
+        need(ctx.author, "the authoring model"), ctx.pool, description
+    )
     row = await ctx.pool.fetchrow(
         "INSERT INTO automations (name, enabled, definition) VALUES ($1, true, $2::jsonb) "
         "RETURNING id, name, definition",
@@ -956,7 +967,7 @@ def _require_admin(ctx: AssistantCtx, what: str) -> None:
         raise CapabilityError(f"only an administrator can {what}")
 
 
-async def _list_automations(ctx: AssistantCtx) -> list[dict]:
+async def _list_automations(ctx: AssistantCtx) -> list[dict[str, Any]]:
     _require_admin(ctx, "see the automations")
     tz = await house_timezone(ctx.pool)
     rows = await ctx.pool.fetch(
@@ -974,7 +985,9 @@ async def _list_automations(ctx: AssistantCtx) -> list[dict]:
     ]
 
 
-async def _set_automation_enabled(ctx: AssistantCtx, automation_id: int, enabled: bool) -> dict:
+async def _set_automation_enabled(
+    ctx: AssistantCtx, automation_id: int, enabled: bool
+) -> dict[str, Any]:
     _require_admin(ctx, "enable or disable an automation")
     # Deferred: dida_api.automations imports this module for the LLM authoring
     # functions, so importing it at module level would cycle. LLM layer -> domain
@@ -993,7 +1006,7 @@ async def _set_automation_enabled(ctx: AssistantCtx, automation_id: int, enabled
     return {"ok": True, "id": row["id"], "name": row["name"], "enabled": row["enabled"]}
 
 
-async def _run_automation(ctx: AssistantCtx, automation_id: int) -> dict:
+async def _run_automation(ctx: AssistantCtx, automation_id: int) -> dict[str, Any]:
     _require_admin(ctx, "run an automation")
     from dida_api.automations import run_now  # see _set_automation_enabled
 
@@ -1003,18 +1016,19 @@ async def _run_automation(ctx: AssistantCtx, automation_id: int) -> dict:
     return {"ok": True, "id": automation_id, "name": name}
 
 
-async def _explain_rule(ctx: AssistantCtx, automation_id: int) -> dict:
+async def _explain_rule(ctx: AssistantCtx, automation_id: int) -> dict[str, Any]:
     """Plain-language explanation + a 'would it fire now, and if not what is
     blocking it' diagnosis. The capability already existed for the rule editor's
     Explain button; the assistant had no way to reach it, so "why doesn't the
     watering rule run" got a guess instead of the answer."""
     _require_admin(ctx, "inspect an automation")
-    return {"explanation": await explain_automation(ctx.chat, ctx.pool, automation_id)}
+    chat = need(ctx.chat, "the chat model")
+    return {"explanation": await explain_automation(chat, ctx.pool, automation_id)}
 
 
 async def _automation_runs(
     ctx: AssistantCtx, automation_id: int | None = None, limit: int = 20
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Did it fire, when, and did it fail — the record the Automations page shows."""
     _require_admin(ctx, "see automation history")
     tz = await house_timezone(ctx.pool)
@@ -1082,7 +1096,7 @@ async def _command_log(
     return rows
 
 
-async def _list_alerts(ctx: AssistantCtx) -> dict:
+async def _list_alerts(ctx: AssistantCtx) -> dict[str, Any]:
     """Currently-firing system alerts, from the same live evaluator /system/alerts
     reads. Read-only ops data, open to any signed-in user exactly as that route is.
     History is deliberately left out — the question here is "is anything wrong now",
@@ -1093,12 +1107,12 @@ async def _list_alerts(ctx: AssistantCtx) -> dict:
     return {"active": ev.active_list()}
 
 
-async def _list_scenes(ctx: AssistantCtx) -> list[dict]:
+async def _list_scenes(ctx: AssistantCtx) -> list[dict[str, Any]]:
     rows = await ctx.pool.fetch("SELECT id, name FROM scenes ORDER BY name")
     return [{"id": r["id"], "name": r["name"]} for r in rows]
 
 
-async def _recall_scene(ctx: AssistantCtx, scene_id: int) -> dict:
+async def _recall_scene(ctx: AssistantCtx, scene_id: int) -> dict[str, Any]:
     """Recall through the shared apply_scene, which runs the same per-entity
     boundary as the REST route — a scene is never a permission-escalation path."""
     from dida_api.scenes import apply_scene
@@ -1129,7 +1143,7 @@ async def _query_history(
         return {"error": "history store unavailable"}
     # Same view boundary as GET /history and the other tools: a restricted user
     # must not read the history of an entity hidden from them (don't leak it exists).
-    if ctx._restricted and await is_hidden(ctx.pool, ctx.user, entity_id):
+    if ctx._restricted and await is_hidden(ctx.pool, need(ctx.user, "the caller"), entity_id):
         return {"error": "unknown device"}
     hours = max(1, min(int(hours), 24 * 30))
     res = await ctx.ch.query(
@@ -1160,7 +1174,7 @@ _TOOL_HANDLERS = {
 }
 
 
-async def _execute_tool(ctx: AssistantCtx, name: str, tool_input: dict) -> str:
+async def _execute_tool(ctx: AssistantCtx, name: str, tool_input: dict[str, Any]) -> str:
     handler = _TOOL_HANDLERS.get(name)
     try:
         if name == "explain_dida":
@@ -1178,8 +1192,8 @@ async def _execute_tool(ctx: AssistantCtx, name: str, tool_input: dict) -> str:
 
 
 async def assistant_events(
-    ctx: AssistantCtx, history: list[dict], user_message: str
-) -> AsyncIterator[dict]:
+    ctx: AssistantCtx, history: list[dict[str, Any]], user_message: str
+) -> AsyncIterator[dict[str, Any]]:
     """One assistant turn as a stream of events — THE tool loop; `run_assistant`
     below is just a drain of it, so there is one implementation, not two.
 
@@ -1189,7 +1203,7 @@ async def assistant_events(
     touches three tools can sit for tens of seconds, and a spinner that says nothing
     is indistinguishable from a hang.
     """
-    messages: list[dict] = [
+    messages: list[dict[str, Any]] = [
         {"role": m["role"], "content": m["content"]}
         for m in history
         if m.get("role") in ("user", "assistant") and m.get("content")
@@ -1216,7 +1230,7 @@ async def assistant_events(
         # Thinking ON: with it off a model reaches for tools noticeably less, and an
         # assistant that answers "the light is on" from memory instead of calling
         # get_state is worse than a slow one. Effort low — this is lookup-and-act.
-        resp = await ctx.chat.create(
+        resp = await need(ctx.chat, "the chat model").create(
             think=True,
             effort="low",
             # Headroom: adaptive thinking spends from the same budget as the reply.
@@ -1250,9 +1264,11 @@ async def assistant_events(
     yield {"type": "done", "reply": final or "(empty answer)", "actions": ctx.actions}
 
 
-async def run_assistant(ctx: AssistantCtx, history: list[dict], user_message: str) -> dict:
+async def run_assistant(
+    ctx: AssistantCtx, history: list[dict[str, Any]], user_message: str
+) -> dict[str, Any]:
     """Run one turn and return only the result — the non-streaming caller's view."""
-    done: dict = {"reply": "(empty answer)", "actions": ctx.actions}
+    done: dict[str, Any] = {"reply": "(empty answer)", "actions": ctx.actions}
     async for event in assistant_events(ctx, history, user_message):
         if event["type"] == "done":
             done = {"reply": event["reply"], "actions": event["actions"]}

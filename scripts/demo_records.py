@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 from urllib.parse import urlsplit
 
 DEMO_USER = "demo"
@@ -32,7 +33,7 @@ def _address(item: str, adapter: str, n: int) -> str:
     return f"https://{host}"
 
 
-def _record(field: dict, key: str, name: str, adapter: str, n: int) -> dict:
+def _record(field: dict[str, Any], key: str, name: str, adapter: str, n: int) -> dict[str, Any]:
     values: dict[str, str] = {}
     for item in field.get("items") or []:
         k = item["key"]
@@ -54,7 +55,7 @@ def _record(field: dict, key: str, name: str, adapter: str, n: int) -> dict:
     }
 
 
-def _camera_sites(fixtures: dict, adapter: str) -> list[str]:
+def _camera_sites(fixtures: dict[str, Any], adapter: str) -> list[str]:
     sites: set[str] = set()
     for row in fixtures.get("/state") or []:
         if (
@@ -71,7 +72,7 @@ def _camera_sites(fixtures: dict, adapter: str) -> list[str]:
     return sorted(sites)
 
 
-def _nodes(fixtures: dict, adapter: str) -> list[str]:
+def _nodes(fixtures: dict[str, Any], adapter: str) -> list[str]:
     return sorted(
         {
             e.get("device_key") or e["entity_id"]
@@ -81,7 +82,7 @@ def _nodes(fixtures: dict, adapter: str) -> list[str]:
     )
 
 
-def stand_in_records(fixtures: dict) -> int:
+def stand_in_records(fixtures: dict[str, Any]) -> int:
     """Replace every recorded record with a stand-in; at least one per field, so
     the demo draws the records UI even when the recorded house has none."""
     made = 0
@@ -109,7 +110,7 @@ def _stand_in_address(value: str) -> bool:
     return bool(host) and host.endswith(".example")
 
 
-def record_leaks(fixtures: dict) -> set[str]:
+def record_leaks(fixtures: dict[str, Any]) -> set[str]:
     """Every record value `stand_in_records` would not have written. A name is
     left to the gate's person and place patterns, like every other name."""
     found: set[str] = set()

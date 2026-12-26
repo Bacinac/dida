@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -45,8 +46,8 @@ class EntityPatch(BaseModel):
     fp_motion_x: float | None = None
     fp_motion_y: float | None = None
     # floor-plan illumination override ({r} radius), null → area fallback
-    fp_glow: dict | None = None
-    fp_style: dict | None = None  # floor-plan marker style ({icon, scale}), null → auto
+    fp_glow: dict[str, Any] | None = None
+    fp_style: dict[str, Any] | None = None  # floor-plan marker style ({icon, scale}), null → auto
 
 
 class AreaPatch(BaseModel):
@@ -55,13 +56,19 @@ class AreaPatch(BaseModel):
     fp_floor: str | None = Field(default=None, max_length=32)
     fp_x: float | None = None
     fp_y: float | None = None
-    fp_poly: list | None = None  # floor-plan room polygon [[x,y],…] (% coords)
-    sensor_config: dict | None = None  # room sensor-label config {hidden, excluded, primary}
-    media_config: dict | None = None  # room media-source registry {sources:[…]} (MediaHub)
+    fp_poly: list[Any] | None = None  # floor-plan room polygon [[x,y],…] (% coords)
+    sensor_config: dict[str, Any] | None = (
+        None  # room sensor-label config {hidden, excluded, primary}
+    )
+    media_config: dict[str, Any] | None = (
+        None  # room media-source registry {sources:[…]} (MediaHub)
+    )
 
 
 @router.get("/entities")
-async def entities(request: Request, user: AuthUser = Depends(current_user)) -> list[dict]:
+async def entities(
+    request: Request, user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     rows = await request.app.state.pool.fetch(
         "SELECT e.entity_id, e.name, e.label, e.adapter, e.device_type, e.area_id, e.diagnostic, e.category, "
         "       e.exposed, e.voice_exposed, e.voice_effective, e.hidden_caps, e.device_key, e.fp_floor, e.fp_x, e.fp_y, "
@@ -85,7 +92,7 @@ async def entities(request: Request, user: AuthUser = Depends(current_user)) -> 
 @router.get("/entities/{entity_id:path}/detail")
 async def entity_detail(
     entity_id: str, request: Request, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Everything about ONE entity, in one call — the backend half of "click a
     device and see all of it".
 
@@ -109,7 +116,7 @@ async def entity_detail(
     )
     if row is None:
         raise Refusal(404, "entity.not_found")
-    detail: dict = dict(row)
+    detail: dict[str, Any] = dict(row)
 
     # Live values, with age — a stale reading is a fact about the device, so the
     # surface can grey it out instead of showing a number that stopped being true.
@@ -141,7 +148,7 @@ async def entity_detail(
         # power, voltage, current, import, export), so a panel showing only the one
         # that happened to be clicked reads as half-empty — the user asked what the
         # DEVICE is doing, not that entity. One query for the whole group.
-        by_entity: dict[str, list] = {}
+        by_entity: dict[str, list[Any]] = {}
         for r in await pool.fetch(
             "SELECT entity_id, capability, value, unit, updated_at, "
             "       EXTRACT(EPOCH FROM (now() - updated_at))::int AS age_s "
@@ -249,7 +256,7 @@ async def entity_detail(
 @router.get("/entities/{entity_id:path}/stats")
 async def entity_stats_route(
     entity_id: str, request: Request, days: int = 30, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """How much and how often — kWh drawn, hours on, cycles — over `days`.
 
     Same visibility rule as the rest of the panel: an entity this user may not see
@@ -272,7 +279,7 @@ async def entity_stats_route(
 @router.patch("/entities/{entity_id:path}")
 async def patch_entity(
     entity_id: str, body: EntityPatch, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Assign an entity to a room, rename it, set its canonical type, or place it."""
     fields = body.model_dump(exclude_unset=True)
     if not fields:
@@ -295,7 +302,9 @@ async def patch_entity(
 
 
 @router.get("/areas")
-async def list_areas(request: Request, _user: AuthUser = Depends(current_user)) -> list[dict]:
+async def list_areas(
+    request: Request, _user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     pool = request.app.state.pool
     rows = await pool.fetch(
         "SELECT id, name, kind, fp_floor, fp_x, fp_y, fp_poly, sensor_config, media_config "
@@ -362,7 +371,7 @@ async def list_areas(request: Request, _user: AuthUser = Depends(current_user)) 
 @router.patch("/areas/{area_id}")
 async def patch_area(
     area_id: int, body: AreaPatch, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Rename, retype (kind), place, and/or trace an area (room) on the floorplan.
     fp_poly is jsonb — asyncpg's codec encodes the list from the column type."""
     fields = body.model_dump(exclude_unset=True)
@@ -383,7 +392,7 @@ async def patch_area(
 @router.post("/areas", status_code=201)
 async def create_area(
     body: AreaIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     # Manually-created rooms carry a user name; kind is optional (set later).
     row = await request.app.state.pool.fetchrow(
         "INSERT INTO areas (name) VALUES ($1) RETURNING id, name, kind",
@@ -432,7 +441,9 @@ _ROOM_KEYWORDS: list[tuple[str, str, str | None]] = [
 
 
 @router.post("/areas/auto-assign")
-async def auto_assign_areas(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def auto_assign_areas(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Best-effort: derive a room (kind + optional name) from each unassigned
     entity's id and assign it, reusing existing rooms. Existing assignments and
     names are left untouched."""

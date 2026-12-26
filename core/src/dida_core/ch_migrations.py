@@ -37,7 +37,7 @@ def _read_migrations(d: Path) -> list[tuple[str, str]]:
     return [(p.name, p.read_text()) for p in sorted(d.glob("*.sql"))]
 
 
-async def apply_ch_migrations(client, migrations_dir: str | os.PathLike | None = None) -> None:
+async def apply_ch_migrations(client, migrations_dir: str | os.PathLike[str] | None = None) -> None:
     """Apply every not-yet-applied `ch/migrations/*.sql` in filename order.
 
     `client` is a clickhouse-connect AsyncClient. Safe to call repeatedly — an

@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import traceback
+from typing import Any, override
 
 from dida_core.events import LogRecord, logs_subject
 
@@ -36,7 +37,8 @@ MUTED_LOGGERS = ("dida.logbus", "nats")
 
 
 def _format_exc(record: logging.LogRecord) -> str:
-    return "".join(traceback.format_exception(*record.exc_info))[:8000]
+    kind, exc, tb = record.exc_info or (None, None, None)
+    return "".join(traceback.format_exception(kind, exc, tb))[:8000]
 
 
 class NatsLogHandler(logging.Handler):
@@ -56,13 +58,14 @@ class NatsLogHandler(logging.Handler):
         self._published = 0
         self._task = self._loop.create_task(self._publisher())
 
-    def stats(self) -> dict:
+    def stats(self) -> dict[str, Any]:
         return {
             "published": self._published,
             "dropped": self._dropped,
             "queued": self._queue.qsize(),
         }
 
+    @override
     def emit(self, record: logging.LogRecord) -> None:
         if record.name.startswith(self._muted):
             return
@@ -116,6 +119,7 @@ class NatsLogHandler(logging.Handler):
                 # which never depended on this path — still has the line.
                 self._dropped += 1
 
+    @override
     def close(self) -> None:
         self._task.cancel()
         super().close()

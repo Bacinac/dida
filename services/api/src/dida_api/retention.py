@@ -7,6 +7,8 @@ live via `apply_retention()` — no migration, no rebuild. Admin-only.
 
 from __future__ import annotations
 
+from typing import Any
+
 from dida_core import apply_retention
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -41,7 +43,9 @@ class RetentionIn(BaseModel):
 
 
 @router.get("/retention")
-async def get_retention(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def get_retention(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     pool = request.app.state.pool
     classes = [
         dict(r)
@@ -81,7 +85,7 @@ async def get_retention(request: Request, _admin: AuthUser = Depends(require_adm
 @router.put("/retention")
 async def put_retention(
     body: RetentionIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     names = {c.name for c in body.classes}
     if "default" not in names:
         raise Refusal(400, "retention.default_required")

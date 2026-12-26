@@ -211,7 +211,7 @@ def test_nothing_comes_back_by_itself_on_an_emergency_install():
     assert loose == []
 
 
-def _serve(tmp_path, command: str) -> subprocess.CompletedProcess:
+def _serve(tmp_path, command: str) -> subprocess.CompletedProcess[str]:
     """deploy/emergency/serve.sh in a stand-in checkout whose .env points the backups
     at tmp_path/backups."""
     home = tmp_path / "house"
@@ -429,7 +429,7 @@ def test_the_api_of_the_emergency_install_knows_it_is_one():
     assert "DIDA_EMERGENCY: ${DIDA_EMERGENCY:-}" in api
 
 
-def _z2m_start(tmp_path, readings: list[str]) -> subprocess.CompletedProcess:
+def _z2m_start(tmp_path, readings: list[str]) -> subprocess.CompletedProcess[str]:
     """docker/z2m-wait-coordinator.sh against a coordinator whose /ha_sensors gives
     `readings` in turn (the last repeats); docker-entrypoint.sh only says it ran."""
     bin_ = tmp_path / "bin"
@@ -519,7 +519,7 @@ def test_the_copy_makes_the_house_roles_before_it_restores():
     assert keys < code.index("-d dida_sync'"), "roles before the restore"
 
 
-def _zigbee_usb(tmp_path, env: str) -> tuple[subprocess.CompletedProcess, str]:
+def _zigbee_usb(tmp_path: pathlib.Path, env: str) -> tuple[subprocess.CompletedProcess[str], str]:
     f = tmp_path / ".env"
     f.write_text(env)
     run = subprocess.run(

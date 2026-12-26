@@ -19,6 +19,7 @@ import ssl
 import struct
 import zlib
 from dataclasses import dataclass, field
+from typing import Any
 
 MAP_PROPERTY = (6, 1)  # the live map frame
 _TRACK_POINT = re.compile(r"([-\d]+),([-\d]+)")
@@ -36,7 +37,7 @@ class Live:
     track: list[tuple[int, int]] = field(default_factory=list)
     at_ms: int = 0
 
-    def as_json(self) -> dict:
+    def as_json(self) -> dict[str, Any]:
         return {
             "robot": list(self.robot) if self.robot else None,
             "heading": self.heading,

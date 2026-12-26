@@ -1,10 +1,14 @@
 import json
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import dida_runner.runner as runner_mod
 import pytest
 from dida_adapter_cloudflare.adapter import CloudflareAdapter
 from dida_runner.runner import TUNNEL_CONNECTORS, Runner
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 
 @pytest.mark.parametrize("rollback_fails", [False, True])
@@ -39,7 +43,7 @@ async def test_partial_roll_restores_effective_connector_configuration(
     monkeypatch.setattr(runner_mod.asyncio, "sleep", sleep)
     adapter = CloudflareAdapter()
     adapter._config = str(config)
-    adapter._bus = SimpleNamespace(nc=SimpleNamespace(request=request))
+    adapter._bus = cast("Bus", SimpleNamespace(nc=SimpleNamespace(request=request)))
     monkeypatch.setattr(adapter, "_mode", lambda: "tunnel")
     monkeypatch.setattr(adapter, "_write", lambda rows: config.write_text("NEW"))
     result = await adapter._commit([], "new.example.com")

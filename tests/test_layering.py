@@ -16,6 +16,8 @@ from __future__ import annotations
 import pathlib
 import re
 
+from dida_core.need import need
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
@@ -197,7 +199,7 @@ def test_every_service_on_disk_is_named_in_the_document():
 def test_the_stated_counts_match_what_is_there():
     """A number is the part a reader trusts without checking."""
     md = LAYOUT_MD.read_text()
-    adapters = int(re.search(r"adapters/\s+#\s*(\d+)\s+adapters", md).group(1))
-    services = int(re.search(r"services/\s+#\s*(\d+)\s+services", md).group(1))
+    adapters = int(need(re.search(r"adapters/\s+#\s*(\d+)\s+adapters", md), "the match").group(1))
+    services = int(need(re.search(r"services/\s+#\s*(\d+)\s+services", md), "the match").group(1))
     assert adapters == len(_dirs("adapters")), f"document says {adapters}"
     assert services == len(_dirs("services")), f"document says {services}"

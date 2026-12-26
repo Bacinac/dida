@@ -18,11 +18,15 @@ to NFS. A credential in a backup on another machine is the failure.
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING, cast
 
 import dida_api.common as common
 import pytest
 from dida_api import settings as mod
 from dida_core import encrypt_secret
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 SECRETS = {
     "owntracks_secret": "owntracks-REAL-SECRET",
@@ -94,7 +98,7 @@ def stored(monkeypatch):
 
 async def test_no_secret_value_appears_in_the_response(stored):
     """The blunt check, on the serialised body — the shape the browser receives."""
-    out = await mod.get_settings(_Request(stored))
+    out = await mod.get_settings(cast("Request", _Request(stored)))
     body = out.model_dump_json()
     for name, value in SECRETS.items():
         assert value not in body, f"{name} was returned to the client"
@@ -112,7 +116,7 @@ async def test_every_secret_is_reported_as_a_flag_not_a_value(stored):
 async def test_a_configured_key_is_visible_as_configured(stored):
     """The flag has to be true for a set key, or the admin is told to re-enter a
     key that is already there."""
-    out = await mod.get_settings(_Request(stored))
+    out = await mod.get_settings(cast("Request", _Request(stored)))
     assert out.owntracks_configured is True
     assert out.opus_configured is True
 
@@ -121,7 +125,7 @@ async def test_a_player_with_a_url_but_no_token_is_not_configured(stored, monkey
     """Half-configured is the state that produces "why is nothing loading" — url
     alone must not read as ready."""
     stored.rows.pop("opus_token")
-    out = await mod.get_settings(_Request(stored))
+    out = await mod.get_settings(cast("Request", _Request(stored)))
     assert out.opus_configured is False
     assert out.opus_url == "http://opus.local:8098"
 
@@ -131,7 +135,7 @@ async def test_an_unconfigured_installation_reports_nothing(monkeypatch):
         return ""
 
     monkeypatch.setattr(mod, "host_setting", _host)
-    out = await mod.get_settings(_Request(_Pool()))
+    out = await mod.get_settings(cast("Request", _Request(_Pool())))
     assert out.owntracks_configured is False
     assert out.opus_configured is False
 
@@ -142,7 +146,7 @@ async def test_corrupt_status_json_does_not_take_the_settings_page_down(stored):
     to in order to fix netmgr."""
     for key in ("lan_status", "vlan_status", "vlan_config"):
         stored.rows[key] = "{not json"
-    out = await mod.get_settings(_Request(stored))
+    out = await mod.get_settings(cast("Request", _Request(stored)))
     assert out.lan_status == {} and out.vlan_status == {} and out.vlan_config == {}
 
 
@@ -180,7 +184,9 @@ async def test_a_secret_is_encrypted_before_it_is_stored(field, key, written, mo
     deliberately copied off-box to NFS on this installation."""
     rows, _ = written
     pool = _Pool()
-    await mod.put_settings(mod.SettingsIn(**{field: "REAL-SECRET"}), _Request(pool))
+    await mod.put_settings(
+        mod.SettingsIn.model_validate({field: "REAL-SECRET"}), cast("Request", _Request(pool))
+    )
     assert key in rows, f"{key} was not written"
     assert rows[key] == "ENC(REAL-SECRET)", f"{key} stored as {rows[key]!r}"
 
@@ -189,7 +195,7 @@ async def test_a_setting_that_is_not_a_secret_is_stored_as_typed(written):
     """Encrypting the announce language would make it unreadable to the adapter
     that needs it — the distinction has to stay deliberate."""
     rows, _ = written
-    await mod.put_settings(mod.SettingsIn(announce_lang="en"), _Request(_Pool()))
+    await mod.put_settings(mod.SettingsIn(announce_lang="en"), cast("Request", _Request(_Pool())))
     assert rows.get("announce_lang") == "en"
 
 
@@ -197,7 +203,7 @@ async def test_an_omitted_field_leaves_the_stored_key_alone(written):
     """The settings form posts every field. If an untouched blank cleared the key,
     saving the language would delete the OwnTracks secret."""
     rows, cleared = written
-    await mod.put_settings(mod.SettingsIn(announce_lang="hr"), _Request(_Pool()))
+    await mod.put_settings(mod.SettingsIn(announce_lang="hr"), cast("Request", _Request(_Pool())))
     assert "owntracks_secret" not in rows
     assert "owntracks_secret" not in cleared
 
@@ -206,7 +212,7 @@ async def test_an_explicitly_empty_field_clears_the_key(written):
     """The only way to remove a key from the UI — it has to actually remove it,
     not store the empty string, which would read as "configured"."""
     rows, cleared = written
-    await mod.put_settings(mod.SettingsIn(owntracks_secret=""), _Request(_Pool()))
+    await mod.put_settings(mod.SettingsIn(owntracks_secret=""), cast("Request", _Request(_Pool())))
     assert "owntracks_secret" in cleared
     assert "owntracks_secret" not in rows
 
@@ -215,7 +221,9 @@ async def test_whitespace_only_counts_as_clearing_not_as_a_key(written):
     """A pasted blank line stored as a key produces `configured: true` and a
     receiver that fails on every report."""
     _, cleared = written
-    await mod.put_settings(mod.SettingsIn(owntracks_secret="   "), _Request(_Pool()))
+    await mod.put_settings(
+        mod.SettingsIn(owntracks_secret="   "), cast("Request", _Request(_Pool()))
+    )
     assert "owntracks_secret" in cleared
 
 
@@ -223,7 +231,9 @@ async def test_a_key_is_stripped_before_it_is_stored(written):
     """Copy-paste from a dashboard brings a trailing newline, and the far end
     rejects it the way it rejects a wrong key."""
     rows, _ = written
-    await mod.put_settings(mod.SettingsIn(opus_token="  opus-real\n"), _Request(_Pool()))
+    await mod.put_settings(
+        mod.SettingsIn(opus_token="  opus-real\n"), cast("Request", _Request(_Pool()))
+    )
     assert rows["opus_token"] == "ENC(opus-real)"
 
 

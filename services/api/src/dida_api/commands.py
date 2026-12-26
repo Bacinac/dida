@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from dida_core import prepare_command
 
 from dida_api import clip, opus, radio_tuner
@@ -22,7 +24,7 @@ async def dispatch_command(
     entity_id: str,
     capability: str,
     command: str,
-    args: dict | None,
+    args: dict[str, Any] | None,
     *,
     source: str,
 ) -> None:

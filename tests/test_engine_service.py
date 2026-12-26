@@ -32,11 +32,16 @@ import os
 import pathlib
 import signal
 import time
+from typing import TYPE_CHECKING, Any, cast, override
 
 import msgspec
 import pytest
 from dida_core import CORE, Bus, EntityInfo, StateUpdate, pg_pool
 from dida_core.events import DeviceRestored
+
+if TYPE_CHECKING:
+    from asyncpg import Pool
+    from dida_engine.history import HistoryWriter
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("DIDA_NATS_URL"),
@@ -123,7 +128,7 @@ async def test_the_engine_service_answers_the_way_an_adapter_expects():
         # --- and is ANNOUNCED. The relay is the only publisher: if its loop stops,
         # Postgres stays correct and every consumer goes deaf — a failure that looks
         # like nothing at all.
-        seen: asyncio.Queue = asyncio.Queue()
+        seen: asyncio.Queue[Any] = asyncio.Queue()
         await bus.subscribe_events(seen.put)
         await bus.flush()
         await bus.publish_state(
@@ -290,7 +295,6 @@ async def test_a_broken_history_schema_withholds_health_without_stopping_the_hou
     HEALTH.unlink(missing_ok=True)
     service = asyncio.create_task(engine_main.main())
     bus = Bus(os.environ["DIDA_NATS_URL"], name="test-unhealthy", user=CORE)
-    pool = None
     try:
         # Give it well past the point a healthy engine would have reported.
         await asyncio.sleep(8)
@@ -304,18 +308,25 @@ async def test_a_broken_history_schema_withholds_health_without_stopping_the_hou
         # ...and the house still works.
         await bus.connect()
         pool = await pg_pool(max_size=2)
-        eid = "test:service:broken"
-        await bus.publish_state(
-            StateUpdate(
-                entity_id=eid, capability="on_off", value=True, adapter="test", ts_ns=time.time_ns()
+        try:
+            eid = "test:service:broken"
+            await bus.publish_state(
+                StateUpdate(
+                    entity_id=eid,
+                    capability="on_off",
+                    value=True,
+                    adapter="test",
+                    ts_ns=time.time_ns(),
+                )
             )
-        )
-        assert await _wait(
-            lambda: pool.fetchval("SELECT count(*) FROM current_state WHERE entity_id = $1", eid)
-        ), "projection stopped — losing history must not take the house down"
-    finally:
-        if pool is not None:
+            assert await _wait(
+                lambda: pool.fetchval(
+                    "SELECT count(*) FROM current_state WHERE entity_id = $1", eid
+                )
+            ), "projection stopped — losing history must not take the house down"
+        finally:
             await pool.close()
+    finally:
         with contextlib.suppress(Exception):
             await bus.close()
         await _stop(service)
@@ -384,7 +395,7 @@ async def test_a_resent_house_state_is_recorded_only_when_it_changed():
     from dida_engine.__main__ import Engine
 
     history = _AuditHistory()
-    engine = Engine(None, None, history)
+    engine = Engine(cast("Bus", object()), cast("Pool", object()), cast("HistoryWriter", history))
 
     def house(slot, lamp):
         return Command(
@@ -430,14 +441,15 @@ async def test_a_house_state_whose_audit_write_failed_is_recorded_on_redelivery(
     class _Flaky(_AuditHistory):
         fail = True
 
-        async def insert_command(self, *a):
+        @override
+        async def insert_command(self, entity_id, capability, command, source, args, ts_ns):
             if self.fail:
                 self.fail = False
                 raise RuntimeError("clickhouse down")
-            await super().insert_command(*a)
+            await super().insert_command(entity_id, capability, command, source, args, ts_ns)
 
     history = _Flaky()
-    engine = Engine(None, None, history)
+    engine = Engine(cast("Bus", object()), cast("Pool", object()), cast("HistoryWriter", history))
     cmd = Command(
         entity_id="harmony:hub_remote1",
         capability="house_state",

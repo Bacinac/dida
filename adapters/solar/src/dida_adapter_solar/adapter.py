@@ -3,8 +3,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from typing import Any
 
 from dida_core import AdapterConfig, Bus, Command, EntityInfo, FailureGate, StateUpdate
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.jsonshape import is_object
+from dida_core.need import need
 from home_core.tasks import spawn
 
 log = logging.getLogger("dida.adapter.solar")
@@ -45,9 +51,11 @@ CATALOG: list[tuple[str, str, str, bool, str | None]] = [
 
 
 def _num(v: object) -> float | None:
+    if not isinstance(v, (str, int, float)):
+        return None
     try:
-        f = float(v)  # type: ignore[arg-type]
-    except TypeError, ValueError:
+        f = float(v)
+    except ValueError:
         return None
     # The logger reports signed quantities (e.g. reactive power) as UNSIGNED 32-bit,
     # so a small negative wraps to ~4.29e9 (0xFFFFFFFE = -2). Unwrap the top half to
@@ -57,7 +65,7 @@ def _num(v: object) -> float | None:
     return f
 
 
-def _arr(data: dict, key: str, i: int) -> float | None:
+def _arr(data: dict[str, Any], key: str, i: int) -> float | None:
     """First-or-nth element of a per-phase/per-string array field (vac/iac/vpv/ipv)."""
     a = data.get(key)
     if isinstance(a, list) and len(a) > i:
@@ -70,6 +78,10 @@ class SolarAdapter:
     as canonical capabilities. Read-only; never writes to the logger, so it
     coexists with the logger's existing cloud/HA uploads. Implements
     `dida_core.Adapter`."""
+
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
 
     name = NAMESPACE
 
@@ -93,8 +105,8 @@ class SolarAdapter:
 
     async def _announce(self) -> None:
         for suffix, cap, name, diag, _unit in CATALOG:
-            await self._bus.publish_entity(
-                EntityInfo(  # type: ignore[union-attr]
+            await need(self._bus, "the bus").publish_entity(
+                EntityInfo(
                     entity_id=f"{NAMESPACE}:{DEVICE}:{suffix}",
                     adapter=NAMESPACE,
                     capabilities=[cap],
@@ -108,7 +120,7 @@ class SolarAdapter:
     async def _get(self, url: str) -> object:
         import aiohttp
 
-        async with self._session.get(  # type: ignore[union-attr]
+        async with need(self._session, "the session").get(
             url, timeout=aiohttp.ClientTimeout(total=10)
         ) as resp:
             # The logger's CGI often mislabels the content-type (text/html) — parse anyway.
@@ -146,13 +158,13 @@ class SolarAdapter:
                 announced = True
             try:
                 data = await self._get(url)
-                if isinstance(data, dict):
+                if is_object(data):
                     self._emit(data)
                     pac = _num(data.get("pac")) or 0.0
                     etd = (_num(data.get("etd")) or 0.0) / 10
-                    self._gate.ok(f"{pac:.0f} W · {etd:.1f} kWh today")  # type: ignore[union-attr]
+                    need(self._gate, "the failure gate").ok(f"{pac:.0f} W · {etd:.1f} kWh today")
                 else:
-                    self._gate.fail("unexpected logger response")  # type: ignore[union-attr]
+                    need(self._gate, "the failure gate").fail("unexpected logger response")
                 backoff = 1
             except asyncio.CancelledError:
                 raise
@@ -164,7 +176,7 @@ class SolarAdapter:
                     # sleep the NORMAL interval — a 1s retry would hammer the dead
                     # datalogger and spew a warning line every second all night.
                     self.status.idle("inverter asleep (no sun)")
-                    self._gate.reset()  # type: ignore[union-attr]
+                    need(self._gate, "the failure gate").reset()
                     backoff = self._cfg.int("poll_seconds", 60) if self._cfg else 60
                     log.debug(
                         "solar: inverter asleep (elev=%s), next poll in %ds",
@@ -175,7 +187,9 @@ class SolarAdapter:
                 else:
                     # Daytime (or sun state unknown): a genuinely unreachable inverter,
                     # but one blip must not flap the badge — error only after the streak.
-                    self._gate.fail(f"{exc}" if str(exc) else "logger unreachable")  # type: ignore[union-attr]
+                    need(self._gate, "the failure gate").fail(
+                        f"{exc}" if str(exc) else "logger unreachable"
+                    )
                     backoff = min(backoff * 2, 60)
                     log.warning(
                         "solar: poll failed: %s (elev=%s, retry in %ds)",
@@ -188,13 +202,13 @@ class SolarAdapter:
                 continue
             await asyncio.sleep(self._cfg.int("poll_seconds", 60) if self._cfg else 60)
 
-    def _status_text(self, data: dict) -> str:
+    def _status_text(self, data: dict[str, Any]) -> str:
         err = _num(data.get("err")) or 0
         if err:
             return f"Error {int(err)}"
         return "Running" if _num(data.get("flg")) == 1 else "Idle"
 
-    def _emit(self, data: dict) -> None:
+    def _emit(self, data: dict[str, Any]) -> None:
         def scaled(key: str, div: float, ndigits: int) -> float | None:
             v = _num(data.get(key))
             return round(v / div, ndigits) if v is not None else None
@@ -204,7 +218,7 @@ class SolarAdapter:
             return round(v / div, ndigits) if v is not None else None
 
         # The fixed-point logger fields, scaled to SI, keyed by catalog suffix.
-        vals: dict[str, object] = {
+        vals: dict[str, Value | None] = {
             "power": scaled("pac", 1, 1),  # W
             "energy_today": scaled("etd", 10, 1),  # kWh today
             "energy_total": scaled("eto", 10, 1),  # kWh lifetime
@@ -233,8 +247,8 @@ class SolarAdapter:
                 continue
             entity_id = f"{NAMESPACE}:{DEVICE}:{suffix}"
             spawn(
-                self._bus.publish_state(
-                    StateUpdate(  # type: ignore[union-attr]
+                need(self._bus, "the bus").publish_state(
+                    StateUpdate(
                         entity_id=entity_id,
                         capability=cap,
                         value=value,

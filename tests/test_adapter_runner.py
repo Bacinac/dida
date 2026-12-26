@@ -18,6 +18,7 @@ import asyncio
 import logging
 import os
 import signal
+from typing import Any, override
 
 import pytest
 from dida_core import Command, CommandRejected, adapter_runner
@@ -26,7 +27,7 @@ from dida_core import Command, CommandRejected, adapter_runner
 def _patch_collaborators(monkeypatch):
     """Swap Bus / StatusReporter / HealthMarker / Broker for recording fakes and
     return a `created` dict the test reads back the constructed instances from."""
-    created: dict[str, object] = {}
+    created: dict[str, Any] = {}
 
     class FakeBus:
         def __init__(self, url, *, name, user):
@@ -91,9 +92,11 @@ class LongAdapter:
     shape) — it only unwinds when the runner cancels it at shutdown."""
 
     name = "loopy"
+    status: Any  # the runner's own
+    broker: Any  # the runner's own
 
     def __init__(self):
-        self.commands: list = []
+        self.commands: list[Any] = []
         self.stopped = False
         self.start_cancelled = False
         self.started = asyncio.Event()
@@ -117,6 +120,7 @@ class CrashAdapter:
     """Its start() raises immediately — the runner must fail loud, not hang."""
 
     name = "boomer"
+    status: Any  # the runner's own
 
     def __init__(self):
         self.stopped = False
@@ -203,7 +207,7 @@ async def test_run_adapter_dispatches_commands_to_the_adapter(monkeypatch):
 async def test_a_rejected_command_reaches_the_journal(monkeypatch):
     monkeypatch.setenv("DIDA_NATS_URL", "nats://localhost:4222")
     created = _patch_collaborators(monkeypatch)
-    journal: list[tuple] = []
+    journal: list[tuple[Any, ...]] = []
 
     async def record(bus, kind, **fields):
         journal.append((kind, fields))
@@ -213,6 +217,7 @@ async def test_a_rejected_command_reaches_the_journal(monkeypatch):
     class RefusingAdapter(LongAdapter):
         name = "refuser"
 
+        @override
         async def handle_command(self, command):
             raise CommandRejected("device not connected")
 
@@ -268,6 +273,7 @@ async def test_run_adapter_stop_error_does_not_block_bus_close(monkeypatch):
     class StopRaisesAdapter(LongAdapter):
         name = "grumpy"
 
+        @override
         async def stop(self):
             raise RuntimeError("teardown failed")
 

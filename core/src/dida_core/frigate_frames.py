@@ -75,4 +75,4 @@ def is_no_frames_card(jpeg: bytes) -> bool:
     if va == 0:
         return False
     cov = sum((a - ma) * (b - mb) for a, b in zip(cells, _CARD, strict=True))
-    return cov / (va * vb) ** 0.5 >= _MIN_CORR
+    return bool(cov / (va * vb) ** 0.5 >= _MIN_CORR)

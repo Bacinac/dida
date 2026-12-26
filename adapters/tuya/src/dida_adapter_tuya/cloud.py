@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import json
 import logging
+from typing import Any
 
 from dida_core import probe_hosts, subnet_hosts
 
@@ -70,7 +71,7 @@ _CLOUD_CODE_CAP: dict[str, str] = {
 }
 
 
-def cloud_status_map(codes: list[str]) -> tuple[dict, list[str]]:
+def cloud_status_map(codes: list[str]) -> tuple[dict[str, Any], list[str]]:
     """Status codes present on a cloud device -> ({code: cap}, unmapped codes)."""
     dps = {c: _CLOUD_CODE_CAP[c] for c in codes if c in _CLOUD_CODE_CAP}
     return dps, [c for c in codes if c and c not in _CLOUD_CODE_CAP]
@@ -89,7 +90,7 @@ def decode_cloud(cap: str, value: object) -> object:
     return value
 
 
-def _values(info: dict) -> dict:
+def _values(info: dict[str, Any]) -> dict[str, Any]:
     """A DP's `values` may arrive as a dict or a JSON string — normalise to dict."""
     v = info.get("values")
     if isinstance(v, str):
@@ -100,7 +101,7 @@ def _values(info: dict) -> dict:
     return v if isinstance(v, dict) else {}
 
 
-def auto_dps(mapping: dict | None) -> tuple[dict, list[str]]:
+def auto_dps(mapping: dict[str, Any] | None) -> tuple[dict[str, Any], list[str]]:
     """Tuya DP mapping {dp_id: {code,type,values}} -> (DIDA dps map, unmapped codes).
 
     dps entries are what the adapter's device file uses: dp id -> capability
@@ -182,8 +183,8 @@ async def fetch_devices(
     api_secret: str,
     region: str,
     subnets: list[str],
-    existing: dict[str, dict] | None = None,
-) -> list[dict]:
+    existing: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Query the Tuya cloud for this account's devices (with local keys + DP
     maps), then locate each on the LAN. Returns full device dicts
     {id, name, key, ip, version, dps, unmapped, online} — the adapter caches
@@ -215,6 +216,9 @@ async def fetch_devices(
         if isinstance(env, dict) and env.get("success") is False:
             raise RuntimeError(str(env.get("msg") or f"Tuya cloud code {env.get('code')}"))
 
+    if not isinstance(devices, list):
+        raise RuntimeError(f"Tuya cloud sent no device list: {devices!r}")
+
     open_ips = await scan_open(subnets)
     log.info(
         "tuya cloud: %d devices from cloud, %d local Tuya IPs on LAN", len(devices), len(open_ips)
@@ -222,7 +226,7 @@ async def fetch_devices(
 
     # Build the device records first. A Zigbee sub-device (behind a gateway) can't
     # be reached locally, so it's a CLOUD device — read via getstatus, keyed by code.
-    recs: list[dict] = []
+    recs: list[dict[str, Any]] = []
     for dev in devices:
         if not isinstance(dev, dict) or not dev.get("id"):
             continue
@@ -248,7 +252,7 @@ async def fetch_devices(
     # Locate the LOCAL devices on the LAN concurrently. Cloud devices need no IP.
     # Each local device has a unique key, so only its own device answers a status
     # probe — the probes run in parallel, bounded by the slowest single device.
-    async def locate(rec: dict) -> tuple[str | None, float]:
+    async def locate(rec: dict[str, Any]) -> tuple[str | None, float]:
         if rec.get("cloud"):
             return None, 3.3
         # Already configured → trust its stored ip/version; re-probing would collide
@@ -265,7 +269,7 @@ async def fetch_devices(
         return None, 3.3
 
     located = await asyncio.gather(*(locate(r) for r in recs))
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     for rec, (ip, version) in zip(recs, located, strict=True):  # gather preserves 1:1 order
         online = bool(rec.get("cloud")) or ip is not None
         out.append({**rec, "ip": ip, "version": version, "online": online})

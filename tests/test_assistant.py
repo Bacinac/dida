@@ -12,9 +12,16 @@ The DB-backed half (tool dispatch, permissions, option catalogue) is
 tests/test_api_assistant.py.
 """
 
+from typing import TYPE_CHECKING, cast
+
 import pytest
 from dida_core import CAPABILITIES, Access, command_vocabulary, readable_capabilities
+from dida_core.need import need
 from fastapi import HTTPException
+
+if TYPE_CHECKING:
+    from anthropic import AsyncAnthropic
+    from home_core.llm import AiSettings
 
 
 def test_vocabulary_covers_every_writable_capability():
@@ -167,8 +174,10 @@ async def test_a_role_call_is_shaped_for_its_model_and_marks_the_key_used():
         async def touch(self, provider):
             touched.append(provider)
 
-    await Llm(_Client(), "claude-sonnet-5-5", _Ai()).create(think=False, max_tokens=10, messages=[])
-    await Llm(_Client(), "claude-opus-5-5").create(
+    await Llm(
+        cast("AsyncAnthropic", _Client()), "claude-sonnet-5-5", cast("AiSettings", _Ai())
+    ).create(think=False, max_tokens=10, messages=[])
+    await Llm(cast("AsyncAnthropic", _Client()), "claude-opus-5-5").create(
         think=True, effort="medium", schema={"type": "object"}, max_tokens=10, messages=[]
     )
     assert sent[0]["model"] == "claude-sonnet-5-5"
@@ -192,7 +201,7 @@ def test_assistant_limiter_allows_a_burst_then_429s():
     with pytest.raises(HTTPException) as exc:
         enforce_assistant_limit("burstuser")
     assert exc.value.status_code == 429
-    assert exc.value.headers.get("Retry-After")
+    assert need(exc.value.headers, "the mapping").get("Retry-After")
 
 
 def test_assistant_limiter_is_per_user():

@@ -11,9 +11,14 @@ would take `after` as noise, so they are asked exactly as before.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_api import camera as mod
+
+if TYPE_CHECKING:
+    from dida_api.auth import AuthUser
+    from starlette.requests import Request
 
 STILL = "http://baba.local:8000/cameras/c1/live.jpg?boxes=false"
 SNAP = "http://baba.local:1984/api/frame.jpeg?src=west"
@@ -37,7 +42,7 @@ class _Upstream:
 
 @pytest.fixture
 def camera(monkeypatch):
-    def use(desc: dict, upstream: _Upstream) -> None:
+    def use(desc: dict[str, Any], upstream: _Upstream) -> None:
         async def _guard(request, entity_id, user):
             return None
 
@@ -58,7 +63,7 @@ async def _snap(eid: str, **kw):
     kw.setdefault("w", 640)
     kw.setdefault("after", None)
     kw.setdefault("wait", 0.0)
-    return await mod.camera_snapshot(eid, REQ, None, **kw)
+    return await mod.camera_snapshot(eid, cast("Request", REQ), cast("AuthUser", object()), **kw)
 
 
 async def test_the_frame_the_tile_holds_is_named_to_the_detector(camera):

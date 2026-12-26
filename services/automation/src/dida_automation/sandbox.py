@@ -16,6 +16,9 @@ import logging
 import resource
 import struct
 import sys
+from typing import Any
+
+from dida_core.automations import Snapshot
 
 from dida_automation.starlark_runtime import StarlarkError
 
@@ -91,7 +94,9 @@ class StarlarkPool:
             raise
         return proc
 
-    async def run(self, script: str, event: dict, snapshot: dict) -> tuple[list, list]:
+    async def run(
+        self, script: str, event: dict[str, Any], snapshot: Snapshot
+    ) -> tuple[list[Any], list[Any]]:
         """Evaluate `script` in a worker. Returns (emitted, states).
 
         Raises `StarlarkError` (syntax or runtime error in the script) or
@@ -107,7 +112,7 @@ class StarlarkPool:
         states = [(e, c, v) for e, c, v in resp["states"]]
         return emitted, states
 
-    async def run_value(self, script: str, snapshot: dict):
+    async def run_value(self, script: str, snapshot: Snapshot):
         """Evaluate a COMPUTED-HELPER definition (mode 'value'): the script is PURE —
         it reads `state()` and assigns `value` — and this returns that value. No
         commands, no state writes: a helper cannot act, so it cannot loop. Same
@@ -121,7 +126,7 @@ class StarlarkPool:
         )
         return resp["value"]
 
-    async def _dispatch(self, req_dict: dict) -> dict:
+    async def _dispatch(self, req_dict: dict[str, Any]) -> dict[str, Any]:
         """Borrow a warm worker, exchange one framed request, return it to the pool
         (or kill + replenish on timeout/cancel/death). Shared by run and run_value."""
         req = json.dumps(req_dict).encode()
@@ -154,7 +159,7 @@ class StarlarkPool:
             raise StarlarkError(resp.get("error", "unknown starlark error"))
         return resp
 
-    async def _exchange(self, proc: asyncio.subprocess.Process, req: bytes) -> dict:
+    async def _exchange(self, proc: asyncio.subprocess.Process, req: bytes) -> dict[str, Any]:
         assert proc.stdin is not None and proc.stdout is not None
         proc.stdin.write(struct.pack(">I", len(req)) + req)
         await proc.stdin.drain()

@@ -140,7 +140,7 @@ def _redact_url(url: str) -> str:
     return _CRED_RE.sub(r"\1***\2", url)
 
 
-async def flush(nc: NATSClient, timeout_s: float = 5.0) -> None:
+async def flush(nc: NATSClient, timeout_s: int = 5) -> None:
     """Return once the server has processed everything `nc` sent before the call:
     the subscriptions are in, the publishes routed."""
     # nats-py 2.17 writes flush's PING straight to the socket, ahead of the SUB/PUB
@@ -151,7 +151,11 @@ async def flush(nc: NATSClient, timeout_s: float = 5.0) -> None:
     await nc.flush(timeout=timeout_s)
 
 
-_REJECTED = object()
+class _Rejected:
+    """What `_admit` answers for a frame it has termed."""
+
+
+_REJECTED = _Rejected()
 Settle = Callable[[Callable[[], Awaitable[None]], str, str], Awaitable[None]]
 
 
@@ -174,7 +178,7 @@ def _settler(stream: str, durable: str) -> Settle:
     return settle
 
 
-async def _fetch(sub, batch: int, stream: str, durable: str) -> list:
+async def _fetch(sub, batch: int, stream: str, durable: str) -> list[Any]:
     try:
         return await sub.fetch(batch, timeout=5)
     except TimeoutError, nats.errors.TimeoutError:
@@ -187,9 +191,9 @@ async def _fetch(sub, batch: int, stream: str, durable: str) -> list:
         return []
 
 
-async def _admit(
-    msg, decoder: msgspec.msgpack.Decoder, claim: Callable[[Any], str] | None, settle: Settle
-) -> object:
+async def _admit[T](
+    msg: Msg, decoder: msgspec.msgpack.Decoder[T], claim: Callable[[T], str] | None, settle: Settle
+) -> T | _Rejected:
     """The decoded frame, or _REJECTED once it has been termed."""
     try:
         obj = decoder.decode(msg.data)
@@ -203,7 +207,7 @@ async def _admit(
     return obj
 
 
-def _failure_line(msg) -> tuple[str, int]:
+def _failure_line(msg: Msg) -> tuple[str, int]:
     """Out of redeliveries, JetStream drops the message now. Say so loudly
     instead of letting it vanish (a decodable message whose handler always
     fails is a real, findable bug)."""
@@ -222,7 +226,7 @@ class Bus:
         self._user = user
         self._nc: NATSClient | None = None
         self._speaks_for: set[str] = set()
-        self._beat: asyncio.Task | None = None
+        self._beat: asyncio.Task[None] | None = None
         self._announced: dict[str, EntityInfo] = {}
 
     async def connect(self) -> None:
@@ -289,18 +293,18 @@ class Bus:
                 await js.update_stream(cfg)
                 log.info("jetstream stream %s updated", name)
 
-    async def consume_stream(
+    async def consume_stream[T](
         self,
         *,
         stream: str,
         durable: str,
         filter_subject: str,
-        decoder: msgspec.msgpack.Decoder,
-        handler: Callable[[object], Awaitable[None]],
-        claim: Callable[[Any], str] | None = None,
+        decoder: msgspec.msgpack.Decoder[T],
+        handler: Callable[[T], Awaitable[None]],
+        claim: Callable[[T], str] | None = None,
         batch: int = 64,
         nak_delay: float = 3.0,
-    ) -> asyncio.Task:
+    ) -> asyncio.Task[None]:
         """Run a durable pull consumer as a background task (returned; cancel to
         stop). Ack discipline is exception-driven and is THE at-least-once core:
 
@@ -318,7 +322,7 @@ class Bus:
             while True:
                 for msg in await _fetch(sub, batch, stream, durable):
                     obj = await _admit(msg, decoder, claim, settle)
-                    if obj is _REJECTED:
+                    if isinstance(obj, _Rejected):
                         continue
                     if isinstance(obj, StateUpdate) and obj.received_ns is None:
                         obj = msgspec.structs.replace(
@@ -340,18 +344,18 @@ class Bus:
         # ERROR (never silent). The caller keeps the handle to cancel at shutdown.
         return spawn(_loop(), log=log, name=f"js consumer {stream}/{durable}")
 
-    async def consume_stream_batched(
+    async def consume_stream_batched[T](
         self,
         *,
         stream: str,
         durable: str,
         filter_subject: str,
-        decoder: msgspec.msgpack.Decoder,
-        handler: Callable[[list], Awaitable[None]],
-        claim: Callable[[Any], str] | None = None,
+        decoder: msgspec.msgpack.Decoder[T],
+        handler: Callable[[list[T]], Awaitable[None]],
+        claim: Callable[[T], str] | None = None,
         batch: int = 256,
         nak_delay: float = 3.0,
-    ) -> asyncio.Task:
+    ) -> asyncio.Task[None]:
         """Same at-least-once contract as consume_stream, but the handler is given
         the WHOLE batch and the batch is acked together.
 
@@ -367,10 +371,11 @@ class Bus:
 
         async def _loop() -> None:
             while True:
-                good, objs = [], []
+                good: list[Msg] = []
+                objs: list[T] = []
                 for msg in await _fetch(sub, batch, stream, durable):
                     obj = await _admit(msg, decoder, claim, settle)
-                    if obj is not _REJECTED:
+                    if not isinstance(obj, _Rejected):
                         objs.append(obj)
                         good.append(msg)
                 if not good:
@@ -572,7 +577,7 @@ class Bus:
     async def publish_raw(self, subject: str, payload: bytes) -> None:
         await self.nc.publish(subject, payload)
 
-    async def flush(self, timeout_s: float = 5.0) -> None:
+    async def flush(self, timeout_s: int = 5) -> None:
         """Block until everything published so far is actually on the wire. `publish`
         only buffers in the client, so a caller that deletes its durable copy of an
         event (the outbox relay) must flush FIRST or a crash would drop it."""
@@ -619,7 +624,7 @@ class Bus:
 
     async def consume_state_stream(
         self, handler: Callable[[StateUpdate], Awaitable[None]], *, durable: str
-    ) -> asyncio.Task:
+    ) -> asyncio.Task[None]:
         return await self.consume_stream(
             stream=STATE_STREAM,
             durable=durable,
@@ -631,7 +636,7 @@ class Bus:
 
     async def consume_entity_stream(
         self, handler: Callable[[EntityInfo], Awaitable[None]], *, durable: str
-    ) -> asyncio.Task:
+    ) -> asyncio.Task[None]:
         return await self.consume_stream(
             stream=STATE_STREAM,
             durable=durable,
@@ -643,7 +648,7 @@ class Bus:
 
     async def consume_events_stream(
         self, handler: Callable[[StateUpdate], Awaitable[None]], *, durable: str
-    ) -> asyncio.Task:
+    ) -> asyncio.Task[None]:
         return await self.consume_stream(
             stream=EVENTS_STREAM,
             durable=durable,
@@ -676,7 +681,7 @@ class Bus:
         *,
         durable: str,
         batch: int = 256,
-    ) -> asyncio.Task:
+    ) -> asyncio.Task[None]:
         """Durable consumer for application logs, delivered in BATCHES.
 
         Logs are the highest-volume of the three firehoses and ClickHouse hates
@@ -688,7 +693,7 @@ class Bus:
             durable=durable,
             filter_subject=f"{LOGS_SUBJECT}.>",
             decoder=_log_decoder,
-            handler=handler,  # type: ignore[arg-type]
+            handler=handler,
             claim=lambda r: r.service,
             batch=batch,
         )
@@ -698,7 +703,7 @@ class Bus:
         handler: Callable[[JournalEvent], Awaitable[None]],
         *,
         durable: str,
-    ) -> asyncio.Task:
+    ) -> asyncio.Task[None]:
         """Durable consumer for the device-event journal — at-least-once, acked
         after the row is durable, same discipline as the command audit."""
         return await self.consume_stream(
@@ -706,13 +711,13 @@ class Bus:
             durable=durable,
             filter_subject=f"{JOURNAL_SUBJECT}.>",
             decoder=_journal_decoder,
-            handler=handler,  # type: ignore[arg-type]
+            handler=handler,
             claim=lambda e: e.source,
         )
 
     async def consume_command_stream(
         self, handler: Callable[[Command], Awaitable[None]], *, durable: str
-    ) -> asyncio.Task:
+    ) -> asyncio.Task[None]:
         """Audit-side command consumer (engine). Adapters must NOT use this —
         they stay on the live core subscription (subscribe_commands), where a
         replayed command can never re-execute on a device."""

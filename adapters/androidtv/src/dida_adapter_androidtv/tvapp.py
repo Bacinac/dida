@@ -12,6 +12,7 @@ import base64
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 PACKAGE = "biz.boskovic.dida.tv"
 # android/dist, the same artifact directory the api serves the phone app from.
@@ -80,7 +81,7 @@ def corner(order: dict[str, object]) -> str:
 CORNER_STATES = {"buffering": "starting", "playing": "playing"}
 
 
-def corner_status(word: str) -> dict:
+def corner_status(word: str) -> dict[str, Any]:
     """The app's word on its corner, {} when it said something that is not one."""
     try:
         said = json.loads(word or "")
@@ -94,4 +95,4 @@ def result(output: str) -> tuple[int, str]:
     match = _RESULT.search(output or "")
     if not match:
         return 0, (output or "").strip()[-160:]
-    return int(match.group(1)), match.group(2) or ""
+    return int(match.group(1)), str(match.group(2) or "")

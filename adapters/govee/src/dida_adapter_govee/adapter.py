@@ -9,6 +9,9 @@ import time
 from pathlib import Path
 
 from dida_core import AdapterConfig, Bus, Command, CommandRejected, StateUpdate
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_govee.discovery import NAMESPACE, Registry, decode, encode
@@ -43,6 +46,10 @@ class GoveeAdapter:
        DIDA commands become MQTT publishes back to the bridge.
 
     Implements `dida_core.Adapter`."""
+
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
 
     name = NAMESPACE
 
@@ -245,8 +252,8 @@ class GoveeAdapter:
                 continue
             self._state[(entity_id, binding.capability)] = value
             ent = self._registry.entities.get(entity_id)
-            await self._bus.publish_state(
-                StateUpdate(  # type: ignore[union-attr]
+            await need(self._bus, "the bus").publish_state(
+                StateUpdate(
                     entity_id=entity_id,
                     capability=binding.capability,
                     value=value,

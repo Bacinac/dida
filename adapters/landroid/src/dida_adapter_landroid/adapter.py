@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import time
+from typing import Any
 
 from dida_core import (
     AdapterConfig,
@@ -16,6 +17,10 @@ from dida_core import (
     StateUpdate,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import need
 
 log = logging.getLogger("dida.adapter.landroid")
 
@@ -132,11 +137,15 @@ class LandroidAdapter:
     rebuilds before it gives up, and the badge goes error rather than sitting
     green while nothing can be commanded. Implements `dida_core.Adapter`."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
         self._cfg: AdapterConfig | None = None
-        self._active_key: tuple | None = None
+        self._active_key: tuple[Any, ...] | None = None
         self._bus: Bus | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._cloud = None
@@ -148,7 +157,7 @@ class LandroidAdapter:
         self._torque_announced = False
         self._session = asyncio.Lock()
 
-    def _conn_key(self) -> tuple | None:
+    def _conn_key(self) -> tuple[Any, ...] | None:
         """Login (email, password, cloud) from the DB, or None when unconfigured."""
         email = (self._cfg.get("email") if self._cfg else "").strip()
         password = (self._cfg.get("password") if self._cfg else "").strip()
@@ -237,13 +246,13 @@ class LandroidAdapter:
 
         await self._apply(WorxCloud, self._active_key)
 
-    async def _apply(self, WorxCloud, key: tuple | None) -> None:
+    async def _apply(self, WorxCloud, key: tuple[Any, ...] | None) -> None:
         from pyworxcloud.events import LandroidEvent
 
         async with self._session:
             await self._connect(WorxCloud, LandroidEvent, key)
 
-    async def _connect(self, WorxCloud, LandroidEvent, key: tuple | None) -> None:
+    async def _connect(self, WorxCloud, LandroidEvent, key: tuple[Any, ...] | None) -> None:
         if self._cloud is not None:
             with contextlib.suppress(Exception):
                 await self._cloud.disconnect()
@@ -322,10 +331,10 @@ class LandroidAdapter:
         if exc is not None:
             log.warning("landroid: publish failed: %s", exc, exc_info=exc)
 
-    async def _publish(self, name: str, device) -> None:
+    async def _publish(self, name: str | None, device) -> None:
         if device is None or self._bus is None:
             return
-        readings: list[tuple[str, object]] = [("mower", _state_of(device))]
+        readings: list[tuple[str, Value]] = [("mower", _state_of(device))]
         bat = _battery_of(device)
         if bat is not None:
             readings.append(("battery", bat))
@@ -347,7 +356,7 @@ class LandroidAdapter:
             )
         await self._publish_torque(name, _torque_of(device))
 
-    async def _publish_torque(self, name: str, torque: float | None) -> None:
+    async def _publish_torque(self, name: str | None, torque: float | None) -> None:
         if torque is None or self._bus is None:
             return
         card = name or self._name
@@ -423,17 +432,17 @@ class LandroidAdapter:
     async def _set_torque(self, command: Command) -> None:
         raw = command.args.get("value")
         try:
-            value = round(float(raw))  # type: ignore[arg-type]
-        except (TypeError, ValueError) as exc:
+            value = round(float(command.args["value"]))
+        except (KeyError, TypeError, ValueError) as exc:
             raise CommandRejected(f"set_value carries no number ({raw!r})") from exc
         if not TORQUE_MIN <= value <= TORQUE_MAX:
             raise CommandRejected(f"torque {value} outside {TORQUE_MIN}..{TORQUE_MAX}")
         if not await self._control_ready("set torque"):
             raise CommandRejected("control unavailable, Worx MQTT down")
         try:
-            await self._cloud.set_torque(self._serial, value)
+            await need(self._cloud, "the cloud session").set_torque(self._serial, value)
             await asyncio.sleep(2)
-            await self._cloud.update(self._serial)
+            await need(self._cloud, "the cloud session").update(self._serial)
         except Exception as exc:
             raise CommandRejected(f"set torque {value} failed: {exc}") from exc
 

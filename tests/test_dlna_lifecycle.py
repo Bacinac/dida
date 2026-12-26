@@ -26,8 +26,13 @@ network: exactly the part that can be tested, and the part that was wrong.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, cast
+
 from dida_adapter_dlna.adapter import _SILENT_PASSES, DlnaAdapter, Renderer
 from dida_core.health import StatusReporter
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 
 def _renderer(eid: str) -> Renderer:
@@ -192,7 +197,7 @@ class _Bus:
 
 def _with_dmr(**kw):
     a = _adapter(renderers=["dlna:tv"])
-    a._bus = _Bus()  # queue moves publish; without it `_play_index` asserts
+    a._bus = cast("Bus", _Bus())  # queue moves publish; without it `_play_index` asserts
     r = a._by_eid["dlna:tv"]
     r.dmr = _Dmr(**kw)
     return a, r

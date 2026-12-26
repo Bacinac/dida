@@ -29,9 +29,11 @@ import socket
 import struct
 import threading
 import time
+from typing import Any
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.padding import PKCS7
+from dida_core.jsonshape import is_array, is_object
 
 _HELLO = bytes.fromhex("21310020") + b"\xff" * 28
 _MAGIC = 0x2131
@@ -103,7 +105,7 @@ class MiioClient:
         checksum = hashlib.md5(head + self._token + payload).digest()
         return head + checksum + payload
 
-    def _parse(self, data: bytes) -> dict:
+    def _parse(self, data: bytes) -> dict[str, Any]:
         if len(data) < 32:
             raise MiioError("short reply")
         if len(data) == 32:
@@ -155,9 +157,9 @@ class MiioClient:
             raise MiioError(f"{method} outcome unknown; request not retried ({last})")
         raise MiioError(f"no reply from {self._addr[0]} ({last})")
 
-    def get_properties(self, props: list[dict]) -> list[dict]:
+    def get_properties(self, props: list[dict[str, Any]]) -> list[dict[str, Any]]:
         result = self.request("get_properties", props)
-        if not isinstance(result, list):
+        if not is_array(result):
             raise MiioError(f"get_properties returned {type(result).__name__}")
         return result
 
@@ -170,7 +172,7 @@ class MiioClient:
             raise MiioError("set_properties returned an invalid operation count")
         self._check_operation(result[0], "set_properties")
 
-    def action(self, siid: int, aiid: int, params: list | None = None) -> None:
+    def action(self, siid: int, aiid: int, params: list[Any] | None = None) -> None:
         result = self.request(
             "action", {"did": f"call-{siid}-{aiid}", "siid": siid, "aiid": aiid, "in": params or []}
         )
@@ -178,7 +180,7 @@ class MiioClient:
 
     @staticmethod
     def _check_operation(result: object, method: str) -> None:
-        if not isinstance(result, dict) or type(result.get("code")) is not int:
+        if not is_object(result) or type(result.get("code")) is not int:
             raise MiioError(f"{method} returned no operation status")
         if result["code"] != 0:
             raise MiioError(f"{method} refused with code {result['code']}")

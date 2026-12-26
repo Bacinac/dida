@@ -17,9 +17,15 @@ from __future__ import annotations
 import logging
 import types
 from contextlib import nullcontext
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from dida_engine.history import SCHEMA_FAIL_LIMIT, SCHEMA_FAIL_SECONDS, HistoryWriter
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_engine.__main__ import OutboxRelay
+    from home_core.health import HealthMarker
 
 
 class _Client:
@@ -178,7 +184,7 @@ def _gate():
     from dida_engine.__main__ import _HealthGate
 
     gate = _HealthGate()
-    gate.health = _Marker()
+    gate.health = cast("HealthMarker", _Marker())
     return gate
 
 
@@ -187,11 +193,16 @@ def test_the_engine_withholds_health_when_the_schema_is_broken():
     it stops being touched."""
     gate = _gate()
     broken = types.SimpleNamespace(schema_broken=True)
-    gate.judge(broken, _Relay())
-    gate.judge(broken, _Relay())
-    assert gate.health.touched == 0, "health.touch() must be gated on the schema being usable"
-    gate.judge(types.SimpleNamespace(schema_broken=False), _Relay())
-    assert gate.health.touched == 1
+    gate.judge(cast("HistoryWriter", broken), cast("OutboxRelay", _Relay()))
+    gate.judge(cast("HistoryWriter", broken), cast("OutboxRelay", _Relay()))
+    assert fake(gate.health, _Marker).touched == 0, (
+        "health.touch() must be gated on the schema being usable"
+    )
+    gate.judge(
+        cast("HistoryWriter", types.SimpleNamespace(schema_broken=False)),
+        cast("OutboxRelay", _Relay()),
+    )
+    assert fake(gate.health, _Marker).touched == 1
 
 
 def test_the_engine_keeps_projecting_state_through_the_fault(caplog):
@@ -201,14 +212,14 @@ def test_the_engine_keeps_projecting_state_through_the_fault(caplog):
     broken = types.SimpleNamespace(schema_broken=True)
     with caplog.at_level(logging.ERROR, logger="dida.engine"):
         for _ in range(3):
-            assert gate.judge(broken, _Relay()) is None
+            assert gate.judge(cast("HistoryWriter", broken), cast("OutboxRelay", _Relay())) is None
     assert [r.levelno for r in caplog.records].count(logging.ERROR) == 1
 
 
 def test_a_stuck_outbox_withholds_health_until_it_drains():
     gate = _gate()
     fine = types.SimpleNamespace(schema_broken=False)
-    gate.judge(fine, _Relay(stuck=True))
-    assert gate.health.touched == 0
-    gate.judge(fine, _Relay(stuck=False))
-    assert gate.health.touched == 1
+    gate.judge(cast("HistoryWriter", fine), cast("OutboxRelay", _Relay(stuck=True)))
+    assert fake(gate.health, _Marker).touched == 0
+    gate.judge(cast("HistoryWriter", fine), cast("OutboxRelay", _Relay(stuck=False)))
+    assert fake(gate.health, _Marker).touched == 1

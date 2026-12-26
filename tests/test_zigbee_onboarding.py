@@ -13,10 +13,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_adapter_mqtt.adapter import MqttAdapter
 from dida_adapter_mqtt.mapping import shape_networkmap
+from dida_core.need import need
+from doubles import fake
+
+if TYPE_CHECKING:
+    import aiomqtt
+    from dida_core.bus import Bus
 
 
 class _Client:
@@ -38,8 +45,8 @@ class _NC:
 class _Bus:
     def __init__(self) -> None:
         self.nc = _NC()
-        self.journals: list = []
-        self.reach: list = []
+        self.journals: list[Any] = []
+        self.reach: list[Any] = []
 
     async def publish_journal(self, event) -> None:
         self.journals.append(event)
@@ -49,32 +56,37 @@ class _Bus:
 
 
 class _Msg:
-    def __init__(self, req: dict, reply: str = "_INBOX.reply") -> None:
+    def __init__(self, req: dict[str, Any], reply: str = "_INBOX.reply") -> None:
         self.data = json.dumps(req).encode()
         self.reply = reply
 
 
 def _adapter(*, connected=True, native=None) -> MqttAdapter:
     a = MqttAdapter()
-    a._bus = _Bus()
+    a._bus = cast("Bus", _Bus())
     a._prefix = "zigbee2mqtt"
-    a._client = _Client() if connected else None
+    a._client = cast("aiomqtt.Client", _Client()) if connected else None
     a._native = native or {}
     return a
 
 
-async def _drive(a: MqttAdapter, msg: _Msg) -> asyncio.Task:
+def _sent(a: MqttAdapter) -> list[tuple[str, str]]:
+    """What the adapter published to the broker."""
+    return fake(a._client, _Client).published
+
+
+async def _drive(a: MqttAdapter, msg: _Msg) -> asyncio.Task[None]:
     """Run _on_ctl until it has published its request and is waiting on the answer."""
     task = asyncio.create_task(a._on_ctl(msg))
     for _ in range(100):
         await asyncio.sleep(0)
-        if a._client and a._client.published:
+        if a._client and _sent(a):
             return task
     return task
 
 
-def _reply(a: MqttAdapter) -> dict:
-    return json.loads(a._bus.nc.published[-1][1])
+def _reply(a: MqttAdapter) -> dict[str, Any]:
+    return json.loads(fake(a._bus, _Bus).nc.published[-1][1])
 
 
 # --- permit-join -----------------------------------------------------------------
@@ -83,7 +95,7 @@ def _reply(a: MqttAdapter) -> dict:
 async def test_permit_join_opens_pairing_for_the_requested_time():
     a = _adapter()
     task = await _drive(a, _Msg({"action": "permit_join", "on": True, "seconds": 120}))
-    topic, payload = a._client.published[-1]
+    topic, payload = _sent(a)[-1]
     assert topic == "zigbee2mqtt/bridge/request/permit_join"
     body = json.loads(payload)
     assert body["time"] == 120, "the pairing window is opened for the asked duration"
@@ -99,7 +111,7 @@ async def test_permit_join_opens_pairing_for_the_requested_time():
 async def test_permit_join_off_closes_the_window():
     a = _adapter()
     task = await _drive(a, _Msg({"action": "permit_join", "on": False}))
-    body = json.loads(a._client.published[-1][1])
+    body = json.loads(_sent(a)[-1][1])
     assert body["time"] == 0, "closing pairing is time=0, not a missing field"
     a._resolve_response(json.dumps({"transaction": body["transaction"], "status": "ok"}).encode())
     await task
@@ -117,9 +129,9 @@ async def test_networkmap_scans_in_the_background_and_caches_a_shaped_graph():
     assert started["scanning"] is True and started["map"] is None
     for _ in range(100):
         await asyncio.sleep(0)
-        if a._client.published:
+        if _sent(a):
             break
-    topic, payload = a._client.published[-1]
+    topic, payload = _sent(a)[-1]
     assert topic == "zigbee2mqtt/bridge/request/networkmap"
     body = json.loads(payload)
     assert body["type"] == "raw", "raw is what we render ourselves"
@@ -146,7 +158,7 @@ async def test_networkmap_scans_in_the_background_and_caches_a_shaped_graph():
             }
         ).encode()
     )
-    await a._netmap_task
+    await need(a._netmap_task, "the task")
     await a._on_ctl(_Msg({"action": "networkmap"}))  # plain read, no refresh
     res = _reply(a)
     assert res["scanning"] is False
@@ -160,11 +172,11 @@ async def test_a_refresh_while_scanning_does_not_start_a_second_scan():
     await a._on_ctl(_Msg({"action": "networkmap", "refresh": True}))
     for _ in range(100):
         await asyncio.sleep(0)
-        if a._client.published:
+        if _sent(a):
             break
     await a._on_ctl(_Msg({"action": "networkmap", "refresh": True}))
-    assert len(a._client.published) == 1, "a scan already in flight is not doubled"
-    a._netmap_task.cancel()
+    assert len(_sent(a)) == 1, "a scan already in flight is not doubled"
+    need(a._netmap_task, "the task").cancel()
 
 
 # --- availability setting (configure the Zigbee bridge from the UI) ---------------
@@ -188,7 +200,7 @@ async def test_reading_availability_returns_the_known_setting():
 async def test_setting_availability_sends_options_and_caches_it():
     a = _adapter()
     task = await _drive(a, _Msg({"action": "set_availability", "enabled": True}))
-    topic, payload = a._client.published[-1]
+    topic, payload = _sent(a)[-1]
     assert topic == "zigbee2mqtt/bridge/request/options"
     body = json.loads(payload)
     assert body["options"]["availability"]["enabled"] is True
@@ -200,7 +212,7 @@ async def test_setting_availability_sends_options_and_caches_it():
 async def test_a_refused_availability_change_does_not_cache():
     a = _adapter()
     task = await _drive(a, _Msg({"action": "set_availability", "enabled": True}))
-    body = json.loads(a._client.published[-1][1])
+    body = json.loads(_sent(a)[-1][1])
     a._resolve_response(
         json.dumps(
             {"transaction": body["transaction"], "status": "error", "error": "nope"}
@@ -221,10 +233,10 @@ async def test_two_requests_do_not_cross_wires():
     t2 = asyncio.create_task(a._zreq("permit_join", {"time": 2}, 5))
     for _ in range(100):
         await asyncio.sleep(0)
-        if len(a._client.published) >= 2:
+        if len(_sent(a)) >= 2:
             break
-    txn1 = json.loads(a._client.published[0][1])["transaction"]
-    txn2 = json.loads(a._client.published[1][1])["transaction"]
+    txn1 = json.loads(_sent(a)[0][1])["transaction"]
+    txn2 = json.loads(_sent(a)[1][1])["transaction"]
     assert txn1 != txn2
     a._resolve_response(json.dumps({"transaction": txn2, "status": "ok", "n": 2}).encode())
     assert (await t2)["n"] == 2
@@ -269,8 +281,8 @@ async def test_availability_offline_reports_the_device_unreachable():
     it; offline must flip the device to unreachable via the reachability bus."""
     a = _adapter()
     await a._ingest_availability("Ceiling Upstairs", json.dumps({"state": "offline"}).encode())
-    assert len(a._bus.reach) == 1
-    ev = a._bus.reach[0]
+    assert len(fake(a._bus, _Bus).reach) == 1
+    ev = fake(a._bus, _Bus).reach[0]
     assert ev.reachable is False
     assert ev.device_key == "ceiling_upstairs" and ev.adapter == "mqtt"
 
@@ -278,7 +290,7 @@ async def test_availability_offline_reports_the_device_unreachable():
 async def test_availability_online_reports_the_device_reachable():
     a = _adapter()
     await a._ingest_availability("Bulb", json.dumps({"state": "online"}).encode())
-    assert a._bus.reach[0].reachable is True
+    assert fake(a._bus, _Bus).reach[0].reachable is True
 
 
 async def test_availability_accepts_the_legacy_plain_payload():
@@ -286,7 +298,7 @@ async def test_availability_accepts_the_legacy_plain_payload():
     string, not JSON. Both shapes must land the same verdict."""
     a = _adapter()
     await a._ingest_availability("Bulb", b"offline")
-    assert a._bus.reach[0].reachable is False
+    assert fake(a._bus, _Bus).reach[0].reachable is False
 
 
 async def test_availability_is_edge_triggered():
@@ -295,15 +307,15 @@ async def test_availability_is_edge_triggered():
     a = _adapter()
     await a._ingest_availability("Bulb", b"offline")
     await a._ingest_availability("Bulb", json.dumps({"state": "offline"}).encode())
-    assert len(a._bus.reach) == 1, "the repeat is not re-published"
+    assert len(fake(a._bus, _Bus).reach) == 1, "the repeat is not re-published"
     await a._ingest_availability("Bulb", b"online")
-    assert len(a._bus.reach) == 2, "the recovery is a new edge"
+    assert len(fake(a._bus, _Bus).reach) == 2, "the recovery is a new edge"
 
 
 async def test_availability_with_no_device_is_dropped():
     a = _adapter()
     await a._ingest_availability("", b"offline")
-    assert a._bus.reach == []
+    assert fake(a._bus, _Bus).reach == []
 
 
 # --- join / interview / leave events ----------------------------------------------
@@ -354,8 +366,8 @@ async def test_availability_with_no_device_is_dropped():
 async def test_a_zigbee_event_lands_on_the_device_timeline(evt, kind, severity, needle):
     a = _adapter()
     await a._ingest_event(json.dumps(evt).encode())
-    assert len(a._bus.journals) == 1
-    j = a._bus.journals[0]
+    assert len(fake(a._bus, _Bus).journals) == 1
+    j = fake(a._bus, _Bus).journals[0]
     assert (j.kind, j.severity) == (kind, severity)
     assert needle in j.message
     assert j.device_key and j.entity_id.startswith("mqtt:")
@@ -365,7 +377,7 @@ async def test_an_event_without_a_subject_is_dropped():
     a = _adapter()
     await a._ingest_event(json.dumps({"type": "device_joined", "data": {}}).encode())
     await a._ingest_event(b"not json")
-    assert a._bus.journals == []
+    assert fake(a._bus, _Bus).journals == []
 
 
 async def test_an_unremarkable_event_is_not_journalled():
@@ -374,7 +386,7 @@ async def test_an_unremarkable_event_is_not_journalled():
     await a._ingest_event(
         json.dumps({"type": "device_announce", "data": {"friendly_name": "x"}}).encode()
     )
-    assert a._bus.journals == []
+    assert fake(a._bus, _Bus).journals == []
 
 
 # --- pure shaping (belongs with the transform, exercised directly) -----------------

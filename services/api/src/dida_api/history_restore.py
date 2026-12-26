@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from typing import Any
 from uuid import uuid4
 
 from dida_core.history_access import RECOVERY_KEY, HistoryRecoveryRequiredError, history_access
@@ -29,7 +30,7 @@ def _query_bridge(query):
     return lambda sql: asyncio.run_coroutine_threadsafe(query(sql), loop).result()
 
 
-async def _record(conn, record: dict) -> None:
+async def _record(conn, record: dict[str, Any]) -> None:
     await conn.execute(
         "INSERT INTO app_settings (key, value) VALUES ($1, $2) "
         "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
@@ -38,7 +39,7 @@ async def _record(conn, record: dict) -> None:
     )
 
 
-async def _cleanup(conn, query, record: dict) -> None:
+async def _cleanup(conn, query, record: dict[str, Any]) -> None:
     for table in (*record["staging"].values(), *record["previous"].values()):
         await query(f"DROP TABLE IF EXISTS {record['database']}.{table} SYNC")
     await conn.execute("DELETE FROM app_settings WHERE key = $1", RECOVERY_KEY)
@@ -79,10 +80,11 @@ async def restore_history(pool, query, insert, files: dict[str, str], database: 
             record["phase"] = "cleanup"
             await _record(conn, record)
             await _cleanup(conn, query, record)
-    finally:
+    except BaseException:
         if not recorded:
             for table in (*record["staging"].values(), *record["previous"].values()):
                 await query(f"DROP TABLE IF EXISTS {database}.{table} SYNC")
+        raise
 
 
 async def recover_history(pool, query, database: str, tables: tuple[str, ...]) -> bool:

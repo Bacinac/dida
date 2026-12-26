@@ -22,6 +22,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any, cast
 
 # ── canonical value maps ─────────────────────────────────────────────────────
 
@@ -118,16 +119,16 @@ class Route:
     has_level: bool = False  # open_close: windowShadeLevel present
 
 
-def _val(comp: dict, stcap: str, attr: str):
+def _val(comp: dict[str, Any], stcap: str, attr: str):
     try:
         return comp[stcap][attr].get("value")
     except KeyError, AttributeError, TypeError:
         return None
 
 
-def _unit(comp: dict, stcap: str, attr: str) -> str | None:
+def _unit(comp: dict[str, Any], stcap: str, attr: str) -> str | None:
     try:
-        return comp[stcap][attr].get("unit")
+        return cast("str | None", comp[stcap][attr].get("unit"))
     except KeyError, AttributeError, TypeError:
         return None
 
@@ -157,7 +158,7 @@ def _to_c(v, unit) -> float | None:
     return round((n - 32) * 5 / 9, 1) if str(unit).upper() == "F" else n
 
 
-def _emit_lighting(out: list[Reading], routes: dict[str, Route], comp: dict) -> None:
+def _emit_lighting(out: list[Reading], routes: dict[str, Route], comp: dict[str, Any]) -> None:
     has = comp.__contains__
     if has("switch"):
         out.append(Reading("on_off", _val(comp, "switch", "switch") == "on"))
@@ -180,7 +181,7 @@ def _emit_lighting(out: list[Reading], routes: dict[str, Route], comp: dict) -> 
             routes["color_rgb"] = Route("colorControl", "setColor")
 
 
-def _emit_media(out: list[Reading], routes: dict[str, Route], comp: dict) -> None:
+def _emit_media(out: list[Reading], routes: dict[str, Route], comp: dict[str, Any]) -> None:
     has = comp.__contains__
     if has("audioVolume"):
         vol = _num(_val(comp, "audioVolume", "volume"))
@@ -209,7 +210,7 @@ def _emit_media(out: list[Reading], routes: dict[str, Route], comp: dict) -> Non
             break
 
 
-def _emit_climate(out: list[Reading], routes: dict[str, Route], comp: dict) -> None:
+def _emit_climate(out: list[Reading], routes: dict[str, Route], comp: dict[str, Any]) -> None:
     has = comp.__contains__
     if has("temperatureMeasurement"):
         t = _to_c(
@@ -258,7 +259,7 @@ def _emit_climate(out: list[Reading], routes: dict[str, Route], comp: dict) -> N
         _emit_fan(out, routes, "airConditionerFanMode", cur, supported)
 
 
-def _emit_openings(out: list[Reading], routes: dict[str, Route], comp: dict) -> None:
+def _emit_openings(out: list[Reading], routes: dict[str, Route], comp: dict[str, Any]) -> None:
     has = comp.__contains__
     if has("lock"):
         lk = _val(comp, "lock", "lock")
@@ -277,7 +278,7 @@ def _emit_openings(out: list[Reading], routes: dict[str, Route], comp: dict) -> 
         routes["open_close"] = Route("doorControl")
 
 
-def _emit_sensors(out: list[Reading], comp: dict) -> None:
+def _emit_sensors(out: list[Reading], comp: dict[str, Any]) -> None:
     has = comp.__contains__
     if has("contactSensor"):
         out.append(Reading("contact", _val(comp, "contactSensor", "contact") == "open"))
@@ -294,7 +295,7 @@ def _emit_sensors(out: list[Reading], comp: dict) -> None:
             out.append(Reading("battery", b, "%"))
 
 
-def map_component(comp: dict) -> tuple[list[Reading], dict[str, Route]]:
+def map_component(comp: dict[str, Any]) -> tuple[list[Reading], dict[str, Route]]:
     """One component's status → (DIDA readings, per-capability command routes).
 
     `comp` is the raw ST shape {st_capability: {attribute: {value, unit}}}.
@@ -451,7 +452,7 @@ _NAMED: dict[tuple[str, str], str] = {
 }
 
 
-_SETTERS: dict[str, Callable[[object, Route], object]] = {
+_SETTERS: dict[str, Callable[[Any, Route], object]] = {
     "set_brightness": lambda v, r: int(v),
     "set_color_temp": lambda v, r: int(v),
     "set_volume": lambda v, r: int(v),
@@ -463,8 +464,8 @@ _SETTERS: dict[str, Callable[[object, Route], object]] = {
 
 
 def translate_command(
-    cap: str, command: str, args: dict, route: Route
-) -> tuple[str, str, list | None]:
+    cap: str, command: str, args: dict[str, Any], route: Route
+) -> tuple[str, str, list[Any] | None]:
     """(DIDA cap, command, args, route) → (ST capability, ST command, argument).
 
     Raises ValueError for a command this device can't take, so the adapter drops
@@ -489,7 +490,7 @@ def translate_command(
         return stcap, "setInputSource", [str(val)]
     if cap == "open_close":
         if command == "set_position":
-            return "windowShadeLevel", "setShadeLevel", [int(val)]
+            return "windowShadeLevel", "setShadeLevel", [int(args["value"])]
         if command in ("open", "close"):
             return stcap, command, None
         if command == "stop":

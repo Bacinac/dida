@@ -11,6 +11,8 @@ fallback the hub itself applies, str(activity_id) matching, and that only plain
 device_cmd bindings count).
 """
 
+from typing import TYPE_CHECKING, Any, cast, override
+
 from dida_adapter_harmony.mapping import (
     POWER_OFF,
     POWER_OFF_LABEL,
@@ -18,6 +20,10 @@ from dida_adapter_harmony.mapping import (
     build_button_map,
     button_entity,
 )
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 
 # --- button_entity -----------------------------------------------------------
@@ -109,7 +115,7 @@ def test_build_button_map():
 
 class _ReachBus:
     def __init__(self) -> None:
-        self.reach: list = []
+        self.reach: list[Any] = []
 
     async def publish_reachability(self, event) -> None:
         self.reach.append(event)
@@ -129,7 +135,7 @@ async def test_reachability_lands_on_the_hub_device():
     from dida_adapter_harmony.adapter import HUB_ENTITY, HarmonyAdapter
 
     a = HarmonyAdapter()
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     await a._publish_reach(False, "hub disconnected")
     await a._publish_reach(False, "hub disconnected")
     assert _rkeys(a._bus) == [(HUB_ENTITY, False)]
@@ -142,9 +148,9 @@ class _CaptureBus:
     """A bus that keeps every entity, state and reachability event published."""
 
     def __init__(self) -> None:
-        self.states: list = []
-        self.entities: list = []
-        self.reach: list = []
+        self.states: list[Any] = []
+        self.entities: list[Any] = []
+        self.reach: list[Any] = []
 
     async def publish_reachability(self, event) -> None:
         self.reach.append(event)
@@ -160,33 +166,39 @@ async def test_emit_button_is_a_momentary_event_source():
     from dida_adapter_harmony.adapter import HUB_ENTITY, HarmonyAdapter
 
     a = HarmonyAdapter()
-    a._bus = _CaptureBus()
+    a._bus = cast("Bus", _CaptureBus())
     a._name = "Harmony Hub"
 
     await a._emit_button({"type": "button", "slot": 1, "button": "BigScreen", "action": "press"})
     await a._emit_button({"type": "button", "slot": 1, "button": "BigScreen", "action": "press"})
 
     eid = f"{HUB_ENTITY}_remote1"
-    ents = [e for e in a._bus.entities if e.entity_id == eid]
+    ents = [e for e in fake(a._bus, _CaptureBus).entities if e.entity_id == eid]
     assert len(ents) == 1, "the remote-slot button entity is announced exactly once"
     assert ents[0].capabilities == ["button"], "it is a BUTTON event source"
     assert ents[0].device == HUB_ENTITY and ents[0].device_type == "button", "grouped under the hub"
 
-    vals = [(s.entity_id, s.capability, s.value) for s in a._bus.states]
+    vals = [(s.entity_id, s.capability, s.value) for s in fake(a._bus, _CaptureBus).states]
     assert vals == [(eid, "button", "BigScreen"), (eid, "button", "BigScreen")], (
         "each press fires; a button is a momentary event, never deduped"
     )
 
     # hold / release carry the phase in the value, and the slot addresses the entity.
-    a._bus = _CaptureBus()
+    a._bus = cast("Bus", _CaptureBus())
     await a._emit_button({"button": "Gate", "slot": 2, "action": "release"})
-    assert a._bus.states[-1].value == "Gate:release", "a non-press phase is suffixed onto the value"
-    assert a._bus.states[-1].entity_id == f"{HUB_ENTITY}_remote2", "the slot addresses the entity"
+    assert fake(a._bus, _CaptureBus).states[-1].value == "Gate:release", (
+        "a non-press phase is suffixed onto the value"
+    )
+    assert fake(a._bus, _CaptureBus).states[-1].entity_id == f"{HUB_ENTITY}_remote2", (
+        "the slot addresses the entity"
+    )
 
     # a frame without a button is dropped — no entity, no state.
-    a._bus = _CaptureBus()
+    a._bus = cast("Bus", _CaptureBus())
     await a._emit_button({"slot": 1, "action": "press"})
-    assert a._bus.states == [] and a._bus.entities == [], "a buttonless frame is ignored"
+    assert fake(a._bus, _CaptureBus).states == [] and fake(a._bus, _CaptureBus).entities == [], (
+        "a buttonless frame is ignored"
+    )
     a._stop_repeats()
 
 
@@ -194,16 +206,16 @@ async def test_on_activity_state_publishes_the_activity_id_live():
     from dida_adapter_harmony.adapter import HarmonyAdapter
 
     a = HarmonyAdapter()
-    a._bus = _CaptureBus()
+    a._bus = cast("Bus", _CaptureBus())
     a._name = "Harmony Hub"
     a._rf_activities = {}
     await a._on_activity_state({"activity": 3})
-    src = [s for s in a._bus.states if s.capability == "source"]
+    src = [s for s in fake(a._bus, _CaptureBus).states if s.capability == "source"]
     assert src and src[-1].value == "3", (
         "the value is the hub's id, whatever the activity is called"
     )
     await a._on_activity_state({"activity": "-1"})
-    src = [s for s in a._bus.states if s.capability == "source"]
+    src = [s for s in fake(a._bus, _CaptureBus).states if s.capability == "source"]
     assert src[-1].value == POWER_OFF, "-1 is PowerOff"
 
 
@@ -213,13 +225,16 @@ async def test_catalog_names_the_ids_before_listing_them():
     from dida_adapter_harmony.adapter import HarmonyAdapter
 
     a = HarmonyAdapter()
-    a._bus = _CaptureBus()
+    a._bus = cast("Bus", _CaptureBus())
     a._labels, a._options = activity_options({"activities": [{"id": "4", "name": "SHIELD TV"}]})
     await a._publish_catalog()
-    caps = [s.capability for s in a._bus.states]
+    caps = [s.capability for s in fake(a._bus, _CaptureBus).states]
     assert caps == ["source_labels", "source_options"], "a consumer never sees an id it cannot name"
-    assert json.loads(a._bus.states[0].value) == {"-1": "PowerOff", "4": "SHIELD TV"}
-    assert json.loads(a._bus.states[1].value) == ["-1", "4"]
+    assert json.loads(fake(a._bus, _CaptureBus).states[0].value) == {
+        "-1": "PowerOff",
+        "4": "SHIELD TV",
+    }
+    assert json.loads(fake(a._bus, _CaptureBus).states[1].value) == ["-1", "4"]
 
 
 class _PostAdapter:
@@ -228,15 +243,20 @@ class _PostAdapter:
         from dida_adapter_harmony.adapter import HarmonyAdapter
 
         class A(HarmonyAdapter):
+            def __init__(self) -> None:
+                super().__init__()
+                self.posts: list[tuple[str, Any]] = []
+
+            @override
             async def _post(self, path, body):
                 self.posts.append((path, body))
                 return {}
 
+            @override
             async def _sync(self):
                 pass
 
         a = A()
-        a.posts = []
         a._labels, a._options = activity_options({"activities": [{"id": "4", "name": "SHIELD TV"}]})
         return a
 
@@ -268,12 +288,12 @@ async def test_a_held_key_ticks_until_its_release(monkeypatch):
     monkeypatch.setattr(mod, "HOLD_DELAY_S", 0.03)
     monkeypatch.setattr(mod, "HOLD_INTERVAL_S", 0.02)
     a = mod.HarmonyAdapter()
-    a._bus = _CaptureBus()
+    a._bus = cast("Bus", _CaptureBus())
     await a._emit_button({"slot": 1, "button": "VolumeUp", "action": "press"})
     await asyncio.sleep(0.11)
     await a._emit_button({"slot": 1, "button": "VolumeUp", "action": "release"})
     await asyncio.sleep(0.06)
-    vals = [s.value for s in a._bus.states]
+    vals = [s.value for s in fake(a._bus, _CaptureBus).states]
     assert vals[0] == "VolumeUp" and vals[-1] == "VolumeUp:release"
     ticks = vals[1:-1]
     assert ticks and set(ticks) == {"VolumeUp:hold"}, (
@@ -288,11 +308,11 @@ async def test_a_tap_stays_one_press(monkeypatch):
 
     monkeypatch.setattr(mod, "HOLD_DELAY_S", 0.05)
     a = mod.HarmonyAdapter()
-    a._bus = _CaptureBus()
+    a._bus = cast("Bus", _CaptureBus())
     await a._emit_button({"slot": 1, "button": "VolumeUp", "action": "press"})
     await a._emit_button({"slot": 1, "button": "VolumeUp", "action": "release"})
     await asyncio.sleep(0.1)
-    assert [s.value for s in a._bus.states] == ["VolumeUp", "VolumeUp:release"]
+    assert [s.value for s in fake(a._bus, _CaptureBus).states] == ["VolumeUp", "VolumeUp:release"]
 
 
 async def test_a_lost_release_stops_at_the_cap_and_hub_holds_are_dropped(monkeypatch):
@@ -304,13 +324,13 @@ async def test_a_lost_release_stops_at_the_cap_and_hub_holds_are_dropped(monkeyp
     monkeypatch.setattr(mod, "HOLD_INTERVAL_S", 0.01)
     monkeypatch.setattr(mod, "HOLD_MAX_S", 0.05)
     a = mod.HarmonyAdapter()
-    a._bus = _CaptureBus()
+    a._bus = cast("Bus", _CaptureBus())
     await a._emit_button({"slot": 1, "button": "VolumeUp", "action": "press"})
     await a._emit_button({"slot": 1, "button": "VolumeUp", "action": "hold"})
     await asyncio.sleep(0.15)
-    n = len(a._bus.states)
+    n = len(fake(a._bus, _CaptureBus).states)
     await asyncio.sleep(0.05)
-    assert len(a._bus.states) == n, "no tick after the cap"
+    assert len(fake(a._bus, _CaptureBus).states) == n, "no tick after the cap"
     assert 2 <= n <= 9, "the hub's own hold frame added nothing to our cadence"
 
 
@@ -322,14 +342,14 @@ async def test_a_new_press_ends_the_previous_keys_repeat(monkeypatch):
     monkeypatch.setattr(mod, "HOLD_DELAY_S", 0.0)
     monkeypatch.setattr(mod, "HOLD_INTERVAL_S", 0.01)
     a = mod.HarmonyAdapter()
-    a._bus = _CaptureBus()
+    a._bus = cast("Bus", _CaptureBus())
     await a._emit_button({"slot": 1, "button": "VolumeUp", "action": "press"})
     await asyncio.sleep(0.03)
     await a._emit_button({"slot": 1, "button": "VolumeDown", "action": "press"})
     await a._emit_button({"slot": 1, "button": "VolumeDown", "action": "release"})
-    mark = len(a._bus.states)
+    mark = len(fake(a._bus, _CaptureBus).states)
     await asyncio.sleep(0.05)
-    assert len(a._bus.states) == mark, "neither key keeps ticking"
+    assert len(fake(a._bus, _CaptureBus).states) == mark, "neither key keeps ticking"
     a._stop_repeats()
 
 

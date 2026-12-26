@@ -4,9 +4,11 @@ address that isn't real.
 """
 
 import json
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from dida_core.need import need
 from dida_netmgr import manager
 from dida_netmgr.manager import CONTAINER, NetManager, _dhcp_hostname, _valid_vlan
 
@@ -54,14 +56,14 @@ def test_dhcp_hostname_cannot_inject_dhclient_directives():
 @pytest.mark.parametrize("attached", [True, False])
 async def test_parent_change_recreates_attached_and_detached_networks(monkeypatch, attached):
     m = NetManager(None)
-    network = {
+    network: dict[str, Any] | None = {
         "Driver": "macvlan",
         "Options": {"parent": "eth0.20"},
         "Containers": {"self": {"Name": CONTAINER}} if attached else {},
     }
     calls = []
 
-    async def docker(method, path, body=None):
+    async def docker(method: str, path: str, body: dict[str, Any] | None = None):
         nonlocal network
         calls.append((method, path, body))
         if method == "GET":
@@ -70,7 +72,7 @@ async def test_parent_change_recreates_attached_and_detached_networks(monkeypatc
             network = None
             return 204, ""
         if path == "/networks/create":
-            network = body | {"Containers": {}}
+            network = need(body, "the request body") | {"Containers": {}}
             return 201, "{}"
         return 200, ""
 
@@ -87,7 +89,7 @@ async def test_parent_change_recreates_attached_and_detached_networks(monkeypatc
     m._ensure_dhcp = AsyncMock()
     m._publish_status = AsyncMock()
     await m.reconcile()
-    assert network["Options"]["parent"] == "eth1.20"
+    assert need(network, "the network")["Options"]["parent"] == "eth1.20"
     mutations = [(method, path) for method, path, _ in calls if method != "GET"]
     assert mutations == ([("POST", "/networks/dida-vlan20/disconnect")] if attached else []) + [
         ("DELETE", "/networks/dida-vlan20"),

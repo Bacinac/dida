@@ -18,6 +18,7 @@ No DB/NATS needed — a fake pool/bus stands in. Asserts:
 import asyncio
 import contextlib
 import time
+from typing import TYPE_CHECKING, Any, cast, override
 
 import msgspec
 import pytest
@@ -29,6 +30,12 @@ from dida_automation.__main__ import (
     Rule,
 )
 from dida_core import Action, AutomationDef, Condition, StateUpdate, Trigger
+from dida_core.need import need
+from doubles import fake
+
+if TYPE_CHECKING:
+    from asyncpg import Pool
+    from dida_core.bus import Bus as RealBus
 
 
 class FakeBus:
@@ -72,7 +79,7 @@ def upd(eid, cap, val, *, age_s: float = 0.0, source_lag_s: float = 0.0):
 
 
 async def test_a1_fires_on_transition_not_on_rereport():
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     defn = AutomationDef(
         triggers=[Trigger(entity_id="mqtt:door", capability="contact", to=True)],
         actions=[Action(entity_id="mqtt:siren", capability="on_off", command="turn_on")],
@@ -82,15 +89,17 @@ async def test_a1_fires_on_transition_not_on_rereport():
 
     await eng.on_event(upd("mqtt:door", "contact", True))
     await asyncio.sleep(0.02)
-    assert len(eng._bus.commands) == 1, "should fire once on the false->true transition"
+    assert len(fake(eng._bus, FakeBus).commands) == 1, (
+        "should fire once on the false->true transition"
+    )
 
     await eng.on_event(upd("mqtt:door", "contact", True))  # unchanged re-report
     await asyncio.sleep(0.02)
-    assert len(eng._bus.commands) == 1, "must NOT re-fire on an unchanged re-report"
+    assert len(fake(eng._bus, FakeBus).commands) == 1, "must NOT re-fire on an unchanged re-report"
 
 
 async def test_a2_hold_not_restarted_by_rereport():
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     defn = AutomationDef(
         triggers=[Trigger(entity_id="mqtt:pir", capability="occupancy", to=False, for_seconds=300)],
         actions=[Action(entity_id="mqtt:light", capability="on_off", command="turn_off")],
@@ -117,10 +126,11 @@ async def test_hold_fire_not_cancelled_by_moveaway():
     # left half-actuated). The fire un-registers from `_pending` before running, so
     # the move-away's cancel finds nothing to cancel.
     class ConfirmPool(FakePool):
+        @override
         async def fetchval(self, *a, **k):
             return False  # re-confirm sees the value still held → proceed to fire
 
-    eng = AutomationEngine(FakeBus(), ConfirmPool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", ConfirmPool()))
     defn = AutomationDef(
         triggers=[
             Trigger(entity_id="mqtt:pir", capability="occupancy", to=False, for_seconds=0.05)
@@ -130,7 +140,7 @@ async def test_hold_fire_not_cancelled_by_moveaway():
     eng._rules = [Rule(3, "gate", defn)]
     eng._last = {("mqtt:pir", "occupancy"): True}
 
-    seen: dict = {}
+    seen: dict[str, Any] = {}
 
     async def slow_fire(rule, trig, update):
         seen["pending_at_fire"] = eng._pending.get((3, 0))  # must be None (un-registered)
@@ -161,6 +171,7 @@ async def test_reconstruct_holds_rearms_mid_countdown():
     )
 
     class HeldPool(FakePool):
+        @override
         async def fetchrow(self, *a, **k):
             return {
                 "value": False,
@@ -168,7 +179,7 @@ async def test_reconstruct_holds_rearms_mid_countdown():
                 "evaluated": False,
             }  # value == to(False), 100s already elapsed
 
-    eng = AutomationEngine(FakeBus(), HeldPool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", HeldPool()))
     eng._rules = [Rule(7, "lights-off", defn)]
     await eng.reconstruct_holds()
     task = eng._pending.get((7, 0))
@@ -178,6 +189,7 @@ async def test_reconstruct_holds_rearms_mid_countdown():
         await task
 
     class MovedAwayPool(FakePool):
+        @override
         async def fetchrow(self, *a, **k):
             return {
                 "value": True,
@@ -185,7 +197,7 @@ async def test_reconstruct_holds_rearms_mid_countdown():
                 "evaluated": False,
             }  # value != to → no longer qualifies
 
-    eng2 = AutomationEngine(FakeBus(), MovedAwayPool())
+    eng2 = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", MovedAwayPool()))
     eng2._rules = [Rule(8, "lights-off", defn)]
     await eng2.reconstruct_holds()
     assert eng2._pending.get((8, 0)) is None, "not re-armed once the value no longer qualifies"
@@ -201,14 +213,16 @@ async def test_a_boot_fires_an_expired_hold_only_if_no_run_evaluated_it(evaluate
     )
 
     class ExpiredPool(FakePool):
+        @override
         async def fetchrow(self, *a, **k):
             return {"value": False, "age": 400.0, "evaluated": evaluated}
 
+        @override
         async def fetchval(self, *a, **k):
             return False
 
     bus = FakeBus()
-    eng = AutomationEngine(bus, ExpiredPool())
+    eng = AutomationEngine(cast("RealBus", bus), cast("Pool", ExpiredPool()))
     eng._rules = [Rule(9, "lights-off", defn)]
     await eng.reconstruct_holds()
     await asyncio.sleep(0.05)
@@ -216,7 +230,7 @@ async def test_a_boot_fires_an_expired_hold_only_if_no_run_evaluated_it(evaluate
 
 
 async def test_to_none_fires_only_on_change():
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     defn = AutomationDef(
         triggers=[Trigger(entity_id="mqtt:btn", capability="number")],
         actions=[Action(entity_id="mqtt:x", capability="on_off", command="turn_on")],
@@ -226,16 +240,16 @@ async def test_to_none_fires_only_on_change():
 
     await eng.on_event(upd("mqtt:btn", "number", 5.0))  # unchanged
     await asyncio.sleep(0.02)
-    assert len(eng._bus.commands) == 0
+    assert len(fake(eng._bus, FakeBus).commands) == 0
 
     await eng.on_event(upd("mqtt:btn", "number", 6.0))  # changed
     await asyncio.sleep(0.02)
-    assert len(eng._bus.commands) == 1
+    assert len(fake(eng._bus, FakeBus).commands) == 1
 
 
 async def test_stale_events_update_cache_but_never_act():
     stale_age = (STALE_EVENT_NS / 1e9) + 10
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     fire_defn = AutomationDef(
         triggers=[Trigger(entity_id="mqtt:door", capability="contact", to=True)],
         actions=[Action(entity_id="mqtt:siren", capability="on_off", command="turn_on")],
@@ -250,7 +264,9 @@ async def test_stale_events_update_cache_but_never_act():
     # stale transition into `to` — cache updates, NO fire
     await eng.on_event(upd("mqtt:door", "contact", True, age_s=stale_age))
     await asyncio.sleep(0.02)
-    assert len(eng._bus.commands) == 0, "stale replayed event must NOT fire an action"
+    assert len(fake(eng._bus, FakeBus).commands) == 0, (
+        "stale replayed event must NOT fire an action"
+    )
     assert eng._last[("mqtt:door", "contact")] is True, "stale event must still update the cache"
 
     # stale qualifying event — NO hold armed
@@ -276,7 +292,7 @@ async def test_stale_events_update_cache_but_never_act():
 async def test_a_source_clock_running_behind_does_not_make_triggers_stale():
     """A peer installation or a device whose clock lags reported every event as old,
     and every rule it triggered was skipped without a word."""
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     eng._rules = [
         Rule(
             1,
@@ -290,7 +306,7 @@ async def test_a_source_clock_running_behind_does_not_make_triggers_stale():
     eng._last = {("peer:door", "contact"): False}
     await eng.on_event(upd("peer:door", "contact", True, source_lag_s=600))
     await asyncio.sleep(0.02)
-    assert len(eng._bus.commands) == 1
+    assert len(fake(eng._bus, FakeBus).commands) == 1
 
 
 async def test_skipped_stale_triggers_are_recorded_once_per_burst(monkeypatch):
@@ -302,7 +318,7 @@ async def test_skipped_stale_triggers_are_recorded_once_per_burst(monkeypatch):
 
     monkeypatch.setattr("dida_automation.__main__.emit_journal", _emit)
     runs = []
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
 
     async def _record(rule, outcome, detail=""):
         runs.append((rule.id, outcome, detail))
@@ -328,7 +344,7 @@ async def test_skipped_stale_triggers_are_recorded_once_per_burst(monkeypatch):
         msgspec.structs.replace(upd("mqtt:pir", "occupancy", True), received_ns=None)
     )
     await asyncio.sleep(0.05)
-    assert len(eng._bus.commands) == 0
+    assert len(fake(eng._bus, FakeBus).commands) == 0
     assert runs == [(1, "stale", "3")], "one run-log row per burst, with the count"
     assert [k for k, _ in journal] == ["automation_stale"]
     assert journal[0][1]["data"]["count"] == 3
@@ -348,10 +364,11 @@ async def test_helper_transition_fires_consumer():
     holder = {}
 
     class RoundTripBus(FakeBus):
+        @override
         async def publish_state(self, upd):
             await holder["eng"].on_event(msgspec.structs.replace(upd, received_ns=time.time_ns()))
 
-    eng = AutomationEngine(RoundTripBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", RoundTripBus()), cast("Pool", FakePool()))
     holder["eng"] = eng
 
     # helper:zone → "Zone 1" once the sun dips below -0.5°, else "Off" (typed, no code).
@@ -394,20 +411,24 @@ async def test_helper_transition_fires_consumer():
     assert eng._last[("helper:zone", "text")] == "Zone 1", (
         "helper value advanced via the round-trip"
     )
-    assert len(eng._bus.commands) == 1, "consumer must fire on the helper's Off->Zone 1 transition"
-    assert eng._bus.commands[0].entity_id == "esphome:valve"
+    assert len(fake(eng._bus, FakeBus).commands) == 1, (
+        "consumer must fire on the helper's Off->Zone 1 transition"
+    )
+    assert fake(eng._bus, FakeBus).commands[0].entity_id == "esphome:valve"
 
     # A further sun tick that keeps the helper at "Zone 1" must NOT re-publish or re-fire.
     await eng.on_event(upd("astro:sun", "sun_elevation", -1.2))
     await asyncio.sleep(0.05)
-    assert len(eng._bus.commands) == 1, "unchanged helper value must not re-fire the consumer"
+    assert len(fake(eng._bus, FakeBus).commands) == 1, (
+        "unchanged helper value must not re-fire the consumer"
+    )
 
 
 async def test_runaway_firing_guard_auto_disables():
     # A rule that fires SUCCESSFULLY over and over (a feedback loop) never trips the
     # error breaker — the firing-rate guard must stop it. Drive _fire directly so
     # each completes before the next (no mode=single overlap masking the rate).
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     defn = AutomationDef(
         triggers=[Trigger(entity_id="mqtt:x", capability="number")],
         actions=[Action(entity_id="mqtt:y", capability="on_off", command="turn_on")],
@@ -419,12 +440,14 @@ async def test_runaway_firing_guard_auto_disables():
         await eng._fire(rule, None, upd("mqtt:x", "number", float(i)))
 
     assert rule.disabled is True, "runaway rule must auto-disable"
-    assert len(eng._bus.commands) == FIRE_RATE_LIMIT, (
-        f"must fire exactly {FIRE_RATE_LIMIT}× then stop, got {len(eng._bus.commands)}"
+    assert len(fake(eng._bus, FakeBus).commands) == FIRE_RATE_LIMIT, (
+        f"must fire exactly {FIRE_RATE_LIMIT}× then stop, got {len(fake(eng._bus, FakeBus).commands)}"
     )
     # once disabled, further fires are a no-op (halted until reload drops it)
     await eng._fire(rule, None, upd("mqtt:x", "number", 999.0))
-    assert len(eng._bus.commands) == FIRE_RATE_LIMIT, "a disabled rule must not fire again"
+    assert len(fake(eng._bus, FakeBus).commands) == FIRE_RATE_LIMIT, (
+        "a disabled rule must not fire again"
+    )
 
 
 async def test_cooldown_silences_the_second_crossing_of_one_visit():
@@ -432,7 +455,7 @@ async def test_cooldown_silences_the_second_crossing_of_one_visit():
     crosses it on the way in and again on the way out, and the gate camera's own
     contract forbids the consumer from doctoring that state. The cooldown is where
     "don't tell me twice" belongs — the mirror stays exact, only firing is spaced."""
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     defn = AutomationDef(
         triggers=[Trigger(entity_id="baba:gate:zone", capability="occupancy", to=True)],
         actions=[Action(entity_id="mqtt:siren", capability="on_off", command="turn_on")],
@@ -444,25 +467,29 @@ async def test_cooldown_silences_the_second_crossing_of_one_visit():
 
     await eng.on_event(upd("baba:gate:zone", "occupancy", True))
     await asyncio.sleep(0.02)
-    assert len(eng._bus.commands) == 1, "the arrival still fires"
+    assert len(fake(eng._bus, FakeBus).commands) == 1, "the arrival still fires"
 
     # Out of the zone and back in — a GENUINE transition, not a re-report.
     await eng.on_event(upd("baba:gate:zone", "occupancy", False))
     await eng.on_event(upd("baba:gate:zone", "occupancy", True))
     await asyncio.sleep(0.02)
-    assert len(eng._bus.commands) == 1, "the way back out of the same visit stays silent"
+    assert len(fake(eng._bus, FakeBus).commands) == 1, (
+        "the way back out of the same visit stays silent"
+    )
     assert len(rule.fires) == 1, "a suppressed match must not feed the runaway guard"
 
     # A cooldown is not a mute button: the next visit, past it, rings again.
-    rule.last_fire -= 301
+    rule.last_fire = need(rule.last_fire, "the last fire") - 301
     await eng.on_event(upd("baba:gate:zone", "occupancy", False))
     await eng.on_event(upd("baba:gate:zone", "occupancy", True))
     await asyncio.sleep(0.02)
-    assert len(eng._bus.commands) == 2, "a later visit fires once the cooldown lapsed"
+    assert len(fake(eng._bus, FakeBus).commands) == 2, (
+        "a later visit fires once the cooldown lapsed"
+    )
 
 
 async def test_no_cooldown_leaves_every_transition_firing():
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     defn = AutomationDef(
         triggers=[Trigger(entity_id="mqtt:pir", capability="occupancy", to=True)],
         actions=[Action(entity_id="mqtt:siren", capability="on_off", command="turn_on")],
@@ -473,7 +500,7 @@ async def test_no_cooldown_leaves_every_transition_firing():
         await eng.on_event(upd("mqtt:pir", "occupancy", True))
         await eng.on_event(upd("mqtt:pir", "occupancy", False))
     await asyncio.sleep(0.02)
-    assert len(eng._bus.commands) == 3, "absent a cooldown, nothing is suppressed"
+    assert len(fake(eng._bus, FakeBus).commands) == 3, "absent a cooldown, nothing is suppressed"
 
 
 # --- an unreachable device is unknown, not its last value ----------------------
@@ -487,15 +514,17 @@ class RowsPool(FakePool):
         self.rows = list(rows)
         self.held = held
 
+    @override
     async def fetch(self, sql, *a, **k):
         if "reachable" in sql:
             return [{"entity_id": e} for e in self.unreachable]
         return self.rows
 
+    @override
     async def fetchval(self, *a, **k):
         return self.held
 
-    unreachable: tuple = ()
+    unreachable: tuple[Any, ...] = ()
 
 
 def _music_off():
@@ -513,13 +542,13 @@ async def _kitchen_empties(unreachable):
         rows=[{"entity_id": "homekit:living", "capability": "occupancy", "value": False}]
     )
     pool.unreachable = unreachable
-    eng = AutomationEngine(FakeBus(), pool)
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", pool))
     await eng.refresh_reachability()
     eng._rules = [Rule(9, "music-off", _music_off())]
     eng._last = {("esphome:kitchen", "occupancy"): True, ("homekit:living", "occupancy"): False}
     await eng.on_event(upd("esphome:kitchen", "occupancy", False))
     await asyncio.sleep(0.02)
-    return eng._bus.commands
+    return fake(eng._bus, FakeBus).commands
 
 
 async def test_a_condition_on_an_unreachable_device_does_not_pass_on_its_last_value():
@@ -533,7 +562,7 @@ async def test_the_same_condition_passes_while_the_device_is_reachable():
 async def test_a_script_snapshot_leaves_the_unreachable_device_out():
     pool = RowsPool()
     pool.unreachable = ("homekit:living",)
-    eng = AutomationEngine(FakeBus(), pool)
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", pool))
     eng._last = {("homekit:living", "occupancy"): False, ("esphome:kitchen", "occupancy"): True}
     await eng.refresh_reachability()
     assert eng._snapshot() == {("esphome:kitchen", "occupancy"): True}
@@ -541,7 +570,7 @@ async def test_a_script_snapshot_leaves_the_unreachable_device_out():
 
 async def _hold_on(unreachable_after_arming):
     pool = RowsPool(held=False)
-    eng = AutomationEngine(FakeBus(), pool)
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", pool))
     defn = AutomationDef(
         triggers=[
             Trigger(entity_id="homekit:living", capability="occupancy", to=False, for_seconds=0.05)
@@ -554,7 +583,7 @@ async def _hold_on(unreachable_after_arming):
     pool.unreachable = unreachable_after_arming
     await eng.refresh_reachability()
     await asyncio.sleep(0.15)
-    return eng._bus.commands
+    return fake(eng._bus, FakeBus).commands
 
 
 async def test_a_hold_does_not_fire_on_a_device_that_went_unreachable_during_it():
@@ -569,11 +598,12 @@ async def test_a_helper_reading_a_device_is_recomputed_when_the_device_drops_off
     published = []
 
     class Bus(FakeBus):
-        async def publish_state(self, u):
-            published.append(u.value)
+        @override
+        async def publish_state(self, upd):
+            published.append(upd.value)
 
     pool = RowsPool()
-    eng = AutomationEngine(Bus(), pool)
+    eng = AutomationEngine(cast("RealBus", Bus()), cast("Pool", pool))
     eng._helpers = {
         "helper:room": Helper(
             "helper:room",
@@ -617,7 +647,7 @@ async def test_fires_landing_mid_run_are_dropped_or_run_after(run_mode, branches
     """Three sensors flip together while the first run is still going. A single rule
     drops the rest; a queued one runs the latest of each branch once the run ends, so
     repeats collapse and a different branch is never lost."""
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     defn = AutomationDef(
         triggers=[
             Trigger(entity_id=f"mqtt:pir{i}", capability="occupancy", to=True, id=b)
@@ -633,7 +663,7 @@ async def test_fires_landing_mid_run_are_dropped_or_run_after(run_mode, branches
     for i in range(3):
         await eng.on_event(upd(f"mqtt:pir{i}", "occupancy", True))
     await asyncio.sleep(0.4)
-    assert len(eng._bus.commands) == runs
+    assert len(fake(eng._bus, FakeBus).commands) == runs
     assert not eng._firing and not eng._queued
 
 
@@ -655,35 +685,37 @@ def _activity_rule(rid: int, **trig) -> Rule:
     ],
 )
 async def test_from_fires_on_the_step_out_of_the_value(steps, fires):
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     eng._rules = [_activity_rule(20, from_="4")]
     for v in steps:
         await eng.on_event(upd("harmony:hub", "source", v))
         await asyncio.sleep(0.01)
-    assert len(eng._bus.commands) == fires
+    assert len(fake(eng._bus, FakeBus).commands) == fires
 
 
 async def test_the_first_report_is_no_step_out_of_anything():
     """A boot with an empty cache sees the activity once, with nothing before it."""
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     eng._rules = [_activity_rule(21, from_="4")]
     await eng.on_event(upd("harmony:hub", "source", "-1"))
     await asyncio.sleep(0.01)
-    assert eng._bus.commands == []
+    assert fake(eng._bus, FakeBus).commands == []
 
 
 async def test_from_and_to_fire_on_that_one_step_only():
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     eng._rules = [_activity_rule(22, from_="4", to="-1")]
     eng._last = {("harmony:hub", "source"): "4"}
     for v in ("1", "-1", "4", "-1"):
         await eng.on_event(upd("harmony:hub", "source", v))
         await asyncio.sleep(0.01)
-    assert len(eng._bus.commands) == 1, "4->1 and 1->-1 are other steps; only 4->-1 fires"
+    assert len(fake(eng._bus, FakeBus).commands) == 1, (
+        "4->1 and 1->-1 are other steps; only 4->-1 fires"
+    )
 
 
 async def test_a_from_hold_measures_time_away_and_ignores_later_steps():
-    eng = AutomationEngine(FakeBus(), FakePool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", FakePool()))
     eng._rules = [_activity_rule(23, from_="4", for_seconds=300)]
     eng._last = {("harmony:hub", "source"): "4"}
     await eng.on_event(upd("harmony:hub", "source", "1"))
@@ -701,12 +733,13 @@ async def test_a_from_hold_measures_time_away_and_ignores_later_steps():
 
 async def test_a_from_hold_does_not_fire_when_the_value_came_back():
     class BackPool(FakePool):
+        @override
         async def fetchval(self, *a, **k):
             return "4"  # the re-confirm finds the activity back where it started
 
-    eng = AutomationEngine(FakeBus(), BackPool())
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", BackPool()))
     eng._rules = [_activity_rule(24, from_="4", for_seconds=0.02)]
     eng._last = {("harmony:hub", "source"): "4"}
     await eng.on_event(upd("harmony:hub", "source", "1"))
     await asyncio.sleep(0.08)
-    assert eng._bus.commands == []
+    assert fake(eng._bus, FakeBus).commands == []

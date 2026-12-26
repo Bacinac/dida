@@ -8,6 +8,7 @@ import logging
 import os
 import signal
 import time
+from typing import Any, cast
 
 import asyncpg
 import msgspec
@@ -274,7 +275,7 @@ class OutboxRelay:
                 await asyncio.wait_for(self._wake.wait(), timeout=_OUTBOX_POLL)
 
     async def backlog(self) -> int:
-        return await self._pool.fetchval("SELECT count(*) FROM state_outbox") or 0
+        return int(await self._pool.fetchval("SELECT count(*) FROM state_outbox") or 0)
 
 
 class Engine:
@@ -288,13 +289,13 @@ class Engine:
         self._stale = 0
         self._removed: set[str] = set()  # user-removed device/entity keys (drop their updates)
         # Journal throttle: (kind, key) -> [next_allowed_monotonic, suppressed_count].
-        self._journal_gate: dict[tuple[str, str], list] = {}
+        self._journal_gate: dict[tuple[str, str], list[Any]] = {}
         # Adapter liveness: last heartbeat per namespace, and the verdict last written.
         self._beats: dict[str, float] = {}
         self._alive: dict[str, bool] = {}
         self._started = time.monotonic()
         # entity_id -> args of the house_state last written to command_history.
-        self._house_state_recorded: dict[str, dict] = {}
+        self._house_state_recorded: dict[str, dict[str, Any]] = {}
 
     async def load_removed(self) -> None:
         rows = await self._pool.fetch("SELECT key FROM removed_devices")
@@ -949,7 +950,7 @@ async def _open_relay(bus: Bus, pool: asyncpg.Pool) -> tuple[OutboxRelay, asyncp
     # drops, the relay's own poll keeps draining, so this is latency insurance, not
     # the correctness mechanism.
     relay = OutboxRelay(bus, pool)
-    listener = await pool.acquire()
+    listener = cast("asyncpg.Connection", await pool.acquire())
     await listener.add_listener(OUTBOX_CHANNEL, relay._notify)
     queued = await relay.backlog()
     if queued:

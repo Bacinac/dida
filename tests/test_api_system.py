@@ -18,6 +18,7 @@ app.state directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
 
 import json
+from typing import Any
 
 import dida_api.app as appmod
 from dida_core import ADAPTER_CONFIG, apply_migrations, jsonb_init, pg_pool
@@ -47,7 +48,7 @@ class _StubNc:
     raises, so each adapter reads back 'offline' (a silent/unreachable engine is
     the same path with engine=None)."""
 
-    def __init__(self, engine: dict | None):
+    def __init__(self, engine: dict[str, Any] | None):
         self.engine = engine
 
     async def request(self, subject, payload, timeout=None):
@@ -57,7 +58,7 @@ class _StubNc:
 
 
 class StubBus:
-    def __init__(self, engine: dict | None = None):
+    def __init__(self, engine: dict[str, Any] | None = None):
         self.nc = _StubNc(engine)
 
     async def publish_command(self, *a, **k):

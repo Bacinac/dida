@@ -7,6 +7,8 @@ name goes back into given and family. Every one of those, got wrong, changes a
 real person's card in a real address book.
 """
 
+from typing import Any
+
 from dida_api.upkeep import (
     ApplyItem,
     _duplicate_findings,
@@ -22,7 +24,7 @@ LABELS = {"Work": "contactGroups/work", "Private": "contactGroups/private"}
 
 def person(name, *, rid=None, mail=None, phone=None, born=False, org=None, labels=()):
     given, _, family = name.rpartition(" ")
-    p = {
+    p: dict[str, Any] = {
         "resourceName": rid or f"people/{name.replace(' ', '')}",
         "names": [{"displayName": name, "givenName": given or name, "familyName": family}],
         "metadata": {"sources": [{"etag": "%eTag"}]},

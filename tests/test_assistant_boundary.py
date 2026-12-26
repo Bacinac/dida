@@ -24,11 +24,16 @@ Two boundaries, deliberately different:
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from dida_api import assistant as mod
 from dida_api import commands, permissions
 from dida_api.auth import AuthUser
+
+if TYPE_CHECKING:
+    from asyncpg import Pool
+    from dida_core.bus import Bus
 
 ADMIN = AuthUser(id=1, username="marko", role="admin")
 GUEST = AuthUser(id=2, username="gost", role="user")
@@ -98,7 +103,7 @@ class _CH:
 
 class _Bus:
     def __init__(self) -> None:
-        self.commands: list = []
+        self.commands: list[Any] = []
 
     async def publish_command(self, cmd):
         self.commands.append(cmd)
@@ -106,7 +111,12 @@ class _Bus:
 
 def _ctx(user, *, pool=None, ch=None, bus=None):
     return mod.AssistantCtx(
-        chat=None, author=None, pool=pool or _Pool(), bus=bus or _Bus(), ch=ch, user=user
+        chat=None,
+        author=None,
+        pool=cast("Pool", pool or _Pool()),
+        bus=cast("Bus", bus or _Bus()),
+        ch=ch,
+        user=user,
     )
 
 
@@ -197,7 +207,12 @@ async def test_an_internal_caller_with_no_user_is_not_restricted():
     it stays a decision rather than becoming a hole."""
     assert (
         mod.AssistantCtx(
-            chat=None, author=None, pool=_Pool(), bus=_Bus(), ch=None, user=None
+            chat=None,
+            author=None,
+            pool=cast("Pool", _Pool()),
+            bus=cast("Bus", _Bus()),
+            ch=None,
+            user=None,
         )._restricted
         is False
     )
@@ -484,6 +499,7 @@ async def test_a_tool_that_raises_returns_an_error_the_loop_can_read():
     half-written sentence stop."""
 
     class _Boom(_Pool):
+        @override
         async def fetch(self, sql, *a):
             raise RuntimeError("postgres is gone")
 

@@ -38,7 +38,7 @@ def _q(s: object) -> str:
     return "'" + str(s).replace("\\", "\\\\").replace("'", "''") + "'"
 
 
-def _ttl_expr(tscol, field, classes, caps, overrides, fallback_days) -> str:
+def _ttl_expr(tscol, field, classes, caps, overrides, fallback_days: int) -> str:
     """Build a ClickHouse TTL expression: tscol + toIntervalDay(multiIf(...)).
 
     Order = per-entity overrides first, then per-class capability groups, then the

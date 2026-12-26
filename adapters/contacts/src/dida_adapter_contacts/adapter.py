@@ -5,12 +5,15 @@ import json
 import logging
 import time
 from datetime import date, datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
 from dida_core import AdapterConfig, Bus, Command, EntityInfo, FailureGate, StateUpdate
-from dida_core.broker import BrokerError
+from dida_core.broker import Broker, BrokerError
 from dida_core.dav import Dav, DavError
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from dida_core.people import digest, from_vcard
 
 from dida_adapter_contacts.google import read_book
@@ -46,6 +49,10 @@ class ContactsAdapter:
     being announced from what was already read, and the badge says to reconnect.
     Implements `dida_core.Adapter`.
     """
+
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
 
     name = NAMESPACE
 
@@ -104,18 +111,18 @@ class ContactsAdapter:
         wait until tomorrow's 04:00 to notice a birth date added yesterday."""
         if self._syncing:
             return False
-        return self._synced_on != now.date().isoformat() and now.hour >= self._cfg.int(
-            "sync_hour", 4
-        )
+        return self._synced_on != now.date().isoformat() and now.hour >= need(
+            self._cfg, "the config"
+        ).int("sync_hour", 4)
 
     def _ponistra(self) -> bool:
-        return self._cfg.get("source", "google") == "ponistra"
+        return need(self._cfg, "the config").get("source", "google") == "ponistra"
 
     def _ponistra_sign_in(self) -> tuple[str, str, str]:
         return (
-            self._cfg.get("ponistra_url"),
-            self._cfg.get("ponistra_email"),
-            self._cfg.get("ponistra_password"),
+            need(self._cfg, "the config").get("ponistra_url"),
+            need(self._cfg, "the config").get("ponistra_email"),
+            need(self._cfg, "the config").get("ponistra_password"),
         )
 
     async def _connected(self) -> bool:
@@ -170,7 +177,9 @@ class ContactsAdapter:
         self._syncing = True
         try:
             book = await read_book(
-                self._cfg.get("client_id"), self._cfg.get("client_secret"), token
+                need(self._cfg, "the config").get("client_id"),
+                need(self._cfg, "the config").get("client_secret"),
+                token,
             )
             await self._store(now, book, "google", forced)
         except httpx.HTTPError as exc:
@@ -178,7 +187,7 @@ class ContactsAdapter:
         finally:
             self._syncing = False
 
-    async def _read_ponistra(self) -> list[dict]:
+    async def _read_ponistra(self) -> list[dict[str, Any]]:
         """The user's own address book: the first one in their CardDAV home (the
         others are shared mailboxes' books, not the household's)."""
         async with Dav(*self._ponistra_sign_in()) as dav:
@@ -187,7 +196,9 @@ class ContactsAdapter:
                 raise DavError("the sign-in reaches no address book")
             return from_vcard(await dav.cards(books[0]))
 
-    async def _store(self, now: datetime, book: list[dict], source: str, forced: bool) -> None:
+    async def _store(
+        self, now: datetime, book: list[dict[str, Any]], source: str, forced: bool
+    ) -> None:
         # Prune: the read is complete (it pages to the end or raises), so a contact
         # missing from it is a contact deleted in the book. Ponistra replaces Google:
         # what Google left behind and Ponistra did not take over goes with it.
@@ -229,7 +240,7 @@ class ContactsAdapter:
     # ── what the house needs today ────────────────────────────────────────────
 
     async def _publish_birthdays(self, now: datetime) -> int:
-        within = max(self._cfg.int("announce_days", 1), 0)
+        within = max(need(self._cfg, "the config").int("announce_days", 1), 0)
         rows = (await self.broker.call("people"))["announced"]
         value = digest(
             [(r["name"], date.fromisoformat(r["born_on"])) for r in rows], now.date(), within

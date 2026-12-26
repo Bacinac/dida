@@ -12,6 +12,7 @@ This is the ONE place Tuya value quirks live. The engine stays protocol-blind.
 from __future__ import annotations
 
 import colorsys
+from typing import Any
 
 from dida_core import CAPABILITIES, CapabilityKind
 
@@ -96,7 +97,7 @@ def decode(
             return None
         if type(scale) is not int or not 0 <= scale <= 12:
             raise ValueError("numeric DP scale must be an integer between 0 and 12")
-        value /= 10**scale
+        value /= float(10**scale)
         normalized = (unit or "").strip().lower().replace("℃", "°c").replace("℉", "°f")
         if capability == "temperature" and normalized in ("f", "°f"):
             return (value - 32) * 5 / 9
@@ -118,7 +119,7 @@ def decode(
     return None
 
 
-def encode(capability: str, command: str, args: dict) -> Value:
+def encode(capability: str, command: str, args: dict[str, Any]) -> Value:
     """Canonical command -> Tuya DPS value to write (on_off is pre-resolved to
     turn_on/turn_off by the adapter, which holds last state for toggle)."""
     if capability == CapabilityKind.ON_OFF.value:

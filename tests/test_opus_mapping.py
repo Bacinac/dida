@@ -12,6 +12,7 @@ from dida_adapter_opus.mapping import (
     read_dac,
     read_now,
 )
+from dida_core.need import need
 
 
 def test_a_television_that_is_not_listening_is_idle_with_nothing_on_it():
@@ -130,7 +131,7 @@ def test_a_ticket_without_an_id_is_refused_rather_than_guessed():
 
 def test_a_queue_row_with_only_an_address_is_a_station():
     queue = [{"uri": "https://stream.yammat.fm/radio/8000/yammat.mp3", "title": "Yammat FM"}]
-    order = order_from_queue({"queue": json.dumps(queue), "start": 9})
+    order = need(order_from_queue({"queue": json.dumps(queue), "start": 9}), "the order")
     assert order["tracks"][0]["url"].startswith("https://stream.yammat.fm")
     assert order["tracks"][0]["id"] < 0
     assert order["start"] == 0
@@ -165,9 +166,14 @@ def test_a_station_played_as_media_carries_its_address_and_face():
 
 def test_a_cover_the_player_handed_out_goes_back_as_the_path_it_vets():
     given = {"uri": "https://s/x.mp3", "art": "http://192.0.2.14:8098/api/pictures/11097?w=512"}
-    assert order_from_media(given)["tracks"][0]["cover_url"] == "/api/pictures/11097"
     assert (
-        order_from_media({**given, "art": "https://elsewhere/logo.png"})["tracks"][0]["cover_url"]
+        need(order_from_media(given), "the order")["tracks"][0]["cover_url"]
+        == "/api/pictures/11097"
+    )
+    assert (
+        need(order_from_media({**given, "art": "https://elsewhere/logo.png"}), "the order")[
+            "tracks"
+        ][0]["cover_url"]
         is None
     )
 

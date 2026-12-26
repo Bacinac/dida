@@ -20,6 +20,8 @@ import time
 
 import asyncpg
 from dida_core import CapabilityError, Command, StateUpdate, prepare_command
+from dida_core.automations import Snapshot
+from dida_core.need import group
 
 log = logging.getLogger("dida.automation.house")
 
@@ -46,7 +48,7 @@ class HouseButtons:
         if update.capability != "button" or not isinstance(update.value, str):
             return None
         remote, press = _REMOTE.match(update.entity_id), _PRESS.match(update.value)
-        return (int(remote.group(1)), press.group(1)) if remote and press else None
+        return (int(remote.group(1)), group(press, 1)) if remote and press else None
 
     async def on_press(self, slot: int, key: str, fresh: bool) -> None:
         target = self._items.get((slot, key))
@@ -71,7 +73,7 @@ class HouseButtons:
         await self._bus.publish_command(cmd)
         log.info("Home item %s on remote %d: %s %s", key, slot, command, entity_id)
 
-    def states(self, snapshot: dict[tuple[str, str], object]) -> dict[int, dict[str, str]]:
+    def states(self, snapshot: Snapshot) -> dict[int, dict[str, str]]:
         """slot -> {key: on|off|unknown}, by the on_off of each item's entity."""
         out: dict[int, dict[str, str]] = {}
         for (slot, key), (entity_id, _command) in self._items.items():
@@ -81,7 +83,7 @@ class HouseButtons:
             )
         return out
 
-    async def report(self, snapshot: dict[tuple[str, str], object]) -> None:
+    async def report(self, snapshot: Snapshot) -> None:
         """Hand each remote its items' states when they changed or REPORT_EVERY_NS went by."""
         now = time.time_ns()
         for slot, states in self.states(snapshot).items():

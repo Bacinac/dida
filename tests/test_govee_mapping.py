@@ -19,6 +19,7 @@ from dida_adapter_govee.discovery import (
     encode,
     expand_config,
 )
+from dida_core.need import need
 
 # --- discovery payload shape --------------------------------------------------
 
@@ -164,21 +165,27 @@ def test_brightness_is_rescaled_on_the_way_OUT_too():
         },
     )
     assert entity is not None and "brightness" in entity.commands
-    topic, payload = encode(entity.commands["brightness"], "set_brightness", {"value": 50})
+    topic, payload = need(
+        encode(entity.commands["brightness"], "set_brightness", {"value": 50}),
+        "the encoded command",
+    )
     assert topic == "govee/l1/bri/set"
     assert payload == "128", f"50% of scale 255 should be 128, got {payload}"
 
 
 def test_an_unexpressible_command_returns_None_rather_than_a_wrong_topic():
-    entity = _entity_from(
-        "switch",
-        {
-            "~": "govee/sw2",
-            "stat_t": "~/state",
-            "cmd_t": "~/set",
-            "name": "Plug",
-            "dev": {"ids": ["sw2"], "name": "Plug"},
-        },
+    entity = need(
+        _entity_from(
+            "switch",
+            {
+                "~": "govee/sw2",
+                "stat_t": "~/state",
+                "cmd_t": "~/set",
+                "name": "Plug",
+                "dev": {"ids": ["sw2"], "name": "Plug"},
+            },
+        ),
+        "the entity",
     )
     assert encode(entity.commands["on_off"], "set_brightness", {"value": 10}) is None
 

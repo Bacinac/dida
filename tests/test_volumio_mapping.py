@@ -15,6 +15,7 @@ mute 0-is-not-None, relative vs absolute albumart, duration fallback).
 """
 
 import time
+from typing import TYPE_CHECKING, Any, cast
 
 from dida_adapter_volumio.adapter import _STALL_AFTER, Player, VolumioAdapter
 from dida_adapter_volumio.mapping import (
@@ -27,6 +28,11 @@ from dida_adapter_volumio.mapping import (
     source_of,
     station_url,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from dida_core.adapter_config import AdapterConfig
 
 
 # --- entity_id -----------------------------------------------------------------
@@ -240,22 +246,23 @@ class _Cfg:
         return default
 
 
-def _wired(mpd_replies):
+def _wired(mpd_replies: Sequence[dict[str, str] | Exception]):
     """(adapter, player, calls) with _mpd_status fed from a list and every
     side-effecting surface recorded instead of executed."""
     a = VolumioAdapter()
-    a._cfg = _Cfg()
+    a._cfg = cast("AdapterConfig", _Cfg())
     p = Player("volumio:ifi", "iFi", "192.0.2.41")
     p.radio = {"url": "http://radio.example/live", "station": "Test FM"}
-    calls = {"recast": 0, "cast": 0, "set": [], "icy": 0}
+    calls: dict[str, Any] = {"recast": 0, "cast": 0, "set": [], "icy": 0}
+    replies = list(mpd_replies)
 
-    async def mpd_status(_p):
-        reply = mpd_replies.pop(0)
+    async def mpd_status(*_a: object, **_k: object) -> dict[str, str]:
+        reply = replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
         return reply
 
-    async def recast(_p):
+    async def recast(*_a: object, **_k: object) -> None:
         calls["recast"] += 1
 
     a._mpd_status = mpd_status
@@ -355,15 +362,18 @@ async def test_play_media_guard_requires_proven_decode():
         a._get = _returning({"status": "play", "uri": url})
         a._radio_cast = _returning((None, "AAC 320kbps", url))
 
-        async def cast_one(_p, _t, radio=False):
+        async def cast_one(*_a: object, **_k: object) -> None:
             calls["cast"] += 1
 
-        async def set_(_p, cap, value):
-            calls["set"].append((cap, value))
+        async def set_(p: Player, capability: str, value: float | str) -> None:
+            calls["set"].append((capability, value))
+
+        def start_icy(*_a: object, **_k: object) -> None:
+            calls["icy"] += 1
 
         a._cast_one = cast_one
         a._set = set_
-        a._start_icy = lambda _p, _r: calls.__setitem__("icy", calls["icy"] + 1)
+        a._start_icy = start_icy
         p.live_elapsed = 100.0
         p.live_at = time.monotonic() - (1.0 if fresh else 30.0)
         await a._play_media(p, {"uri": url, "title": "Test FM"})
@@ -393,11 +403,14 @@ async def test_sudo_batch_keeps_the_password_out_of_argv():
     import subprocess
 
     adapter = VolumioAdapter.__new__(VolumioAdapter)
-    adapter._cfg = type(
-        "C", (), {"get": staticmethod(lambda k, d=None: "s3cret" if k == "ssh_password" else d)}
-    )()
+    adapter._cfg = cast(
+        "AdapterConfig",
+        type(
+            "C", (), {"get": staticmethod(lambda k, d=None: "s3cret" if k == "ssh_password" else d)}
+        )(),
+    )
 
-    seen: dict = {}
+    seen: dict[str, Any] = {}
 
     async def fake_ssh_run(cmd, *, stdin=None):
         seen["cmd"], seen["stdin"] = cmd, stdin

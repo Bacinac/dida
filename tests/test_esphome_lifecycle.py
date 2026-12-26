@@ -26,9 +26,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_adapter_esphome.adapter import EsphomeAdapter
+from dida_core.need import need
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_adapter_esphome.adapter import DeviceConn
+    from dida_adapter_esphome.mapping import EntityMap
+    from dida_core.adapter_config import AdapterConfig
+    from dida_core.bus import Bus
+    from dida_core.health import StatusReporter
 
 
 class _Status:
@@ -55,7 +65,7 @@ class _Status:
 
 def _adapter():
     a = EsphomeAdapter()
-    a.status = _Status()
+    a.status = cast("StatusReporter", _Status())
     return a
 
 
@@ -73,14 +83,20 @@ def test_a_textarea_left_with_whitespace_reads_as_empty_not_broken():
     Asserted through the read path rather than the parser, because that is the
     only way the two are actually connected."""
     a = _adapter()
-    a._cfg = type("C", (), {"get": staticmethod(lambda k, d="": "  \n  ")})()
+    a._cfg = cast("AdapterConfig", type("C", (), {"get": staticmethod(lambda k, d="": "  \n  ")})())
     assert EsphomeAdapter._parse_config(a._read_config_raw()) == []
 
 
 def test_the_read_path_is_what_trims():
     a = _adapter()
-    a._cfg = type("C", (), {"get": staticmethod(lambda k, d="": '  [{"host": "192.0.2.1"}]  ')})()
-    assert EsphomeAdapter._parse_config(a._read_config_raw())[0]["host"] == "192.0.2.1"
+    a._cfg = cast(
+        "AdapterConfig",
+        type("C", (), {"get": staticmethod(lambda k, d="": '  [{"host": "192.0.2.1"}]  ')})(),
+    )
+    assert (
+        need(EsphomeAdapter._parse_config(a._read_config_raw()), "the parse config")[0]["host"]
+        == "192.0.2.1"
+    )
 
 
 @pytest.mark.parametrize(
@@ -105,13 +121,13 @@ def test_a_BROKEN_config_is_distinguishable_from_an_empty_one(raw):
 def test_entries_without_a_host_are_dropped_not_fatal():
     """A half-filled row in the editor is one bad node, not a broken list."""
     raw = json.dumps([{"name": "a", "host": "192.0.2.1"}, {"name": "b"}, "junk"])
-    parsed = EsphomeAdapter._parse_config(raw)
+    parsed = need(EsphomeAdapter._parse_config(raw), "the node list")
     assert [d["host"] for d in parsed] == ["192.0.2.1"]
 
 
 def test_a_valid_list_survives_intact():
     raw = json.dumps([{"name": "kuhinja", "host": "192.0.2.35", "noise_psk": "k"}])
-    assert EsphomeAdapter._parse_config(raw)[0]["name"] == "kuhinja"
+    assert need(EsphomeAdapter._parse_config(raw), "the parse config")[0]["name"] == "kuhinja"
 
 
 # --- why a connect failed, in words the UI can localise --------------------------
@@ -153,15 +169,15 @@ def test_encryption_wins_over_a_generic_connection_word():
 def test_no_nodes_is_idle_not_ok():
     a = _adapter()
     a._update_badge()
-    assert a.status.last()[0] == "idle"
+    assert fake(a.status, _Status).last()[0] == "idle"
 
 
 def test_every_node_online_reads_as_ok():
     a = _adapter()
     a._status = {"a": {"state": "online"}, "b": {"state": "online"}}
     a._update_badge()
-    state, detail = a.status.last()
-    assert state == "ok" and "2 node(s)" in detail
+    state, detail = fake(a.status, _Status).last()
+    assert state == "ok" and "2 node(s)" in need(detail, "the detail")
 
 
 def test_a_partial_outage_says_how_many():
@@ -170,8 +186,8 @@ def test_a_partial_outage_says_how_many():
     a = _adapter()
     a._status = {"a": {"state": "online"}, "b": {"state": "offline"}, "c": {"state": "error"}}
     a._update_badge()
-    state, detail = a.status.last()
-    assert state == "ok" and "1/3" in detail
+    state, detail = fake(a.status, _Status).last()
+    assert state == "ok" and "1/3" in need(detail, "the detail")
 
 
 def test_everything_offline_is_an_ERROR_not_a_quiet_ok():
@@ -180,8 +196,8 @@ def test_everything_offline_is_an_ERROR_not_a_quiet_ok():
     a = _adapter()
     a._status = {"a": {"state": "offline"}, "b": {"state": "error"}}
     a._update_badge()
-    state, detail = a.status.last()
-    assert state == "error" and "0/2" in detail
+    state, detail = fake(a.status, _Status).last()
+    assert state == "error" and "0/2" in need(detail, "the detail")
 
 
 def test_the_badge_follows_the_nodes_back_down_again():
@@ -190,20 +206,20 @@ def test_the_badge_follows_the_nodes_back_down_again():
     a = _adapter()
     a._status = {"a": {"state": "offline"}}
     a._update_badge()
-    assert a.status.last()[0] == "error"
+    assert fake(a.status, _Status).last()[0] == "error"
     a._status["a"]["state"] = "online"
     a._update_badge()
-    assert a.status.last()[0] == "ok"
+    assert fake(a.status, _Status).last()[0] == "ok"
 
 
 async def test_setting_a_node_status_updates_the_badge_and_stamps_the_time():
     a = _adapter()
-    a._bus = _RecordingBus()  # _set_status now also emits a reachability verdict
+    a._bus = cast("Bus", _RecordingBus())  # _set_status now also emits a reachability verdict
     await a._set_status("kuhinja", state="online", entities=12)
     key = EsphomeAdapter._node_key("kuhinja")
     assert a._status[key]["state"] == "online"
     assert a._status[key]["since"] > 0
-    assert a.status.last()[0] == "ok"
+    assert fake(a.status, _Status).last()[0] == "ok"
 
 
 # --- dropping a node takes its leftovers with it ---------------------------------
@@ -216,13 +232,18 @@ class _Conn:
         self.client = None
 
 
+def _conn(name: str) -> DeviceConn:
+    return cast("DeviceConn", _Conn(name))
+
+
 async def test_dropping_a_node_removes_its_command_routes():
     """A stale route dispatches a command for a node that is gone — at best
     nothing happens, at worst it lands on whatever took its place."""
     a = _adapter()
-    conn, other = _Conn("kuhinja"), _Conn("spavaca")
+    conn, other = _conn("kuhinja"), _conn("spavaca")
     a._conns = {"kuhinja": conn, "spavaca": other}
-    a._routing = {"esphome:kuhinja:light": (conn, "k"), "esphome:spavaca:light": (other, "s")}
+    route = cast("EntityMap", object())  # never read: the test watches the keys
+    a._routing = {"esphome:kuhinja:light": (conn, route), "esphome:spavaca:light": (other, route)}
     await a._drop_device("kuhinja")
     assert list(a._routing) == ["esphome:spavaca:light"]
 
@@ -231,7 +252,7 @@ async def test_dropping_a_node_forgets_its_cached_state_and_units():
     """The reconcile drops and re-adds a node on every EDIT. Without this the two
     dicts grow by one node's entities each time somebody renames a light."""
     a = _adapter()
-    conn = _Conn("kuhinja")
+    conn = _conn("kuhinja")
     a._conns = {"kuhinja": conn}
     a._state = {
         ("esphome:kuhinja:light", "on_off"): True,
@@ -250,7 +271,7 @@ async def test_dropping_a_node_clears_its_signature_so_it_can_be_re_added():
     """The signature is what says "unchanged". Leaving it behind means a node
     removed and added back is never actually rebuilt."""
     a = _adapter()
-    a._conns = {"kuhinja": _Conn("kuhinja")}
+    a._conns = {"kuhinja": _conn("kuhinja")}
     a._sig = {"kuhinja": "whatever"}
     await a._drop_device("kuhinja")
     assert "kuhinja" not in a._sig
@@ -265,16 +286,21 @@ async def test_every_press_reaches_the_bus_while_a_repeated_state_does_not():
 
     class _Bus:
         def __init__(self) -> None:
-            self.states: list = []
+            self.states: list[Any] = []
 
         async def publish_state(self, update) -> None:
             self.states.append((update.capability, update.value))
 
     a = _adapter()
-    a._bus = _Bus()
-    conn = _Conn("stairs")
-    button = map_entity(type("EventInfo", (), {"key": 1, "object_id": "downstairs_button"})())
-    relay = map_entity(type("SwitchInfo", (), {"key": 2, "object_id": "relay"})())
+    a._bus = cast("Bus", _Bus())
+    conn = _conn("stairs")
+    button = need(
+        map_entity(type("EventInfo", (), {"key": 1, "object_id": "downstairs_button"})()),
+        "the entity map",
+    )
+    relay = need(
+        map_entity(type("SwitchInfo", (), {"key": 2, "object_id": "relay"})()), "the entity map"
+    )
     conn.entities = {1: button, 2: relay}
     for state in (
         SimpleNamespace(key=1, event_type="press"),
@@ -284,7 +310,7 @@ async def test_every_press_reaches_the_bus_while_a_repeated_state_does_not():
     ):
         a._on_state(conn, state)
     await asyncio.sleep(0)
-    assert a._bus.states == [("button", "press"), ("button", "press"), ("on_off", True)]
+    assert fake(a._bus, _Bus).states == [("button", "press"), ("button", "press"), ("on_off", True)]
 
 
 async def test_an_unexposed_entity_is_held_and_published_once_exposed_again():
@@ -296,23 +322,28 @@ async def test_an_unexposed_entity_is_held_and_published_once_exposed_again():
 
     class _Bus:
         def __init__(self) -> None:
-            self.states: list = []
+            self.states: list[Any] = []
 
         async def publish_state(self, update) -> None:
             self.states.append((update.entity_id, update.capability, update.value))
 
     a = _adapter()
-    a._bus = _Bus()
-    conn = _Conn("toilet")
-    conn.entities = {2: map_entity(type("SwitchInfo", (), {"key": 2, "object_id": "relay"})())}
+    a._bus = cast("Bus", _Bus())
+    conn = _conn("toilet")
+    conn.entities = {
+        2: need(
+            map_entity(type("SwitchInfo", (), {"key": 2, "object_id": "relay"})()),
+            "the entity map",
+        )
+    }
     a._unexposed = {"esphome:toilet:relay"}
     a._on_state(conn, SimpleNamespace(key=2, state=True))
     await asyncio.sleep(0)
-    assert a._bus.states == []
+    assert fake(a._bus, _Bus).states == []
     a._unexposed = set()
     a._republish({"esphome:toilet:relay"})
     await asyncio.sleep(0)
-    assert a._bus.states == [("esphome:toilet:relay", "on_off", True)]
+    assert fake(a._bus, _Bus).states == [("esphome:toilet:relay", "on_off", True)]
 
 
 async def test_dropping_a_node_that_is_not_there_is_harmless():
@@ -325,7 +356,7 @@ async def test_dropping_a_node_that_is_not_there_is_harmless():
 async def test_a_reconnect_that_refuses_to_stop_does_not_block_the_drop():
     """A hung teardown must not wedge the supervisor for every other node."""
     a = _adapter()
-    conn = _Conn("kuhinja")
+    conn = _conn("kuhinja")
 
     class _R:
         async def stop(self):
@@ -361,7 +392,7 @@ def test_a_nameless_node_still_gets_a_key():
 
 class _RecordingBus:
     def __init__(self) -> None:
-        self.reach: list = []
+        self.reach: list[Any] = []
 
     async def publish_reachability(self, event) -> None:
         self.reach.append(event)
@@ -369,16 +400,16 @@ class _RecordingBus:
 
 def _reach_adapter():
     a = EsphomeAdapter()
-    a.status = _Status()
-    a._bus = _RecordingBus()
+    a.status = cast("StatusReporter", _Status())
+    a._bus = cast("Bus", _RecordingBus())
     return a
 
 
 async def test_going_online_publishes_reachable():
     a = _reach_adapter()
     await a._set_status("Kuhinja", state="online", entities=8)
-    assert len(a._bus.reach) == 1
-    ev = a._bus.reach[0]
+    assert len(fake(a._bus, _RecordingBus).reach) == 1
+    ev = fake(a._bus, _RecordingBus).reach[0]
     assert ev.device_key == "kuhinja" and ev.reachable is True and ev.adapter == "esphome"
 
 
@@ -386,7 +417,7 @@ async def test_going_offline_publishes_unreachable_with_no_detail_leak():
     a = _reach_adapter()
     await a._set_status("Kuhinja", state="online")
     await a._set_status("Kuhinja", state="offline")
-    assert a._bus.reach[-1].reachable is False
+    assert fake(a._bus, _RecordingBus).reach[-1].reachable is False
 
 
 async def test_a_connect_error_carries_the_reason():
@@ -396,7 +427,7 @@ async def test_a_connect_error_carries_the_reason():
     await a._set_status(
         "Kuhinja", state="error", code="encryption", reason="noise handshake failed"
     )
-    ev = a._bus.reach[-1]
+    ev = fake(a._bus, _RecordingBus).reach[-1]
     assert ev.reachable is False
     assert "noise" in ev.detail or ev.detail == "encryption"
 
@@ -408,21 +439,23 @@ async def test_reachability_is_edge_triggered_not_a_heartbeat():
     await a._set_status("Kuhinja", state="online", entities=8)
     await a._set_status("Kuhinja", state="online", entities=9)  # count bump, same state
     await a._set_status("Kuhinja", state="online", entities=9)
-    assert len(a._bus.reach) == 1, "reachable was re-published without a change"
+    assert len(fake(a._bus, _RecordingBus).reach) == 1, (
+        "reachable was re-published without a change"
+    )
 
 
 async def test_flapping_publishes_each_transition():
     a = _reach_adapter()
     for st in ("online", "offline", "online"):
         await a._set_status("Kuhinja", state=st)
-    assert [e.reachable for e in a._bus.reach] == [True, False, True]
+    assert [e.reachable for e in fake(a._bus, _RecordingBus).reach] == [True, False, True]
 
 
 async def test_dropping_a_node_clears_the_reachability_cache():
     """So a node removed and re-added re-announces its current verdict rather than
     being silenced by a stale 'already reachable' cache entry."""
     a = _reach_adapter()
-    a._conns = {"kuhinja": _Conn("kuhinja")}
+    a._conns = {"kuhinja": _conn("kuhinja")}
     await a._set_status("kuhinja", state="online")
     await a._drop_device("kuhinja")
     assert "kuhinja" not in a._reach

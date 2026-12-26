@@ -5,6 +5,7 @@ the people of the house are, nor another adapter's settings."""
 from __future__ import annotations
 
 import re
+from typing import Any
 
 import pytest
 from dida_api import broker as api
@@ -15,7 +16,7 @@ class _Pool:
     """Records every query; answers none of them."""
 
     def __init__(self) -> None:
-        self.queries: list[tuple[str, tuple]] = []
+        self.queries: list[tuple[str, tuple[Any, ...]]] = []
 
     async def fetch(self, sql: str, *args):
         self.queries.append((sql, args))
@@ -29,7 +30,7 @@ def _namespaces(pool: _Pool) -> list[str]:
     ((sql, args),) = pool.queries
     n = re.search(r"split_part\(entity_id, ':', 1\) = ANY\(\$(\d+)::text\[\]\)", sql)
     assert n, sql
-    return args[int(n.group(1)) - 1]
+    return list(args[int(n.group(1)) - 1])
 
 
 @pytest.mark.parametrize(

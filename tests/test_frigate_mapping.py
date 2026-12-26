@@ -19,11 +19,15 @@ import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from dida_adapter_frigate.adapter import FrigateAdapter
 from dida_core.frigate_sites import parse_sites
 from PIL import Image
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 
 def test_site_names_cannot_collapse_to_the_same_camera_namespace():
@@ -60,7 +64,7 @@ class StubBus:
 @pytest.fixture
 def adapter():
     a = FrigateAdapter()
-    a._bus = StubBus()
+    a._bus = cast("Bus", StubBus())
     return a
 
 
@@ -73,7 +77,7 @@ async def _feed(adapter, topic: str, payload) -> list[tuple[str, str, object]]:
     await adapter._handle("home", "frigate", topic, payload)
     for _ in range(8):
         await asyncio.sleep(0)
-    return adapter._bus.states
+    return list(adapter._bus.states)
 
 
 def _find(states, capability):

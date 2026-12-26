@@ -11,6 +11,7 @@ hard cap, and 'a failed insert loses nothing' are all in-memory).
 
 import asyncio
 from contextlib import nullcontext
+from typing import override
 
 import pytest
 from dida_engine import history
@@ -112,6 +113,7 @@ class BlockedClient(StubClient):
         self.calls = []
         self.fail = fail
 
+    @override
     async def insert(self, table, rows, column_names, settings):
         self.calls.append((rows, dict(settings)))
         self.started.set()

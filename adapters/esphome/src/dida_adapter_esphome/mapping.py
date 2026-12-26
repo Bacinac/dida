@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import aioesphomeapi as api
 from dida_core import CapabilityKind
@@ -26,7 +28,8 @@ def _parse_hex(s: str) -> tuple[float, float, float]:
     h = s.strip().lstrip("#")
     if len(h) != 6:
         raise ValueError(f"bad colour {s!r}")
-    return tuple(int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))  # type: ignore[return-value]
+    r, g, b = (int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))
+    return r, g, b
 
 
 NAMESPACE = "esphome"
@@ -87,7 +90,7 @@ class EntityMap:
     effects: list[str] = field(default_factory=list)
     supports_position: bool = False
     options: list[str] = field(default_factory=list)  # select options
-    number_meta: dict | None = None  # {min,max,step,unit,mode} for a number
+    number_meta: dict[str, Any] | None = None  # {min,max,step,unit,mode} for a number
     climate_modes: list[str] = field(default_factory=list)  # supported hvac modes
     climate_fan_modes: list[str] = field(default_factory=list)  # supported fan modes
     has_current_temp: bool = False  # climate reports current temperature
@@ -250,7 +253,7 @@ def is_diagnostic(info) -> bool:
     Settings → Adapters."""
     cat = getattr(info, "entity_category", None)
     try:
-        if int(cat) == 2:  # EntityCategory.DIAGNOSTIC
+        if cat is not None and int(cat) == 2:  # EntityCategory.DIAGNOSTIC
             return True
     except TypeError, ValueError:
         if "DIAGNOSTIC" in str(cat).upper():
@@ -372,7 +375,7 @@ def _decode_climate(em: EntityMap, state) -> Decoded:
 
 
 # button: write-only (press) — no readable state
-_DECODERS = {
+_DECODERS: dict[str, Callable[[EntityMap, Any], Decoded]] = {
     "switch": lambda em, state: [(CapabilityKind.ON_OFF.value, bool(state.state), None)],
     "binary_sensor": lambda em, state: [(em.caps[0], bool(state.state), None)],
     "sensor": _decode_sensor,
@@ -408,14 +411,14 @@ def _toggled(command: str, current_on: bool | None) -> str:
     return command
 
 
-def _send_switch(client, em: EntityMap, command: str, args: dict) -> bool:
+def _send_switch(client, em: EntityMap, command: str, args: dict[str, Any]) -> bool:
     if command not in ("turn_on", "turn_off"):
         return False
     _maybe_await(client.switch_command(em.key, command == "turn_on"))
     return True
 
 
-def _light_kwargs(command: str, args: dict) -> dict | None:
+def _light_kwargs(command: str, args: dict[str, Any]) -> dict[str, Any] | None:
     if command in ("turn_on", "turn_off"):
         return {"state": command == "turn_on"}
     if command == "set_brightness":
@@ -432,7 +435,7 @@ def _light_kwargs(command: str, args: dict) -> dict | None:
     return None
 
 
-def _send_light(client, em: EntityMap, command: str, args: dict) -> bool:
+def _send_light(client, em: EntityMap, command: str, args: dict[str, Any]) -> bool:
     kwargs = _light_kwargs(command, args)
     if kwargs is None:
         return False
@@ -440,7 +443,7 @@ def _send_light(client, em: EntityMap, command: str, args: dict) -> bool:
     return True
 
 
-def _send_cover(client, em: EntityMap, command: str, args: dict) -> bool:
+def _send_cover(client, em: EntityMap, command: str, args: dict[str, Any]) -> bool:
     if command == "set_position":
         kwargs = {"position": int(args["value"]) / 100}
     else:
@@ -455,7 +458,7 @@ def _send_cover(client, em: EntityMap, command: str, args: dict) -> bool:
     return True
 
 
-def _send_lock(client, em: EntityMap, command: str, args: dict) -> bool:
+def _send_lock(client, em: EntityMap, command: str, args: dict[str, Any]) -> bool:
     action = {"lock": api.LockCommand.LOCK, "unlock": api.LockCommand.UNLOCK}.get(command)
     if action is None:
         return False
@@ -463,28 +466,28 @@ def _send_lock(client, em: EntityMap, command: str, args: dict) -> bool:
     return True
 
 
-def _send_number(client, em: EntityMap, command: str, args: dict) -> bool:
+def _send_number(client, em: EntityMap, command: str, args: dict[str, Any]) -> bool:
     if command != "set_value":
         return False
     _maybe_await(client.number_command(em.key, float(args["value"])))
     return True
 
 
-def _send_select(client, em: EntityMap, command: str, args: dict) -> bool:
+def _send_select(client, em: EntityMap, command: str, args: dict[str, Any]) -> bool:
     if command != "set_option":
         return False
     _maybe_await(client.select_command(em.key, str(args["value"])))
     return True
 
 
-def _send_button(client, em: EntityMap, command: str, args: dict) -> bool:
+def _send_button(client, em: EntityMap, command: str, args: dict[str, Any]) -> bool:
     if command != "press":
         return False
     _maybe_await(client.button_command(em.key))
     return True
 
 
-def _fan_kwargs(em: EntityMap, command: str, args: dict) -> dict | None:
+def _fan_kwargs(em: EntityMap, command: str, args: dict[str, Any]) -> dict[str, Any] | None:
     if command in ("turn_on", "turn_off"):
         return {"state": command == "turn_on"}
     if command != "set_fan_speed":
@@ -496,7 +499,7 @@ def _fan_kwargs(em: EntityMap, command: str, args: dict) -> dict | None:
     return {"state": True, "speed_level": level}
 
 
-def _send_fan(client, em: EntityMap, command: str, args: dict) -> bool:
+def _send_fan(client, em: EntityMap, command: str, args: dict[str, Any]) -> bool:
     kwargs = _fan_kwargs(em, command, args)
     if kwargs is None:
         return False
@@ -504,7 +507,7 @@ def _send_fan(client, em: EntityMap, command: str, args: dict) -> bool:
     return True
 
 
-def _climate_kwargs(command: str, args: dict) -> dict | None:
+def _climate_kwargs(command: str, args: dict[str, Any]) -> dict[str, Any] | None:
     if command == "set_temperature":
         return {"target_temperature": float(args["value"])}
     if command == "set_hvac_mode":
@@ -516,7 +519,7 @@ def _climate_kwargs(command: str, args: dict) -> dict | None:
     return None
 
 
-def _send_climate(client, em: EntityMap, command: str, args: dict) -> bool:
+def _send_climate(client, em: EntityMap, command: str, args: dict[str, Any]) -> bool:
     kwargs = _climate_kwargs(command, args)
     if kwargs is None:
         return False
@@ -539,7 +542,7 @@ _TOGGLES = {"switch", "light", "fan"}
 
 
 async def send_command(
-    client, em: EntityMap, command: str, args: dict, *, current_on: bool | None
+    client, em: EntityMap, command: str, args: dict[str, Any], *, current_on: bool | None
 ) -> bool:
     """Translate a DIDA command into an ESPHome native-API call. Returns False
     if not expressible. `current_on` is the cached on_off state (for toggle)."""

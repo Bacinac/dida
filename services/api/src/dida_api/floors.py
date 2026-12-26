@@ -13,6 +13,7 @@ import asyncio
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, Request, Response
@@ -75,7 +76,9 @@ class FloorPatch(BaseModel):
 
 
 @router.get("/floors")
-async def list_floors(request: Request, _user: AuthUser = Depends(current_user)) -> list[dict]:
+async def list_floors(
+    request: Request, _user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     if not can_see_page(_user, "floorplan"):
         return []
     rows = await request.app.state.pool.fetch(
@@ -87,7 +90,7 @@ async def list_floors(request: Request, _user: AuthUser = Depends(current_user))
 @router.post("/floors", status_code=201)
 async def create_floor(
     body: FloorIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Add a level. Its key is a unique slug of the name (areas/entities pin to it)."""
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         base = _slugify(body.name)
@@ -115,7 +118,7 @@ async def create_floor(
 @router.patch("/floors/{floor_id}")
 async def patch_floor(
     floor_id: int, body: FloorPatch, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Rename or reorder a floor. The key is immutable (placements reference it)."""
     fields = body.model_dump(exclude_unset=True)
     if "name" in fields and fields["name"] is not None:
@@ -149,7 +152,7 @@ async def delete_floor(
 @router.put("/floors/{floor_id}/image")
 async def upload_image(
     floor_id: int, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Upload/replace a floor's scaffold. Body = raw image bytes; ?w=&h= carry the
     natural pixel dims (the browser has them from decoding for preview)."""
     ctype = request.headers.get("content-type", "").split(";")[0].strip()
@@ -226,7 +229,7 @@ async def _scaffold_bytes(request: Request, key: str) -> tuple[bytes, str]:
 @router.post("/floors/{key}/detect-borders")
 async def detect_borders(
     key: str, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Vectorize the floor's scaffold into a border skeleton (planvision) — the editable
     draft: [x, y, w, h] rectangles in % coords. Nothing is persisted here."""
     data, ctype = await _scaffold_bytes(request, key)
@@ -248,7 +251,7 @@ class BordersIn(BaseModel):
 @router.put("/floors/{floor_id}/borders")
 async def save_borders(
     floor_id: int, body: BordersIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Persist the CONFIRMED border set the user edited (drag/add/delete/merge). Rooms
     derive from these — borders in % [x, y, w, h]."""
     row = await request.app.state.pool.fetchrow(
@@ -268,7 +271,7 @@ class RoomsFromBordersIn(BaseModel):
 @router.post("/floors/{key}/rooms-from-borders")
 async def rooms_from_borders(
     key: str, body: RoomsFromBordersIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Room polygons = the regions enclosed by the floor's borders (planvision) — the
     edit passed in the body, else the saved set. For the UI to preview + assign."""
     row = await request.app.state.pool.fetchrow(
@@ -295,7 +298,7 @@ class EraseBorderIn(BaseModel):
 @router.post("/floors/{key}/erase-border")
 async def erase_border(
     key: str, body: EraseBorderIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Merge two adjacent areas by ERASING the border between them — borders are the
     source of truth (planvision). Returns the thinned set + the erased pieces; the UI
     previews, then confirms into its draft (removed == [] → the areas aren't adjacent)."""

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -75,7 +76,7 @@ async def get_translations(
 @router.get("/translations/keys")
 async def list_translatable(
     request: Request, _admin: AuthUser = Depends(require_admin)
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Every distinct display string currently exposed (entity descriptors + device
     headers) plus every seeded string (adapter config labels/help, status details,
     remote-button labels, API error messages) with its translations — the Settings →
@@ -105,7 +106,7 @@ class TranslationIn(BaseModel):
 @router.put("/translations")
 async def put_translation(
     body: TranslationIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Set (or clear) one translation. An empty value deletes the row — so the
     display falls back to the English key again."""
     pool = request.app.state.pool
@@ -182,7 +183,7 @@ _AUTOFILL_SCHEMA = {
 @router.post("/translations/autofill")
 async def autofill_translations(
     lang: str, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Machine-translate every still-missing descriptor into `lang` with the
     assistant LLM, then upsert the results. Only fills EMPTY entries — never
     overwrites a curated row — so the admin reviews/edits the fills afterwards.

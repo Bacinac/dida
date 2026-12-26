@@ -29,7 +29,7 @@ import secrets
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -38,6 +38,7 @@ from dida_core.baba_sites import BabaSite, site_of
 from dida_core.baba_sites import parse_sites as parse_baba_sites
 from dida_core.frigate_frames import is_no_frames_card
 from dida_core.frigate_sites import parse_sites as parse_frigate_sites
+from dida_core.jsonshape import is_array, is_object
 from dida_core.object_classes import KINDS
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
@@ -73,7 +74,7 @@ def _within(url: str, base: str) -> bool:
 
 
 async def _allowed_bases(
-    pool, entity_id: str, desc: dict, *, refresh: bool = False
+    pool, entity_id: str, desc: dict[str, Any], *, refresh: bool = False
 ) -> tuple[str, ...]:
     """Where this camera's pixels and archive may be fetched from: the bases the
     admin configured for the location its descriptor names, in the adapter that
@@ -91,7 +92,7 @@ async def _allowed_bases(
     return ()
 
 
-async def _confine(pool, entity_id: str, desc: dict) -> dict:
+async def _confine(pool, entity_id: str, desc: dict[str, Any]) -> dict[str, Any]:
     """The descriptor with every upstream URL outside its location's configured
     bases removed — and said so, since a camera that loses its stream this way is
     either a misconfiguration or someone else's message. The config is re-read
@@ -117,7 +118,7 @@ async def _confine(pool, entity_id: str, desc: dict) -> dict:
     return {k: v for k, v in desc.items() if k not in refused}
 
 
-async def _load_descriptor(pool, entity_id: str) -> dict | None:
+async def _load_descriptor(pool, entity_id: str) -> dict[str, Any] | None:
     row = await pool.fetchval(
         "SELECT value FROM current_state WHERE entity_id = $1 AND capability = 'camera'",
         entity_id,
@@ -131,7 +132,7 @@ async def _load_descriptor(pool, entity_id: str) -> dict | None:
     return await _confine(pool, entity_id, desc) if isinstance(desc, dict) else None
 
 
-async def _camera_descriptor(request: Request, entity_id: str) -> dict | None:
+async def _camera_descriptor(request: Request, entity_id: str) -> dict[str, Any] | None:
     """The camera entity's published stream descriptor, or None if it isn't a
     known camera. This is the SSRF boundary: the caller only picks WHICH camera,
     and every upstream URL the descriptor names must sit under a base the admin
@@ -139,7 +140,7 @@ async def _camera_descriptor(request: Request, entity_id: str) -> dict | None:
     return await _load_descriptor(request.app.state.pool, entity_id)
 
 
-def _upstream(desc: dict, key: str) -> str | None:
+def _upstream(desc: dict[str, Any], key: str) -> str | None:
     url = desc.get(key)
     if isinstance(url, str) and url.startswith(("http://", "https://")):
         return url
@@ -235,7 +236,7 @@ def _scaled(url: str, width: int | None) -> str:
 _STILL_MAX_W = 960
 
 
-def _snapshot_url(desc: dict, width: int | None) -> str | None:
+def _snapshot_url(desc: dict[str, Any], width: int | None) -> str | None:
     """Where one frame of this camera at this width comes from."""
     still = _upstream(desc, "still")
     if still and width and width <= _STILL_MAX_W:
@@ -244,7 +245,9 @@ def _snapshot_url(desc: dict, width: int | None) -> str | None:
     return _scaled(url, width) if url else None
 
 
-async def _auth_headers(desc: dict, url: str, pool, *, refresh: bool = False) -> dict:
+async def _auth_headers(
+    desc: dict[str, Any], url: str, pool, *, refresh: bool = False
+) -> dict[str, Any]:
     """Auth header(s) for an upstream fetch, or {} when the source is open.
     `refresh=True` forces a fresh login/config read (used once on a 401)."""
     adapter = desc.get("auth")
@@ -276,7 +279,7 @@ class LayoutIn(BaseModel):
 
 
 @router.get("/camera/layout")
-async def get_layout(request: Request, _user: AuthUser = Depends(current_user)) -> dict:
+async def get_layout(request: Request, _user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     """The saved wall arrangement — tile order + per-tile grid spans. Any authed
     user reads it (one shared wall); only admins can change it."""
     pool = request.app.state.pool
@@ -306,7 +309,6 @@ async def set_layout(
     clean = {
         str(k): {"c": max(1, min(12, int(v.get("c", 2)))), "r": max(1, min(6, int(v.get("r", 2))))}
         for k, v in list(body.spans.items())[:128]
-        if isinstance(v, dict)
     }
     await set_app_setting(pool, "camera_spans", json.dumps(clean))
 
@@ -331,7 +333,9 @@ _WAIT_MAX_S = 5.0
 _FRAME_HEADERS = ("x-frame-seq", "x-frame-age-ms")
 
 
-async def _fetch_upstream(desc: dict, url: str, pool, *, timeout_s: float = 8.0) -> httpx.Response:
+async def _fetch_upstream(
+    desc: dict[str, Any], url: str, pool, *, timeout_s: float = 8.0
+) -> httpx.Response:
     """One authenticated GET at an upstream, retrying once with a fresh login on a
     401/403. Shared by the proxied tile and the snapshot a notification carries."""
     headers = await _auth_headers(desc, url, pool)
@@ -347,7 +351,7 @@ async def _fetch_upstream(desc: dict, url: str, pool, *, timeout_s: float = 8.0)
     return r
 
 
-async def _proxy_image(desc: dict, url: str, pool, *, timeout_s: float = 8.0) -> Response:
+async def _proxy_image(desc: dict[str, Any], url: str, pool, *, timeout_s: float = 8.0) -> Response:
     """Fetch an upstream JPEG through the descriptor's server-side auth, refreshing
     the login once on a 401. Shared by the live snapshot and the recorded-event
     frames — same tunnel, same login, same failure handling. The polled tile keeps a
@@ -407,7 +411,7 @@ async def mint_snapshot(app, entity_id: str) -> str | None:
         if desc:
             break
     url = _upstream(desc, "snapshot") if desc else None
-    if not url:
+    if not desc or not url:
         return None
     try:
         r = await _fetch_upstream(desc, _scaled(url, _SNAP_WIDTH), pool, timeout_s=6.0)
@@ -506,7 +510,7 @@ async def camera_snapshot(
     await _guard(request, entity_id, user)
     desc = await _camera_descriptor(request, entity_id)
     url = _snapshot_url(desc, w) if desc else None
-    if not url:
+    if not desc or not url:
         raise Refusal(404, "camera.not_found")
     pool = request.app.state.pool
     if url != _upstream(desc, "still"):
@@ -534,12 +538,21 @@ _IDENTITY_RE = re.compile(r"^[0-9a-fA-F-]{32,36}$")
 EventKind = Literal["", "person", "vehicle", "animal"]
 
 
+#: A query string as httpx takes it, pair by pair.
+type _Query = list[tuple[str, str | int | float | bool | None]]
+
+
 def _baba_event_params(
-    desc: dict, labels: list[str], person: str, since: float | None, until: float | None, limit: int
-) -> list[tuple[str, str | int]]:
+    desc: dict[str, Any],
+    labels: list[str],
+    person: str,
+    since: float | None,
+    until: float | None,
+    limit: int,
+) -> _Query:
     """Visits, as BABA's own Activity feed shows them: tracks of one thing
     clustered, each with its crop, class, identity and recording window."""
-    params: list[tuple[str, str | int]] = [("camera_id", desc["baba_id"]), ("limit", limit)]
+    params: _Query = [("camera_id", desc["baba_id"]), ("limit", limit)]
     params += [("class_name", c) for c in labels]
     if person:
         params.append(("identity", person))
@@ -551,9 +564,14 @@ def _baba_event_params(
 
 
 def _frigate_event_params(
-    desc: dict, labels: list[str], person: str, since: float | None, until: float | None, limit: int
-) -> list[tuple[str, str | int | float]]:
-    params: list[tuple[str, str | int | float]] = [("camera", desc["stream"]), ("limit", limit)]
+    desc: dict[str, Any],
+    labels: list[str],
+    person: str,
+    since: float | None,
+    until: float | None,
+    limit: int,
+) -> _Query:
+    params: _Query = [("camera", desc["stream"]), ("limit", limit)]
     if labels:
         params.append(("labels", ",".join(labels)))
     if since is not None:
@@ -573,7 +591,7 @@ async def camera_events(
     since: float | None = Query(None, ge=0),
     until: float | None = Query(None, ge=0),
     limit: int = Query(60, ge=1, le=200),
-) -> dict:
+) -> dict[str, Any]:
     """Recorded detections of a camera, newest first, in an epoch window — the
     archive's evidence, filtered by what was seen (`kind`) and who (`person`, an
     identity of an archive that recognises people). Proxies the source's own feed
@@ -585,7 +603,7 @@ async def camera_events(
         raise Refusal(400, "camera.invalid_person")
     desc = await _camera_descriptor(request, entity_id)
     base = _upstream(desc, "events") if desc else None
-    if not base or not desc.get("stream"):
+    if not desc or not base or not desc.get("stream"):
         return {"events": []}
     baba = bool(desc.get("baba_id"))
     if person and not baba:
@@ -654,13 +672,13 @@ def _thumb_name(path: object) -> str:
     return name if parent.rpartition("/")[2] == "thumbnails" else ""
 
 
-def _map_baba_sightings(raw: object, desc: dict) -> list[dict]:
+def _map_baba_sightings(raw: object, desc: dict[str, Any]) -> list[dict[str, Any]]:
     """BABA's visits → the wall's event shape (the one Frigate set). Clip bounds
     ride along (epoch seconds, padded for detector warm-up) so the UI can request
     the recorded clip without knowing whose archive is behind the proxy."""
-    out: list[dict] = []
-    for e in raw if isinstance(raw, list) else []:
-        if not isinstance(e, dict) or not e.get("id"):
+    out: list[dict[str, Any]] = []
+    for e in raw if is_array(raw) else []:
+        if not is_object(e) or not e.get("id"):
             continue
         rec = e.get("recording") or {}
         start = _iso_epoch(rec.get("start_at")) or _iso_epoch(e.get("started_at"))
@@ -668,7 +686,8 @@ def _map_baba_sightings(raw: object, desc: dict) -> list[dict]:
             continue
         end = _iso_epoch(rec.get("end_at")) or _iso_epoch(e.get("ended_at")) or start
         thumb = _thumb_name(e.get("thumbnail_path"))
-        who = e.get("identity") if isinstance(e.get("identity"), dict) else {}
+        identity = e.get("identity")
+        who = identity if is_object(identity) else {}
         out.append(
             {
                 "id": str(e["id"]),
@@ -709,7 +728,7 @@ async def camera_event_snapshot(
         raise Refusal(400, "camera.invalid_event")
     desc = await _camera_descriptor(request, entity_id)
     base = _upstream(desc, "events") if desc else None
-    if not base:
+    if not desc or not base:
         raise Refusal(404, "camera.no_events")
     variant = "thumbnail.jpg" if thumb else "snapshot.jpg"
     return await _proxy_image(
@@ -733,7 +752,7 @@ async def camera_thumb(
         raise Refusal(400, "camera.invalid_thumbnail")
     desc = await _camera_descriptor(request, entity_id)
     base = _upstream(desc, "thumbs") if desc else None
-    if not base:
+    if not desc or not base:
         raise Refusal(404, "camera.no_thumbnails")
     return await _proxy_image(desc, f"{base}/{name}", request.app.state.pool)
 
@@ -754,7 +773,7 @@ async def camera_clip(
     await _guard(request, entity_id, user)
     desc = await _camera_descriptor(request, entity_id)
     base = _upstream(desc, "clip") if desc else None
-    if not base:
+    if not desc or not base:
         raise Refusal(404, "camera.no_recordings")
     if not (end > start) or (end - start) > 600:
         raise Refusal(400, "camera.bad_window")
@@ -817,12 +836,12 @@ async def camera_mp4(
     await _guard(request, entity_id, user)
     desc = await _camera_descriptor(request, entity_id)
     url = _upstream(desc, "mp4") if desc else None
-    if not url:
+    if not desc or not url:
         raise Refusal(404, "camera.not_found")
     return await stream_mp4(request.app.state.pool, desc, url)
 
 
-async def stream_mp4(pool, desc: dict, url: str) -> StreamingResponse:
+async def stream_mp4(pool, desc: dict[str, Any], url: str) -> StreamingResponse:
     """A camera's live fragmented MP4, fetched with its location's credentials on
     this side. Shared by the logged-in viewer and a screen's expiring link."""
     headers = await _auth_headers(desc, url, pool)

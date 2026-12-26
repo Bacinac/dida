@@ -5,8 +5,10 @@ import json
 import logging
 import os
 from pathlib import Path
+from typing import Any
 
 from dida_core import CORE, Bus
+from dida_core.need import need
 from home_core.health import HealthMarker
 
 log = logging.getLogger("dida.runner")
@@ -51,7 +53,7 @@ class Runner:
         self._lock = asyncio.Lock()
         self._applying: str | None = None
         # Held so the background apply can't be garbage-collected mid-compose.
-        self._task: asyncio.Task | None = None
+        self._task: asyncio.Task[None] | None = None
         self._last_error: str | None = None
 
     # ── compose plumbing ──────────────────────────────────────────────────────
@@ -153,7 +155,7 @@ class Runner:
 
     # ── actions ───────────────────────────────────────────────────────────────
 
-    async def state(self) -> dict:
+    async def state(self) -> dict[str, Any]:
         catalog = await self._catalog()
         enabled = set(self._read_enabled())
         containers = await self._containers()
@@ -199,7 +201,7 @@ class Runner:
             finally:
                 self._applying = None
 
-    async def restart(self, services: list[str]) -> dict:
+    async def restart(self, services: list[str]) -> dict[str, Any]:
         """Restart the named services ONE AT A TIME, so a pair that serves the same
         traffic keeps serving throughout. The caller may be reaching us through the
         very thing being restarted (the tunnel connectors are the case this exists
@@ -223,7 +225,7 @@ class Runner:
             log.info("runner: rolled %s", ", ".join(done))
             return {"ok": True, "restarted": done}
 
-    async def _switch(self, profile: str, enable: bool) -> dict:
+    async def _switch(self, profile: str, enable: bool) -> dict[str, Any]:
         catalog = await self._catalog()
         if profile not in catalog:
             return {"ok": False, "error": f"unknown profile {profile!r}"}
@@ -232,7 +234,7 @@ class Runner:
         self._task = asyncio.create_task(self._apply(profile, enable))
         return {"ok": True, "applying": True, "profile": profile}
 
-    async def _roll(self, services: list[str]) -> dict:
+    async def _roll(self, services: list[str]) -> dict[str, Any]:
         if self._applying:
             return {"ok": False, "error": f"busy applying {self._applying}"}
         return await self.restart(services)
@@ -274,15 +276,15 @@ class Runner:
             result = {"ok": False, "error": str(exc) or "ctl failed"}
         await self._reply(msg, result)
 
-    async def _reply(self, msg, result: dict) -> None:
+    async def _reply(self, msg, result: dict[str, Any]) -> None:
         if msg.reply:
-            await self._bus.nc.publish(msg.reply, json.dumps(result).encode())  # type: ignore[union-attr]
+            await need(self._bus, "the bus").nc.publish(msg.reply, json.dumps(result).encode())
 
     async def run(self) -> None:
         self._bus = Bus(os.environ["DIDA_NATS_URL"], name=f"dida-{NAME}", user=CORE)
         await self._bus.connect()
-        await self._bus.nc.subscribe(CTL_SUBJECT, cb=self._on_ctl)  # type: ignore[union-attr]
-        await self._bus.nc.subscribe(TUNNEL_SUBJECT, cb=self._on_tunnel)  # type: ignore[union-attr]
+        await self._bus.nc.subscribe(CTL_SUBJECT, cb=self._on_ctl)
+        await self._bus.nc.subscribe(TUNNEL_SUBJECT, cb=self._on_tunnel)
         # Fail loud at boot rather than on the first click: without the socket or the
         # project directory this service cannot do the one thing it exists for.
         catalog = await self._catalog()

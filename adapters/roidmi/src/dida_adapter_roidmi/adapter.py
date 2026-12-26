@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import time
+from typing import Any
 
 from dida_core import (
     AdapterConfig,
@@ -17,6 +18,10 @@ from dida_core import (
     set_reachable,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_roidmi.mapping import (
@@ -48,23 +53,27 @@ class RoidmiAdapter:
     level; commands are MiOT actions (start / stop-in-place / return to dock)
     plus the suction level as the entity's `enum`. Implements `dida_core.Adapter`."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
         self._cfg: AdapterConfig | None = None
         self._bus: Bus | None = None
         self._client: MiioClient | None = None
-        self._key: tuple | None = None  # (host, token) the client was built for
+        self._key: tuple[Any, ...] | None = None  # (host, token) the client was built for
         self._entity_id = f"{NAMESPACE}:vacuum"
         self._name = "Roidmi"
-        self._last: dict[str, object] = {}  # cap -> last published (dedupe)
+        self._last: dict[str, Value] = {}  # cap -> last published (dedupe)
         self._fails = 0
         self._announced = False
         self._fault: str | None = None  # last reported device fault (log on transitions)
         self._reach: bool | None = None  # last reachability we published (edge-trigger)
         self._io = asyncio.Lock()
 
-    def _conn_key(self) -> tuple | None:
+    def _conn_key(self) -> tuple[Any, ...] | None:
         host = (self._cfg.get("host") if self._cfg else "").strip()
         token = (self._cfg.get("token") if self._cfg else "").strip()
         if not host or not token:
@@ -108,7 +117,9 @@ class RoidmiAdapter:
             self._last.clear()
         self._name = (self._cfg.get("name") if self._cfg else "") or "Roidmi"
         try:
-            results = await asyncio.to_thread(self._client.get_properties, PROPS)
+            results = await asyncio.to_thread(
+                need(self._client, "the client").get_properties, PROPS
+            )
         except MiioError as exc:
             self._fails += 1
             if self._fails >= _FAILS_BEFORE_ERROR:
@@ -172,7 +183,7 @@ class RoidmiAdapter:
         self._announced = True
         log.info("roidmi vacuum %r → %s at %s", self._name, self._entity_id, host)
 
-    async def _set(self, capability: str, value: object) -> None:
+    async def _set(self, capability: str, value: Value) -> None:
         if self._last.get(capability) == value:
             return
         self._last[capability] = value
@@ -182,7 +193,7 @@ class RoidmiAdapter:
             StateUpdate(
                 entity_id=self._entity_id,
                 capability=capability,
-                value=value,  # type: ignore[arg-type]
+                value=value,
                 adapter=NAMESPACE,
                 ts_ns=time.time_ns(),
                 name=self._name,

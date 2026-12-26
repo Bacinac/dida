@@ -15,6 +15,7 @@ prune must never treat them as stale. These pin both.
 import asyncio
 import json
 import logging
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from conftest import FakeBroker
@@ -22,6 +23,14 @@ from dida_adapter_baba import adapter as baba
 from dida_adapter_baba.adapter import SILENCE_S, BabaAdapter, _Site
 from dida_core.baba_sites import BabaSite, site_key
 from dida_core.health import StatusReporter
+from dida_core.need import need
+from doubles import fake
+
+if TYPE_CHECKING:
+    from aiohttp import ClientSession
+    from dida_core.adapter_config import AdapterConfig
+    from dida_core.broker import Broker
+    from dida_core.bus import Bus
 
 
 class Captured:
@@ -42,7 +51,7 @@ class Captured:
 
 def _adapter():
     a = BabaAdapter()
-    a._bus = Captured()
+    a._bus = cast("Bus", Captured())
     a.broker = None  # _on_state never asks the api (prune lives in _on_roster)
     a._camera_names["cf97"] = "Patio"
     a._known_cameras.add("cf97")
@@ -125,7 +134,7 @@ async def test_present_person_mirrors_source_and_name():
     assert (pid, "identity_presence", "body", "Alex") in _states(a), (
         "present by body → 'body', name inline"
     )
-    assert pid in a._bus.entities, "the person entity was announced"
+    assert pid in fake(a._bus, Captured).entities, "the person entity was announced"
 
     # face confirms → same entity flips to 'face' (the confidence ladder climbs)
     await _feed(a, {**SNAP, "identities": {ALEX: "Alex"}, "identity_sources": {ALEX: "face"}})
@@ -165,7 +174,7 @@ async def test_identity_since_rides_alongside_and_clears_on_absence():
 async def test_a_person_who_leaves_goes_absent():
     a = _adapter()
     await _feed(a, {**SNAP, "identities": {ALEX: "Alex"}, "identity_sources": {ALEX: "face"}})
-    a._bus.states.clear()
+    fake(a._bus, Captured).states.clear()
     # next snapshot no longer lists Marko — the map lists ONLY the present, so his
     # absence from it is the only signal, and we must mirror it as 'absent'
     await _feed(a, {**SNAP, "identities": {}, "identity_sources": {}})
@@ -185,7 +194,7 @@ async def test_absent_is_per_camera_and_leaves_others_present():
     await _feed(
         a, {"camera_id": "gate", "identities": {BEA: "Bea"}, "identity_sources": {BEA: "body"}}
     )
-    a._bus.states.clear()
+    fake(a._bus, Captured).states.clear()
     # Patio empties — must NOT touch Bea's entity on the Gate camera
     await _feed(a, {**SNAP, "identities": {}})
     absents = [s for s in _states(a) if s[2] == "absent"]
@@ -263,11 +272,13 @@ async def test_prune_waits_until_every_location_has_reported():
     BABA cannot give back (that is what cost a restore once). So: no roster from
     a location, no prune at all."""
     a = BabaAdapter()
-    a.broker = _catalog(["baba:home-cam", "baba:far-cam"])
+    a.broker = cast("Broker", _catalog(["baba:home-cam", "baba:far-cam"]))
     _site(a, "home", ["home-cam"])
     _site(a, "far", [])  # not reported yet
     await a._prune_stale()
-    assert a.broker.asked("forget") == [], "an unreported location blocks pruning entirely"
+    assert fake(a.broker, FakeBroker).asked("forget") == [], (
+        "an unreported location blocks pruning entirely"
+    )
 
 
 class _Status:
@@ -293,12 +304,13 @@ async def test_a_location_without_a_nats_address_is_named_not_ignored():
     address, so it can never connect. It used to be dropped in silence, which reads
     as "it did not save" — and the same location gets typed in again."""
     a = BabaAdapter()
-    a.status = _Status()
-    a._cfg = _Cfg(["far"])
-    a._cfg._raw = json.dumps([{"name": "Cabin", "api_url": "http://198.51.100.9:8080"}])
+    a.status = cast("StatusReporter", _Status())
+    cfg = _Cfg(["far"])
+    cfg._raw = json.dumps([{"name": "Cabin", "api_url": "http://198.51.100.9:8080"}])
+    a._cfg = cast("AdapterConfig", cfg)
     a._ok_status()
-    assert a.status.state == "error"
-    assert "Cabin" in a.status.detail and "NATS" in a.status.detail
+    assert fake(a.status, _Status).state == "error"
+    assert "Cabin" in fake(a.status, _Status).detail and "NATS" in fake(a.status, _Status).detail
 
 
 @pytest.mark.asyncio
@@ -308,16 +320,16 @@ async def test_a_location_whose_media_plane_is_down_says_so_on_the_card():
     roster still arrives, so the badge used to read "ok · Cabin: 2 cams" while nothing
     could be watched. A count is not health."""
     a = BabaAdapter()
-    a.status = _Status()
+    a.status = cast("StatusReporter", _Status())
     site = _site(a, "Cabin", ["cam-1"])
     a._known_cameras.add("cam-1")
     a._ok_status()
-    assert a.status.state == "ok", "a healthy location reports its camera count"
+    assert fake(a.status, _Status).state == "ok", "a healthy location reports its camera count"
 
     site.media_error = "go2rtc rejected our credentials (401)"
     a._ok_status()
-    assert a.status.state == "error"
-    assert "Cabin" in a.status.detail and "401" in a.status.detail
+    assert fake(a.status, _Status).state == "error"
+    assert "Cabin" in fake(a.status, _Status).detail and "401" in fake(a.status, _Status).detail
 
 
 class _Cfg:
@@ -339,11 +351,11 @@ async def test_prune_waits_for_a_location_that_has_not_connected_yet():
     deleted — then re-announced as new entities with no room, which is why the
     "assign an area" nudge kept coming back after every deploy."""
     a = BabaAdapter()
-    a.broker = _catalog(["baba:home-cam", "baba:far-cam"])
-    a._cfg = _Cfg(["home", "far"])
+    a.broker = cast("Broker", _catalog(["baba:home-cam", "baba:far-cam"]))
+    a._cfg = cast("AdapterConfig", _Cfg(["home", "far"]))
     _site(a, "home", ["home-cam"])  # connected and reported; `far` has not connected
     await a._prune_stale()
-    assert a.broker.asked("forget") == [], (
+    assert fake(a.broker, FakeBroker).asked("forget") == [], (
         "a configured location that has not connected blocks pruning"
     )
 
@@ -353,7 +365,7 @@ async def test_prune_spans_every_location_once_all_reported():
     """With both inventories in hand the live set is their UNION: each keeps its
     own cameras, and only what NEITHER lists is dropped."""
     a = BabaAdapter()
-    a.broker = _catalog(["baba:home-cam", "baba:far-cam", "baba:deleted-cam"])
+    a.broker = cast("Broker", _catalog(["baba:home-cam", "baba:far-cam", "baba:deleted-cam"]))
     _site(a, "home", ["home-cam"])
     _site(a, "far", ["far-cam"])
     await a._prune_stale()
@@ -475,7 +487,7 @@ async def test_the_wall_comes_from_the_roster_not_from_go2rtcs_stream_list():
     await a._announce_cameras(site)
     for _ in range(4):
         await asyncio.sleep(0)
-    assert a._session.asked == [
+    assert fake(a._session, _Session).asked == [
         ("https://cabin.example/go2rtc/api/stream.mp4", {"X-Peer-Key": "pk"})
     ]
     tiles = {e: json.loads(v) for e, c, v, n in _states(a) if c == "camera"}
@@ -589,7 +601,7 @@ async def test_an_arrival_lands_on_the_place_it_happened_at(monkeypatch):
 
     monkeypatch.setattr("dida_adapter_baba.adapter.emit_journal", _emit)
     await a._on_place(
-        None,
+        a._sites[site_key("Kuća")],
         _Msg(
             json.dumps(
                 {
@@ -623,7 +635,7 @@ async def test_an_arrival_for_a_place_nothing_here_watches_is_dropped(monkeypatc
 
     monkeypatch.setattr("dida_adapter_baba.adapter.emit_journal", _emit)
     await a._on_place(
-        None,
+        a._sites[site_key("Kuća")],
         _Msg(
             json.dumps({"camera_id": "cf97", "kind": "vehicle_arrived", "place": "P9", "name": ""})
         ),
@@ -649,7 +661,7 @@ async def test_a_place_name_is_resolved_on_the_camera_that_reported_it(monkeypat
 
     monkeypatch.setattr("dida_adapter_baba.adapter.emit_journal", _emit)
     await a._on_place(
-        None,
+        a._sites[site_key("Kuća")],
         _Msg(
             json.dumps(
                 {"camera_id": "b0b0", "kind": "vehicle_arrived", "place": "P1", "name": "Goran"}
@@ -658,7 +670,7 @@ async def test_a_place_name_is_resolved_on_the_camera_that_reported_it(monkeypat
     )
     assert len(sent) == 1 and sent[0].endswith(":scene:cabin-p1")
     await a._on_place(
-        None,
+        a._sites[site_key("Kuća")],
         _Msg(
             json.dumps(
                 {"camera_id": "f00d", "kind": "vehicle_arrived", "place": "P1", "name": "Goran"}
@@ -705,10 +717,13 @@ async def test_a_placed_sub_entity_survives_the_prune():
     work and BABA cannot give it back, so the prune lets go of the VALUE and keeps
     the row; deleting for real stays the explicit Remove in the UI."""
     a = BabaAdapter()
-    a.broker = _catalog(
-        ["baba:west"],
-        subs=[("baba:west:scene:p3", "baba:west"), ("baba:west:scene:p9", "baba:west")],
-        placed=["baba:west:scene:p3"],
+    a.broker = cast(
+        "Broker",
+        _catalog(
+            ["baba:west"],
+            subs=[("baba:west:scene:p3", "baba:west"), ("baba:west:scene:p9", "baba:west")],
+            placed=["baba:west:scene:p3"],
+        ),
     )
     a._known_scenes |= {"baba:west:scene:p3", "baba:west:scene:p9"}
     _site(a, "home", ["west"])  # camera still live; neither scene in live_subs
@@ -729,10 +744,13 @@ async def test_a_placed_entity_survives_its_camera_being_pruned():
     and floor-plan spots its entities were given are still worth more than the rows
     are worth deleting."""
     a = BabaAdapter()
-    a.broker = _catalog(
-        ["baba:gone-cam", "baba:live-cam"],
-        subs=[("baba:gone-cam:scene:p1", "baba:gone-cam")],
-        placed=["baba:gone-cam:scene:p1"],
+    a.broker = cast(
+        "Broker",
+        _catalog(
+            ["baba:gone-cam", "baba:live-cam"],
+            subs=[("baba:gone-cam:scene:p1", "baba:gone-cam")],
+            placed=["baba:gone-cam:scene:p1"],
+        ),
     )
     _site(a, "home", ["live-cam"])  # a real roster that simply no longer lists gone-cam
     await a._prune_stale()
@@ -746,7 +764,9 @@ async def test_an_unplaced_sub_entity_is_still_pruned():
     """The guard is placement, not immortality: what nobody put anywhere is still
     cleaned up, or a renamed region would leave its old key behind forever."""
     a = BabaAdapter()
-    a.broker = _catalog(["baba:west"], subs=[("baba:west:scene:old", "baba:west")], placed=[])
+    a.broker = cast(
+        "Broker", _catalog(["baba:west"], subs=[("baba:west:scene:old", "baba:west")], placed=[])
+    )
     _site(a, "home", ["west"])
     await a._prune_stale()
     assert _forgotten(a.broker)[1] == ["baba:west:scene:old"]
@@ -787,7 +807,7 @@ async def test_the_first_snapshot_says_the_camera_is_there_once():
     a = _adapter()
     await _feed(a, {"camera_id": "cf97", "motion": False})
     await _feed(a, {"camera_id": "cf97", "motion": True})
-    assert a._bus.reach == [("baba:cf97", True, "")]
+    assert fake(a._bus, Captured).reach == [("baba:cf97", True, "")]
 
 
 @pytest.mark.asyncio
@@ -809,13 +829,14 @@ async def test_a_silent_location_takes_its_cameras_down_until_it_speaks(monkeypa
     with pytest.raises(asyncio.CancelledError):
         await a._silence_loop()
     monkeypatch.undo()
-    assert [r[:2] for r in a._bus.reach] == [("baba:cf97", True), ("baba:cf97", False)], (
-        "down once, not said again on every tick"
-    )
-    assert "no state from BABA" in a._bus.reach[-1][2]
+    assert [r[:2] for r in fake(a._bus, Captured).reach] == [
+        ("baba:cf97", True),
+        ("baba:cf97", False),
+    ], "down once, not said again on every tick"
+    assert "no state from BABA" in fake(a._bus, Captured).reach[-1][2]
 
     await _feed(a, {"camera_id": "cf97", "motion": False})
-    assert a._bus.reach[-1] == ("baba:cf97", True, "")
+    assert fake(a._bus, Captured).reach[-1] == ("baba:cf97", True, "")
 
 
 @pytest.mark.asyncio
@@ -827,15 +848,15 @@ async def test_a_camera_baba_calls_offline_goes_down_alone():
     await _feed(a, {"camera_id": "cf97", "online": False, "since": "2026-12-11T09:00:00+00:00"})
     await _feed(a, {"camera_id": "cf97", "online": False, "since": "2026-12-11T09:00:00+00:00"})
     await _feed(a, {"camera_id": "ab12", "online": True, "since": "2026-12-11T08:15:22+00:00"})
-    assert [r[:2] for r in a._bus.reach] == [
+    assert [r[:2] for r in fake(a._bus, Captured).reach] == [
         ("baba:cf97", True),
         ("baba:ab12", True),
         ("baba:cf97", False),
     ], "the other camera stays up, and the repeat each minute says nothing new"
-    assert a._bus.reach[-1][2] == "Patio: BABA has no picture from the camera"
+    assert fake(a._bus, Captured).reach[-1][2] == "Patio: BABA has no picture from the camera"
 
     await _feed(a, {"camera_id": "cf97", "online": True, "since": "2026-12-11T09:20:00+00:00"})
-    assert a._bus.reach[-1] == ("baba:cf97", True, "")
+    assert fake(a._bus, Captured).reach[-1] == ("baba:cf97", True, "")
 
 
 @pytest.mark.asyncio
@@ -844,9 +865,11 @@ async def test_a_snapshot_without_online_keeps_an_offline_camera_down():
     after it starts; a camera it last called offline is not back because of that."""
     a = _adapter()
     await _feed(a, {"camera_id": "cf97", "online": False, "since": None})
-    assert a._bus.reach == [("baba:cf97", False, "Patio: BABA has no picture from the camera")]
+    assert fake(a._bus, Captured).reach == [
+        ("baba:cf97", False, "Patio: BABA has no picture from the camera")
+    ]
     await _feed(a, {"camera_id": "cf97", "motion": False})
-    assert len(a._bus.reach) == 1
+    assert len(fake(a._bus, Captured).reach) == 1
 
 
 @pytest.mark.asyncio
@@ -869,11 +892,11 @@ async def test_an_offline_camera_stays_down_when_its_silent_location_speaks_agai
     with pytest.raises(asyncio.CancelledError):
         await a._silence_loop()
     monkeypatch.undo()
-    assert a._bus.reach[-1][:2] == ("baba:ab12", False)
+    assert fake(a._bus, Captured).reach[-1][:2] == ("baba:ab12", False)
 
     await _feed(a, {"camera_id": "cf97", "motion": False})
     await _feed(a, {"camera_id": "ab12", "motion": False})
-    assert [r[:2] for r in a._bus.reach[-1:]] == [("baba:ab12", True)]
+    assert [r[:2] for r in fake(a._bus, Captured).reach[-1:]] == [("baba:ab12", True)]
     assert a._reach == {"cf97": False, "ab12": True}
 
 
@@ -882,7 +905,7 @@ async def test_a_reconnect_asks_for_the_roster_again(monkeypatch):
     import dida_adapter_baba.adapter as mod
 
     asked: list[str] = []
-    callbacks: dict = {}
+    callbacks: dict[str, Any] = {}
 
     class NC:
         is_closed = False
@@ -900,7 +923,7 @@ async def test_a_reconnect_asks_for_the_roster_again(monkeypatch):
 
     monkeypatch.setattr(mod.nats, "connect", connect)
     a = BabaAdapter()
-    a._bus = Captured()
+    a._bus = cast("Bus", Captured())
     a.status = StatusReporter("baba")
     await a._connect_site(
         _Site(BabaSite(**{"name": "Kuća", "nats_url": "nats://198.51.100.11:4222"}))
@@ -915,7 +938,7 @@ async def test_replies_come_back_under_the_mirrors_own_inbox(monkeypatch):
     reply addressed to the shared `_INBOX` would never reach the roster request."""
     import dida_adapter_baba.adapter as mod
 
-    seen: dict = {}
+    seen: dict[str, Any] = {}
 
     class NC:
         is_closed = False
@@ -932,7 +955,7 @@ async def test_replies_come_back_under_the_mirrors_own_inbox(monkeypatch):
 
     monkeypatch.setattr(mod.nats, "connect", connect)
     a = BabaAdapter()
-    a._bus = Captured()
+    a._bus = cast("Bus", Captured())
     a.status = StatusReporter("baba")
     await a._connect_site(
         _Site(BabaSite(**{"name": "Kuća", "nats_url": "nats://198.51.100.11:4222"}))
@@ -996,12 +1019,15 @@ async def test_a_baba_is_found_by_what_it_says_it_is(monkeypatch):
     """A web page's title and an open port were guesses: DIDA's own api answers
     /version too. Only an install that names itself BABA is one."""
     a = BabaAdapter()
-    a._session = _Web(
-        {
-            "198.51.100.11": {"product": "baba", "version": "0.1.560"},
-            "198.51.100.12": {"product": "dida", "version": "0.1.900"},
-            "198.51.100.13": {"version": "0.1.557"},
-        }
+    a._session = cast(
+        "ClientSession",
+        _Web(
+            {
+                "198.51.100.11": {"product": "baba", "version": "0.1.560"},
+                "198.51.100.12": {"product": "dida", "version": "0.1.900"},
+                "198.51.100.13": {"version": "0.1.557"},
+            }
+        ),
     )
 
     async def port_open(ip, port, timeout_s=0.6):
@@ -1024,10 +1050,10 @@ async def test_a_lens_obstruction_is_its_own_entity_beside_the_camera():
     `binary` beside the camera, announced only once BABA sends the field."""
     a = _adapter()
     await _feed(a, SNAP)
-    assert "baba:cf97:lens" not in a._bus.entities, "no field, no dead row"
+    assert "baba:cf97:lens" not in fake(a._bus, Captured).entities, "no field, no dead row"
     await _feed(a, {**SNAP, "lens_obstructed": True})
     await _feed(a, {**SNAP, "lens_obstructed": False})
-    assert "baba:cf97:lens" in a._bus.entities
+    assert "baba:cf97:lens" in fake(a._bus, Captured).entities
     lens = [(c, v, n) for e, c, v, n in _states(a) if e == "baba:cf97:lens"]
     assert lens == [("binary", True, "Lens obstructed"), ("binary", False, "Lens obstructed")]
     assert all(e != "baba:cf97" or c != "lens_obstructed" for e, c, _v, _n in _states(a)), (
@@ -1041,9 +1067,12 @@ async def test_the_lens_and_the_install_device_survive_the_roster_prune():
     install device from `baba.health`. Left to the prune, both would be deleted on
     every roster refresh and come back a minute later without their room."""
     a = BabaAdapter()
-    a.broker = _catalog(
-        ["baba:west", "baba:site:kuca"],
-        subs=[("baba:west:lens", "baba:west"), ("baba:site:kuca:watchdog", "baba:site:kuca")],
+    a.broker = cast(
+        "Broker",
+        _catalog(
+            ["baba:west", "baba:site:kuca"],
+            subs=[("baba:west:lens", "baba:west"), ("baba:site:kuca:watchdog", "baba:site:kuca")],
+        ),
     )
     _site(a, "home", ["west"])
     await a._prune_stale()
@@ -1078,10 +1107,12 @@ async def test_the_install_health_is_mirrored_on_its_own_device(monkeypatch):
     monkeypatch.setattr("dida_adapter_baba.adapter.emit_journal", _emit)
     a = _adapter()
     await _feed_health(a, _health())
-    assert {f"baba:site:{_K}:watchdog", f"baba:site:{_K}:backup"} <= set(a._bus.entities)
+    assert {f"baba:site:{_K}:watchdog", f"baba:site:{_K}:backup"} <= set(
+        fake(a._bus, Captured).entities
+    )
     assert (f"baba:site:{_K}:watchdog", "text", "ok", "Service watchdog") in _states(a)
     assert (f"baba:site:{_K}:backup", "text", "ok", "Backup") in _states(a)
-    assert a._bus.reach[-1] == (f"baba:site:{_K}", True, "")
+    assert fake(a._bus, Captured).reach[-1] == (f"baba:site:{_K}", True, "")
     assert sent == [], "a healthy first snapshot writes no journal row"
 
     await _feed_health(a, _health(watchdog="restarting"))
@@ -1123,21 +1154,24 @@ async def test_a_restart_neither_repeats_a_fault_nor_misses_one(monkeypatch):
 
     monkeypatch.setattr("dida_adapter_baba.adapter.emit_journal", _emit)
     a = _adapter()
-    a.broker = FakeBroker(
-        state=lambda **_: [
-            {
-                "entity_id": f"baba:site:{_K}:backup",
-                "capability": "text",
-                "value": '"overdue"',
-                "age": 30.0,
-            },
-            {
-                "entity_id": f"baba:site:{_K}:watchdog",
-                "capability": "text",
-                "value": '"ok"',
-                "age": 30.0,
-            },
-        ]
+    a.broker = cast(
+        "Broker",
+        FakeBroker(
+            state=lambda **_: [
+                {
+                    "entity_id": f"baba:site:{_K}:backup",
+                    "capability": "text",
+                    "value": '"overdue"',
+                    "age": 30.0,
+                },
+                {
+                    "entity_id": f"baba:site:{_K}:watchdog",
+                    "capability": "text",
+                    "value": '"ok"',
+                    "age": 30.0,
+                },
+            ]
+        ),
     )
     await a._rebuild_health_state()
     await _feed_health(a, _health(watchdog="gave_up", backup="overdue"))
@@ -1153,28 +1187,30 @@ async def test_an_install_that_stops_reporting_health_goes_unreachable(monkeypat
     a = _adapter()
     site = a._sites[site_key("Kuća")]
 
-    async def one_tick(_s):
-        if one_tick.n:
-            raise asyncio.CancelledError
-        one_tick.n += 1
+    ticks = 0
 
-    one_tick.n = 0
+    async def one_tick(_s):
+        nonlocal ticks
+        if ticks:
+            raise asyncio.CancelledError
+        ticks += 1
+
     monkeypatch.setattr(mod.asyncio, "sleep", one_tick)
     with pytest.raises(asyncio.CancelledError):
         await a._silence_loop()
-    assert all(r[0] != f"baba:site:{_K}" for r in a._bus.reach), (
+    assert all(r[0] != f"baba:site:{_K}" for r in fake(a._bus, Captured).reach), (
         "a BABA that never sent baba.health has no install device to declare dead"
     )
 
     monkeypatch.undo()
     await _feed_health(a, _health())
-    site.health_heard -= SILENCE_S + 1
-    one_tick.n = 0
+    site.health_heard = need(site.health_heard, "the last health report") - (SILENCE_S + 1)
+    ticks = 0
     monkeypatch.setattr(mod.asyncio, "sleep", one_tick)
     with pytest.raises(asyncio.CancelledError):
         await a._silence_loop()
     monkeypatch.undo()
-    assert a._bus.reach[-1][:2] == (f"baba:site:{_K}", False)
-    assert "no health report" in a._bus.reach[-1][2]
+    assert fake(a._bus, Captured).reach[-1][:2] == (f"baba:site:{_K}", False)
+    assert "no health report" in fake(a._bus, Captured).reach[-1][2]
     await _feed_health(a, _health())
-    assert a._bus.reach[-1] == (f"baba:site:{_K}", True, "")
+    assert fake(a._bus, Captured).reach[-1] == (f"baba:site:{_K}", True, "")

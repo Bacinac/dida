@@ -10,7 +10,6 @@ including named commands and the color/position special cases), the hue/sat <->
 hex colour conversions, and the °F -> °C normalisation.
 """
 
-import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -27,6 +26,8 @@ from dida_adapter_smartthings.mapping import (
     map_component,
     translate_command,
 )
+from dida_core.jsonshape import decode
+from dida_core.need import need
 
 
 def rmap(comp):
@@ -174,17 +175,19 @@ def test_source_ids():
 
 def test_seconds_until():
     future = (datetime.now(UTC) + timedelta(seconds=120)).isoformat()
-    assert 100 <= _seconds_until(future) <= 120, "future instant -> positive countdown"
+    assert 100 <= need(_seconds_until(future), "the countdown") <= 120, (
+        "future instant -> positive countdown"
+    )
     past = (datetime.now(UTC) - timedelta(seconds=60)).isoformat()
     assert _seconds_until(past) == 0, "past instant clamps to 0, never negative"
     assert _seconds_until(None) is None, "no timestamp -> None"
     assert _seconds_until("not-a-date") is None, "unparseable -> None"
-    assert _seconds_until("2999-01-01T00:00:00Z") > 0, "trailing-Z instant parses"
+    assert need(_seconds_until("2999-01-01T00:00:00Z"), "the countdown") > 0, (
+        "trailing-Z instant parses"
+    )
     # a naive (no-tz) ISO string is assumed UTC, not rejected
     naive = (datetime.now(UTC) + timedelta(seconds=90)).replace(tzinfo=None).isoformat()
-    assert _seconds_until(naive) is not None and _seconds_until(naive) > 0, (
-        "naive ISO treated as UTC"
-    )
+    assert need(_seconds_until(naive), "the countdown") > 0, "naive ISO treated as UTC"
 
 
 # --- map_component: colour / media / input source --------------------------
@@ -224,9 +227,7 @@ def test_map_component_input_source():
     assert r["source"].value == "HDMI1"
     assert routes["source"].capability == "samsungvd.mediaInputSource"
     assert routes["source"].setter == "setInputSource"
-    assert json.loads(r["source_options"].value) == ["HDMI1", "HDMI2"], (
-        "source ids extracted from maps"
-    )
+    assert decode(r["source_options"].value) == ["HDMI1", "HDMI2"], "source ids extracted from maps"
 
 
 # --- map_component: climate (AC + thermostat) ------------------------------
@@ -249,7 +250,7 @@ def test_map_component_ac_climate():
     assert r["temperature"].value == 23.0
     assert r["humidity"].value == 45.0 and r["humidity"].unit == "%"
     assert r["hvac_mode"].value == "cool"
-    assert json.loads(r["hvac_mode_options"].value) == sorted(["cool", "heat", "fan_only"])
+    assert decode(r["hvac_mode_options"].value) == sorted(["cool", "heat", "fan_only"])
     assert routes["hvac_mode"].setter == "setAirConditionerMode"
     assert routes["hvac_mode"].modes["fan_only"] == "wind", (
         "DIDA fan_only maps back to native 'wind'"
@@ -257,7 +258,7 @@ def test_map_component_ac_climate():
     assert r["target_temperature"].value == 21.0
     assert routes["target_temperature"].setter == "setCoolingSetpoint"
     assert r["fan_mode"].value == "high"
-    assert json.loads(r["fan_mode_options"].value) == sorted(["low", "high", "max"])
+    assert decode(r["fan_mode_options"].value) == sorted(["low", "high", "max"])
     assert routes["fan_mode"].modes["max"] == "turbo", "DIDA max maps back to native 'turbo'"
 
 
@@ -329,11 +330,12 @@ def test_map_component_appliance():
         }
     )
     assert r["enum"].value == "run"
-    assert json.loads(r["enum_options"].value) == ["run", "pause", "stop"]
+    assert decode(r["enum_options"].value) == ["run", "pause", "stop"]
     assert routes["enum"].capability == "washerOperatingState"
     assert routes["enum"].setter == "setMachineState"
     assert r["text"].value == "wash", "job phase surfaced while running"
-    assert r["remaining"].value and r["remaining"].value > 0, "remaining seconds computed"
+    remaining = r["remaining"].value
+    assert isinstance(remaining, int) and remaining > 0, "remaining seconds computed"
 
     # a STOPPED appliance clears the latched job phase + countdown (so the last
     # value doesn't stay pinned in current_state forever)
@@ -362,7 +364,7 @@ def test_map_component_robot_vacuum():
     )
     assert r["text"].value == "cleaning", "movement is read-only text"
     assert r["enum"].value == "auto", "cleaning mode is the settable enum"
-    assert json.loads(r["enum_options"].value) == ["auto", "spot", "map"]
+    assert decode(r["enum_options"].value) == ["auto", "spot", "map"]
     assert routes["enum"].capability == "robotCleanerCleaningMode"
     assert routes["enum"].setter == "setRobotCleanerCleaningMode"
 

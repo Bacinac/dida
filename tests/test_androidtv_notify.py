@@ -18,6 +18,7 @@ import base64
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from adb_shell.exceptions import TcpTimeoutException
@@ -26,6 +27,12 @@ from dida_adapter_androidtv.adapter import AndroidTVAdapter
 from dida_adapter_androidtv.mapping import SCREEN_ENTITY
 from dida_core import Command, CommandRejected
 from dida_core.health import StatusReporter
+from doubles import fake
+
+if TYPE_CHECKING:
+    from androidtv.androidtv.androidtv_async import AndroidTVAsync
+    from dida_core.broker import Broker
+    from dida_core.bus import Bus
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 MANIFEST = Path(__file__).resolve().parent.parent / "android/tv/src/main/AndroidManifest.xml"
@@ -55,7 +62,7 @@ class _Atv:
 class _Bus:
     def __init__(self) -> None:
         self.states: list[tuple[str, object]] = []
-        self.entities: list[object] = []
+        self.entities: list[Any] = []
 
     async def publish_state(self, update) -> None:
         self.states.append((update.capability, update.value))
@@ -76,11 +83,11 @@ class _Broker:
 def _rig(shell=None, fail=None, ready=True, screen_on=True):
     a = AndroidTVAdapter()
     a.status = StatusReporter("androidtv")
-    a._bus = _Bus()
+    a._bus = cast("Bus", _Bus())
     a._entity = EID
     a._name = "Shield"
     a._host = "192.168.1.30"
-    a._atv = _Atv(shell, fail)
+    a._atv = cast("AndroidTVAsync", _Atv(shell, fail))
     a._connected = True
     a._app_ready = ready
     a._last[(EID, "on_off")] = screen_on
@@ -93,7 +100,7 @@ def _cmd(**args) -> Command:
     )
 
 
-def _payload(query: str) -> dict:
+def _payload(query: str) -> dict[str, Any]:
     word = query.rsplit(" ", 1)[1]
     return json.loads(base64.urlsafe_b64decode(word))
 
@@ -142,7 +149,7 @@ def test_no_receiver_reached_reads_as_result_zero():
 async def test_shown_only_on_the_apps_own_word():
     a = _rig(shell={"am broadcast": SHOWN, "pidof": "4242"})
     await a.handle_command(_cmd(message="Perilica je gotova", title="DIDA"))
-    assert a._bus.states == [
+    assert fake(a._bus, _Bus).states == [
         ("notify_state", "sending"),
         ("notify_error", ""),
         ("notify_state", "shown"),
@@ -157,7 +164,10 @@ async def test_a_card_whose_app_was_reaped_is_not_shown():
     a = _rig(shell={"am broadcast": SHOWN})
     with pytest.raises(CommandRejected, match="stopped right after drawing"):
         await a.handle_command(_cmd(message="x"))
-    assert a._bus.states[-2:] == [("notify_state", "failed"), ("notify_error", "remote")]
+    assert fake(a._bus, _Bus).states[-2:] == [
+        ("notify_state", "failed"),
+        ("notify_error", "remote"),
+    ]
 
 
 async def test_an_app_that_may_not_draw_is_a_fault_not_a_delivery():
@@ -168,48 +178,57 @@ async def test_an_app_that_may_not_draw_is_a_fault_not_a_delivery():
     )
     with pytest.raises(CommandRejected, match=r"not shown \(2: overlay permission"):
         await a.handle_command(_cmd(message="x"))
-    assert a._bus.states[-2:] == [("notify_state", "failed"), ("notify_error", "remote")]
+    assert fake(a._bus, _Bus).states[-2:] == [
+        ("notify_state", "failed"),
+        ("notify_error", "remote"),
+    ]
 
 
 async def test_a_broadcast_nobody_received_is_not_shown():
     a = _rig(shell={"am broadcast": "Broadcast completed: result=0"})
     with pytest.raises(CommandRejected, match="not shown"):
         await a.handle_command(_cmd(message="x"))
-    assert ("notify_state", "shown") not in a._bus.states
+    assert ("notify_state", "shown") not in fake(a._bus, _Bus).states
 
 
 async def test_a_screen_that_is_off_is_asleep_not_a_fault_and_gets_no_broadcast():
     """A rejected command becomes command_failed in the journal and a red toast."""
     a = _rig(shell={"am broadcast": SHOWN, "pidof": "4242"}, screen_on=False)
     await a.handle_command(_cmd(message="x"))
-    assert a._bus.states[-2:] == [("notify_state", "failed"), ("notify_error", "asleep")]
-    assert not any("am broadcast" in q for q in a._atv.queries)
+    assert fake(a._bus, _Bus).states[-2:] == [
+        ("notify_state", "failed"),
+        ("notify_error", "asleep"),
+    ]
+    assert not any("am broadcast" in q for q in fake(a._atv, _Atv).queries)
 
 
 async def test_a_link_lost_mid_send_does_not_stay_on_sending():
     a = _rig(fail="am broadcast")
     with pytest.raises(CommandRejected, match="reconnecting"):
         await a.handle_command(_cmd(message="x"))
-    assert a._bus.states[-2:] == [("notify_state", "failed"), ("notify_error", "remote")]
+    assert fake(a._bus, _Bus).states[-2:] == [
+        ("notify_state", "failed"),
+        ("notify_error", "remote"),
+    ]
 
 
 async def test_a_box_without_the_app_refuses_instead_of_pretending():
     a = _rig(ready=False)
     with pytest.raises(CommandRejected, match="DIDA TV app is not on Shield"):
         await a.handle_command(_cmd(message="x"))
-    assert a._bus.states == []
+    assert fake(a._bus, _Bus).states == []
 
 
 async def test_the_picture_is_fetched_from_the_lan_leg():
     a = _rig(shell={"am broadcast": SHOWN, "pidof": "4242"})
-    a.broker = _Broker({"lan_ip": "192.168.1.100"})
+    a.broker = cast("Broker", _Broker({"lan_ip": "192.168.1.100"}))
     await a.handle_command(_cmd(message="Kapija", image="/api/snap/abc.jpg"))
     assert _payload(_sent(a))["image"] == "http://192.168.1.100:5273/api/snap/abc.jpg"
 
 
 async def test_a_link_that_is_not_a_snapshot_never_reaches_the_box():
     a = _rig(shell={"am broadcast": SHOWN, "pidof": "4242"})
-    a.broker = _Broker({"lan_ip": "192.168.1.100"})
+    a.broker = cast("Broker", _Broker({"lan_ip": "192.168.1.100"}))
     await a.handle_command(_cmd(message="Kapija", image="http://elsewhere/x.jpg"))
     assert "image" not in _payload(_sent(a))
 
@@ -230,8 +249,8 @@ def artifact(tmp_path, monkeypatch):
 async def test_a_missing_app_is_installed_and_allowed_to_draw(artifact):
     a = _rig(shell={"pm install": "Success\n"}, ready=False)
     assert await a._ensure_app() is True
-    assert a._atv.pushed == [(str(artifact), tvapp.DEVICE_APK)]
-    assert a._atv.queries[-1] == tvapp.ALLOW_OVERLAY
+    assert fake(a._atv, _Atv).pushed == [(str(artifact), tvapp.DEVICE_APK)]
+    assert fake(a._atv, _Atv).queries[-1] == tvapp.ALLOW_OVERLAY
 
 
 async def test_a_current_app_is_not_reinstalled(artifact):
@@ -239,8 +258,8 @@ async def test_a_current_app_is_not_reinstalled(artifact):
         shell={"dumpsys package": "    versionCode=10100131 minSdk=26 targetSdk=36"}, ready=False
     )
     assert await a._ensure_app() is True
-    assert a._atv.pushed == []
-    assert not any("pm install" in q for q in a._atv.queries)
+    assert fake(fake(a._atv, _Atv), _Atv).pushed == []
+    assert not any("pm install" in q for q in fake(a._atv, _Atv).queries)
 
 
 async def test_an_older_app_is_updated(artifact):
@@ -249,7 +268,7 @@ async def test_an_older_app_is_updated(artifact):
         ready=False,
     )
     assert await a._ensure_app() is True
-    assert len(a._atv.pushed) == 1
+    assert len(fake(a._atv, _Atv).pushed) == 1
 
 
 async def test_a_release_of_the_app_alone_reaches_a_box_already_connected(artifact):
@@ -257,20 +276,20 @@ async def test_a_release_of_the_app_alone_reaches_a_box_already_connected(artifa
     left on the old app, which is how a fix failed to arrive (2026-12-14)."""
     a = _rig(shell={"dumpsys package": "versionCode=10100131 minSdk=26", "pm install": "Success"})
     await a._ensure_app()
-    assert a._atv.pushed == []
+    assert fake(a._atv, _Atv).pushed == []
     await a._follow_app()
-    assert a._atv.pushed == []
+    assert fake(a._atv, _Atv).pushed == []
     artifact.with_name("tv.json").write_text(json.dumps({"versionCode": 10100140}))
     await a._follow_app()
-    assert len(a._atv.pushed) == 1
+    assert len(fake(a._atv, _Atv).pushed) == 1
     await a._follow_app()
-    assert len(a._atv.pushed) == 1
+    assert len(fake(a._atv, _Atv).pushed) == 1
 
 
 async def test_a_refused_install_leaves_the_box_without_a_screen(artifact):
     a = _rig(shell={"pm install": "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"}, ready=False)
     assert await a._ensure_app() is False
-    assert tvapp.ALLOW_OVERLAY not in a._atv.queries
+    assert tvapp.ALLOW_OVERLAY not in fake(a._atv, _Atv).queries
 
 
 async def test_no_artifact_and_no_app_means_no_screen(tmp_path, monkeypatch):
@@ -282,13 +301,13 @@ async def test_no_artifact_and_no_app_means_no_screen(tmp_path, monkeypatch):
 async def test_only_a_box_with_the_app_is_announced_as_a_screen():
     a = _rig(ready=False)
     await a._announce()
-    assert SCREEN_ENTITY not in [e.entity_id for e in a._bus.entities]
+    assert SCREEN_ENTITY not in [e.entity_id for e in fake(a._bus, _Bus).entities]
     a = _rig(ready=True)
     await a._announce()
-    screen = next(e for e in a._bus.entities if e.entity_id == SCREEN_ENTITY)
+    screen = next(e for e in fake(a._bus, _Bus).entities if e.entity_id == SCREEN_ENTITY)
     assert screen.capabilities == ["notify_state", "notify_error"]
     # The box itself is no notify target: notify's login may command only the screen.
-    box = next(e for e in a._bus.entities if e.entity_id == EID)
+    box = next(e for e in fake(a._bus, _Bus).entities if e.entity_id == EID)
     assert "notify_state" not in box.capabilities
 
 
@@ -307,7 +326,7 @@ async def test_the_screen_takes_nothing_but_a_notification():
                 entity_id=SCREEN_ENTITY, capability="on_off", command="turn_off", ts_ns=1, args={}
             )
         )
-    assert a._atv.queries == []
+    assert fake(a._atv, _Atv).queries == []
 
 
 # --- the boundary --------------------------------------------------------------
@@ -317,7 +336,7 @@ def _open_receivers(manifest: str) -> list[str]:
     """Exported receivers any app on the box could send to."""
     root = ET.fromstring(manifest)
     return [
-        r.get(f"{ANDROID}name")
+        r.get(f"{ANDROID}name", "")
         for r in root.iter("receiver")
         if r.get(f"{ANDROID}exported") == "true"
         and r.get(f"{ANDROID}permission") != "android.permission.DUMP"

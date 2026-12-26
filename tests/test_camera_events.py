@@ -11,12 +11,18 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import pytest
 from dida_api import camera as mod
 from dida_core.object_classes import KINDS, object_class
 from fastapi import HTTPException
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from dida_api.auth import AuthUser
+    from starlette.requests import Request
 
 GID = "0b6f3c1e-8a4d-4f5e-9c2b-7d1e2f3a4b5c"
 BABA = {
@@ -29,9 +35,9 @@ FRIGATE = {"stream": "terrace", "events": "http://nvr.local/api/events"}
 
 
 class _Client:
-    answer: ClassVar[list] = []
+    answer: ClassVar[list[Any]] = []
     status = 200
-    asked: ClassVar[list[tuple[str, list]]] = []
+    asked: ClassVar[list[tuple[str, list[Any]]]] = []
 
     def __init__(self, *a, **kw) -> None:
         pass
@@ -49,7 +55,9 @@ class _Client:
 
 @pytest.fixture
 def archive(monkeypatch):
-    def use(desc: dict, answer: object = (), status: int = 200) -> type[_Client]:
+    def use(
+        desc: dict[str, Any], answer: Iterable[object] = (), status: int = 200
+    ) -> type[_Client]:
         client = type("C", (_Client,), {"answer": list(answer), "status": status, "asked": []})
 
         async def _guard(request, entity_id, user):
@@ -74,11 +82,17 @@ REQ = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=None)))
 
 
 async def _events(eid: str, **kw):
-    args = {"kind": "", "person": "", "since": None, "until": None, "limit": 60} | kw
-    return await mod.camera_events(eid, REQ, None, **args)
+    args: dict[str, Any] = {
+        "kind": "",
+        "person": "",
+        "since": None,
+        "until": None,
+        "limit": 60,
+    } | kw
+    return await mod.camera_events(eid, cast("Request", REQ), cast("AuthUser", object()), **args)
 
 
-def _values(params: list, key: str) -> list:
+def _values(params: list[Any], key: str) -> list[Any]:
     return [v for k, v in params if k == key]
 
 

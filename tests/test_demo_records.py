@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 from scripts.demo_records import record_leaks, stand_in_records
 
@@ -28,7 +29,7 @@ ESPHOME_ITEMS = [
 ]
 
 
-def _fixtures(frigate_records: list, esphome_records: list) -> dict:
+def _fixtures(frigate_records: list[Any], esphome_records: list[Any]) -> dict[str, Any]:
     return {
         "/adapters": [
             {
@@ -85,7 +86,7 @@ TYPED = _fixtures(
 )
 
 
-def _gate(fixtures: dict, tmp_path: Path) -> subprocess.CompletedProcess:
+def _gate(fixtures: dict[str, Any], tmp_path: Path) -> subprocess.CompletedProcess[str]:
     """The gate beside the public example mapping: the real demo/anon.json is gitignored."""
     (tmp_path / "scripts").mkdir()
     (tmp_path / "demo").mkdir()

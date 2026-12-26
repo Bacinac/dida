@@ -17,8 +17,10 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from typing import Any
 
 import nats
+import nats.errors
 import pytest
 from dida_core.bus import flush
 from nats.js.api import StreamConfig
@@ -57,7 +59,7 @@ async def _login(identity: str, *, password: str | None = None) -> Client:
     return Client(nc, errors)
 
 
-class Heard(list):
+class Heard(list[Any]):
     def __init__(self) -> None:
         super().__init__()
         self.arrived = asyncio.Event()

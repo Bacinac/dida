@@ -7,8 +7,12 @@ functions — everything here is unit-testable without a device.
 
 from __future__ import annotations
 
+from typing import Any
+
+from dida_core.capabilities import Value
+
 # The properties one status poll reads.
-PROPS: list[dict] = [
+PROPS: list[dict[str, Any]] = [
     {"did": "state", "siid": 2, "piid": 1},
     {"did": "error_code", "siid": 2, "piid": 2},
     {"did": "fanspeed_mode", "siid": 2, "piid": 4},
@@ -76,7 +80,7 @@ def fan_id(option: str) -> int | None:
     return _FAN_BY_NAME.get(option)
 
 
-def status_caps(results: list[dict]) -> tuple[dict[str, object], str | None]:
+def status_caps(results: list[dict[str, Any]]) -> tuple[dict[str, Value], str | None]:
     """MiOT get_properties result → ({capability: value}, fault description).
 
     Only readings the device actually answered (code == 0) are mapped — a poll
@@ -87,7 +91,7 @@ def status_caps(results: list[dict]) -> tuple[dict[str, object], str | None]:
         if r.get("code") == 0 and "value" in r:
             read[r.get("did", "")] = r["value"]
 
-    caps: dict[str, object] = {}
+    caps: dict[str, Value] = {}
     state_id = read.get("state")
     if isinstance(state_id, int):
         caps["vacuum"] = _STATE.get(state_id, "idle")

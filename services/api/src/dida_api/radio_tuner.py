@@ -51,7 +51,7 @@ async def _heos_player(pool) -> str | None:
             len(players),
         )
         return None
-    return players[0]
+    return str(players[0])
 
 
 async def _set_current(pool, station_id: int) -> None:

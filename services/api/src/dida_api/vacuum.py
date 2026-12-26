@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -54,7 +55,7 @@ class Placement(BaseModel):
 
 
 @router.get("/map")
-async def vacuum_map(request: Request, _user: AuthUser = Depends(vacuum_user)) -> dict:
+async def vacuum_map(request: Request, _user: AuthUser = Depends(vacuum_user)) -> dict[str, Any]:
     """The robot's map as a PNG (base64) plus the geometry that gives it a scale."""
     try:
         reply = await request.app.state.bus.nc.request(MAP_SUBJECT, b"{}", timeout=25)
@@ -85,7 +86,7 @@ async def vacuum_map(request: Request, _user: AuthUser = Depends(vacuum_user)) -
 
 
 @router.get("/live")
-async def vacuum_live(request: Request, _user: AuthUser = Depends(vacuum_user)) -> dict:
+async def vacuum_live(request: Request, _user: AuthUser = Depends(vacuum_user)) -> dict[str, Any]:
     """Where the robot is right now, the line it has driven, and the area it was sent
     to clean — all in the robot's own millimetres, which the stored placement turns
     back into places on the plan. Polled while it works rather than pushed as state:
@@ -101,7 +102,7 @@ async def vacuum_live(request: Request, _user: AuthUser = Depends(vacuum_user)) 
 @router.put("/map/placement")
 async def set_placement(
     body: Placement, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Remember where the picture was dragged to. Stored beside the adapter's own
     settings because it belongs to that robot's map, not to the plan."""
     value = body.model_dump()

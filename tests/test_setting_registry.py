@@ -106,7 +106,7 @@ def _keys_in(path: Path) -> set[tuple[str, str]]:
 
 
 def _sql_keys() -> set[tuple[str, str]]:
-    keys = set()
+    keys: set[tuple[str, str]] = set()
     for path in sorted((ROOT / "db" / "migrations").glob("*.sql")):
         for stmt in path.read_text().split(";"):
             if re.search(r"\b(INSERT\s+INTO|UPDATE)\s+app_settings\b", stmt, re.IGNORECASE):

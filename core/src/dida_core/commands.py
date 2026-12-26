@@ -10,6 +10,7 @@ sender builds its command here, and gets the same answer.
 from __future__ import annotations
 
 import time
+from typing import Any
 
 from dida_core.capabilities import CapabilityKind, validate_command_args
 from dida_core.events import Command
@@ -18,7 +19,13 @@ _OPEN_CAPS = (CapabilityKind.NUMBER.value, CapabilityKind.ENUM.value)
 
 
 async def prepare_command(
-    pool, entity_id: str, capability: str, command: str, args: dict | None = None, *, source: str
+    pool,
+    entity_id: str,
+    capability: str,
+    command: str,
+    args: dict[str, Any] | None = None,
+    *,
+    source: str,
 ) -> Command:
     """Validate and build a command; raises `CapabilityError` on anything an adapter
     must not receive. `number` and `enum` are open at the spec level, so their value

@@ -20,10 +20,16 @@ surface.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, cast
+
 import pytest
 from dida_api import schedules as mod
 from dida_api.auth import AuthUser
+from dida_api.errors import Refusal
 from fastapi import HTTPException
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 ADMIN = AuthUser(id=1, username="marko", role="admin")
 
@@ -61,7 +67,7 @@ async def test_preview_uses_the_executed_interval_and_excludes_disabled_schedule
         ]
     )
     body = mod.SchedulePreviewIn(days=[date(2026, 10, 5), date(2026, 10, 12), date(2026, 10, 19)])
-    assert await mod.preview_schedules(body, _Request(pool), ADMIN) == [
+    assert await mod.preview_schedules(body, cast("Request", _Request(pool)), ADMIN) == [
         {"id": 7, "days": ["2026-10-05", "2026-10-19"]}
     ]
 
@@ -80,7 +86,7 @@ _ABSENT = object()  # `None` IS the case under test, so it cannot double as "uns
 class _Pool:
     def __init__(self, row=_ABSENT) -> None:
         self.row = dict(_DEFAULT_ROW) if row is _ABSENT else row
-        self.calls: list[tuple[str, tuple]] = []
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
 
     async def fetch(self, sql, *a):
         self.calls.append((sql, a))
@@ -117,10 +123,10 @@ def test_an_impossible_date_is_refused(key, bad):
     """The failure this exists for: the adapter's `date(y, m, d)` raises, it
     returns None, and None means "today" for a start and "never" for an end. The
     schedule then runs — just not the way anybody asked."""
-    with pytest.raises(HTTPException) as e:
+    with pytest.raises(Refusal) as e:
         mod._validate("calendar", _params(**{key: bad}))
     assert e.value.status_code == 400
-    assert "date" in e.value.params["detail"]
+    assert "date" in str(e.value.params["detail"])
 
 
 @pytest.mark.parametrize("good", ["2026-08-08", "2026-8-8", "2024-2-29", "2024-02-29"])
@@ -207,7 +213,7 @@ async def test_creating_a_schedule_validates_before_it_writes():
     with pytest.raises(HTTPException):
         await mod.create_schedule(
             mod.ScheduleIn(name="x", kind="calendar", params=_params(start_date="2026-13-01")),
-            req,
+            cast("Request", req),
             _admin=ADMIN,
         )
     assert req.pool.calls == []
@@ -219,7 +225,9 @@ async def test_the_params_go_in_as_an_object_not_as_a_string():
     silently, because jsonb accepts both."""
     req = _Request()
     await mod.create_schedule(
-        mod.ScheduleIn(name="  Grijanje  ", kind="calendar", params=_params()), req, _admin=ADMIN
+        mod.ScheduleIn(name="  Grijanje  ", kind="calendar", params=_params()),
+        cast("Request", req),
+        _admin=ADMIN,
     )
     _, args = req.pool.calls[0]
     assert isinstance(args[2], dict)
@@ -232,7 +240,10 @@ async def test_patching_validates_against_the_STORED_kind():
     req = _Request(_Pool({"name": "x", "kind": "calendar", "params": {}}))
     with pytest.raises(HTTPException) as e:
         await mod.patch_schedule(
-            7, mod.SchedulePatch(params=_params(start_date="2026-02-30")), req, _admin=ADMIN
+            7,
+            mod.SchedulePatch(params=_params(start_date="2026-02-30")),
+            cast("Request", req),
+            _admin=ADMIN,
         )
     assert e.value.status_code == 400
 
@@ -240,7 +251,9 @@ async def test_patching_validates_against_the_STORED_kind():
 async def test_patching_a_schedule_that_is_gone_is_a_404():
     req = _Request(_Pool(None))
     with pytest.raises(HTTPException) as e:
-        await mod.patch_schedule(7, mod.SchedulePatch(enabled=False), req, _admin=ADMIN)
+        await mod.patch_schedule(
+            7, mod.SchedulePatch(enabled=False), cast("Request", req), _admin=ADMIN
+        )
     assert e.value.status_code == 404
 
 
@@ -248,7 +261,9 @@ async def test_an_omitted_patch_field_leaves_the_stored_value_alone():
     """The form patches one field at a time; COALESCE is what stops a toggle of
     `enabled` from blanking the recurrence."""
     req = _Request()
-    await mod.patch_schedule(7, mod.SchedulePatch(enabled=False), req, _admin=ADMIN)
+    await mod.patch_schedule(
+        7, mod.SchedulePatch(enabled=False), cast("Request", req), _admin=ADMIN
+    )
     sql, args = req.pool.calls[1]
     assert "COALESCE" in sql
     assert args[1] is None and args[3] is None
@@ -262,7 +277,7 @@ async def test_deleting_a_schedule_removes_its_entity_and_its_live_state():
     naming a schedule that no longer exists — and automations referencing it keep
     loading, evaluating, and never firing."""
     req = _Request()
-    await mod.delete_schedule(7, req, _admin=ADMIN)
+    await mod.delete_schedule(7, cast("Request", req), _admin=ADMIN)
     touched = " ".join(sql for sql, _ in req.pool.calls)
     assert "DELETE FROM schedules" in touched
     assert "DELETE FROM current_state" in touched
@@ -273,7 +288,7 @@ async def test_deleting_a_schedule_removes_its_entity_and_its_live_state():
 async def test_deleting_something_that_is_not_there_is_a_404_and_cleans_nothing():
     req = _Request(_Pool(None))
     with pytest.raises(HTTPException) as e:
-        await mod.delete_schedule(7, req, _admin=ADMIN)
+        await mod.delete_schedule(7, cast("Request", req), _admin=ADMIN)
     assert e.value.status_code == 404
     assert len(req.pool.calls) == 1
 

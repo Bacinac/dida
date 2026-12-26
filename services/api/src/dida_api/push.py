@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import Any
 from urllib.parse import urlsplit
 
 from dida_core import encrypt_secret, ensure_app_setting, prepare_command, slug
+from dida_core.need import need
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, field_validator
 
@@ -49,7 +51,7 @@ async def ensure_vapid(pool) -> None:
     v = Vapid02()
     v.generate_keys()
     public = b64urlencode(
-        v.public_key.public_bytes(
+        need(v.public_key, "the generated key").public_bytes(
             serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
         )
     )
@@ -62,7 +64,7 @@ async def ensure_vapid(pool) -> None:
 
 
 @router.get("/push/vapid-key")
-async def vapid_key(request: Request, _user: AuthUser = Depends(current_user)) -> dict:
+async def vapid_key(request: Request, _user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     key = await get_setting(request.app.state.pool, "webpush_vapid_public")
     if not key:
         # ensure_vapid runs in lifespan, so this only happens if keygen failed loudly.
@@ -134,7 +136,7 @@ class PushEndpointIn(BaseModel):
 @router.post("/push/owner")
 async def push_owner(
     body: PushEndpointIn, request: Request, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Whose notifications this browser's subscription delivers: the caller's, another
     user's, or nobody's. A browser holds one subscription whoever is logged in, so
     its mere existence says nothing about the current user."""
@@ -163,7 +165,7 @@ class PushTestIn(BaseModel):
 @router.post("/push/test")
 async def push_test(
     body: PushTestIn, request: Request, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Fire a `notify` command at the caller's own notify entity — the exact
     path an automation uses, so a received notification proves the whole chain
     (bus → notify adapter → push service → service worker)."""
@@ -191,7 +193,9 @@ async def push_test(
 
 
 @router.get("/notify/targets")
-async def notify_targets(request: Request, _admin: AuthUser = Depends(require_admin)) -> list[dict]:
+async def notify_targets(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> list[dict[str, Any]]:
     """Directory of notification targets for the automations builder: ntfy
     targets from the notify adapter's config + every user holding at least one
     web-push subscription + the notify:all broadcast (labelled client-side).

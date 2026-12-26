@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from typing import Any
 
 from dida_core import prepare_command
 from fastapi import APIRouter, Depends, Query, Request
@@ -43,7 +44,7 @@ def _unavailable(exc: opus.OpusUnavailable) -> Refusal:
 
 
 @router.get("/status")
-async def status(request: Request, user: AuthUser = Depends(current_user)) -> dict:
+async def status(request: Request, user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     """Whether the media page has anything to show: configured, and answering."""
     pool = request.app.state.pool
     if not await opus.configured(pool):
@@ -58,7 +59,7 @@ async def status(request: Request, user: AuthUser = Depends(current_user)) -> di
 
 
 @router.get("/artists")
-async def artists(request: Request, user: AuthUser = Depends(current_user)) -> list[dict]:
+async def artists(request: Request, user: AuthUser = Depends(current_user)) -> list[dict[str, Any]]:
     try:
         return await opus.artists(request.app.state.pool)
     except opus.OpusUnavailable as exc:
@@ -66,7 +67,9 @@ async def artists(request: Request, user: AuthUser = Depends(current_user)) -> l
 
 
 @router.get("/artist/{artist_id}")
-async def artist(artist_id: int, request: Request, user: AuthUser = Depends(current_user)) -> dict:
+async def artist(
+    artist_id: int, request: Request, user: AuthUser = Depends(current_user)
+) -> dict[str, Any]:
     try:
         return await opus.artist(request.app.state.pool, artist_id)
     except opus.OpusUnavailable as exc:
@@ -79,7 +82,7 @@ async def release(
     request: Request,
     prefer: str = "stereo",
     user: AuthUser = Depends(current_user),
-) -> dict:
+) -> dict[str, Any]:
     try:
         return await opus.release(request.app.state.pool, release_id, prefer)
     except opus.OpusUnavailable as exc:
@@ -87,7 +90,9 @@ async def release(
 
 
 @router.get("/radio/stations")
-async def stations(request: Request, user: AuthUser = Depends(current_user)) -> list[dict]:
+async def stations(
+    request: Request, user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     try:
         return await opus.stations(request.app.state.pool)
     except opus.OpusUnavailable as exc:
@@ -126,7 +131,9 @@ class PlayIn(BaseModel):
 
 
 @router.post("/play")
-async def play(body: PlayIn, request: Request, user: AuthUser = Depends(current_user)) -> dict:
+async def play(
+    body: PlayIn, request: Request, user: AuthUser = Depends(current_user)
+) -> dict[str, Any]:
     """Put a record, a song or a station on a device in the house.
 
     The queue comes from OPUS with every row's ticketed address; the device
@@ -205,7 +212,9 @@ async def play(body: PlayIn, request: Request, user: AuthUser = Depends(current_
 
 
 @router.get("/tv/links")
-async def tv_links(request: Request, user: AuthUser = Depends(current_user)) -> list[dict]:
+async def tv_links(
+    request: Request, user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     """The places the OPUS app on the television can be sent to."""
     try:
         return await opus.tv_links(request.app.state.pool)
@@ -216,7 +225,7 @@ async def tv_links(request: Request, user: AuthUser = Depends(current_user)) -> 
 @router.get("/tv/items/{key}")
 async def tv_items(
     key: str, request: Request, lang: str = "hr", user: AuthUser = Depends(current_user)
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """What can be opened in one of those places."""
     if not _PLACE.match(key) or lang not in ("hr", "en"):
         raise Refusal(404, "opus.no_place")
@@ -234,7 +243,9 @@ class TvOpenIn(BaseModel):
 
 
 @router.post("/tv/open")
-async def tv_open(body: TvOpenIn, request: Request, user: AuthUser = Depends(current_user)) -> dict:
+async def tv_open(
+    body: TvOpenIn, request: Request, user: AuthUser = Depends(current_user)
+) -> dict[str, Any]:
     """Send the television somewhere, or open a thing on it. The same control
     boundary as every other command to it."""
     pool = request.app.state.pool

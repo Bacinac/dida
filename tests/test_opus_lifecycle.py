@@ -6,10 +6,17 @@ had ended hours before while the DAC played something else."""
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, cast
+
 import pytest
 from dida_adapter_opus.adapter import OpusAdapter
 from dida_adapter_opus.mapping import DAC
 from dida_core.health import StatusReporter
+from doubles import fake
+
+if TYPE_CHECKING:
+    from aiohttp import ClientSession
+    from dida_core.bus import Bus as RealBus
 
 URL, TOKEN = "http://192.168.1.103:8098", "house-token"
 
@@ -53,7 +60,7 @@ class Bus:
 def rig(dac):
     a = OpusAdapter()
     a.status = StatusReporter("opus")
-    a._bus, a._session = Bus(), Session(dac)
+    a._bus, a._session = cast("RealBus", Bus()), cast("ClientSession", Session(dac))
     return a
 
 
@@ -73,17 +80,20 @@ def song(title, position):
 async def test_the_dac_read_reaches_the_house():
     a = rig(song("Radio Song", 12))
     assert await a._read(URL, TOKEN, a._outputs[DAC]) == ""
-    assert a._bus.entities[0].entity_id == DAC and a._bus.entities[0].name == "iFi DAC"
-    assert a._bus.states[(DAC, "media_title")] == "Radio Song"
-    assert a._bus.states[(DAC, "media_position")] == 12
+    assert (
+        fake(a._bus, Bus).entities[0].entity_id == DAC
+        and fake(a._bus, Bus).entities[0].name == "iFi DAC"
+    )
+    assert fake(a._bus, Bus).states[(DAC, "media_title")] == "Radio Song"
+    assert fake(a._bus, Bus).states[(DAC, "media_position")] == 12
 
 
 @pytest.mark.asyncio
 async def test_the_next_song_replaces_the_last():
     a = rig(song("Sparrow", 150))
     await a._read(URL, TOKEN, a._outputs[DAC])
-    a._session.dac = song("Radio Song", 3)
+    fake(a._session, Session).dac = song("Radio Song", 3)
     await a._read(URL, TOKEN, a._outputs[DAC])
-    assert a._bus.states[(DAC, "media_title")] == "Radio Song"
-    assert a._bus.states[(DAC, "media_position")] == 3
-    assert len(a._bus.entities) == 1
+    assert fake(a._bus, Bus).states[(DAC, "media_title")] == "Radio Song"
+    assert fake(a._bus, Bus).states[(DAC, "media_position")] == 3
+    assert len(fake(a._bus, Bus).entities) == 1

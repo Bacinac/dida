@@ -13,6 +13,7 @@ Run inside the api image (dida_api installed):
 
 import asyncio
 from datetime import datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from dida_api.energy import _effective, _suggest_roles, query_energy
@@ -98,7 +99,7 @@ class FakeCh:
             power_daily,
             list(seed),
         )
-        self.params: list[dict] = []
+        self.params: list[dict[str, Any]] = []
 
     async def query(self, sql, parameters=None):
         self.params.append(parameters or {})

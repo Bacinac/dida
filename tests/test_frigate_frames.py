@@ -13,12 +13,17 @@ import io
 import random
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from dida_api import camera as mod
 from dida_api.errors import Refusal
 from dida_core.frigate_frames import is_no_frames_card
 from PIL import Image, ImageDraw
+
+if TYPE_CHECKING:
+    from dida_api.auth import AuthUser
+    from starlette.requests import Request
 
 FIX = Path(__file__).parent / "fixtures"
 CARD_36 = (FIX / "frigate_no_frames_h36.jpg").read_bytes()
@@ -103,7 +108,14 @@ def frigate_serves(monkeypatch):
 async def test_the_tile_is_refused_the_card(frigate_serves):
     frigate_serves(CARD_360)
     with pytest.raises(Refusal) as err:
-        await mod.camera_snapshot("frigate:north:terrace", REQ, None, w=640, after=None, wait=0.0)
+        await mod.camera_snapshot(
+            "frigate:north:terrace",
+            cast("Request", REQ),
+            cast("AuthUser", object()),
+            w=640,
+            after=None,
+            wait=0.0,
+        )
     assert err.value.status_code == 503
     assert err.value.code == "camera.no_picture"
 
@@ -111,6 +123,13 @@ async def test_the_tile_is_refused_the_card(frigate_serves):
 async def test_the_tile_gets_a_real_frame(frigate_serves):
     frame = _scene()
     frigate_serves(frame)
-    r = await mod.camera_snapshot("frigate:north:terrace", REQ, None, w=640, after=None, wait=0.0)
+    r = await mod.camera_snapshot(
+        "frigate:north:terrace",
+        cast("Request", REQ),
+        cast("AuthUser", object()),
+        w=640,
+        after=None,
+        wait=0.0,
+    )
     assert r.status_code == 200
     assert r.body == frame and len(frame) > 0

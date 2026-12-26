@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Any
 
 import msgspec
 from dida_core import CapabilityError, app_setting, set_app_setting
@@ -48,7 +49,7 @@ class BoostIn(BaseModel):
     minutes: int = Field(..., ge=1, le=MAX_BOOST_MINUTES)
 
 
-async def _settings(pool) -> dict:
+async def _settings(pool) -> dict[str, Any]:
     raw = await app_setting(pool, SETTINGS_KEY)
     if not raw:
         return _as_dict(HeatingSettings())
@@ -60,14 +61,14 @@ async def _settings(pool) -> dict:
         raise Refusal(500, "heating.stored_invalid", detail=str(exc)) from exc
 
 
-def _as_dict(cfg: HeatingSettings) -> dict:
+def _as_dict(cfg: HeatingSettings) -> dict[str, Any]:
     # to_builtins, not a field sweep: the house schedule is a list of Slot structs,
     # and a raw struct neither serialises to JSON nor stores as jsonb.
     return msgspec.to_builtins(cfg)
 
 
 @router.get("")
-async def get_heating(request: Request, user: AuthUser = Depends(current_user)) -> dict:
+async def get_heating(request: Request, user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     """The whole picture: house-wide settings, plus every room that HAS a thermostatic
     valve in it — no separate act of adding one. Each room carries what it already
     contains (`sensors`/`valves`, derived from the entities assigned to it) and its
@@ -121,8 +122,8 @@ async def get_heating(request: Request, user: AuthUser = Depends(current_user)) 
 
 @router.put("/settings")
 async def put_settings(
-    body: dict, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+    body: dict[str, Any], request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     pool = request.app.state.pool
     try:
         cfg = validate_settings(body)
@@ -138,8 +139,8 @@ async def put_settings(
 
 @router.put("/rooms/{area_id}")
 async def put_room(
-    area_id: int, body: dict, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+    area_id: int, body: dict[str, Any], request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Write one room's heating config."""
     pool = request.app.state.pool
     try:
@@ -178,7 +179,7 @@ async def delete_room(
 @router.post("/rooms/{area_id}/boost")
 async def boost_room(
     area_id: int, body: BoostIn, request: Request, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Hold a room at a temperature for a while, then fall back to its schedule.
     Permission is the room's own: whoever may set its valves may boost it."""
     pool = request.app.state.pool
@@ -193,7 +194,7 @@ async def boost_room(
 @router.delete("/rooms/{area_id}/boost")
 async def clear_boost(
     area_id: int, request: Request, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Drop the override and hand the room back to its schedule."""
     pool = request.app.state.pool
     valves, stored = await _load_room(pool, area_id)
@@ -223,7 +224,7 @@ async def _load_room(pool, area_id: int):
     return (room.valves or valves), _room_dict(room)
 
 
-def _stored_room(raw) -> dict:
+def _stored_room(raw) -> dict[str, Any]:
     """A room's config as the controller will run it: an older row missing a field
     reads with that field's default, so a switch on the page can't show off while
     the controller treats it as on. A row that no longer decodes is shown as stored,
@@ -236,7 +237,7 @@ def _stored_room(raw) -> dict:
         return dict(raw)
 
 
-def _room_dict(room) -> dict:
+def _room_dict(room) -> dict[str, Any]:
     """Round-trip through the validated struct, so what we store is exactly what the
     controller will decode — no stray keys, no half-typed leftovers."""
     return {

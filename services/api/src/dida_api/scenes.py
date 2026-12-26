@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 import asyncpg
 from dida_core import CapabilityError, prepare_command, setter_command
@@ -52,7 +53,9 @@ class SceneUpdate(BaseModel):
 
 
 @router.get("/scenes")
-async def list_scenes(request: Request, _user: AuthUser = Depends(current_user)) -> list[dict]:
+async def list_scenes(
+    request: Request, _user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     rows = await request.app.state.pool.fetch(
         "SELECT id, name, jsonb_array_length(states) AS count, created_at "
         "FROM scenes ORDER BY lower(name)"
@@ -63,7 +66,7 @@ async def list_scenes(request: Request, _user: AuthUser = Depends(current_user))
 @router.post("/scenes", status_code=201)
 async def create_scene(
     body: SceneCreate, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Capture the current settable state into a named scene. jsonb_init decodes
     current_state.value to native Python, so setter_command sees the real value."""
     pool = request.app.state.pool
@@ -109,7 +112,7 @@ async def create_scene(
 @router.get("/scenes/{scene_id}")
 async def get_scene(
     scene_id: int, request: Request, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """One scene WITH its contents. The list endpoint returns only a count, so
     until this existed there was no way to see what a scene would do before
     pressing recall — including, in the whole-house snapshots the UI used to
@@ -134,7 +137,7 @@ async def get_scene(
 @router.put("/scenes/{scene_id}")
 async def update_scene(
     scene_id: int, body: SceneUpdate, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Replace a scene's name and contents.
 
     Every entry is re-validated the same way a captured one was: it must be a
@@ -142,7 +145,7 @@ async def update_scene(
     edited scene therefore cannot hold something recall would have to skip — or,
     worse, something that would reach an adapter as garbage.
     """
-    states: list[dict] = []
+    states: list[dict[str, Any]] = []
     for s in body.states:
         setter = setter_command(s.capability, s.value)
         if setter is None:
@@ -182,7 +185,9 @@ async def update_scene(
 _RECALL_GAP_S = 0.02
 
 
-async def apply_scene(pool, bus, user: AuthUser, scene_id: int, source: str | None = None) -> dict:
+async def apply_scene(
+    pool, bus, user: AuthUser, scene_id: int, source: str | None = None
+) -> dict[str, Any]:
     """Apply a scene for `user`; returns {applied, skipped}.
 
     The boundary lives HERE, not in the route, because the assistant recalls scenes
@@ -239,7 +244,7 @@ async def apply_scene(pool, bus, user: AuthUser, scene_id: int, source: str | No
 @router.post("/scenes/{scene_id}/recall")
 async def recall_scene(
     scene_id: int, request: Request, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Apply a scene: republish a set-command for each captured state the caller is
     allowed to control. Returns how many were applied vs skipped (hidden / not
     permitted / no longer settable)."""

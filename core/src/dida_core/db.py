@@ -15,7 +15,7 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from dida_core.references import SETTING_REFERENCES
 
@@ -66,15 +66,18 @@ async def pg_pool(
     # Discrete kwargs, NOT a DSN string: a password containing '/', '#', '%', '?'
     # or '@' corrupts DSN netloc parsing (asyncpg would misread the port or
     # percent-decode the password), so URL-building silently breaks strong passwords.
-    return await asyncpg.create_pool(
-        user=user,
-        password=pw,
-        host=host,
-        port=port,
-        database=db,
-        min_size=min_size,
-        max_size=max_size,
-        init=init,
+    return cast(
+        "asyncpg.Pool",
+        await asyncpg.create_pool(
+            user=user,
+            password=pw,
+            host=host,
+            port=port,
+            database=db,
+            min_size=min_size,
+            max_size=max_size,
+            init=init,
+        ),
     )
 
 
@@ -89,7 +92,9 @@ _SETTING_TTL = 30.0
 
 async def app_setting(db: asyncpg.Pool | asyncpg.Connection, key: str) -> str | None:
     """One `app_settings` value, or None when the row is absent."""
-    return await db.fetchval("SELECT value FROM app_settings WHERE key = $1", key)
+    return cast(
+        "str | None", await db.fetchval("SELECT value FROM app_settings WHERE key = $1", key)
+    )
 
 
 async def host_setting(db, key: str, default: str = "") -> str:
@@ -109,7 +114,7 @@ async def host_setting(db, key: str, default: str = "") -> str:
     # minute and reported "nothing answers SSDP on <VLAN ip>". Let it raise: the
     # adapter dies loudly and the runtime restarts it a second later.
     raw = await db.call("setting", key=key) if hasattr(db, "call") else await app_setting(db, key)
-    value = (raw or "").strip()
+    value = str(raw or "").strip()
     _setting_cache[key] = (value, now + _SETTING_TTL)
     return value or default
 

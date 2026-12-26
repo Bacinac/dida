@@ -19,6 +19,7 @@ import time
 import pytest
 from dida_automation.sandbox import StarlarkPool, StarlarkTimeout
 from dida_automation.starlark_runtime import MAX_EMITS, StarlarkError, compile_script, run
+from dida_core.need import need
 
 
 def go(coro):
@@ -158,10 +159,10 @@ async def _warm_checks():
         )
         req = json.dumps({"script": "pass", "event": {}, "snapshot": []}).encode()
         started = time.monotonic()
-        proc.stdin.write(struct.pack(">I", len(req)) + req)
-        await proc.stdin.drain()
-        (n,) = struct.unpack(">I", await proc.stdout.readexactly(4))
-        await proc.stdout.readexactly(n)
+        need(proc.stdin, "the stream writer").write(struct.pack(">I", len(req)) + req)
+        await need(proc.stdin, "the stream writer").drain()
+        (n,) = struct.unpack(">I", await need(proc.stdout, "the stream reader").readexactly(4))
+        await need(proc.stdout, "the stream reader").readexactly(n)
         elapsed = time.monotonic() - started
         proc.kill()
         await proc.wait()

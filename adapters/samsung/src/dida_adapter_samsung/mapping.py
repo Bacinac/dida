@@ -12,7 +12,11 @@ live strings and are the ones that push; some have an OCF-standard `/<x>/0` twin
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
+
+from dida_core.capabilities import Value
 
 NAMESPACE = "samsung"
 
@@ -93,7 +97,7 @@ class Refused(ValueError):
 @dataclass(frozen=True)
 class Reading:
     cap: str
-    value: object
+    value: Value
     unit: str | None = None
 
 
@@ -108,7 +112,7 @@ class Setting:
 @dataclass(frozen=True)
 class Write:
     path: tuple[str, ...]
-    body: dict
+    body: dict[str, Any]
     href: str
     field: str
     settled: tuple[object, ...]  # values of `field` that mean the write took
@@ -119,7 +123,7 @@ def entity_id(device_id: str) -> str:
     return f"{NAMESPACE}:{device_id}"
 
 
-def kind(resource_types) -> str:
+def kind(resource_types: Iterable[object] | None) -> str:
     """`oic.d.washer` → `washer`; an appliance that names no device type is `appliance`."""
     for rt in resource_types or ():
         if isinstance(rt, str) and rt.startswith("oic.d."):
@@ -131,12 +135,12 @@ def title(kind_: str) -> str:
     return kind_.replace("_", " ").replace(".", " ").strip().capitalize() or "Appliance"
 
 
-def flatten(collection) -> dict[str, dict]:
+def flatten(collection) -> dict[str, dict[str, Any]]:
     """The `/device/0` collection as `{href: rep}`. Raises on anything else, so a
     refusal or a truncated answer is never read as an appliance with no state."""
     if not isinstance(collection, list):
         raise ValueError(f"/device/0 is not a collection: {type(collection).__name__}")
-    out: dict[str, dict] = {}
+    out: dict[str, dict[str, Any]] = {}
     for member in collection:
         if not isinstance(member, dict):
             continue
@@ -153,12 +157,12 @@ def _true(value) -> bool:
     return str(value).lower() == "true"
 
 
-def power_writable(res: dict[str, dict]) -> bool:
+def power_writable(res: dict[str, dict[str, Any]]) -> bool:
     """Whether the model takes power on/off over the network at all."""
     return _true((res.get(_SETINFO) or {}).get("x.com.samsung.da.isModelSettingPowerOnOff"))
 
 
-def remote_control(res: dict[str, dict]) -> bool:
+def remote_control(res: dict[str, dict[str, Any]]) -> bool:
     """Smart Control as the appliance reports it; an appliance that has no such
     resource is not gated by one."""
     twin = res.get(_REMOTE)
@@ -170,13 +174,13 @@ def remote_control(res: dict[str, dict]) -> bool:
     return True
 
 
-def _on(res: dict[str, dict]) -> bool | None:
+def _on(res: dict[str, dict[str, Any]]) -> bool | None:
     twin = res.get(_POWER)
     if twin is not None and "value" in twin:
         return bool(twin["value"])
     rep = res.get(_POWER_VS)
     if rep is not None and _F_POWER in rep:
-        return rep[_F_POWER] == "On"
+        return bool(rep[_F_POWER] == "On")
     return None
 
 
@@ -196,14 +200,14 @@ def seconds(hms) -> int:
     return max(0, h * 3600 + m * 60 + s)
 
 
-def machine_state(res: dict[str, dict]) -> str | None:
+def machine_state(res: dict[str, dict[str, Any]]) -> str | None:
     raw = (res.get(_STATE_VS) or {}).get(_F_STATE)
     if raw is None:
         return None
     return _MACHINE.get(str(raw).lower(), str(raw).lower())
 
 
-def readings(res: dict[str, dict]) -> list[Reading]:
+def readings(res: dict[str, dict[str, Any]]) -> list[Reading]:
     out: list[Reading] = []
     on = _on(res)
     if on is not None:
@@ -241,7 +245,7 @@ def readings(res: dict[str, dict]) -> list[Reading]:
     return out
 
 
-def settings(res: dict[str, dict]) -> list[Setting]:
+def settings(res: dict[str, dict[str, Any]]) -> list[Setting]:
     """The cycle settings the appliance reports together with what each takes."""
     rep = res.get(_WASHER_VS) or {}
     out: list[Setting] = []
@@ -252,7 +256,7 @@ def settings(res: dict[str, dict]) -> list[Setting]:
     return out
 
 
-def washer_selection(res: dict[str, dict]) -> dict | None:
+def washer_selection(res: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     if _WASHER_VS not in res or _on(res) is False:
         return None
     course = res.get(_COURSE, {})
@@ -278,16 +282,16 @@ def washer_selection(res: dict[str, dict]) -> dict | None:
     }
 
 
-def has_delay(res: dict[str, dict]) -> bool:
+def has_delay(res: dict[str, dict[str, Any]]) -> bool:
     return _F_DELAY in (res.get(_STATE_VS) or {})
 
 
-def delay_left(res: dict[str, dict]) -> int:
+def delay_left(res: dict[str, dict[str, Any]]) -> int:
     """Seconds until the delayed cycle is to finish; 0 with no delay set."""
     return seconds((res.get(_STATE_VS) or {}).get(_F_DELAY))
 
 
-def programme(res: dict[str, dict]) -> int:
+def programme(res: dict[str, dict[str, Any]]) -> int:
     """How long the selected programme lasts: at rest the board holds its length
     in the countdown field."""
     return seconds((res.get(_STATE_VS) or {}).get("x.com.samsung.da.remainingTime"))
@@ -306,7 +310,7 @@ def delay_for(mode: str, at: int, now: int, lasts: int) -> int:
     raise Refused(f"the delay takes {', '.join(DELAY_MODES)}")
 
 
-def delay_write(left: int, res: dict[str, dict]) -> Write:
+def delay_write(left: int, res: dict[str, dict[str, Any]]) -> Write:
     """The write that sets the delay to `left` seconds, 0 clearing it."""
     if not has_delay(res):
         raise Refused("this appliance has no delay")
@@ -320,7 +324,9 @@ def delay_write(left: int, res: dict[str, dict]) -> Write:
     return Write(("operational", "state", "vs", "0"), body, _STATE_VS, _F_DELAY, (), span)
 
 
-def setting_write(key: str, command: str, args: dict | None, res: dict[str, dict]) -> Write:
+def setting_write(
+    key: str, command: str, args: dict[str, Any] | None, res: dict[str, dict[str, Any]]
+) -> Write:
     """The write that sets one cycle setting. Raises `Refused` like `write_for`."""
     found = next((s for s in settings(res) if s.key == key), None)
     if found is None:
@@ -344,7 +350,9 @@ def device_type(caps: set[str]) -> str | None:
     return None
 
 
-def write_for(cap: str, command: str, args: dict | None, res: dict[str, dict]) -> Write:
+def write_for(
+    cap: str, command: str, args: dict[str, Any] | None, res: dict[str, dict[str, Any]]
+) -> Write:
     """The one write `command` means on this appliance. Raises `Refused` for a
     command it would ignore without saying so."""
     if cap == "on_off":
@@ -377,7 +385,7 @@ def write_for(cap: str, command: str, args: dict | None, res: dict[str, dict]) -
     raise Refused(f"{cap} has no {command} here")
 
 
-def took(write: Write, rep: dict | None) -> bool:
+def took(write: Write, rep: dict[str, Any] | None) -> bool:
     """Whether the appliance, read back, holds what `write` asked for."""
     value = (rep or {}).get(write.field)
     if write.within is not None:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import re
+from typing import Any
 
 from dida_core import MAX_ACCURACY_M, resolve_zone
 
@@ -39,7 +40,7 @@ async def publish_transition(
     observed_ns: int,
     sequence: int | None = None,
     reporter: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Honour an OwnTracks region transition — the phone-side geofence enter/leave
     that significant-change monitoring fires when it crosses a DIDA zone we pushed
     as a waypoint. This is the event-driven presence edge the network ARP signal
@@ -82,7 +83,7 @@ async def publish_report(
     observed_ns: int,
     sequence: int | None = None,
     reporter: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Resolve the zone and publish location/lat/lon/battery for `username`.
     Returns `{accepted, zone}` (or `{accepted: False, reason}` for a fix too
     coarse to trust) so the reporting device can show what got registered."""

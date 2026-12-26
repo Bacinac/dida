@@ -63,7 +63,7 @@ async def _comment(ch, name: str) -> str:
         "AND name = {n:String}",
         parameters={"n": name},
     )
-    return res.result_rows[0][0]
+    return str(res.result_rows[0][0])
 
 
 # 22:00Z on the 19th is local midnight on the 20th (CEST); 22:30Z on the 20th is

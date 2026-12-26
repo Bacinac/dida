@@ -16,6 +16,7 @@ Run inside the api image:
 from __future__ import annotations
 
 import time
+from typing import override
 
 import pytest
 from dida_api.stats import COUNTER_CAPS, MAX_POINTS, RUNTIME_CAPS, entity_stats
@@ -138,6 +139,7 @@ async def test_a_capability_with_no_cumulative_is_silently_absent():
 @pytest.mark.asyncio
 async def test_one_failing_capability_does_not_take_the_others_down():
     class HalfBroken(FakeCH):
+        @override
         async def query(self, sql, parameters=None, **_k):
             if parameters and parameters.get("c") == "energy":
                 raise RuntimeError("clickhouse said no")

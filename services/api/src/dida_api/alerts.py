@@ -37,6 +37,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import asyncpg
 import httpx
@@ -74,7 +75,7 @@ class Msg:
     it in their reader's language; the log and alert_history keep the template."""
 
     text: str
-    params: dict = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict)
 
     def render(self, catalog: dict[str, str] | None = None, lang: str = "en") -> str:
         out = (catalog or {}).get(self.text, self.text)
@@ -161,7 +162,9 @@ def _emergency_copy_age_h() -> float | None:
         return None
 
 
-def _emergency_conditions(rules: dict[str, dict]) -> list[tuple[str, str, bool, float, Msg]]:
+def _emergency_conditions(
+    rules: dict[str, dict[str, Any]],
+) -> list[tuple[str, str, bool, float, Msg]]:
     out: list[tuple[str, str, bool, float, Msg]] = []
     if "emergency_holding" in rules:
         holding = emergency.holding()
@@ -324,7 +327,9 @@ class Evaluator:
         self._pending: dict[
             tuple[str, str], float
         ] = {}  # (key, scope) -> first monotonic time seen active
-        self._active: dict[tuple[str, str], dict] = {}  # (key, scope) -> live alert record
+        self._active: dict[
+            tuple[str, str], dict[str, Any]
+        ] = {}  # (key, scope) -> live alert record
         self._last_dropped: int | None = None  # baseline for the buffer_drop edge
         self._silences: dict[
             tuple[str, str], datetime | None
@@ -333,7 +338,7 @@ class Evaluator:
             str, tuple[float, tuple[int, str] | None]
         ] = {}  # api_url -> (asked at, release)
 
-    async def _rules(self) -> dict[str, dict]:
+    async def _rules(self) -> dict[str, dict[str, Any]]:
         rows = await self.app.state.pool.fetch(
             "SELECT key, severity, threshold, hold_s FROM alert_rules WHERE enabled"
         )
@@ -344,7 +349,9 @@ class Evaluator:
             rules.pop("hub_backup_stale", None)
         return rules
 
-    async def _conditions(self, rules: dict[str, dict]) -> list[tuple[str, str, bool, float, Msg]]:
+    async def _conditions(
+        self, rules: dict[str, dict[str, Any]]
+    ) -> list[tuple[str, str, bool, float, Msg]]:
         """Evaluate every enabled rule against a fresh health snapshot. Returns one
         (key, scope, active, value, message) per evaluable (rule, scope) pair."""
         out: list[tuple[str, str, bool, float, Msg]] = []
@@ -494,7 +501,7 @@ class Evaluator:
         return out
 
     async def _hub_backup_stale(
-        self, rules: dict[str, dict], adapters: list[dict]
+        self, rules: dict[str, dict[str, Any]], adapters: list[dict[str, Any]]
     ) -> list[tuple[str, str, bool, float, Msg]]:
         """The Harmony hub is the only record of its setup; the harmony adapter
         hands a copy of it to the api once a day and after each change. Its age
@@ -679,7 +686,7 @@ class Evaluator:
         the master off nothing is driven, so nothing can be failing."""
         pool = self.app.state.pool
         raw = await app_setting(pool, HEATING_KEY)
-        out = []
+        out: list[tuple[str, str, bool, float, Msg]] = []
         try:
             settings = validate_settings(json.loads(raw)) if raw else None
             broken = False
@@ -766,7 +773,7 @@ class Evaluator:
         return out
 
     async def _installation_behind(
-        self, rules: dict[str, dict]
+        self, rules: dict[str, dict[str, Any]]
     ) -> list[tuple[str, str, bool, float, Msg]]:
         """Each other installation this house knows (its emergency install, its peer
         locations) that runs an older release than this house, once this house's own
@@ -811,7 +818,7 @@ class Evaluator:
     async def _baba_health(self) -> list[tuple[str, str, bool, float, Msg]]:
         """Each BABA install's own safety nets, as its mirror reports them: the
         container watchdog, the DR backup, and whether the install reports at all."""
-        out = []
+        out: list[tuple[str, str, bool, float, Msg]] = []
         for r in await self.app.state.pool.fetch(_BABA_HEALTH_SQL):
             part, state, site = r["part"], r["state"], r["site"]
             if r["reachable"] is False:
@@ -975,7 +982,7 @@ class Evaluator:
         except Exception:
             log.warning("alert notify failed", exc_info=True)
 
-    def active_list(self) -> list[dict]:
+    def active_list(self) -> list[dict[str, Any]]:
         out = []
         for k, rec in self._active.items():
             silenced = k in self._silences
@@ -1009,7 +1016,7 @@ async def alert_loop(app) -> None:
 # ── HTTP surface ─────────────────────────────────────────────────────────────
 
 
-def _params(raw) -> dict:
+def _params(raw) -> dict[str, Any]:
     try:
         out = json.loads(raw or "{}")
     except ValueError:
@@ -1027,12 +1034,12 @@ def _utc_iso(value):
 
 
 @router.get("/system/alerts")
-async def list_alerts(request: Request, _user: AuthUser = Depends(current_user)) -> dict:
+async def list_alerts(request: Request, _user: AuthUser = Depends(current_user)) -> dict[str, Any]:
     """Currently-firing alerts (live, from the evaluator) + the recent history
     (ClickHouse). Any signed-in user — read-only ops data, same as /system/stats."""
     ev = getattr(request.app.state, "alert_evaluator", None)
     active = ev.active_list() if ev is not None else []
-    history: list[dict] = []
+    history: list[dict[str, Any]] = []
     ch = getattr(request.app.state, "ch", None)
     if ch is not None:
         try:
@@ -1058,7 +1065,7 @@ async def list_alerts(request: Request, _user: AuthUser = Depends(current_user))
 @router.get("/system/alert-rules")
 async def list_alert_rules(
     request: Request, _admin: AuthUser = Depends(require_admin)
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Every alert rule + its current tuning (admin — these gate the ops watchdog)."""
     rows = await request.app.state.pool.fetch(
         "SELECT key, severity, threshold, hold_s, enabled FROM alert_rules ORDER BY key"
@@ -1079,7 +1086,7 @@ async def update_alert_rule(
     """Tune a rule's threshold / hold / enabled. Only the fields sent are changed;
     the rule set itself is fixed (seeded), so there's no create/delete."""
     sets: list[str] = []
-    args: list = []
+    args: list[Any] = []
     data = body.model_dump(exclude_unset=True)
     for col in ("threshold", "hold_s", "enabled"):
         if col in data:
@@ -1139,7 +1146,9 @@ async def unsilence_alert(
 
 
 @router.get("/system/alert-recipients")
-async def get_alert_recipients(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def get_alert_recipients(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Who critical alerts go to, every target that could be chosen, and which of
     those can reach a device right now (None when the notify adapter is silent)."""
     pool = request.app.state.pool

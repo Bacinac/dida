@@ -21,6 +21,7 @@ Postgres (see tests/run.sh). No network: _StubClient replaces AsyncAnthropic.
 
 import json
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 from dida_api.ai import Llm, ai_settings
 from dida_api.assistant import (
@@ -32,6 +33,9 @@ from dida_api.assistant import (
 )
 from dida_api.auth import AuthUser
 from dida_core import apply_migrations, jsonb_init, pg_pool
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 
 class StubBus:
@@ -164,7 +168,7 @@ async def test_assistant_tools():
         chat=_llm(_StubClient()),
         author=_llm(_StubClient(), AUTHOR),
         pool=pool,
-        bus=bus,
+        bus=cast("Bus", bus),
         ch=None,
         user=admin,
     )
@@ -267,7 +271,7 @@ async def test_list_entities_carries_type_and_floor_and_hides_diagnostics():
         chat=_llm(_StubClient()),
         author=_llm(_StubClient(), AUTHOR),
         pool=pool,
-        bus=StubBus(),
+        bus=cast("Bus", StubBus()),
         ch=None,
         user=AuthUser(id=1, username="zzasstadmin", role="admin"),
     )
@@ -325,7 +329,7 @@ async def test_list_alerts_reads_the_live_evaluator():
         chat=_llm(_StubClient()),
         author=_llm(_StubClient(), AUTHOR),
         pool=pool,
-        bus=StubBus(),
+        bus=cast("Bus", StubBus()),
         ch=None,
         user=AuthUser(id=1, username="zzasstadmin", role="admin"),
         alert_evaluator=Evaluator(),
@@ -337,7 +341,7 @@ async def test_list_alerts_reads_the_live_evaluator():
         chat=_llm(_StubClient()),
         author=_llm(_StubClient(), AUTHOR),
         pool=pool,
-        bus=StubBus(),
+        bus=cast("Bus", StubBus()),
         ch=None,
         user=AuthUser(id=1, username="zzasstadmin", role="admin"),
     )
@@ -368,7 +372,7 @@ async def test_assistant_enforces_the_user_boundary():
         chat=_llm(_StubClient()),
         author=_llm(_StubClient(), AUTHOR),
         pool=pool,
-        bus=bus,
+        bus=cast("Bus", bus),
         ch=None,
         user=restricted,
     )
@@ -384,7 +388,7 @@ async def test_assistant_enforces_the_user_boundary():
         chat=_llm(_StubClient()),
         author=_llm(_StubClient(), AUTHOR),
         pool=pool,
-        bus=bus,
+        bus=cast("Bus", bus),
         ch=None,
         user=AuthUser(id=1, username="zzasstadmin", role="admin"),
     )
@@ -546,7 +550,7 @@ async def test_automation_and_scene_tools():
         chat=_llm(_StubClient()),
         author=_llm(_StubClient(), AUTHOR),
         pool=pool,
-        bus=bus,
+        bus=cast("Bus", bus),
         ch=None,
         user=AuthUser(id=1, username="zzasstadmin", role="admin"),
     )
@@ -615,7 +619,7 @@ async def test_rule_tools_are_admin_only_and_scenes_keep_their_boundary():
         chat=_llm(_StubClient()),
         author=_llm(_StubClient(), AUTHOR),
         pool=pool,
-        bus=bus,
+        bus=cast("Bus", bus),
         ch=None,
         user=AuthUser(id=user_id, username="zzasstuser", role="user", can_control=False),
     )
@@ -679,7 +683,7 @@ async def test_command_log_requires_admin_before_reading_history():
         chat=_llm(_StubClient()),
         author=_llm(_StubClient(), AUTHOR),
         pool=pool,
-        bus=StubBus(),
+        bus=cast("Bus", StubBus()),
         ch=ch,
         user=restricted,
     )
@@ -722,7 +726,7 @@ async def test_assistant_events_reports_each_tool_then_done():
         chat=_llm(client),
         author=_llm(client, AUTHOR),
         pool=pool,
-        bus=StubBus(),
+        bus=cast("Bus", StubBus()),
         ch=None,
         user=AuthUser(id=1, username="zzasstadmin", role="admin"),
     )
@@ -738,7 +742,7 @@ async def test_assistant_events_reports_each_tool_then_done():
         chat=_llm(client2),
         author=_llm(client2, AUTHOR),
         pool=pool,
-        bus=StubBus(),
+        bus=cast("Bus", StubBus()),
         ch=None,
         user=AuthUser(id=1, username="zzasstadmin", role="admin"),
     )
@@ -833,7 +837,7 @@ async def test_run_assistant_drives_the_tool_loop():
         chat=_llm(client),
         author=_llm(client, AUTHOR),
         pool=pool,
-        bus=StubBus(),
+        bus=cast("Bus", StubBus()),
         ch=None,
         user=AuthUser(id=1, username="zzasstadmin", role="admin"),
     )

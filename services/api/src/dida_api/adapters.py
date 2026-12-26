@@ -15,6 +15,7 @@ import ipaddress
 import json
 import logging
 import os
+from typing import Any
 from urllib.parse import urlsplit
 
 from dida_core import (
@@ -60,7 +61,7 @@ def _adapter_category(adapter: str) -> str:
     return "account"  # needs credentials / manual setup (undiscoverable secret)
 
 
-async def _adapter_status(app, adapter: str) -> dict | None:
+async def _adapter_status(app, adapter: str) -> dict[str, Any] | None:
     """Live connection status from an adapter (idle/connecting/ok/error), or None
     if it doesn't report / isn't answering. Fail-loud onboarding feedback. Takes the
     app (not a Request) so the alert evaluator's background loop can reuse it."""
@@ -106,7 +107,7 @@ async def _scan_subnets(request: Request) -> list[str]:
     return scanned
 
 
-def _field_out(f: ConfigField, value: str, configured: bool) -> dict:
+def _field_out(f: ConfigField, value: str, configured: bool) -> dict[str, Any]:
     """A field as the form draws it; a `records` field brings the parts of one
     record the same way, so a list of locations is a form like any other."""
     out = {
@@ -131,7 +132,7 @@ def _field_out(f: ConfigField, value: str, configured: bool) -> dict:
 @router.get("")
 async def list_adapter_config(
     request: Request, _admin: AuthUser = Depends(require_admin)
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Config schema + current values for every UI-configurable adapter. Secret
     values never leave the server — only a configured/not flag and a plain value
     for non-secret fields."""
@@ -153,7 +154,7 @@ async def list_adapter_config(
     by_adapter: dict[str, dict[str, str]] = {}
     for r in cfg_rows:
         by_adapter.setdefault(r["adapter"], {})[r["key"]] = r["value"]
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     for adapter in names:
         db = by_adapter.get(adapter, {})
         fout = []
@@ -188,7 +189,9 @@ async def list_adapter_config(
 _RUNNER_CTL = "dida.runner.ctl"
 
 
-async def _runner_ctl(request: Request, payload: dict, timeout_s: float = 20) -> dict:
+async def _runner_ctl(
+    request: Request, payload: dict[str, Any], timeout_s: float = 20
+) -> dict[str, Any]:
     try:
         resp = await request.app.state.bus.nc.request(
             _RUNNER_CTL, json.dumps(payload).encode(), timeout=timeout_s
@@ -207,7 +210,9 @@ class RuntimeToggle(BaseModel):
 
 
 @router.get("/runtime")
-async def adapters_runtime(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def adapters_runtime(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Per profile: is it enabled, and how many of its containers are up."""
     return await _runner_ctl(request, {"action": "state"})
 
@@ -215,7 +220,7 @@ async def adapters_runtime(request: Request, _admin: AuthUser = Depends(require_
 @router.post("/runtime/{profile}")
 async def adapters_runtime_toggle(
     profile: str, body: RuntimeToggle, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Switch a profile on or off. Returns as soon as the runner accepts it — the
     containers come up (or go away) in the background, which is what keeps the
     reply from riding a connection the change itself may cut."""
@@ -224,13 +229,15 @@ async def adapters_runtime_toggle(
 
 
 @router.get("/discover-all")
-async def discover_all(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def discover_all(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Scan the network across every enabled discoverable adapter at once — the
     first-run flow. Returns found devices grouped by adapter (each pre-fills its
     config) and, per adapter whose scan did not complete, the reason."""
     subnets = await _scan_subnets(request)
     profiles = (await _runner_ctl(request, {"action": "state"})).get("profiles") or {}
-    found: dict[str, list] = {}
+    found: dict[str, list[Any]] = {}
     failed: dict[str, str] = {}
     for adapter in sorted(a for a in DISCOVERABLE if (profiles.get(a) or {}).get("enabled")):
         try:
@@ -251,7 +258,7 @@ async def discover_all(request: Request, _admin: AuthUser = Depends(require_admi
 @router.get("/{adapter}/discover")
 async def discover_adapter(
     adapter: str, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Ask the adapter to scan the LAN for its devices (Shelly/Broadlink/…). The
     adapter — which is on the right network — replies with a list of found devices
     describing how a click fills the config form."""
@@ -337,13 +344,13 @@ class DiscoveredIn(BaseModel):
 
     set: dict[str, str] = Field(default_factory=dict)
     appendCsv: dict[str, str] = Field(default_factory=dict)
-    appendJson: dict[str, dict] = Field(default_factory=dict)
+    appendJson: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 @router.post("/{adapter}/discovered")
 async def add_discovered(
     adapter: str, body: DiscoveredIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Apply one discovered device to an adapter's config — server-side, so it can't
     clobber earlier ones. The client never holds an encrypted field's value (it's
     masked), so it can't safely append to it; the server reads the current value
@@ -359,7 +366,7 @@ async def add_discovered(
     def current(key: str) -> str:
         f = fields[key]
         if key in stored:
-            return decrypt_secret(secret, stored[key]) if f.secret else stored[key]
+            return decrypt_secret(secret, stored[key]) if f.secret else str(stored[key])
         return f.default
 
     updates: dict[str, str] = {}
@@ -412,7 +419,7 @@ def _records_field(adapter: str, field: str) -> ConfigField:
     return f
 
 
-def _record_key(adapter: str, f: ConfigField, d: dict) -> str:
+def _record_key(adapter: str, f: ConfigField, d: dict[str, Any]) -> str:
     address = next(i.key for i in f.items if i.required)
     return slug(
         str(d.get("name", "") or d.get(address, "")),
@@ -420,7 +427,7 @@ def _record_key(adapter: str, f: ConfigField, d: dict) -> str:
     )
 
 
-def _records_of(f: ConfigField, stored: str | None) -> list[dict]:
+def _records_of(f: ConfigField, stored: str | None) -> list[dict[str, Any]]:
     """The stored list. A record without its address is dropped rather than
     resurfaced as a location pointing nowhere."""
     if not stored:
@@ -435,7 +442,7 @@ def _records_of(f: ConfigField, stored: str | None) -> list[dict]:
     )
 
 
-def _record_out(adapter: str, f: ConfigField, d: dict) -> dict:
+def _record_out(adapter: str, f: ConfigField, d: dict[str, Any]) -> dict[str, Any]:
     """One record for the browser: its plain parts, and of its secrets only
     which ones are set."""
     return {
@@ -445,7 +452,7 @@ def _record_out(adapter: str, f: ConfigField, d: dict) -> dict:
     }
 
 
-async def _records_raw(request: Request, adapter: str, f: ConfigField) -> list[dict]:
+async def _records_raw(request: Request, adapter: str, f: ConfigField) -> list[dict[str, Any]]:
     stored = await request.app.state.pool.fetchval(
         "SELECT value FROM adapter_config WHERE adapter = $1 AND key = $2", adapter, f.key
     )
@@ -453,7 +460,7 @@ async def _records_raw(request: Request, adapter: str, f: ConfigField) -> list[d
 
 
 async def _save_records(
-    request: Request, adapter: str, f: ConfigField, records: list[dict]
+    request: Request, adapter: str, f: ConfigField, records: list[dict[str, Any]]
 ) -> None:
     text = json.dumps(records, indent=2)
     await request.app.state.pool.execute(
@@ -465,7 +472,7 @@ async def _save_records(
     )
 
 
-def _baba_site(rec: dict) -> None:
+def _baba_site(rec: dict[str, Any]) -> None:
     # A password inside the URL is shown back in the form and can become the
     # location's name; it has its own masked field.
     url = urlsplit(rec["nats_url"])
@@ -475,7 +482,7 @@ def _baba_site(rec: dict) -> None:
     rec["name"] = rec.get("name") or url.hostname or "BABA"
 
 
-def _frigate_site(rec: dict) -> None:
+def _frigate_site(rec: dict[str, Any]) -> None:
     # the camera descriptors carry the site's name; a nameless one is its address
     rec["name"] = rec.get("name") or rec["url"]
 
@@ -522,7 +529,7 @@ async def _drop_site_cameras(pool, name: str) -> int:
     return len(rows)
 
 
-async def _record_gone(pool, adapter: str, key: str, rec: dict) -> int:
+async def _record_gone(pool, adapter: str, key: str, rec: dict[str, Any]) -> int:
     """What reported from a record goes with it: a node's fields, a location's
     cameras. Removing a location is the ONLY path that deletes a BABA install's
     entities: the adapter's own roster prune never crosses locations, precisely
@@ -547,7 +554,7 @@ async def save_record(
     body: RecordIn,
     request: Request,
     _admin: AuthUser = Depends(require_admin),
-) -> dict:
+) -> dict[str, Any]:
     """Add or edit one record. An unknown key adds a new one; an existing key
     edits it in place, and the adapter picks it up live."""
     f = _records_field(adapter, field)
@@ -580,7 +587,7 @@ async def save_record(
 @router.delete("/{adapter}/records/{field}/{key}")
 async def remove_record(
     adapter: str, field: str, key: str, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Remove one record and what reported from it, so no ghost tiles linger."""
     f = _records_field(adapter, field)
     records = await _records_raw(request, adapter, f)
@@ -592,7 +599,7 @@ async def remove_record(
     return {"removed": len(gone), "removed_entities": removed}
 
 
-async def _esphome_status(request: Request) -> dict:
+async def _esphome_status(request: Request) -> dict[str, Any]:
     """Live per-node liveness from the adapter (connecting/online/offline/error),
     keyed by device_key. Empty if the adapter isn't answering (then the UI shows
     the adapter itself as down rather than guessing per node)."""
@@ -607,7 +614,9 @@ async def _esphome_status(request: Request) -> dict:
 
 
 @router.get("/esphome/nodes")
-async def esphome_nodes(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def esphome_nodes(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Each node's live connection by its key, so a node shows WHY it isn't up
     (fail loud, not a silent perpetual 'Connecting…'). The nodes themselves are
     the adapter's `config` records."""
@@ -666,7 +675,7 @@ async def lift_baba_nats_credentials(pool) -> None:
 _TUYA_CTL = "dida.tuya.ctl"
 
 
-async def _tuya_ctl(request: Request, payload: dict, wait_s: float) -> dict:
+async def _tuya_ctl(request: Request, payload: dict[str, Any], wait_s: float) -> dict[str, Any]:
     try:
         resp = await request.app.state.bus.nc.request(
             _TUYA_CTL, json.dumps(payload).encode(), timeout=wait_s
@@ -677,14 +686,16 @@ async def _tuya_ctl(request: Request, payload: dict, wait_s: float) -> dict:
     return json.loads(resp.data)
 
 
-def _tuya_ok(result: dict, prefix: str = "Tuya") -> dict:
+def _tuya_ok(result: dict[str, Any], prefix: str = "Tuya") -> dict[str, Any]:
     if result.get("error"):
         raise Refusal(400, "adapter.refused_named", name=prefix, detail=result["error"])
     return result
 
 
 @router.get("/tuya/cloud-devices")
-async def tuya_cloud_devices(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def tuya_cloud_devices(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Pull this account's Tuya devices from the cloud + locate them on the LAN.
     Returns a sanitised list (no keys); the adapter caches the full dicts."""
     subnets = await _scan_subnets(request)
@@ -701,7 +712,7 @@ class TuyaCloudAdd(BaseModel):
 @router.post("/tuya/cloud-add")
 async def tuya_cloud_add(
     body: TuyaCloudAdd, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Persist the chosen fetched devices (by id) to the tuya config; the adapter
     brings them online on its next supervise pass."""
     return _tuya_ok(await _tuya_ctl(request, {"action": "add", "ids": body.ids}, 30))
@@ -710,13 +721,15 @@ async def tuya_cloud_add(
 @router.delete("/tuya/devices/{key}")
 async def tuya_remove_device(
     key: str, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Remove one Tuya device (by device_key) from the config + drop its entities."""
     return _tuya_ok(await _tuya_ctl(request, {"action": "remove", "keys": [key]}, 15))
 
 
 @router.get("/tuya/device-options")
-async def tuya_device_options(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def tuya_device_options(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Per-device options of the local Tuya devices that switch, by device_key."""
     return _tuya_ok(await _tuya_ctl(request, {"action": "options"}, 15))
 
@@ -728,7 +741,7 @@ class TuyaRestore(BaseModel):
 @router.put("/tuya/devices/{key}/restore")
 async def tuya_set_restore(
     key: str, body: TuyaRestore, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Whether the device gets its pre-outage on/off back when it returns."""
     return _tuya_ok(
         await _tuya_ctl(request, {"action": "set_restore", "key": key, "on": body.on}, 15)
@@ -743,7 +756,9 @@ _HOMEKIT_CTL = "dida.homekit.ctl"
 
 
 @router.get("/homekit/discovered")
-async def homekit_discovered(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def homekit_discovered(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Accessories the controller sees on the network, with a `pairable` flag."""
     try:
         resp = await request.app.state.bus.nc.request(
@@ -764,7 +779,7 @@ class HomekitPairIn(BaseModel):
 @router.post("/homekit/pair")
 async def homekit_pair(
     body: HomekitPairIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Pair an accessory by its setup code; the adapter persists it (encrypted)
     and brings it online live."""
     try:
@@ -798,7 +813,9 @@ async def homekit_pair(
 _ANDROIDTV_CTL = "dida.androidtv.ctl"
 
 
-async def _androidtv_ctl(request: Request, payload: dict, timeout_s: float) -> dict:
+async def _androidtv_ctl(
+    request: Request, payload: dict[str, Any], timeout_s: float
+) -> dict[str, Any]:
     try:
         resp = await request.app.state.bus.nc.request(
             _ANDROIDTV_CTL, json.dumps(payload).encode(), timeout=timeout_s
@@ -813,13 +830,17 @@ async def _androidtv_ctl(request: Request, payload: dict, timeout_s: float) -> d
 
 
 @router.get("/androidtv/status")
-async def androidtv_status(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def androidtv_status(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Whether the box is connected over ADB + the saved host (drives the UI card)."""
     return await _androidtv_ctl(request, {"action": "status"}, 5)
 
 
 @router.post("/androidtv/connect")
-async def androidtv_connect(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def androidtv_connect(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Kick an immediate ADB (re)connect so the 'Allow debugging?' prompt appears
     on the TV now; the user accepts it there."""
     return await _androidtv_ctl(request, {"action": "connect"}, 10)
@@ -835,7 +856,9 @@ async def androidtv_connect(request: Request, _admin: AuthUser = Depends(require
 _CLOUDFLARE_CTL = "dida.cloudflare.ctl"
 
 
-async def _cloudflare_ctl(request: Request, payload: dict, timeout_s: float = 35) -> dict:
+async def _cloudflare_ctl(
+    request: Request, payload: dict[str, Any], timeout_s: float = 35
+) -> dict[str, Any]:
     try:
         resp = await request.app.state.bus.nc.request(
             _CLOUDFLARE_CTL, json.dumps(payload).encode(), timeout=timeout_s
@@ -852,7 +875,7 @@ async def _cloudflare_ctl(request: Request, payload: dict, timeout_s: float = 35
 @router.get("/cloudflare/tunnel")
 async def cloudflare_tunnel_state(
     request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Whether this installation has an ingress, and whether the owner's API
     token is set — what decides if 'create a tunnel' is even offered."""
     return await _cloudflare_ctl(request, {"action": "tunnel_state"}, timeout_s=10)
@@ -865,7 +888,7 @@ class TunnelCreateIn(BaseModel):
 @router.post("/cloudflare/tunnel")
 async def cloudflare_tunnel_create(
     body: TunnelCreateIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Mint this installation's tunnel on the OWNER's Cloudflare account (their
     token, stored as this adapter's secret) and bring the connectors up."""
     return await _cloudflare_ctl(
@@ -881,7 +904,9 @@ class CloudflareRoute(BaseModel):
 
 
 @router.get("/cloudflare/routes")
-async def cloudflare_routes(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def cloudflare_routes(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Every ingress route (hostname → service + flags) from the tunnel config."""
     return await _cloudflare_ctl(request, {"action": "list"}, 10)
 
@@ -889,7 +914,7 @@ async def cloudflare_routes(request: Request, _admin: AuthUser = Depends(require
 @router.post("/cloudflare/routes")
 async def cloudflare_add_route(
     body: CloudflareRoute, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Add a route to services.conf; the host applies Caddy, the tunnel, DNS and
     split-DNS, and the reply carries what it did."""
     return await _cloudflare_ctl(request, {"action": "add", **body.model_dump()})
@@ -901,7 +926,7 @@ async def cloudflare_edit_route(
     body: CloudflareRoute,
     request: Request,
     _admin: AuthUser = Depends(require_admin),
-) -> dict:
+) -> dict[str, Any]:
     """Edit a route in services.conf; the host re-applies everything downstream."""
     payload = {"action": "edit", **body.model_dump()}
     payload["hostname"] = hostname  # the path is authoritative for which route to edit
@@ -911,7 +936,7 @@ async def cloudflare_edit_route(
 @router.delete("/cloudflare/routes/{hostname}")
 async def cloudflare_remove_route(
     hostname: str, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Remove a route from services.conf. The Caddy vhost and the tunnel rule go with
     it; the DNS record is left, since it is not safe to delete on the strength of one
     absent row."""
@@ -939,7 +964,7 @@ async def cloudflare_remove_route(
 _MQTT_CTL = "dida.mqtt.ctl"
 
 
-async def _mqtt_ctl(request: Request, payload: dict, timeout_s: float) -> dict:
+async def _mqtt_ctl(request: Request, payload: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     try:
         resp = await request.app.state.bus.nc.request(
             _MQTT_CTL, json.dumps(payload).encode(), timeout=timeout_s
@@ -950,7 +975,7 @@ async def _mqtt_ctl(request: Request, payload: dict, timeout_s: float) -> dict:
     return json.loads(resp.data)
 
 
-def _raise_on_z2m_error(result: dict) -> dict:
+def _raise_on_z2m_error(result: dict[str, Any]) -> dict[str, Any]:
     """A bridge action that z2m refused comes back status=error (+ a reason); a
     transport-level failure came back as our own {error}. Surface both loud."""
     if result.get("error") or result.get("status") == "error":
@@ -968,7 +993,7 @@ class PermitJoinIn(BaseModel):
 @router.post("/zigbee/permit-join")
 async def zigbee_permit_join(
     body: PermitJoinIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Open (or close) the Zigbee pairing window. While it is open, put the new
     device into pairing mode; interview progress arrives on its device timeline."""
     return _raise_on_z2m_error(
@@ -983,7 +1008,9 @@ class NetworkScanIn(BaseModel):
 
 
 @router.get("/zigbee/network-map")
-async def zigbee_network_map(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def zigbee_network_map(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """The last cached mesh map (instant). `scanning` is true while a scan runs;
     `ts_ns` is when the cached map was taken. Kick a fresh scan with POST."""
     return await _mqtt_ctl(request, {"action": "networkmap"}, 5)
@@ -992,7 +1019,7 @@ async def zigbee_network_map(request: Request, _admin: AuthUser = Depends(requir
 @router.post("/zigbee/network-map")
 async def zigbee_network_scan(
     body: NetworkScanIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Start a mesh scan (slow and disruptive — on demand only) and return at once
     with scanning=true. Poll the GET until `ts_ns` advances."""
     return await _mqtt_ctl(
@@ -1001,7 +1028,9 @@ async def zigbee_network_scan(
 
 
 @router.get("/zigbee/availability")
-async def zigbee_availability(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def zigbee_availability(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Whether zigbee2mqtt's availability feature is on — the signal that turns a
     silent Zigbee device into 'unreachable' in DIDA. null if not yet known."""
     return await _mqtt_ctl(request, {"action": "availability"}, 5)
@@ -1014,7 +1043,7 @@ class AvailabilityIn(BaseModel):
 @router.post("/zigbee/availability")
 async def zigbee_set_availability(
     body: AvailabilityIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Turn zigbee2mqtt availability on/off. z2m applies it live (no restart) and
     persists it to its own config — so this is configured from DIDA, not by hand."""
     return _raise_on_z2m_error(
@@ -1031,7 +1060,7 @@ class RenameIn(BaseModel):
 @router.post("/zigbee/rename")
 async def zigbee_rename(
     body: RenameIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     return _raise_on_z2m_error(
         await _mqtt_ctl(request, {"action": "rename", "from": body.from_, "to": body.to}, 20)
     )
@@ -1045,7 +1074,7 @@ class RemoveIn(BaseModel):
 @router.post("/zigbee/remove")
 async def zigbee_remove(
     body: RemoveIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Remove a device from the Zigbee network. `force` deletes it locally even if
     the device can't be reached to leave cleanly (last resort — it may rejoin)."""
     return _raise_on_z2m_error(

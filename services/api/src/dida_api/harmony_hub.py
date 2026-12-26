@@ -41,10 +41,13 @@ import logging
 import os
 import re
 import zlib
+from dataclasses import dataclass
+from typing import Any, cast
 
 import httpx
 from dida_core import entity_references, starlark_calls
 from dida_core.adapter_config import decrypt_secret, encrypt_secret
+from dida_core.jsonshape import is_array, is_object
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
@@ -177,8 +180,8 @@ def _answer(resp: httpx.Response) -> object:
 async def hub_post(http: httpx.AsyncClient, path: str, body: object, **params) -> object:
     resp = await hub_call(http, path, body, **params)
     data = _answer(resp)
-    if resp.status_code >= 400 or (isinstance(data, dict) and data.get("ok") is False):
-        detail = data.get("error") if isinstance(data, dict) else None
+    if resp.status_code >= 400 or (is_object(data) and data.get("ok") is False):
+        detail = data.get("error") if is_object(data) else None
         raise HubRejected(f"hub refused {path}: {resp.status_code} {detail or resp.text[:200]}")
     return data
 
@@ -216,7 +219,7 @@ def etag(kind: str, doc: object) -> str:
 
 def changed_paths(old: object, new: object, prefix: str = "") -> list[str]:
     """Dotted paths where `new` differs from `old` (`screen_buttons[2].label`)."""
-    if isinstance(old, dict) and isinstance(new, dict):
+    if is_object(old) and is_object(new):
         out: list[str] = []
         for key in sorted(set(old) | set(new), key=str):
             path = f"{prefix}.{key}" if prefix else str(key)
@@ -225,7 +228,7 @@ def changed_paths(old: object, new: object, prefix: str = "") -> list[str]:
             else:
                 out.extend(changed_paths(old[key], new[key], path))
         return out
-    if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+    if is_array(old) and is_array(new) and len(old) == len(new):
         out = []
         for i, (a, b) in enumerate(zip(old, new, strict=True)):
             out.extend(changed_paths(a, b, f"{prefix}[{i}]"))
@@ -233,7 +236,7 @@ def changed_paths(old: object, new: object, prefix: str = "") -> list[str]:
     return [] if _canon(old) == _canon(new) else [prefix or "."]
 
 
-def redact_devices(doc: dict) -> dict:
+def redact_devices(doc: dict[str, Any]) -> dict[str, Any]:
     """The hub's device list with every HTTP header value hidden: a header is how
     the hub authenticates to a service (DIDA's own webhook token among them)."""
     out = json.loads(json.dumps(doc))
@@ -244,31 +247,31 @@ def redact_devices(doc: dict) -> dict:
     return out
 
 
-def _activity(doc: object, aid: str) -> dict | None:
+def _activity(doc: dict[str, Any] | None, aid: str) -> dict[str, Any] | None:
     for act in (doc or {}).get("activities") or []:
         if str(act.get("id")) == aid:
             return act
     return None
 
 
-def _device(doc: object, did: str) -> dict | None:
+def _device(doc: dict[str, Any] | None, did: str) -> dict[str, Any] | None:
     for dev in (doc or {}).get("devices") or []:
         if str(dev.get("id")) == did:
             return dev
     return None
 
 
-def _command(device: dict | None, name: str) -> dict | None:
+def _command(device: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
     for cmd in (device or {}).get("commands") or []:
         if cmd.get("name") == name:
             return cmd
     return None
 
 
-def _with_house(doc: object, rows: dict[str, dict]) -> object:
+def _with_house(doc: object, rows: dict[str, dict[str, Any]]) -> object:
     """The hub's mapping with each Home item's entity and command from DIDA."""
-    house = doc.get("house") if isinstance(doc, dict) else None
-    if not isinstance(house, list):
+    house = doc.get("house") if is_object(doc) else None
+    if not is_object(doc) or not isinstance(house, list):
         return doc
     return {
         **doc,
@@ -278,7 +281,7 @@ def _with_house(doc: object, rows: dict[str, dict]) -> object:
     }
 
 
-def _hub_mapping(body: dict) -> dict:
+def _hub_mapping(body: dict[str, Any]) -> dict[str, Any]:
     """What the hub stores of a mapping: Home items without DIDA's fields."""
     house = body.get("house")
     if not isinstance(house, list):
@@ -295,7 +298,7 @@ class HubView:
     def __init__(self, http: httpx.AsyncClient, pool):
         self.http = http
         self.pool = pool
-        self._cache: dict[tuple, object] = {}
+        self._cache: dict[tuple[Any, ...], object] = {}
 
     async def get(self, path: str, **params) -> object:
         key = (path, tuple(sorted(params.items())))
@@ -306,13 +309,13 @@ class HubView:
     def forget(self) -> None:
         self._cache.clear()
 
-    async def activities(self) -> dict:
-        return await self.get("/api/activities")
+    async def activities(self) -> dict[str, Any]:
+        return cast("dict[str, Any]", await self.get("/api/activities"))
 
-    async def devices(self) -> dict:
-        return await self.get("/api/devices")
+    async def devices(self) -> dict[str, Any]:
+        return cast("dict[str, Any]", await self.get("/api/devices"))
 
-    async def mapping(self, slot: int) -> dict:
+    async def mapping(self, slot: int) -> dict[str, Any]:
         key = ("house", slot)
         if key not in self._cache:
             rows = await self.pool.fetch(
@@ -322,13 +325,13 @@ class HubView:
                 await self.get("/api/rf-mapping", slot=slot),
                 {r["item"]: {"entity": r["entity_id"], "command": r["command"]} for r in rows},
             )
-        return self._cache[key]
+        return cast("dict[str, Any]", self._cache[key])
 
-    async def screen(self, slot: int) -> dict:
-        return await self.get("/api/rf/remote-config", slot=slot)
+    async def screen(self, slot: int) -> dict[str, Any]:
+        return cast("dict[str, Any]", await self.get("/api/rf/remote-config", slot=slot))
 
-    async def rf(self) -> dict:
-        return await self.get("/api/rf/status")
+    async def rf(self) -> dict[str, Any]:
+        return cast("dict[str, Any]", await self.get("/api/rf/status"))
 
     async def current(self, kind: str, ref: str) -> object:
         """The hub's document a draft row stands against (None: the hub has none)."""
@@ -344,7 +347,7 @@ class HubView:
         return None
 
 
-async def drafts(pool, kind: str | None = None) -> list[dict]:
+async def drafts(pool, kind: str | None = None) -> list[dict[str, Any]]:
     rows = await pool.fetch(
         "SELECT kind, ref, body, base, updated_at FROM harmony_drafts "
         "WHERE $1::text IS NULL OR kind = $1 ORDER BY kind, ref",
@@ -353,7 +356,7 @@ async def drafts(pool, kind: str | None = None) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def _conflict(row: dict, current: object) -> bool:
+def _conflict(row: dict[str, Any], current: object) -> bool:
     """Has the hub moved since the draft was made? A created activity, a learned
     command and an icon have nothing on the hub to have moved."""
     if row["kind"] in ("icon", "command") or _NEW_REF.match(row["ref"]):
@@ -362,7 +365,7 @@ def _conflict(row: dict, current: object) -> bool:
     return row["base"] is None or current is None or etag(kind, row["base"]) != etag(kind, current)
 
 
-def _label(row: dict) -> str:
+def _label(row: dict[str, Any]) -> str:
     body, kind = row["body"], row["kind"]
     if kind in ("activity", "activity_delete"):
         return str(body.get("name") or row["ref"])
@@ -370,10 +373,10 @@ def _label(row: dict) -> str:
         return f"slot {row['ref']}"
     if kind == "command":
         return str(body.get("name") or row["ref"])
-    return row["ref"]
+    return str(row["ref"])
 
 
-def _fields(row: dict, current: object) -> list[str]:
+def _fields(row: dict[str, Any], current: object) -> list[str]:
     kind = row["kind"]
     if kind == "icon":
         return ["image"]
@@ -388,14 +391,14 @@ def _fields(row: dict, current: object) -> list[str]:
 
 def _set_sources(node: object, found: list[str]) -> None:
     """Activity ids a typed action switches the hub to (`set_source`), at any depth."""
-    if isinstance(node, dict):
+    if is_object(node):
         if node.get("entity_id") == HUB_ENTITY and node.get("command") == "set_source":
             value = (node.get("args") or {}).get("value")
             if value is not None:
                 found.append(str(value))
         for v in node.values():
             _set_sources(v, found)
-    elif isinstance(node, list):
+    elif is_array(node):
         for v in node:
             _set_sources(v, found)
 
@@ -403,25 +406,25 @@ def _set_sources(node: object, found: list[str]) -> None:
 def _source_conditions(conditions: object, found: list[tuple[str, str]]) -> None:
     """Activity ids a rule's conditions compare the hub's source against
     (`(id, op)`), through and/or/not groups."""
-    for cond in conditions if isinstance(conditions, list) else []:
-        if not isinstance(cond, dict):
+    for cond in conditions if is_array(conditions) else []:
+        if not is_object(cond):
             continue
         if cond.get("entity_id") == HUB_ENTITY and cond.get("capability", "source") == "source":
             value = cond.get("value")
             for v in value if isinstance(value, list) else [value]:
                 if v is not None:
-                    found.append((str(v), cond.get("op") or "=="))
+                    found.append((str(v), str(cond.get("op") or "==")))
         _source_conditions(cond.get("conditions"), found)
 
 
 def rule_activity_refs(
-    definition: dict,
+    definition: dict[str, Any],
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str]]:
     """How one rule refers to hub activities: the transitions that trigger it
     (`(id, "to"|"from")`), the conditions on the hub's current activity
     (`(id, op)`), and the activities it switches on, from typed actions and from
     `command("harmony:hub", "source", "set_source", "<id>")` in its script."""
-    triggered = []
+    triggered: list[tuple[str, str]] = []
     for trig in definition.get("triggers") or []:
         if trig.get("entity_id") == HUB_ENTITY and trig.get("capability", "source") == "source":
             triggered += [
@@ -437,7 +440,7 @@ def rule_activity_refs(
     return triggered, requires, starts
 
 
-async def rules_for(pool, aids: list[str]) -> dict[str, dict[str, list[dict]]]:
+async def rules_for(pool, aids: list[str]) -> dict[str, dict[str, list[dict[str, Any]]]]:
     """Per activity id, the DIDA rules triggered by switching to it or away from
     it (`triggered`, with `on`: "to"|"from"), the rules whose conditions compare
     the hub's current activity with it (`requires`, with `op`), and the rules that
@@ -468,7 +471,7 @@ async def rules_for(pool, aids: list[str]) -> dict[str, dict[str, list[dict]]]:
     return out
 
 
-async def diff(pool, hub: HubView) -> dict:
+async def diff(pool, hub: HubView) -> dict[str, Any]:
     """Every draft against the hub as it is now."""
     rows = await drafts(pool)
     gone = [r["ref"] for r in rows if r["kind"] == "activity_delete"]
@@ -498,10 +501,10 @@ async def diff(pool, hub: HubView) -> dict:
 # ---- validation ------------------------------------------------------------
 
 
-def _check_actions(buttons: dict, where: str, device_ids: set[str]) -> None:
+def _check_actions(buttons: dict[str, Any], where: str, device_ids: set[str]) -> None:
     for key, action in buttons.items():
         if key == "screen_buttons":
-            if not isinstance(action, list):
+            if not is_array(action):
                 raise Refusal(422, "hub.screen_buttons_not_list", where=where)
             for i, item in enumerate(action):
                 _check_action(item, f"{where}.screen_buttons[{i}]", device_ids)
@@ -512,7 +515,7 @@ def _check_actions(buttons: dict, where: str, device_ids: set[str]) -> None:
 
 
 def _check_action(action: object, where: str, device_ids: set[str]) -> None:
-    if not isinstance(action, dict):
+    if not is_object(action):
         raise Refusal(422, "hub.must_be_object", where=where)
     if action.get("action") == "device_cmd":
         if not isinstance(action.get("deviceId"), str):
@@ -525,7 +528,7 @@ def _check_action(action: object, where: str, device_ids: set[str]) -> None:
             raise Refusal(422, "hub.device_command_needed", where=where)
 
 
-def _check_activity(body: dict, ref: str, device_ids: set[str]) -> None:
+def _check_activity(body: dict[str, Any], ref: str, device_ids: set[str]) -> None:
     if _NEW_REF.match(ref):
         if body.get("id") not in (None, ref):
             raise Refusal(422, "hub.new_activity_has_id")
@@ -540,7 +543,7 @@ def _check_activity(body: dict, ref: str, device_ids: set[str]) -> None:
             raise Refusal(422, "hub.device_unknown_at", where="deviceIds", id=did)
     for seq in ("startSequence", "stopSequence"):
         steps = body.get(seq, [])
-        if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+        if not is_array(steps) or not all(isinstance(s, dict) for s in steps):
             raise Refusal(422, "hub.steps_not_list", where=seq)
         for i, step in enumerate(steps):
             if "deviceId" not in step:
@@ -561,7 +564,7 @@ def _check_activity(body: dict, ref: str, device_ids: set[str]) -> None:
 async def _check_house(pool, house: object) -> None:
     if house is None:
         return
-    if not isinstance(house, list):
+    if not is_array(house):
         raise Refusal(422, "hub.house_not_list")
     if len(house) > HOUSE_MAX:
         raise Refusal(422, "hub.house_too_long", max=HOUSE_MAX)
@@ -572,7 +575,7 @@ async def _check_house(pool, house: object) -> None:
     seen: set[str] = set()
     for i, it in enumerate(house):
         where = f"house[{i}]"
-        if not isinstance(it, dict):
+        if not is_object(it):
             raise Refusal(422, "hub.must_be_object", where=where)
         extra = sorted(set(it) - _HOUSE_HUB_FIELDS - _HOUSE_DIDA_FIELDS)
         if extra:
@@ -597,7 +600,7 @@ async def _check_house(pool, house: object) -> None:
             raise Refusal(422, "hub.house_command", where=where)
 
 
-async def validate(pool, hub: HubView, kind: str, ref: str, body: dict) -> None:
+async def validate(pool, hub: HubView, kind: str, ref: str, body: dict[str, Any]) -> None:
     """A draft the hub would store as-is must name what the hub has (or what a
     draft creates): a mapping is written to the Elite verbatim, so a dangling
     device id becomes a dead key."""
@@ -625,14 +628,14 @@ async def validate(pool, hub: HubView, kind: str, ref: str, body: dict) -> None:
 # ---- send ------------------------------------------------------------------
 
 
-def _step(row: dict) -> int:
+def _step(row: dict[str, Any]) -> int:
     kind = row["kind"]
     if kind == "activity":
         return 0 if _NEW_REF.match(row["ref"]) else 1
     return {"command": 2, "mapping": 3, "screen": 4, "icon": 5, "activity_delete": 6}[kind]
 
 
-def _icon_post(ref: str, body: dict) -> dict:
+def _icon_post(ref: str, body: dict[str, Any]) -> dict[str, Any]:
     kind, _, rest = ref.partition("_")
     return {"type": kind, "id": rest[:-4], "image_base64": body["image_base64"]}
 
@@ -644,14 +647,16 @@ async def _point_activity_at_icon(http: httpx.AsyncClient, ref: str) -> None:
     kind, _, rest = ref.partition("_")
     if kind != "activity":
         return
-    act = _activity(await hub_get(http, "/api/activities"), rest[:-4])
+    act = _activity(
+        cast("dict[str, Any] | None", await hub_get(http, "/api/activities")), rest[:-4]
+    )
     if act is None:
         raise HubRejected(f"the hub has no activity for icon {ref}")
     if act.get("icon") != ref[:-4]:
         await hub_post(http, "/api/activity-save", {**act, "icon": ref[:-4]})
 
 
-def _next_activity_id(acts: dict) -> str:
+def _next_activity_id(acts: dict[str, Any]) -> str:
     ids = [int(a["id"]) for a in acts.get("activities") or [] if str(a.get("id", "")).isdigit()]
     return str(max(ids, default=0) + 1)
 
@@ -693,7 +698,7 @@ async def _forget_new(pool, tmp: str) -> None:
         )
 
 
-async def _write_mapping(pool, http: httpx.AsyncClient, slot: int, body: dict) -> None:
+async def _write_mapping(pool, http: httpx.AsyncClient, slot: int, body: dict[str, Any]) -> None:
     """The Home items' meaning goes in before the hub gets their keys and the items
     the hub no longer has leave after, so a press never finds its key unknown."""
     house = [it for it in body.get("house") or [] if isinstance(it, dict)]
@@ -715,7 +720,7 @@ async def _write_mapping(pool, http: httpx.AsyncClient, slot: int, body: dict) -
     )
 
 
-async def _write(pool, http: httpx.AsyncClient, row: dict) -> None:
+async def _write(pool, http: httpx.AsyncClient, row: dict[str, Any]) -> None:
     kind, ref, body = row["kind"], row["ref"], row["body"]
     if kind == "activity":
         await hub_post(http, "/api/activity-save", body)
@@ -732,7 +737,7 @@ async def _write(pool, http: httpx.AsyncClient, row: dict) -> None:
         await hub_post(http, "/api/activity-delete", {"id": ref})
 
 
-async def send(pool, http: httpx.AsyncClient) -> dict:
+async def send(pool, http: httpx.AsyncClient) -> dict[str, Any]:
     """Write every draft to the hub in the hub's order, then push to the remotes.
     A draft leaves the table as soon as the hub has accepted it, so a failure
     half-way leaves exactly the unsent ones. With no drafts but a hub still
@@ -771,14 +776,21 @@ async def send(pool, http: httpx.AsyncClient) -> dict:
 
 # The stock icon tree changes only with the hub's firmware, so it is kept per hub
 # and firmware version: a page load costs the hub one /api/status, not 2 MB.
-_archive: dict[str, object] = {}
+@dataclass
+class _Archive:
+    key: str = ""
+    etag: str = ""
+    body: bytes = b""
+
+
+_archive = _Archive()
 
 
 async def icon_archive(http: httpx.AsyncClient) -> tuple[str, bytes]:
     status = await hub_get(http, "/api/status")
     version = status.get("version") if isinstance(status, dict) else None
     key = f"{http.base_url}|{version}"
-    if not version or _archive.get("key") != key:
+    if not version or _archive.key != key:
         try:
             resp = await http.get("/api/icons/archive", timeout=60.0)
         except httpx.HTTPError as exc:
@@ -788,9 +800,8 @@ async def icon_archive(http: httpx.AsyncClient) -> tuple[str, bytes]:
                 f"hub sent no icon archive ({resp.status_code} for /api/icons/archive)"
             )
         tag = '"' + hashlib.sha256(resp.content).hexdigest()[:32] + '"'
-        _archive.clear()
-        _archive.update(key=key, etag=tag, body=resp.content)
-    return _archive["etag"], _archive["body"]
+        _archive.key, _archive.etag, _archive.body = key, tag, resp.content
+    return _archive.etag, _archive.body
 
 
 # ---- routes: reads ---------------------------------------------------------
@@ -805,7 +816,7 @@ async def _view(request: Request, read):
 
 
 @router.get("/status")
-async def hub_status(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_status(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """The hub (`/api/status`) and its remotes (`/api/rf/status`), as the hub says,
     plus how many drafts wait to be sent."""
 
@@ -818,7 +829,9 @@ async def hub_status(request: Request, _admin: AuthUser = Depends(require_admin)
 
 
 @router.get("/activities")
-async def hub_activities(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_activities(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """The hub's activities, the drafts over them (edits and new ones by ref),
     those marked for deletion, and the DIDA rules naming each activity."""
     pool = request.app.state.pool
@@ -836,7 +849,7 @@ async def hub_activities(request: Request, _admin: AuthUser = Depends(require_ad
     }
 
 
-async def _slot_document(request: Request, kind: str, slot: int) -> dict:
+async def _slot_document(request: Request, kind: str, slot: int) -> dict[str, Any]:
     _slot(slot)
     hub = await _view(request, lambda h: h.mapping(slot) if kind == "mapping" else h.screen(slot))
     row = await request.app.state.pool.fetchrow(
@@ -854,7 +867,7 @@ async def _slot_document(request: Request, kind: str, slot: int) -> dict:
 @router.get("/mapping")
 async def hub_mapping(
     request: Request, slot: int = Query(1), _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """A slot's buttons per activity and device (`/api/rf-mapping`)."""
     return await _slot_document(request, "mapping", slot)
 
@@ -862,13 +875,15 @@ async def hub_mapping(
 @router.get("/screen")
 async def hub_screen(
     request: Request, slot: int = Query(1), _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """A slot's screen settings (`/api/rf/remote-config`)."""
     return await _slot_document(request, "screen", slot)
 
 
 @router.get("/devices")
-async def hub_devices(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_devices(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """The devices the hub drives (IR, BT, HTTP) with their commands, and the
     learned commands waiting to be sent."""
     hub = await _view(request, lambda h: h.devices())
@@ -891,12 +906,12 @@ async def hub_icon_archive(request: Request, _admin: AuthUser = Depends(require_
 
 
 @router.get("/icons")
-async def hub_icons(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_icons(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """Custom icons on the hub, and those waiting to be sent, with the images the
     screen preview draws (base64 by file name; a draft replaces the hub's file)."""
 
     async def read(hub: HubView):
-        listed = await hub.get("/api/custom-icons")
+        listed = cast("list[dict[str, Any]] | None", await hub.get("/api/custom-icons"))
         images = {
             i["filename"]: base64.b64encode(await hub_bytes(hub.http, i["url"])).decode()
             for i in listed or []
@@ -910,7 +925,7 @@ async def hub_icons(request: Request, _admin: AuthUser = Depends(require_admin))
 
 
 @router.get("/diff")
-async def hub_diff(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_diff(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """What Send would change, per document, with the changed fields; a deletion
     names the rules that still refer to the activity."""
     return await _view(request, lambda h: diff(request.app.state.pool, h))
@@ -921,14 +936,16 @@ async def hub_diff(request: Request, _admin: AuthUser = Depends(require_admin)) 
 
 class DraftIn(BaseModel):
     etag: str | None = Field(None, max_length=64)
-    body: dict | None = None
+    body: dict[str, Any] | None = None
 
 
 class IconIn(BaseModel):
     image_base64: str = Field(..., min_length=1, max_length=ICON_MAX_BYTES * 2)
 
 
-async def _store_draft(pool, kind: str, ref: str, body: dict, base: object, user: AuthUser) -> None:
+async def _store_draft(
+    pool, kind: str, ref: str, body: dict[str, Any], base: object, user: AuthUser
+) -> None:
     await pool.execute(
         "INSERT INTO harmony_drafts (kind, ref, body, base, updated_by) VALUES ($1, $2, $3, $4, $5) "
         "ON CONFLICT (kind, ref) DO UPDATE SET body = EXCLUDED.body, base = EXCLUDED.base, "
@@ -941,13 +958,16 @@ async def _store_draft(pool, kind: str, ref: str, body: dict, base: object, user
     )
 
 
-async def _put(request: Request, user: AuthUser, kind: str, ref: str, draft: DraftIn) -> dict:
+async def _put(
+    request: Request, user: AuthUser, kind: str, ref: str, draft: DraftIn
+) -> dict[str, Any]:
     """Keep an edited hub document. `etag` is the one the edit was made on; a hub
     that has moved since is refused, so nobody edits over a change unseen. A
     draft equal to the hub is no change and leaves the table. A new activity
     (`new-…`) has nothing on the hub to stand against."""
     pool = request.app.state.pool
-    if draft.body is None:
+    body = draft.body
+    if body is None:
         raise Refusal(422, "body.required")
     new = kind == "activity" and bool(_NEW_REF.match(ref))
 
@@ -958,21 +978,21 @@ async def _put(request: Request, user: AuthUser, kind: str, ref: str, draft: Dra
                 raise Refusal(404, "hub.no_such", kind=kind, ref=ref)
             if etag(kind, current) != draft.etag:
                 raise Refusal(409, "hub.changed_since_load", kind=kind, ref=ref)
-        await validate(pool, hub, kind, ref, draft.body)
+        await validate(pool, hub, kind, ref, body)
         return current
 
     current = await _view(request, check)
-    if not new and not changed_paths(normalize(kind, current), normalize(kind, draft.body)):
+    if not new and not changed_paths(normalize(kind, current), normalize(kind, body)):
         await pool.execute("DELETE FROM harmony_drafts WHERE kind = $1 AND ref = $2", kind, ref)
         return {"kind": kind, "ref": ref, "changed": False}
-    await _store_draft(pool, kind, ref, draft.body, current, user)
+    await _store_draft(pool, kind, ref, body, current, user)
     return {"kind": kind, "ref": ref, "changed": True}
 
 
 @router.put("/draft/activity/{ref}")
 async def put_activity(
     ref: str, draft: DraftIn, request: Request, user: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """An activity edited (`ref` = its hub id) or created (`ref` = `new-<a–z0–9>`)."""
     return await _put(request, user, "activity", ref, draft)
 
@@ -980,7 +1000,7 @@ async def put_activity(
 @router.put("/draft/activity-delete/{aid}")
 async def put_activity_delete(
     aid: str, draft: DraftIn, request: Request, user: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Mark a hub activity for deletion; Send deletes it last. A new one that was
     never sent is simply discarded."""
     pool = request.app.state.pool
@@ -1011,21 +1031,21 @@ async def put_activity_delete(
 @router.put("/draft/mapping/{slot}")
 async def put_mapping(
     slot: int, draft: DraftIn, request: Request, user: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     return await _put(request, user, "mapping", str(_slot(slot)), draft)
 
 
 @router.put("/draft/screen/{slot}")
 async def put_screen(
     slot: int, draft: DraftIn, request: Request, user: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     return await _put(request, user, "screen", str(_slot(slot)), draft)
 
 
 @router.put("/draft/icon/{name}")
 async def put_icon(
     name: str, icon: IconIn, request: Request, user: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """A custom icon: a PNG of at most 16 KB (what the Elite takes over RF), named
     `activity_<id>.png`, `device_<id>.png` or `custom_<name>.png` as the hub
     files it; a new activity's icon uses its `new-…` ref as the id."""
@@ -1048,7 +1068,7 @@ async def put_icon(
 @router.delete("/draft/{kind}/{ref}")
 async def discard_draft(
     kind: str, ref: str, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     kind = kind.replace("-", "_")
     if kind not in KINDS:
         raise Refusal(404, "hub.draft_kind_unknown")
@@ -1064,7 +1084,9 @@ async def discard_draft(
 
 
 @router.delete("/draft")
-async def discard_all(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def discard_all(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     n = await request.app.state.pool.fetchval(
         "WITH d AS (DELETE FROM harmony_drafts RETURNING 1) SELECT count(*) FROM d"
     )
@@ -1087,11 +1109,11 @@ class LearnIn(BaseModel):
 @router.post("/devices/{did}/try")
 async def try_command(
     did: str, body: TryIn, request: Request, admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Send one command of a device now, as a press of the remote would. A
     learned command not yet sent is played from its captured code."""
     pool = request.app.state.pool
-    payload: dict = {"deviceId": did, "command": body.command}
+    payload: dict[str, Any] = {"deviceId": did, "command": body.command}
     if body.learned:
         row = await pool.fetchrow(
             "SELECT body FROM harmony_drafts WHERE kind = 'command' AND ref = $1",
@@ -1122,7 +1144,7 @@ async def try_command(
 @router.post("/devices/{did}/learn")
 async def learn_command(
     did: str, body: LearnIn, request: Request, user: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Capture the next IR signal the hub hears (point the original remote at it
     and press) as a command of an IR device. The capture is a draft until Send."""
     if not _COMMAND_NAME.match(body.name):
@@ -1164,7 +1186,7 @@ async def learn_command(
 
 
 @router.post("/send")
-async def hub_send(request: Request, admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_send(request: Request, admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """Send the drafts to the hub and push them to the remotes. Only ever on the
     user's request; nothing in DIDA calls this by itself."""
     async with await _connect(request) as http:
@@ -1206,7 +1228,7 @@ async def _hub_send(
     auth: httpx.Auth | None = None,
     body: object = None,
     wait_s: float = _TIMEOUT,
-) -> dict:
+) -> dict[str, Any]:
     """One request to the hub whose refusal is an error: any status of 400 or more,
     or `ok: false`."""
     try:
@@ -1214,10 +1236,10 @@ async def _hub_send(
     except httpx.HTTPError as exc:
         raise HubUnavailable(f"hub did not answer {path}: {exc}") from exc
     data = _answer(resp)
-    if resp.status_code >= 400 or (isinstance(data, dict) and data.get("ok") is False):
-        detail = data.get("error") if isinstance(data, dict) else None
+    if resp.status_code >= 400 or (is_object(data) and data.get("ok") is False):
+        detail = data.get("error") if is_object(data) else None
         raise HubRejected(f"hub refused {path}: {resp.status_code} {detail or resp.text[:200]}")
-    return data if isinstance(data, dict) else {}
+    return data if is_object(data) else {}
 
 
 async def _login_state(http: httpx.AsyncClient) -> tuple[bool, bool]:
@@ -1281,7 +1303,7 @@ async def _revoke_old_tokens(http: httpx.AsyncClient, basic: httpx.Auth, keep: s
 
 
 @router.get("/login")
-async def hub_login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """Whether the hub's login is on, whether it takes DIDA's token, and whether
     DIDA has one."""
     token = await hub_token(request.app.state.pool)
@@ -1296,7 +1318,7 @@ async def hub_login(request: Request, _admin: AuthUser = Depends(require_admin))
 @router.post("/login")
 async def hub_login_on(
     body: LoginIn, request: Request, admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Turn the hub's login on with this admin account (or, when it is on, sign in
     with it), make DIDA's token, keep it and check it. A failure after the login
     went on turns it back off with the same account, so DIDA is never locked out
@@ -1401,7 +1423,7 @@ _ICON_FILE = re.compile(
 )
 
 
-def _icon_upload(filename: str, image_b64: str) -> dict:
+def _icon_upload(filename: str, image_b64: str) -> dict[str, Any]:
     m = _ICON_FILE.match(filename)
     if m is None:
         raise HubRejected(f"the copy holds an icon the hub does not name so: {filename}")
@@ -1410,7 +1432,7 @@ def _icon_upload(filename: str, image_b64: str) -> dict:
     return {"type": m["type"], "id": m["id"], "image_base64": image_b64}
 
 
-async def _copy(pool, cid: int) -> tuple[dict, dict[str, str]]:
+async def _copy(pool, cid: int) -> tuple[dict[str, Any], dict[str, str]]:
     sealed = await pool.fetchval("SELECT copy FROM harmony_hub_backups WHERE id = $1", cid)
     if sealed is None:
         raise Refusal(404, "hub.copy_not_found")
@@ -1427,7 +1449,7 @@ async def _copy(pool, cid: int) -> tuple[dict, dict[str, str]]:
 
 
 @router.get("/copies")
-async def hub_copies(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_copies(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """The copies of the hub's setup DIDA keeps, newest first."""
     rows = await request.app.state.pool.fetch(
         "SELECT id, taken_at, confirmed_at FROM harmony_hub_backups ORDER BY confirmed_at DESC, id DESC"
@@ -1445,7 +1467,9 @@ async def hub_copies(request: Request, _admin: AuthUser = Depends(require_admin)
 
 
 @router.post("/copies/{cid}/restore")
-async def hub_restore(cid: int, request: Request, admin: AuthUser = Depends(require_admin)) -> dict:
+async def hub_restore(
+    cid: int, request: Request, admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Put a kept copy back on the hub: its icons, then its bundle. Whether DIDA
     still reaches the hub afterwards is checked, since a bundle carries the hub's
     accounts and may turn its login on without DIDA's token."""

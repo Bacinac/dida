@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from base64 import b64encode
 from dataclasses import dataclass, fields
+from typing import Any
 from urllib.parse import urlsplit
 
 from dida_core.ids import slug
@@ -82,7 +83,8 @@ class BabaSite:
                 return self.media_headers()
             case "archive":
                 return self.archive_headers()
-        return {}
+            case _:
+                return {}
 
 
 _FIELDS = tuple(f.name for f in fields(BabaSite))
@@ -92,7 +94,7 @@ def site_key(name: str) -> str:
     return slug(name, default="site")
 
 
-def _entries(raw: str | None) -> list[dict]:
+def _entries(raw: str | None) -> list[dict[str, Any]]:
     if not raw:
         return []
     try:

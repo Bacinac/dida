@@ -9,6 +9,7 @@ directly — the routes read app.state.pool/.secret_key/.bus.
 """
 
 import json
+from typing import TYPE_CHECKING, cast
 
 import dida_api.app as appmod
 import pytest
@@ -17,6 +18,9 @@ from dida_api.auth import AuthUser
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from home_core.auth import hash_password
 from httpx import ASGITransport, AsyncClient
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 
 class StubBus:
@@ -141,7 +145,7 @@ async def test_rest_and_assistant_authorize_the_same_radio_player(monkeypatch, a
         chat=None,
         author=None,
         pool=pool,
-        bus=bus,
+        bus=cast("Bus", bus),
         ch=None,
         user=AuthUser(id=uid, username="radioperm", role="user"),
     )

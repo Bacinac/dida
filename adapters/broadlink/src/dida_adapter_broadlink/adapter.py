@@ -9,6 +9,7 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 from dida_core import (
     AdapterConfig,
@@ -21,6 +22,9 @@ from dida_core import (
     answer_discover,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.need import need
 
 log = logging.getLogger("dida.adapter.broadlink")
 
@@ -46,6 +50,10 @@ class BroadlinkAdapter:
     write-only `press`-button entity, grouped under its device — pressing it transmits
     the code. No readable state (pure transmitter). Implements `dida_core.Adapter`."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -58,7 +66,7 @@ class BroadlinkAdapter:
         self._codes: dict[str, dict[str, bytes]] = {}  # device -> {command: raw bytes}
         self._entity_cmd: dict[str, tuple[str, str]] = {}  # entity_id -> (device, command)
         self._power: dict[str, bool] = {}  # on_off entity_id -> optimistic state (write-only IR)
-        self._active_key: tuple | None = None
+        self._active_key: tuple[Any, ...] | None = None
 
     def _load_codes(self) -> dict[str, dict[str, bytes]]:
         # One physical device (Screen, Laser, Projector, …) per top-level key, each
@@ -157,7 +165,7 @@ class BroadlinkAdapter:
     async def _on_discover(self, msg) -> None:
         await answer_discover(self._bus, msg, "broadlink", self._discover)
 
-    async def _discover(self, subnets: list[str]) -> dict:
+    async def _discover(self, subnets: list[str]) -> dict[str, Any]:
         import ipaddress
 
         import broadlink
@@ -174,7 +182,7 @@ class BroadlinkAdapter:
             except ValueError:
                 log.warning("broadlink: bad subnet %r", cidr)
         loop = asyncio.get_running_loop()
-        seen: dict[str, dict] = {}
+        seen: dict[str, dict[str, Any]] = {}
         for tgt in targets:
             try:
                 devs = await loop.run_in_executor(
@@ -184,12 +192,8 @@ class BroadlinkAdapter:
                 log.debug("broadlink discover on %s: %s", tgt, exc, exc_info=True)
                 continue
             for d in devs:
-                ip = d.host[0] if isinstance(d.host, (tuple, list)) else str(d.host)
-                raw = (
-                    binascii.hexlify(d.mac).decode()
-                    if isinstance(d.mac, (bytes, bytearray))
-                    else _mac_hex(str(d.mac))
-                )
+                ip = d.host[0]
+                raw = binascii.hexlify(d.mac).decode()
                 mac = ":".join(
                     raw[i : i + 2] for i in range(0, len(raw), 2)
                 )  # standard aa:bb:… form
@@ -200,7 +204,7 @@ class BroadlinkAdapter:
                 }
         return {"devices": list(seen.values())}
 
-    def _conn_key(self) -> tuple | None:
+    def _conn_key(self) -> tuple[Any, ...] | None:
         host = self._cfg.get("host") if self._cfg else ""
         mac = self._cfg.get("mac") if self._cfg else ""
         if not host or not mac:
@@ -210,12 +214,12 @@ class BroadlinkAdapter:
         except ValueError:
             # Configured-but-wrong is an ERROR badge; "idle: no device configured"
             # hid the bad hex behind a neutral state.
-            self.status.error(f"bad device type {self._cfg.get('type')!r}")
+            self.status.error(f"bad device type {need(self._cfg, 'the config').get('type')!r}")
             log.warning("broadlink: bad device type %r", self._cfg.get("type") if self._cfg else "")
             return None
         return (host, mac, typ)
 
-    async def _apply(self, key: tuple | None) -> None:
+    async def _apply(self, key: tuple[Any, ...] | None) -> None:
         self._dev = None
         self._active_key = key
         if key is None:
@@ -331,7 +335,9 @@ class BroadlinkAdapter:
             if code is None:
                 raise CommandRejected(f"no learned code for {device}/{cmd}")
             try:
-                await asyncio.get_running_loop().run_in_executor(None, self._dev.send_data, code)
+                await asyncio.get_running_loop().run_in_executor(
+                    None, need(self._dev, "the device").send_data, code
+                )
                 log.info("broadlink sent %s/%s (power→%s)", device, cmd, "on" if want else "off")
             except Exception as exc:
                 self.status.error(f"{self._host}: transmit failed")
@@ -353,7 +359,7 @@ class BroadlinkAdapter:
                     await asyncio.sleep(0.6)
                     try:
                         await asyncio.get_running_loop().run_in_executor(
-                            None, self._dev.send_data, auto
+                            None, need(self._dev, "the device").send_data, auto
                         )
                         log.info("broadlink sent %s/Auto (power-on default mode)", device)
                     except Exception:

@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Literal
+from typing import Any, Literal
 
 from dida_core.events import JournalEvent
 
@@ -69,7 +69,7 @@ async def emit_journal(
     source: str | None = "",
     severity: str = "info",
     message: str | None = "",
-    data: dict | None = None,
+    data: dict[str, Any] | None = None,
 ) -> None:
     """Record that something happened. Never raises — see the module docstring."""
     if severity not in SEVERITIES:

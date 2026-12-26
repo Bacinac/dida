@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import re
 import urllib.parse
+from typing import Any
 
 import httpx
 from dida_core import opus_base
@@ -112,7 +113,7 @@ def _format_match(source: str, live_format: str | None) -> bool | None:
     return (a[0] == b[0]) and (a[1] == b[1]) if a[0] and b[0] else None
 
 
-async def _probe_renderer(url: str) -> dict | None:
+async def _probe_renderer(url: str) -> dict[str, Any] | None:
     """The renderer's own report of what it's decoding (Volumio getState)."""
     try:
         async with httpx.AsyncClient(timeout=4) as c:
@@ -158,7 +159,7 @@ def _mpd_format(audio: str) -> tuple[str | None, int | None]:
     return f"{int(rate) / 1000:g} kHz / {depth}", count
 
 
-async def _measure_dac(pool) -> dict | None:
+async def _measure_dac(pool) -> dict[str, Any] | None:
     """The player's DAC's own account of what it is fed, from the MPD that feeds it."""
     try:
         now = await opus.dac_now(pool)
@@ -192,7 +193,7 @@ async def _measure_dac(pool) -> dict | None:
 @router.get("/pipeline/{entity_id}")
 async def pipeline(
     entity_id: str, request: Request, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     pool = request.app.state.pool
     if await is_hidden(pool, user, entity_id):
         raise Refusal(404, "entity.not_found")
@@ -213,7 +214,7 @@ async def pipeline(
     cfg = await pool.fetchrow("SELECT * FROM media_renderer_output WHERE entity_id = $1", entity_id)
     probe_url = cfg["probe_url"] if cfg else None
 
-    nodes: list[dict] = []
+    nodes: list[dict[str, Any]] = []
 
     # 1) Source — where the audio originates + the format it's served at.
     nodes.append(
@@ -344,7 +345,7 @@ async def pipeline(
 _TRACK_IN_URI = re.compile(r"/api/play/track/(\d+)/")
 
 
-def _lrc(lines: list[dict]) -> str | None:
+def _lrc(lines: list[dict[str, Any]]) -> str | None:
     """OPUS hands lyrics over as timed lines; the card reads LRC."""
     out = []
     for line in lines:
@@ -355,7 +356,9 @@ def _lrc(lines: list[dict]) -> str | None:
 
 
 @router.get("/lyrics/{entity_id}")
-async def lyrics(entity_id: str, request: Request, user: AuthUser = Depends(current_user)) -> dict:
+async def lyrics(
+    entity_id: str, request: Request, user: AuthUser = Depends(current_user)
+) -> dict[str, Any]:
     """Lyrics for whatever this renderer is playing — {text, subtitles} (LRC), nulls
     if none. A song is a row in OPUS, which keeps the words; the renderer's own
     report of what it is fetching says which row."""

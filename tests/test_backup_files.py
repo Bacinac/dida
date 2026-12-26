@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from dida_api import backup as mod
+from dida_core.need import need
 
 GOOD = "dida-config-20260808-0300.dump"
 GOOD_HISTORY = "dida-history-20260808-0300.tar.gz"
@@ -325,7 +326,7 @@ async def test_house_now_reads_the_house_zone(monkeypatch):
     monkeypatch.setattr(mod, "house_timezone", _tz)
     now = await mod._house_now(object())
     assert now.tzinfo == ZoneInfo("America/Lima")
-    assert now.utcoffset().total_seconds() == -5 * 3600
+    assert need(now.utcoffset(), "the UTC offset").total_seconds() == -5 * 3600
 
 
 # --- the mount ----------------------------------------------------------------

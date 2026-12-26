@@ -7,8 +7,12 @@ import logging
 import os
 import shutil
 import time
+from typing import Any
 
 from dida_core import AdapterConfig, Bus, Command, StateUpdate, slug
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_cloudflare.tunnel import parse_config, render_config
@@ -31,7 +35,7 @@ _HEADER = """# Jedan izvor istine za ingress. Iz njega se generiraju Caddyfile (
 """
 
 
-def parse_source(text: str) -> list[dict]:
+def parse_source(text: str) -> list[dict[str, Any]]:
     rows = []
     for n, line in enumerate(text.splitlines(), 1):
         body = line.partition("#")[0].strip()
@@ -54,7 +58,7 @@ def parse_source(text: str) -> list[dict]:
     return rows
 
 
-def format_source(rows: list[dict]) -> str:
+def format_source(rows: list[dict[str, Any]]) -> str:
     out = [_HEADER]
     for r in sorted(rows, key=lambda r: r["host"]):
         line = f"{r['host']:<26} {r['origin']:<34} {r['serve']}"
@@ -64,7 +68,7 @@ def format_source(rows: list[dict]) -> str:
     return "".join(out)
 
 
-def validate_row(row: dict) -> None:
+def validate_row(row: dict[str, Any]) -> None:
     """The rules the renderer enforces, checked before the file is written so a bad
     edit is rejected at the UI instead of failing the apply after the fact."""
     if not row["host"] or "." in row["host"] or "/" in row["host"]:
@@ -125,6 +129,10 @@ class CloudflareAdapter:
     change that quietly never took effect.
     """
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -135,12 +143,12 @@ class CloudflareAdapter:
         self._config = "/cloudflared/config.yml"
         self._apply_wait = 150.0
         self._last_pub: dict[str, tuple[object, float]] = {}
-        self._tunnel_meta: dict = {}
-        self._tunnel_apply: dict = {}
+        self._tunnel_meta: dict[str, Any] = {}
+        self._tunnel_apply: dict[str, Any] = {}
         self._zone = ""
         self._token = ""
-        self._dns_task: asyncio.Task | None = None
-        self._dns_pending: list[dict] | None = None
+        self._dns_task: asyncio.Task[None] | None = None
+        self._dns_pending: list[dict[str, Any]] | None = None
         self._dns_error: str | None = None
 
     async def start(self, bus: Bus) -> None:
@@ -200,7 +208,7 @@ class CloudflareAdapter:
         if not self._zone:
             raise RuntimeError("set the DNS zone in this adapter's settings first")
 
-    def _read(self) -> list[dict]:
+    def _read(self) -> list[dict[str, Any]]:
         self._require_zone()
         if self._mode() == "tunnel":
             with open(self._config) as fh:
@@ -209,7 +217,7 @@ class CloudflareAdapter:
         with open(self._source) as fh:
             return parse_source(fh.read())
 
-    def _write(self, rows: list[dict]) -> None:
+    def _write(self, rows: list[dict[str, Any]]) -> None:
         """Atomic replace — a truncated file would make the applier (or cloudflared
         itself) reject the whole ingress, and a rename is what the host path unit
         watches for just as it watches a write."""
@@ -224,7 +232,7 @@ class CloudflareAdapter:
         os.replace(tmp, self._source)
         log.info("cloudflare: services.conf rewritten (%d routes)", len(rows))
 
-    def _write_tunnel(self, rows: list[dict]) -> None:
+    def _write_tunnel(self, rows: list[dict[str, Any]]) -> None:
         self._require_zone()
         if not self._tunnel_meta:
             with open(self._config) as fh:
@@ -242,12 +250,17 @@ class CloudflareAdapter:
         log.info("cloudflare: config.yml rewritten (%d routes)", len(rows))
         self._schedule_dns(rows)
 
-    def _schedule_dns(self, rows: list[dict]) -> None:
+    def _schedule_dns(self, rows: list[dict[str, Any]]) -> None:
         if not self._token:
             return
         self._dns_pending = [dict(row) for row in rows]
         if self._dns_task is None or self._dns_task.done():
             self._dns_task = spawn(self._reconcile_dns(), log=log, name="cloudflare dns ensure")
+
+    def _retry_dns(self, rows: list[dict[str, Any]]) -> None:
+        """Queue `rows` again, unless a newer set arrived while they were tried."""
+        if self._dns_pending is None:
+            self._dns_pending = rows
 
     async def _reconcile_dns(self) -> None:
         while self._dns_pending is not None:
@@ -261,13 +274,12 @@ class CloudflareAdapter:
                 log.warning("cloudflare: dns ensure failed; retrying: %s", exc, exc_info=True)
                 self._dns_error = str(exc) or "DNS request failed"
                 self.status.error(f"DNS: {self._dns_error}")
-                if self._dns_pending is None:
-                    self._dns_pending = rows
+                self._retry_dns(rows)
                 await asyncio.sleep(5)
             else:
                 self._dns_error = None
 
-    async def _ensure_dns(self, rows: list[dict]) -> None:
+    async def _ensure_dns(self, rows: list[dict[str, Any]]) -> None:
         """Every tunnel route needs its proxied CNAME or it resolves nowhere. With
         the owner's token we own that step too; failures are LOUD on the badge —
         a route that saved but does not resolve must not look done."""
@@ -284,7 +296,7 @@ class CloudflareAdapter:
         finally:
             await api.aclose()
 
-    def _apply_status(self) -> dict:
+    def _apply_status(self) -> dict[str, Any]:
         if self._mode() == "tunnel":
             return self._tunnel_apply
         try:
@@ -293,14 +305,14 @@ class CloudflareAdapter:
         except OSError, json.JSONDecodeError:
             return {}
 
-    async def _roll_connectors(self) -> dict:
+    async def _roll_connectors(self) -> dict[str, Any]:
         """Apply a tunnel-mode write: the connectors read config.yml at boot, so the
         change takes effect when they restart. The runner does it — it is the only
         service holding the docker socket — one connector at a time, so the tunnel
         this very reply travels through never goes dark."""
         req = {"action": "roll"}
         try:
-            msg = await self._bus.nc.request(  # type: ignore[union-attr]
+            msg = await need(self._bus, "the bus").nc.request(
                 RUNNER_SUBJECT, json.dumps(req).encode(), timeout=self._apply_wait
             )
             res = json.loads(msg.data)
@@ -387,9 +399,9 @@ class CloudflareAdapter:
             log.warning("cloudflare ctl failed: %s", exc, exc_info=True)
             result = {"error": str(exc) or "ctl failed"}
         if msg.reply:
-            await self._bus.nc.publish(msg.reply, json.dumps(result).encode())  # type: ignore[union-attr]
+            await need(self._bus, "the bus").nc.publish(msg.reply, json.dumps(result).encode())
 
-    def _act_tunnel_state(self) -> dict:
+    def _act_tunnel_state(self) -> dict[str, Any]:
         mode = self._mode()
         tunnel_id = None
         if mode == "tunnel":
@@ -403,7 +415,7 @@ class CloudflareAdapter:
             "tunnel_id": tunnel_id,
         }
 
-    async def _act_tunnel_create(self, name: str) -> dict:
+    async def _act_tunnel_create(self, name: str) -> dict[str, Any]:
         """Mint this installation's tunnel on the OWNER's account: create it, write
         the credentials file + initial config.yml, then ask the runner to bring the
         connectors up. Refuses over an existing ingress — one tunnel per install."""
@@ -441,7 +453,7 @@ class CloudflareAdapter:
         self._write_tunnel([])
         # Bring the connectors up — their config now exists, so no crash loop.
         try:
-            msg = await self._bus.nc.request(  # type: ignore[union-attr]
+            msg = await need(self._bus, "the bus").nc.request(
                 RUNNER_SUBJECT, json.dumps({"action": "enable"}).encode(), timeout=10
             )
             res = json.loads(msg.data)
@@ -453,7 +465,7 @@ class CloudflareAdapter:
         log.info("cloudflare: tunnel %r created (%s)", name, tunnel_id)
         return {"ok": True, "tunnel_id": tunnel_id}
 
-    def _act_list(self) -> dict:
+    def _act_list(self) -> dict[str, Any]:
         rows = self._read()
         st = self._apply_status()
         return {
@@ -477,7 +489,7 @@ class CloudflareAdapter:
             },
         }
 
-    def _row_from(self, req: dict) -> dict:
+    def _row_from(self, req: dict[str, Any]) -> dict[str, Any]:
         opts = req.get("opts") or []
         if isinstance(opts, str):
             opts = [o for o in opts.split(",") if o]
@@ -492,7 +504,7 @@ class CloudflareAdapter:
         validate_row(row)
         return row
 
-    async def _act_upsert(self, req: dict, *, must_exist: bool) -> dict:
+    async def _act_upsert(self, req: dict[str, Any], *, must_exist: bool) -> dict[str, Any]:
         row = self._row_from(req)
         rows = self._read()
         idx = next((i for i, r in enumerate(rows) if r["host"] == row["host"]), None)
@@ -506,7 +518,7 @@ class CloudflareAdapter:
             rows[idx] = row
         return await self._commit(rows, row["host"])
 
-    async def _act_remove(self, host: str) -> dict:
+    async def _act_remove(self, host: str) -> dict[str, Any]:
         if not host:
             return {"error": "hostname required"}
         rows = self._read()
@@ -521,13 +533,13 @@ class CloudflareAdapter:
             "entity_id": f"{NAMESPACE}:{slug(f'{host}.{self._zone}')}",
         }
 
-    async def _act_reload(self) -> dict:
+    async def _act_reload(self) -> dict[str, Any]:
         """Re-apply without changing anything — touching the source is what the host
         watches, and the applier is idempotent."""
         self._write(self._read())
         return {"ok": True, **await self._await_apply()}
 
-    async def _commit(self, rows: list[dict], host: str) -> dict:
+    async def _commit(self, rows: list[dict[str, Any]], host: str) -> dict[str, Any]:
         live = self._config if self._mode() == "tunnel" else self._source
         prev = await asyncio.to_thread(_read_or_none, live)
         try:
@@ -561,13 +573,13 @@ class CloudflareAdapter:
                 log.warning("cloudflare: apply failed for %s — previous ingress restored", host)
         return {"ok": bool(res.get("applied")), "hostname": host, **res}
 
-    async def _await_apply(self) -> dict:
+    async def _await_apply(self) -> dict[str, Any]:
         # Tunnel mode has no host applier to wait for: we are the applier.
         if self._mode() == "tunnel":
             return await self._roll_connectors()
         return await self._await_host_apply()
 
-    async def _await_host_apply(self) -> dict:
+    async def _await_host_apply(self) -> dict[str, Any]:
         """Wait for the host applier to report on this change. Fail loud on timeout —
         a silent 'saved' while the ingress never changed is the failure mode this whole
         single-source arrangement exists to remove."""

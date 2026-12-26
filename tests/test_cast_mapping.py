@@ -11,8 +11,15 @@ stand-in (title/artist/album/art/duration, and what happens when they're absent)
 """
 
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
+from uuid import UUID
 
 from dida_adapter_cast.mapping import _clean, entity_id, normalise_transport, read_media
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
+    from pychromecast.models import CastInfo
 
 
 # --- entity_id -----------------------------------------------------------
@@ -112,8 +119,10 @@ def test_discovery_callbacks_match_pychromecast():
     listener = pychromecast.SimpleCastListener(a._on_add, a._on_remove)
     # _on_add with no browser registered returns early — the point is that the
     # library's call ARITY fits ours, in the thread where a mismatch is fatal.
-    listener.add_cast("uuid-1", "service-1")
-    listener.remove_cast("uuid-1", "service-1", SimpleNamespace(friendly_name="Gone"))
+    listener.add_cast(UUID(int=1), "service-1")
+    listener.remove_cast(
+        UUID(int=1), "service-1", cast("CastInfo", SimpleNamespace(friendly_name="Gone"))
+    )
 
 
 # --- device identity + reachability -----------------------------------------------
@@ -121,8 +130,8 @@ def test_discovery_callbacks_match_pychromecast():
 
 class _ReachBus:
     def __init__(self) -> None:
-        self.reach: list = []
-        self.entities: list = []
+        self.reach: list[Any] = []
+        self.entities: list[Any] = []
 
     async def publish_reachability(self, event) -> None:
         self.reach.append(event)
@@ -159,13 +168,13 @@ async def test_reconcile_publishes_each_devices_verdict_once():
 
     a = CastAdapter()
     a.status = StatusReporter("cast")
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     up = CastDevice("u1", _CC(True), "cast:nest_hub", "Nest Hub")
     down = CastDevice("u2", _CC(False), "cast:shield", "Shield")
     a._devices = {"u1": up, "u2": down}
     a._connected = set()
     await a._reconcile_connected()
-    got = {(e.device_key, e.reachable) for e in a._bus.reach}
+    got = {(e.device_key, e.reachable) for e in fake(a._bus, _ReachBus).reach}
     assert got == {("nest_hub", True), ("shield", False)}
     await a._reconcile_connected()
-    assert len(a._bus.reach) == 2, "an unchanged verdict is not re-published"
+    assert len(fake(a._bus, _ReachBus).reach) == 2, "an unchanged verdict is not re-published"

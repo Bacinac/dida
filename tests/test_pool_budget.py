@@ -26,16 +26,19 @@ def _default_max_size() -> int:
     fn = next(
         n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "pg_pool"
     )
-    return next(
-        d.value
+    default = next(
+        d
         for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True)
         if a.arg == "max_size"
     )
+    assert isinstance(default, ast.Constant), "pg_pool's max_size default is no longer a literal"
+    assert isinstance(default.value, int)
+    return default.value
 
 
 def _pools() -> list[tuple[str, int]]:
     default = _default_max_size()
-    found = []
+    found: list[tuple[str, int]] = []
     for top in ("core", "services", "adapters", "scripts"):
         for path in sorted((ROOT / top).rglob("*.py")):
             if "tests" in path.parts or ".venv" in path.parts:
@@ -43,16 +46,15 @@ def _pools() -> list[tuple[str, int]]:
             for node in ast.walk(ast.parse(path.read_text())):
                 if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "pg_pool"):
                     continue
+                where = f"{path.relative_to(ROOT)}:{node.lineno}"
                 size = next((k.value for k in node.keywords if k.arg == "max_size"), None)
-                assert size is None or isinstance(size, ast.Constant), (
-                    f"{path.relative_to(ROOT)}:{node.lineno}: max_size must be a literal to be counted"
+                if size is None:
+                    found.append((where, default))
+                    continue
+                assert isinstance(size, ast.Constant) and isinstance(size.value, int), (
+                    f"{where}: max_size must be a literal to be counted"
                 )
-                found.append(
-                    (
-                        f"{path.relative_to(ROOT)}:{node.lineno}",
-                        default if size is None else size.value,
-                    )
-                )
+                found.append((where, size.value))
     return found
 
 

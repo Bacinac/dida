@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from dida_core.capabilities import Value
+
 NAMESPACE = "cast"
 
 _SLUG = re.compile(r"[^a-z0-9_-]+")
@@ -18,7 +20,7 @@ _TRANSPORT = {
 }
 
 
-def entity_id(name: str) -> str:
+def entity_id(name: str | None) -> str:
     slug = _SLUG.sub("_", (name or "").strip().lower()).strip("_") or "cast"
     return f"{NAMESPACE}:{slug}"
 
@@ -34,9 +36,9 @@ def _clean(text: object) -> str | None:
     return s or None
 
 
-def read_media(status) -> dict[str, object]:
+def read_media(status) -> dict[str, Value]:
     """Cast MediaStatus → {capability: value} (transport + now-playing)."""
-    out: dict[str, object] = {
+    out: dict[str, Value] = {
         "media_transport": normalise_transport(getattr(status, "player_state", None))
     }
     title = _clean(getattr(status, "title", None))

@@ -7,6 +7,7 @@ import logging
 import select
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, Any, cast
 
 from dida_core import (
     AdapterConfig,
@@ -20,10 +21,18 @@ from dida_core import (
     slug,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.jsonshape import is_object
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_tuya import cloud
 from dida_adapter_tuya.mapping import decode, encode, unit_for
+
+if TYPE_CHECKING:
+    import tinytuya
 
 log = logging.getLogger("dida.adapter.tuya")
 
@@ -65,19 +74,26 @@ def _fresh(handle, call, *args):
     return call(*args)
 
 
-def _dp_spec(spec: object) -> tuple[str, list | None, list | None, str | None]:
+def _dp_spec(
+    spec: object,
+) -> tuple[str, list[str] | None, list[str | None] | None, str | int | None]:
     """A device's dps entry is either a plain capability string, or a dict
     `{"cap","options","raw","power_dp"}`. For an enum, options/raw map Tuya's
     raw codes (e.g. "level_1") to friendly labels ("Level 1") positionally; a
     composite enum also names a `power_dp` so one selector spans power + level
     (option whose raw is null = "Off" -> power off; any other -> power on +
     that level). Mirrors the HA Off/L1/L2/L3 patio-heater selector."""
-    if isinstance(spec, dict):
-        return str(spec.get("cap")), spec.get("options"), spec.get("raw"), spec.get("power_dp")
+    if is_object(spec):
+        return (
+            str(spec.get("cap")),
+            cast("list[str] | None", spec.get("options")),
+            cast("list[str | None] | None", spec.get("raw")),
+            cast("str | int | None", spec.get("power_dp")),
+        )
     return str(spec), None, None, None
 
 
-def _enum_decode(raw_val: object, options: list | None, raw: list | None) -> str:
+def _enum_decode(raw_val: object, options: list[str] | None, raw: list[str | None] | None) -> str:
     """Tuya raw enum code -> friendly option (pass through if unmapped)."""
     s = str(raw_val)
     if raw and options and s in raw:
@@ -85,14 +101,16 @@ def _enum_decode(raw_val: object, options: list | None, raw: list | None) -> str
     return s
 
 
-def _enum_encode(option: str, options: list | None, raw: list | None) -> str:
+def _enum_encode(
+    option: str, options: list[str] | None, raw: list[str | None] | None
+) -> str | None:
     """Friendly option -> Tuya raw enum code (pass through if unmapped)."""
     if raw and options and option in options:
         return raw[options.index(option)]
     return option
 
 
-def _parse_devices(raw: str) -> list[dict]:
+def _parse_devices(raw: str) -> list[dict[str, Any]]:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError, TypeError:
@@ -110,7 +128,7 @@ def _parse_devices(raw: str) -> list[dict]:
     ]
 
 
-def _caps_of(dps: dict) -> list[str]:
+def _caps_of(dps: dict[str, Any]) -> list[str]:
     """DIDA capabilities a device's dps map exposes — for the UI's found-device badge."""
     caps: list[str] = []
     for spec in (dps or {}).values():
@@ -120,7 +138,13 @@ def _caps_of(dps: dict) -> list[str]:
     return caps
 
 
-def _enum_reading(dp_id, dps: dict, options, raw, power_dp) -> object | None:
+def _enum_reading(
+    dp_id: str,
+    dps: dict[str, Any],
+    options: list[str] | None,
+    raw: list[str | None] | None,
+    power_dp: str | int | None,
+) -> str | None:
     if power_dp is not None and not bool(dps.get(str(power_dp))):
         # Composite: "Off" when the power dp is off, else the level.
         return options[0] if options else "Off"
@@ -129,8 +153,8 @@ def _enum_reading(dp_id, dps: dict, options, raw, power_dp) -> object | None:
     return None
 
 
-def _readings(dev: dict, dps: dict) -> list[tuple[str, object]]:
-    readings: list[tuple[str, object]] = []
+def _readings(dev: dict[str, Any], dps: dict[str, Any]) -> list[tuple[str, Value]]:
+    readings: list[tuple[str, Value]] = []
     for dp_id, spec in dev.get("dps", {}).items():
         cap, options, raw, power_dp = _dp_spec(spec)
         if cap == "enum":
@@ -141,7 +165,7 @@ def _readings(dev: dict, dps: dict) -> list[tuple[str, object]]:
             if options:
                 readings.append(("enum_options", json.dumps(options, ensure_ascii=False)))
         elif str(dp_id) in dps:
-            metadata = spec if isinstance(spec, dict) else {}
+            metadata = spec if is_object(spec) else {}
             value = decode(
                 cap, dps[str(dp_id)], scale=metadata.get("scale", 0), unit=metadata.get("unit")
             )
@@ -150,7 +174,13 @@ def _readings(dev: dict, dps: dict) -> list[tuple[str, object]]:
     return readings
 
 
-def _enum_writes(option: str, dp_id, options, raw, power_dp) -> tuple[dict[int, object], object]:
+def _enum_writes(
+    option: str,
+    dp_id: str,
+    options: list[str] | None,
+    raw: list[str | None] | None,
+    power_dp: str | int | None,
+) -> tuple[dict[int, object], str]:
     """set_option: friendly option -> raw code."""
     if options and option not in options:
         raise ValueError(f"{option!r} not in {options}")
@@ -174,15 +204,19 @@ class TuyaAdapter:
     Settings → Adapters (DB)). Implements `dida_core.Adapter`.
     """
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker | None
+
     name = NAMESPACE
 
     def __init__(self) -> None:
         self._cfg: AdapterConfig | None = None
         self.broker = None
         self._bus: Bus | None = None
-        self._handles: dict[str, object] = {}  # dev_id -> tinytuya.Device
-        self._by_slug: dict[str, dict] = {}  # slug(name) -> device dict
-        self._tasks: dict[str, asyncio.Task] = {}  # dev_id -> poll task
+        self._handles: dict[str, tinytuya.Device] = {}
+        self._by_slug: dict[str, dict[str, Any]] = {}  # slug(name) -> device dict
+        self._tasks: dict[str, asyncio.Task[None]] = {}  # dev_id -> poll task
         self._task_sig: dict[str, str] = {}  # dev_id -> config signature (respawn on change)
         # Per-device lock: tinytuya.Device on a persistent socket is NOT thread-safe.
         # A poll status() and a command set_value() run in the executor; without
@@ -201,9 +235,9 @@ class TuyaAdapter:
         # Cloud-onboarding: full device dicts (incl. local keys) from the last
         # fetch, keyed by id. Keys live here server-side; the UI only ever sees a
         # sanitised view. "add" persists the chosen ones to the config blob.
-        self._cloud_cache: dict[str, dict] = {}
+        self._cloud_cache: dict[str, dict[str, Any]] = {}
         self._cloud = None  # shared tinytuya.Cloud for onboarding + cloud-device polling
-        self._cloud_key: tuple | None = None  # creds the cached Cloud was built with
+        self._cloud_key: tuple[Any, ...] | None = None  # creds the cached Cloud was built with
         self._seen: dict[str, float] = {}  # dev_id -> monotonic of last successful poll
         self._reach: dict[str, bool] = {}  # dev_id -> last reachability we published (edge-trigger)
         # Dedicated thread pool for the blocking tinytuya socket calls (status /
@@ -266,7 +300,7 @@ class TuyaAdapter:
                         self.status.ok(f"{live}/{total} device(s) responding")
                     else:
                         self.status.error(f"0/{total} devices responding")
-                elif self._cfg.get("api_id") if self._cfg else "":
+                elif self._cfg and self._cfg.get("api_id"):
                     self.status.idle("credentials set — fetch devices to add")
                 else:
                     self.status.idle("no cloud credentials")
@@ -308,7 +342,7 @@ class TuyaAdapter:
         if msg.reply and self._bus is not None:
             await self._bus.nc.publish(msg.reply, json.dumps(result).encode())
 
-    async def _cloud_devices(self, subnets: list[str]) -> dict:
+    async def _cloud_devices(self, subnets: list[str]) -> dict[str, Any]:
         api_id = (self._cfg.get("api_id") if self._cfg else "") or ""
         api_secret = (self._cfg.get("api_secret") if self._cfg else "") or ""
         region = (self._cfg.get("api_region") if self._cfg else "") or "eu"
@@ -336,7 +370,7 @@ class TuyaAdapter:
             ]
         }
 
-    async def _cloud_add(self, ids: list[str]) -> dict:
+    async def _cloud_add(self, ids: list[str]) -> dict[str, Any]:
         by_id = {d["id"]: d for d in _parse_devices(self._read_config_raw())}
         added = 0
         for did in ids:
@@ -367,11 +401,13 @@ class TuyaAdapter:
                 }
                 added += 1
         blob = json.dumps(list(by_id.values()), ensure_ascii=False, indent=2)
-        await self.broker.call("store", key="config", value=blob)
-        await self._cfg.load()  # supervise loop then spawns the new device tasks
+        await need(self.broker, "the broker").call("store", key="config", value=blob)
+        await need(
+            self._cfg, "the config"
+        ).load()  # supervise loop then spawns the new device tasks
         return {"ok": True, "added": added}
 
-    def _device_options(self) -> dict:
+    def _device_options(self) -> dict[str, Any]:
         """Per-device options of the local devices that can switch."""
         return {
             "devices": {
@@ -382,7 +418,7 @@ class TuyaAdapter:
             }
         }
 
-    async def _set_restore(self, key: str, on: bool) -> dict:
+    async def _set_restore(self, key: str, on: bool) -> dict[str, Any]:
         bare = key[len(NAMESPACE) + 1 :] if key.startswith(f"{NAMESPACE}:") else key
         devs = _parse_devices(self._read_config_raw())
         dev = next(
@@ -399,13 +435,13 @@ class TuyaAdapter:
             dev["restore"] = True
         else:
             dev.pop("restore", None)
-        await self.broker.call(
+        await need(self.broker, "the broker").call(
             "store", key="config", value=json.dumps(devs, ensure_ascii=False, indent=2)
         )
-        await self._cfg.load()
+        await need(self._cfg, "the config").load()
         return {"ok": True}
 
-    async def _cloud_remove(self, keys: list[str]) -> dict:
+    async def _cloud_remove(self, keys: list[str]) -> dict[str, Any]:
         """Remove device(s) from the config + drop their entities and live state.
 
         The UI's remove-key is the entity's device_key: the bare slug once the
@@ -416,7 +452,7 @@ class TuyaAdapter:
         def _bare(k: str) -> str:
             return k[len(NAMESPACE) + 1 :] if k.startswith(f"{NAMESPACE}:") else k
 
-        def _dslug(d: dict) -> str:
+        def _dslug(d: dict[str, Any]) -> str:
             return slug(d.get("name") or d["id"], default="dev")
 
         kset = {_bare(k) for k in keys}
@@ -429,18 +465,22 @@ class TuyaAdapter:
             # key), not a success — surface it instead of a silent {removed: 0}.
             return {"error": f"no tuya device matches {sorted(kset)}"}
         blob = json.dumps(kept, ensure_ascii=False, indent=2)
-        await self.broker.call("store", key="config", value=blob)
-        await self._cfg.load()  # supervise loop then cancels the dropped device tasks
+        await need(self.broker, "the broker").call("store", key="config", value=blob)
+        await need(
+            self._cfg, "the config"
+        ).load()  # supervise loop then cancels the dropped device tasks
         # By entity_id too: an entity registered before the adapter stamped
         # `device=` still has a NULL device_key.
-        await self.broker.call(
+        await need(self.broker, "the broker").call(
             "forget",
             device_keys=removed_slugs,
             entity_ids=[f"{NAMESPACE}:{s}" for s in removed_slugs],
         )
         return {"ok": True, "removed": removed}
 
-    async def _publish_reach_verdicts(self, desired: dict[str, dict], horizon: float) -> None:
+    async def _publish_reach_verdicts(
+        self, desired: dict[str, dict[str, Any]], horizon: float
+    ) -> None:
         """Per-device reachability from the SAME horizon the badge uses: the
         adapter's own poll socket is the source of the verdict, edge-triggered."""
         for did, dev in desired.items():
@@ -471,10 +511,10 @@ class TuyaAdapter:
         handle = self._handles.pop(did, None)
         if handle is not None:
             with contextlib.suppress(Exception):
-                handle.close()  # type: ignore[attr-defined]
+                handle.close()
         self._by_slug = {s: d for s, d in self._by_slug.items() if d.get("id") != did}
 
-    def _make_handle(self, dev: dict):
+    def _make_handle(self, dev: dict[str, Any]) -> tinytuya.Device:
         import tinytuya
 
         h = tinytuya.Device(dev["id"], dev["ip"], dev["key"])
@@ -483,7 +523,7 @@ class TuyaAdapter:
         h.set_socketPersistent(True)
         return h
 
-    async def _poll_device(self, dev: dict) -> None:
+    async def _poll_device(self, dev: dict[str, Any]) -> None:
         loop = asyncio.get_running_loop()
         dev_slug = slug(dev.get("name") or dev["id"], default="dev")
         self._by_slug[dev_slug] = dev
@@ -545,7 +585,7 @@ class TuyaAdapter:
                 log.log(level(), "tuya %s poll: %s", name, exc, exc_info=True)
             await asyncio.sleep(self._cfg.int("poll_seconds", 10) if self._cfg else 10)
 
-    async def _restore_power(self, dev: dict, dev_slug: str, dps: dict) -> None:
+    async def _restore_power(self, dev: dict[str, Any], dev_slug: str, dps: dict[str, Any]) -> None:
         """Back from an outage with a different on_off than before it: write the
         old one and let `dps` carry it, so the comeback value is never published."""
         dp_id = next(
@@ -600,18 +640,18 @@ class TuyaAdapter:
             message=f"{name}: came back {'on' if now else 'off'}, set {'on' if before else 'off'} again",
         )
 
-    async def _reopen(self, dev: dict) -> None:
+    async def _reopen(self, dev: dict[str, Any]) -> None:
         loop = asyncio.get_running_loop()
         async with self._lock_for(dev["id"]):
             old = self._handles.get(dev["id"])
             if old is not None:
                 with contextlib.suppress(Exception):
-                    old.close()  # type: ignore[attr-defined]
+                    old.close()
             self._handles[dev["id"]] = await loop.run_in_executor(
                 self._exec, self._make_handle, dev
             )
 
-    def _emit(self, dev: dict, dev_slug: str, dps: dict) -> None:
+    def _emit(self, dev: dict[str, Any], dev_slug: str, dps: dict[str, Any]) -> None:
         if self._bus is None:
             return
         entity_id = f"{NAMESPACE}:{dev_slug}"
@@ -688,7 +728,7 @@ class TuyaAdapter:
         self._cloud_key = key
         return self._cloud
 
-    async def _poll_cloud_device(self, dev: dict) -> None:
+    async def _poll_cloud_device(self, dev: dict[str, Any]) -> None:
         """Poll a Zigbee sub-device (lock/keypad/sensor) via the Tuya cloud — the
         only way to read it, since it's sleepy and unreachable on the LAN."""
         loop = asyncio.get_running_loop()
@@ -715,7 +755,7 @@ class TuyaAdapter:
                 )
             await asyncio.sleep(_CLOUD_POLL)
 
-    def _emit_cloud(self, dev: dict, dev_slug: str, status: dict) -> None:
+    def _emit_cloud(self, dev: dict[str, Any], dev_slug: str, status: dict[str, Any]) -> None:
         if self._bus is None:
             return
         entity_id = f"{NAMESPACE}:{dev_slug}"
@@ -735,6 +775,14 @@ class TuyaAdapter:
             if self._last.get(key) == value:
                 continue
             self._last[key] = value
+            if not isinstance(value, bool | int | float | str):
+                log.warning(
+                    "tuya cloud %s: %s reads %r, which is no state value — not published",
+                    name,
+                    cap,
+                    value,
+                )
+                continue
             # diagnostic is per ENTITY (sticky _curated), same as the local path —
             # per-cap OR-ing here made a curated lock's battery flap the card.
             spawn(
@@ -757,7 +805,7 @@ class TuyaAdapter:
             )
         self._seen[dev["id"]] = time.monotonic()
 
-    async def _cloud_command(self, dev: dict, command: Command) -> None:
+    async def _cloud_command(self, dev: dict[str, Any], command: Command) -> None:
         """Send a command to a cloud sub-device. The lock unlocks via the door-lock
         ticket flow; other caps go through the generic cloud sendcommand."""
         cap = command.capability
@@ -786,7 +834,7 @@ class TuyaAdapter:
         if isinstance(r, dict) and r.get("success") is False:
             raise CommandRejected(f"cloud rejected: {r.get('msg')}")
 
-    async def _lock_open(self, dev: dict) -> None:
+    async def _lock_open(self, dev: dict[str, Any]) -> None:
         """Remote-unlock a Tuya smart lock via the cloud: request a password-ticket,
         then call the password-free open-door with it. Some locks/plans reject remote
         unlock (security)."""
@@ -795,7 +843,7 @@ class TuyaAdapter:
             raise CommandRejected("no cloud credentials")
         did = dev["id"]
 
-        def _open() -> dict:
+        def _open() -> object:
             # Tuya residential-lock remote unlock (verified for jtmspro): a password
             # ticket, then a password-free door-operate under the smart-lock API.
             # cloudrequest with EXPLICIT action='POST' — it builds the URL correctly
@@ -804,7 +852,8 @@ class TuyaAdapter:
             tk = c.cloudrequest(
                 f"/v1.0/smart-lock/devices/{did}/password-ticket", action="POST", post={}
             )
-            ticket = (tk.get("result") or {}) if isinstance(tk, dict) else {}
+            result = tk.get("result") if isinstance(tk, dict) else None
+            ticket = result if isinstance(result, dict) else {}
             tid = ticket.get("ticket_id")
             if not tid:
                 return {
@@ -821,10 +870,8 @@ class TuyaAdapter:
             r = await asyncio.get_running_loop().run_in_executor(self._exec, _open)
         except Exception as exc:
             raise CommandRejected(f"remote unlock error: {exc}") from exc
-        if not (isinstance(r, dict) and r.get("success")):
-            raise CommandRejected(
-                f"remote unlock failed: {r.get('msg') if isinstance(r, dict) else r}"
-            )
+        if not (is_object(r) and r.get("success")):
+            raise CommandRejected(f"remote unlock failed: {r.get('msg') if is_object(r) else r}")
         log.info("tuya lock %s: remote unlock OK", dev.get("name"))
 
     async def handle_command(self, command: Command) -> None:
@@ -926,7 +973,7 @@ class TuyaAdapter:
         self._task_sig.clear()
         for h in self._handles.values():
             with contextlib.suppress(Exception):
-                h.close()  # type: ignore[attr-defined]
+                h.close()
         self._handles.clear()
         if self._exec is not None:
             self._exec.shutdown(wait=False, cancel_futures=True)

@@ -26,6 +26,8 @@ compares it as one — replaying the raw column would show every light off.
 
 from __future__ import annotations
 
+from typing import Any
+
 from dida_core import CAPABILITIES, CapabilityKind, ValueType
 
 TARGET_BUCKETS = 300  # measurement points per track across the window
@@ -86,7 +88,7 @@ def clamp_window(frm_ms: int, to_ms: int) -> tuple[int, int]:
     return frm, to
 
 
-async def _as_of(ch, ids: list[str], frm_ms: int) -> dict[tuple[str, str], tuple]:
+async def _as_of(ch, ids: list[str], frm_ms: int) -> dict[tuple[str, str], tuple[Any, ...]]:
     """The value each (entity, capability) carried at the window's start. Without
     it the plan opens blank and only fills in as things happen to change."""
     res = await ch.query(
@@ -99,7 +101,7 @@ async def _as_of(ch, ids: list[str], frm_ms: int) -> dict[tuple[str, str], tuple
     return {(e, c): (n, s) for e, c, n, s in res.result_rows}
 
 
-async def _steps(ch, ids: list[str], frm_ms: int, to_ms: int) -> tuple[list, bool]:
+async def _steps(ch, ids: list[str], frm_ms: int, to_ms: int) -> tuple[list[Any], bool]:
     """Change points for the non-FLOAT capabilities, consecutive repeats dropped.
 
     `lagInFrame` returns the String default ('') at each partition's first row,
@@ -123,7 +125,9 @@ async def _steps(ch, ids: list[str], frm_ms: int, to_ms: int) -> tuple[list, boo
     return list(rows[:STEP_LIMIT]), len(rows) > STEP_LIMIT
 
 
-async def _series(ch, ids: list[str], frm_ms: int, to_ms: int, bucket: int) -> tuple[list, bool]:
+async def _series(
+    ch, ids: list[str], frm_ms: int, to_ms: int, bucket: int
+) -> tuple[list[Any], bool]:
     """One point per bucket for the FLOAT capabilities — the bucket's last value,
     which is what a plan shows (a reading, not an average of readings)."""
     res = await ch.query(
@@ -141,7 +145,7 @@ async def _series(ch, ids: list[str], frm_ms: int, to_ms: int, bucket: int) -> t
     return list(rows[:SERIES_LIMIT]), len(rows) > SERIES_LIMIT
 
 
-async def build_replay(ch, ids: list[str], frm_ms: int, to_ms: int) -> dict:
+async def build_replay(ch, ids: list[str], frm_ms: int, to_ms: int) -> dict[str, Any]:
     """The scrubbable bundle for `ids` over [frm, to].
 
     `truncated` is part of the contract: a window that hits a row cap is reported
@@ -154,9 +158,9 @@ async def build_replay(ch, ids: list[str], frm_ms: int, to_ms: int) -> dict:
     steps, steps_cut = await _steps(ch, ids, frm, to)
     series, series_cut = await _series(ch, ids, frm, to, bucket)
 
-    tracks: dict[tuple[str, str], dict] = {}
+    tracks: dict[tuple[str, str], dict[str, Any]] = {}
 
-    def track(entity_id: str, capability: str, kind: str) -> dict:
+    def track(entity_id: str, capability: str, kind: str) -> dict[str, Any]:
         key = (entity_id, capability)
         tr = tracks.get(key)
         if tr is None:

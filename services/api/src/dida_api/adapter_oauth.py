@@ -13,7 +13,7 @@ import logging
 import os
 import urllib.parse
 from collections.abc import Callable, Sequence
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -35,7 +35,7 @@ def secret_key() -> str:
     return secret
 
 
-async def client_config(request: Request, adapter: str) -> tuple[dict, dict]:
+async def client_config(request: Request, adapter: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """The adapter's raw config rows and the client the handshake needs, plus
     whether a token is already stored."""
     rows = await request.app.state.pool.fetch(
@@ -61,7 +61,7 @@ async def client_config(request: Request, adapter: str) -> tuple[dict, dict]:
     }
 
 
-def client_ready(cfg: dict) -> bool:
+def client_ready(cfg: dict[str, Any]) -> bool:
     return bool(cfg["client_id"] and cfg["client_secret"] and cfg["redirect_uri"])
 
 
@@ -74,7 +74,7 @@ async def consent_url(
     scope: str,
     not_ready: Refusal,
     extra: dict[str, str] | None = None,
-) -> dict:
+) -> dict[str, Any]:
     _, cfg = await client_config(request, adapter)
     if not client_ready(cfg):
         raise not_ready
@@ -110,7 +110,7 @@ async def finish_consent(
     client_auth: Literal["body", "basic"],
     required: Sequence[str],
     missing: str,
-    keep: Callable[[dict], dict],
+    keep: Callable[[dict[str, Any]], dict[str, Any]],
 ) -> RedirectResponse:
     """Exchanges the code and stores `keep(token response)` as the `_oauth` row,
     refusing a response that lacks any of `required` with the reason `missing`."""
@@ -134,7 +134,7 @@ async def finish_consent(
         "redirect_uri": cfg["redirect_uri"],
         "client_id": cfg["client_id"],
     }
-    auth = None
+    auth = httpx.USE_CLIENT_DEFAULT
     if client_auth == "basic":
         auth = (cfg["client_id"], cfg["client_secret"])
     else:
@@ -158,7 +158,7 @@ async def finish_consent(
     return back("connected")
 
 
-async def forget(request: Request, adapter: str) -> dict:
+async def forget(request: Request, adapter: str) -> dict[str, Any]:
     await request.app.state.pool.execute(
         "DELETE FROM adapter_config WHERE adapter = $1 AND key = '_oauth'", adapter
     )

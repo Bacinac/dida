@@ -15,6 +15,7 @@ Fernet-encrypted against it). rate_limit.LOGIN is reset per-test by tests/confte
 import json
 import os
 from types import SimpleNamespace
+from typing import Any, override
 
 import dida_api.app as appmod
 from dida_core import apply_migrations, jsonb_init, pg_pool, status_subject
@@ -49,7 +50,7 @@ class StubBus:
         pass
 
 
-async def _records(c, adapter: str, field: str) -> list[dict]:
+async def _records(c, adapter: str, field: str) -> list[dict[str, Any]]:
     """A records field's list, as Settings → Adapters reads it."""
     [cfg] = [a for a in (await c.get("/adapters")).json() if a["adapter"] == adapter]
     [f] = [f for f in cfg["fields"] if f["key"] == field]
@@ -346,6 +347,7 @@ class _CloudflareNC(_StubNC):
     """Answers the cloudflare control plane so the endpoint can get past it; the
     route store itself lives adapter-side and is not what this test is about."""
 
+    @override
     async def request(self, subject, payload=b"", *, timeout=None):
         if subject == "dida.cloudflare.ctl":
             return SimpleNamespace(data=json.dumps({"ok": True}).encode())

@@ -28,6 +28,7 @@ import json
 import logging
 import shlex
 import time
+from typing import Any, cast
 
 from dida_core import (
     AdapterConfig,
@@ -42,6 +43,10 @@ from dida_core import (
     radio_stations,
     set_reachable,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_volumio.mapping import (
@@ -89,14 +94,16 @@ class Player:
         self.entity_id = eid
         self.name = name
         self.host = host
-        self.last: dict[str, object] = {}  # cap -> last published (dedupe)
+        self.last: dict[str, Value] = {}  # cap -> last published (dedupe)
         # (position_s, monotonic) the UI extrapolates from
         self.pos_base: tuple[int, float] | None = None
         self.cast_active = False  # True while DIDA owns the metadata
         self.cast_title = ""  # title WE cast — detects external switches
-        self.queue: list[dict] = []  # DIDA-cast queue (for media_queue view)
-        self.radio: dict | None = None  # {url, station, logo} while playing radio
-        self.icy_task: object | None = None  # bg task polling the upstream ICY now-playing
+        self.queue: list[dict[str, Any]] = []  # DIDA-cast queue (for media_queue view)
+        self.radio: dict[str, Any] | None = None  # {url, station, logo} while playing radio
+        self.icy_task: asyncio.Task[None] | None = (
+            None  # bg task polling the upstream ICY now-playing
+        )
         self.radio_idle = 0  # consecutive stopped polls while in radio mode
         self.radio_switch = 0  # consecutive off-station polls (debounce announcement blips)
         self.radio_resuming = False  # a self-heal re-entry is in flight (guards double-start)
@@ -112,6 +119,10 @@ class Player:
 class VolumioAdapter:
     """Bridges an iFi Zen Stream (Volumio) onto the DIDA bus via the native API."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker | None
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -122,7 +133,7 @@ class VolumioAdapter:
         self._player: Player | None = None
         self._fails = 0
         self._reach: bool | None = None  # last reachability we published (edge-trigger)
-        self._stations: dict[str, dict] = {}  # station url -> row (see _station_for)
+        self._stations: dict[str, dict[str, Any]] = {}  # station url -> row (see _station_for)
         self._stations_at = 0.0  # monotonic of the last snapshot
 
     async def start(self, bus: Bus) -> None:
@@ -151,9 +162,9 @@ class VolumioAdapter:
     # --- HTTP helpers ------------------------------------------------------
 
     def _base(self) -> str:
-        return f"http://{self._cfg.get('host')}/api/v1"
+        return f"http://{need(self._cfg, 'the config').get('host')}/api/v1"
 
-    async def _get(self, path: str) -> dict | None:
+    async def _get(self, path: str) -> dict[str, Any] | None:
         assert self._session is not None
         async with self._session.get(f"{self._base()}/{path}") as resp:
             if resp.status != 200:
@@ -167,7 +178,7 @@ class VolumioAdapter:
             if resp.status != 200:
                 log.warning("volumio cmd %s → HTTP %s", cmd, resp.status)
 
-    async def _post(self, path: str, body: dict) -> None:
+    async def _post(self, path: str, body: dict[str, Any]) -> None:
         assert self._session is not None
         async with self._session.post(f"{self._base()}/{path}", json=body) as resp:
             if resp.status != 200:
@@ -247,7 +258,7 @@ class VolumioAdapter:
         device grouping key, the album-art URL prefix and the probe_url, so a cached
         Player would keep talking to (and pointing at) the old IP even though _base()
         already reads the new one."""
-        host = self._cfg.get("host")
+        host = need(self._cfg, "the config").get("host")
         if self._player is not None:
             if host and host != self._player.host:
                 log.info(
@@ -260,7 +271,7 @@ class VolumioAdapter:
         if not host:
             return None
         info = await self._get("getSystemInfo")
-        name = str((info or {}).get("name") or self._cfg.get("name") or "iFi")
+        name = str((info or {}).get("name") or need(self._cfg, "the config").get("name") or "iFi")
         eid = entity_id(name)
         self._player = Player(eid, name, host)
         # Announce the entity + its capability catalog so the engine classifies it
@@ -300,19 +311,19 @@ class VolumioAdapter:
         # probe_url is ALWAYS our own getState endpoint; the DAC + digital link are
         # optional user config. Owning it here means it self-heals across an entity
         # rename or a DB reset — the DLNA→Volumio switch orphaned a hand-inserted row.
-        await self.broker.call(
+        await need(self.broker, "the broker").call(
             "media_output",
             entity_id=eid,
             probe_url=f"http://{host}/api/v1/getState",
-            dac=self._cfg.get("dac") or None,
-            link=self._cfg.get("dac_link") or None,
+            dac=need(self._cfg, "the config").get("dac") or None,
+            link=need(self._cfg, "the config").get("dac_link") or None,
         )
         log.info("volumio player %r → %s at %s", name, eid, host)
         return self._player
 
     async def _poll_loop(self) -> None:
         while True:
-            interval = self._cfg.int("poll_seconds", 2)
+            interval = need(self._cfg, "the config").int("poll_seconds", 2)
             try:
                 p = await self._ensure_player()
                 if p is not None:
@@ -442,7 +453,9 @@ class VolumioAdapter:
             self._stop_icy(p)
             p.cast_active = False
 
-    async def _queue_metadata(self, p: Player, state: dict, ours: bool) -> tuple[str, ...]:
+    async def _queue_metadata(
+        self, p: Player, state: dict[str, Any], ours: bool
+    ) -> tuple[str, ...]:
         """A DIDA-cast queue: OUR per-track metadata is authoritative and keyed off
         the Volumio queue position, so it stays right as the queue auto-advances.
         Essential for a tagless stream (Volumio would report the uri as the
@@ -584,7 +597,7 @@ class VolumioAdapter:
         )
         await self._recast_radio(p)
 
-    async def _set(self, p: Player, capability: str, value: object) -> None:
+    async def _set(self, p: Player, capability: str, value: Value) -> None:
         """Publish a capability, de-duplicated against the last value we sent."""
         if p.last.get(capability) != value:
             p.last[capability] = value
@@ -593,7 +606,7 @@ class VolumioAdapter:
                 StateUpdate(
                     entity_id=p.entity_id,
                     capability=capability,
-                    value=value,  # type: ignore[arg-type]
+                    value=value,
                     adapter=NAMESPACE,
                     ts_ns=time.time_ns(),
                     unit=_UNITS.get(capability),
@@ -629,7 +642,7 @@ class VolumioAdapter:
             raise CommandRejected(f"player refused: {exc}") from exc
         spawn(self._poll_soon(p), log=log, name="post-command poll")
 
-    async def _dispatch(self, p: Player, cap: str, cmd: str, args: dict) -> None:
+    async def _dispatch(self, p: Player, cap: str, cmd: str, args: dict[str, Any]) -> None:
         if cap == "media_transport":
             await self._transport(p, cmd, args)
         elif cap == "volume":
@@ -637,7 +650,7 @@ class VolumioAdapter:
         elif cap == "mute" and cmd in ("mute", "unmute", "toggle"):
             await self._cmd("volume", volume=cmd)
 
-    async def _transport(self, p: Player, cmd: str, args: dict) -> None:
+    async def _transport(self, p: Player, cmd: str, args: dict[str, Any]) -> None:
         simple = {"next": "next", "previous": "prev"}
         if cmd in simple:
             await self._cmd(simple[cmd])
@@ -670,18 +683,18 @@ class VolumioAdapter:
             p.cast_active = bool(p.queue)
             await self._publish_queue(p, idx)
 
-    async def _volume(self, cmd: str, args: dict) -> None:
+    async def _volume(self, cmd: str, args: dict[str, Any]) -> None:
         if cmd == "set_volume":
             await self._cmd("volume", volume=_vol(args.get("value")))
             return
         step = {"volume_up": _VOL_STEP, "volume_down": -_VOL_STEP}.get(cmd)
         if step is not None:
-            cur = int(self._player.last.get("volume") or 0)
+            cur = int(need(self._player, "the player").last.get("volume") or 0)
             await self._cmd("volume", volume=max(0, min(100, cur + step)))
 
     # --- casting -----------------------------------------------------------
 
-    async def _play_media(self, p: Player, args: dict) -> None:
+    async def _play_media(self, p: Player, args: dict[str, Any]) -> None:
         """Play a single item: a library track, or internet radio.
 
         A station's OWN stream url is cast to the box — no relay. A relay (ffmpeg
@@ -719,7 +732,7 @@ class VolumioAdapter:
             # the last few polls; anything less re-casts.
             state = await self._get("getState")
             fresh = p.live_elapsed is not None and time.monotonic() - p.live_at < 3 * max(
-                1, self._cfg.int("poll_seconds", 2)
+                1, need(self._cfg, "the config").int("poll_seconds", 2)
             )
             if (
                 fresh
@@ -746,7 +759,7 @@ class VolumioAdapter:
         if r:
             await self._play_media(p, {"uri": r.get("url"), "title": r.get("station")})
 
-    async def _cast_one(self, p: Player, t: dict, *, radio: bool = False) -> None:
+    async def _cast_one(self, p: Player, t: dict[str, Any], *, radio: bool = False) -> None:
         """replaceAndPlay a single URL as a webradio item, then explicitly play
         (Volumio's webradio replaceAndPlay does not reliably auto-start). For a
         library track we publish optimistic now-playing (webradio echoes only the
@@ -795,10 +808,10 @@ class VolumioAdapter:
         if station is None:
             self._stations_at = 0.0  # a just-added station: re-read, don't wait out the TTL
             station = await self._station_for(upstream)
-        logo = (station or {}).get("logo") or None
-        return logo, quality, mpd_uri(upstream, ext)
+        logo = (station or {}).get("logo")
+        return str(logo) if logo else None, quality, mpd_uri(upstream, ext)
 
-    async def _station_for(self, uri: str) -> dict | None:
+    async def _station_for(self, uri: str) -> dict[str, Any] | None:
         """The station whose stream url the box is playing, else None. We cast
         station urls straight to the device, so its uri IS the station's (bar our
         codec hint) — matched against a snapshot of the list the api answers on
@@ -813,7 +826,7 @@ class VolumioAdapter:
                 self._stations_at = now
         return self._stations.get(station_url(uri))
 
-    async def _resume_radio(self, p: Player, station: dict) -> None:
+    async def _resume_radio(self, p: Player, station: dict[str, Any]) -> None:
         """Re-enter radio mode for a station that is already playing but lost its ICY
         poll (an announcement interrupted it). Guarded by p.radio_resuming so
         concurrent polls don't double-start."""
@@ -839,7 +852,7 @@ class VolumioAdapter:
         finally:
             p.radio_resuming = False
 
-    def _start_icy(self, p: Player, radio: dict) -> None:
+    def _start_icy(self, p: Player, radio: dict[str, Any]) -> None:
         if p.icy_task is not None:
             p.icy_task.cancel()
         p.radio_idle = 0
@@ -854,7 +867,7 @@ class VolumioAdapter:
         if task is not None:
             task.cancel()
 
-    async def _icy_loop(self, p: Player, radio: dict) -> None:
+    async def _icy_loop(self, p: Player, radio: dict[str, Any]) -> None:
         """Poll the radio stream's ICY StreamTitle → publish artist/title; keep the
         station name as the 'album' line and its logo as the cover. The poll loop
         yields these caps to us (see _poll's `owned`) while p.radio is set."""
@@ -890,7 +903,7 @@ class VolumioAdapter:
                     warned = True
                 await asyncio.sleep(30)
 
-    async def _play_queue(self, p: Player, args: dict) -> None:
+    async def _play_queue(self, p: Player, args: dict[str, Any]) -> None:
         """Play a list of tracks as a real queue — driven straight into MPD, not through
         Volumio's queue (which cannot hold ours; see _mpd)."""
         try:
@@ -932,7 +945,7 @@ class VolumioAdapter:
             value = ""
         await self._set(p, "media_queue", value)
 
-    async def _apply_meta(self, p: Player, t: dict) -> None:
+    async def _apply_meta(self, p: Player, t: dict[str, Any]) -> None:
         """Publish optimistic now-playing for a DIDA cast (Volumio's webradio
         service echoes only the title, so we own artist/album/art/quality). Set
         every field UNCONDITIONALLY — a field the new track lacks is cleared, never
@@ -959,9 +972,9 @@ class VolumioAdapter:
     async def _ssh_run(self, cmd: str, *, stdin: str | None = None) -> str:
         import asyncssh
 
-        host = self._cfg.get("host")
-        user = self._cfg.get("ssh_user") or "volumio"
-        pw = self._cfg.get("ssh_password") or ""
+        host = need(self._cfg, "the config").get("host")
+        user = need(self._cfg, "the config").get("ssh_user") or "volumio"
+        pw = need(self._cfg, "the config").get("ssh_password") or ""
         # known_hosts stays off deliberately: this is a fixed appliance on the LAN
         # whose host key is regenerated by a re-flash, and the only things reachable
         # over this channel are "reboot" and "restart MPD". Pinning would buy a
@@ -969,7 +982,8 @@ class VolumioAdapter:
         # action after every re-image.
         async with asyncssh.connect(host, username=user, password=pw, known_hosts=None) as conn:
             r = await conn.run(cmd, check=False, timeout=30, input=stdin)
-            return ((r.stdout or "") + (r.stderr or "")).strip()
+            # Text: the connection keeps asyncssh's default UTF-8 decoding.
+            return (cast("str", r.stdout or "") + cast("str", r.stderr or "")).strip()
 
     async def _ssh_sudo(self, cmds: list[str]) -> str:
         """Run a batch under ONE sudo, with the password on stdin.
@@ -978,7 +992,7 @@ class VolumioAdapter:
         in the appliance's own process list (visible to any `ps` on the box) — and
         needed the secret once per command. One sudo wrapping the whole script
         reads the password from stdin exactly once and never puts it in argv."""
-        pw = self._cfg.get("ssh_password") or ""
+        pw = need(self._cfg, "the config").get("ssh_password") or ""
         script = " && ".join(cmds)
         return await self._ssh_run(f"sudo -S -p '' sh -c {shlex.quote(script)}", stdin=f"{pw}\n")
 
@@ -987,12 +1001,12 @@ class VolumioAdapter:
         An empty config field leaves that setting untouched. MPD parses plain
         whitespace, so we avoid literal tabs (sed wouldn't expand them)."""
         cmds: list[str] = []
-        kb = self._cfg.int("audio_buffer_kb", 0)
+        kb = need(self._cfg, "the config").int("audio_buffer_kb", 0)
         if kb > 0:
             cmds.append(
                 f"sed -i 's#^audio_buffer_size.*#audio_buffer_size \"{kb}\"#' /etc/mpd.conf"
             )
-        pct = str(self._cfg.get("buffer_before_play") or "").rstrip("%").strip()
+        pct = str(need(self._cfg, "the config").get("buffer_before_play") or "").rstrip("%").strip()
         if pct.isdigit():
             cmds.append(
                 f"sed -i 's#^buffer_before_play.*#buffer_before_play \"{pct}%\"#' /etc/mpd.conf"
@@ -1025,14 +1039,14 @@ class VolumioAdapter:
                 await self._session.close()
 
 
-def _vol(value: object) -> int:
+def _vol(value: Value | None) -> int:
     """A 0..100 volume arg → clamped int for Volumio's volume command. A missing or
     non-numeric value is a malformed command — raise (fail loud, handle_command logs
     and aborts) rather than silently setting volume 0 and muting the room."""
     if value is None:
         raise ValueError("volume set_volume: missing value")
     try:
-        return max(0, min(100, int(float(value))))  # type: ignore[arg-type]
+        return max(0, min(100, int(float(value))))
     except (TypeError, ValueError) as exc:
         raise ValueError(f"volume set_volume: invalid value {value!r}") from exc
 

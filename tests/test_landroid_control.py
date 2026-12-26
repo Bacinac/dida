@@ -9,11 +9,17 @@ command rebuilds before giving up, and giving up is loud.
 """
 
 import time
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from dida_adapter_landroid.adapter import TORQUE_ENTITY, LandroidAdapter
 from dida_core import Command, CommandRejected
 from dida_core.health import StatusReporter
+from dida_core.need import need
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.adapter_config import AdapterConfig
 
 
 class StubCloud:
@@ -45,7 +51,7 @@ class StubCfg:
 def _adapter(connected: bool) -> LandroidAdapter:
     a = LandroidAdapter()
     a.status = StatusReporter("landroid")
-    a._cfg = StubCfg()
+    a._cfg = cast("AdapterConfig", StubCfg())
     a._cloud = StubCloud(connected)
     a._serial = "SERIAL"
     return a
@@ -71,7 +77,7 @@ async def test_watchdog_rebuilds_only_after_the_grace_window():
 
     async def fake_rebuild():
         rebuilds.append(1)
-        a._cloud.mqtt_connected = True
+        fake(a._cloud, StubCloud).mqtt_connected = True
 
     a._rebuild = fake_rebuild
 
@@ -94,7 +100,9 @@ async def test_command_on_a_dead_link_rebuilds_and_still_sends():
 
     await a.handle_command(_command("start"))
 
-    assert a._cloud.sent == [("start", "SERIAL")], "the start survived the dead link"
+    assert need(a._cloud, "the cloud").sent == [("start", "SERIAL")], (
+        "the start survived the dead link"
+    )
     assert a.status.snapshot()["state"] != "error", "recovered control is not an error"
 
 
@@ -109,7 +117,9 @@ async def test_command_gives_up_loud_when_the_rebuild_fails():
     with pytest.raises(CommandRejected, match="Worx MQTT down"):
         await a.handle_command(_command("start"))
 
-    assert a._cloud.sent == [], "nothing can be sent over a link that never came back"
+    assert need(a._cloud, "the cloud").sent == [], (
+        "nothing can be sent over a link that never came back"
+    )
     assert a.status.snapshot()["state"] == "error", (
         "control being dead shows as error, not a green badge"
     )
@@ -120,7 +130,7 @@ async def test_torque_is_written_to_the_mower():
 
     await a.handle_command(_torque(25))
 
-    assert a._cloud.sent == [("torque", "SERIAL:25")]
+    assert need(a._cloud, "the cloud").sent == [("torque", "SERIAL:25")]
 
 
 async def test_torque_outside_what_the_mower_accepts_is_refused_here():
@@ -131,7 +141,9 @@ async def test_torque_outside_what_the_mower_accepts_is_refused_here():
     with pytest.raises(CommandRejected, match="no number"):
         await a.handle_command(_torque("hard"))
 
-    assert a._cloud.sent == [], "an out-of-range write would be rejected by Worx anyway"
+    assert need(a._cloud, "the cloud").sent == [], (
+        "an out-of-range write would be rejected by Worx anyway"
+    )
 
 
 async def test_torque_on_a_dead_link_rebuilds_like_any_other_command():
@@ -144,4 +156,4 @@ async def test_torque_on_a_dead_link_rebuilds_like_any_other_command():
 
     await a.handle_command(_torque(-10))
 
-    assert a._cloud.sent == [("torque", "SERIAL:-10")]
+    assert need(a._cloud, "the cloud").sent == [("torque", "SERIAL:-10")]

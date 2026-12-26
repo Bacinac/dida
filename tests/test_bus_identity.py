@@ -8,6 +8,7 @@ gate's bus boundary suite tries it against the real server.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 from dida_core import identity
@@ -36,7 +37,7 @@ CORE_TOKENS = {
 }
 
 
-def _users() -> dict[str, dict]:
+def _users() -> dict[str, dict[str, Any]]:
     conf = identity.nats_users(ROOT)
     assert conf.startswith("authorization ")
     return {u["user"]: u for u in json.loads(conf.removeprefix("authorization "))["users"]}

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any, NotRequired, TypedDict
 
 NAMESPACE = "androidtv"
 
@@ -24,7 +25,7 @@ SCREEN_ENTITY = f"{NAMESPACE}:screen"
 CORNER_ENTITY = f"{NAMESPACE}:corner"
 
 
-def entity_id(name: str) -> str:
+def entity_id(name: str | None) -> str:
     """Stable, subject-safe entity_id from the device name (e.g. 'Shield' →
     androidtv:shield)."""
     slug = _SLUG.sub("_", (name or "").strip().lower()).strip("_") or "shield"
@@ -78,10 +79,18 @@ LAUNCHER_QUERY = (
 _ACT_LINE = re.compile(r"^([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/")
 
 
-def parse_launchable(output: str) -> list[str]:
+class App(TypedDict):
+    """One launchable app of the box, as the config keeps it."""
+
+    name: str
+    link: str
+    hidden: NotRequired[bool]
+
+
+def parse_launchable(output: str | None) -> list[str]:
     """Package ids from a `cmd package query-activities --brief` dump — each line
     is `package/Activity`; we keep the package."""
-    out = []
+    out: list[str] = []
     for line in (output or "").splitlines():
         m = _ACT_LINE.match(line.strip())
         if m:
@@ -151,7 +160,7 @@ def is_launcher(app_id: str) -> bool:
     return app_id in _LAUNCHERS or "launcher" in app_id
 
 
-def is_real_app(app_id: str) -> bool:
+def is_real_app(app_id: str | None) -> bool:
     """True for a package worth surfacing as a launchable app — a real app, not the
     launcher/home screen, an Android system package (com.android.*), or a vendor
     system surface (Settings, Store, input/locator tools)."""
@@ -163,7 +172,7 @@ def is_real_app(app_id: str) -> bool:
     return not any(m in low for m in _SYSTEM_MARKERS)
 
 
-def parse_apps(raw: str) -> list[dict]:
+def parse_apps(raw: str) -> list[App]:
     """Config apps JSON -> [{name, link, hidden}]. Empty -> [] (the list is filled
     by PULLING it from the device, not a generic seed)."""
     raw = (raw or "").strip()
@@ -182,12 +191,12 @@ def parse_apps(raw: str) -> list[dict]:
     ]
 
 
-def app_options(apps: list[dict]) -> str:
+def app_options(apps: list[App]) -> str:
     """source_options JSON (visible app names) for the UI launch dropdown."""
     return json.dumps([a["name"] for a in apps if not a.get("hidden")], ensure_ascii=False)
 
 
-def app_friendly(app_id: str, apps: list[dict]) -> str:
+def app_friendly(app_id: str | None, apps: list[App]) -> str:
     """Foreground app id -> a friendly label. Launcher/home -> 'Home screen'; a
     configured/pulled app -> its (possibly renamed) name; a well-known app -> its
     brand name; otherwise the raw id."""
@@ -202,7 +211,7 @@ def app_friendly(app_id: str, apps: list[dict]) -> str:
     return KNOWN_APPS.get(app_id, app_id)
 
 
-def app_link(name: str, apps: list[dict]) -> str | None:
+def app_link(name: str | None, apps: list[App]) -> str | None:
     """A friendly source name (or a raw package id) -> the package id to launch."""
     name = (name or "").strip()
     if not name:
@@ -213,7 +222,7 @@ def app_link(name: str, apps: list[dict]) -> str | None:
     return name  # allow launching by a raw package id
 
 
-def merge_pulled(pulled: list[str], existing: list[dict]) -> list[dict]:
+def merge_pulled(pulled: list[str], existing: list[App]) -> list[App]:
     """The device's launchable apps merged with the user's saved prefs: keep each
     app's rename + hidden flag (by package id), drop apps no longer installed, add
     newly-found ones with a friendly default. A saved name equal to the raw package
@@ -221,7 +230,7 @@ def merge_pulled(pulled: list[str], existing: list[dict]) -> list[dict]:
     it upgrades to the friendly name once the table learns it. This is the whole
     list — pulled from the device, annotated by the user; no generic seed."""
     prev = {a["link"]: a for a in existing}
-    out = []
+    out: list[App] = []
     for pkg in sorted(set(pulled)):
         p = prev.get(pkg)
         out.append(
@@ -248,7 +257,7 @@ _PB_STATE = {
 _SESSION_SPLIT = re.compile(r"\n(?=\s*[\w.]+/\S* \(userId=)")
 
 
-def parse_media_session(output: str) -> dict | None:
+def parse_media_session(output: str | None) -> dict[str, Any] | None:
     """Best active session -> EVERYTHING the app exposes via dumpsys: title, artist,
     album, transport, position + duration (when carried), and an HTTP art URL. Skips
     `content://` art (lives on the device, unreachable from a browser). Prefers a
@@ -256,7 +265,7 @@ def parse_media_session(output: str) -> dict | None:
     `description=<title>, <subtitle>, <description>` CharSequence join."""
     if not output:
         return None
-    best: dict | None = None
+    best: dict[str, Any] | None = None
     for block in _SESSION_SPLIT.split(output):
         ms = re.search(r"state=PlaybackState \{state=(\d+)", block)
         if not ms:
@@ -264,7 +273,7 @@ def parse_media_session(output: str) -> dict | None:
         transport = _PB_STATE.get(ms.group(1))
         if transport not in ("playing", "paused", "buffering"):
             continue  # only surface something actually on
-        info: dict = {"transport": transport}
+        info: dict[str, Any] = {"transport": transport}
         md = re.search(r"description=(.+)", block)
         if md:
             raw = md.group(1).strip()

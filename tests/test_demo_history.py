@@ -13,12 +13,14 @@ import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import clickhouse_connect
 import pytest
 from dida_core import apply_ch_migrations, ch_client, pg_pool
 from dida_core.day_rollup import apply_house_day
+from dida_core.need import need
 
 from scripts.demo_history import TABLES, HistoryRollbackError, replace_history
 
@@ -261,7 +263,7 @@ def test_copy_history_exports_a_bounded_snapshot_and_is_stable_across_native_blo
     )
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts/refresh-demo-data.py").touch()
-    namespace = {
+    namespace: dict[str, Any] = {
         "Path": Path,
         "fcntl": fcntl,
         "__file__": str(tmp_path / "scripts/refresh-demo-data.py"),
@@ -324,7 +326,7 @@ def test_real_writer_pause_does_not_restart_an_engine_whose_history_rollback_fai
         for node in source.body
         if isinstance(node, ast.FunctionDef) and node.name == "_pause_history_writer"
     )
-    namespace = {
+    namespace: dict[str, Any] = {
         "contextlib": contextlib,
         "sh": command,
         "HistoryRollbackError": HistoryRollbackError,
@@ -337,12 +339,12 @@ def test_real_writer_pause_does_not_restart_an_engine_whose_history_rollback_fai
 
 def test_demo_drops_named_live_logs_and_alerts_from_the_final_recording():
     source = ast.parse((Path(__file__).parents[1] / "scripts/refresh-demo-data.py").read_text())
-    functions = [
+    functions: list[ast.stmt] = [
         node
         for node in source.body
         if isinstance(node, ast.FunctionDef) and node.name in {"camel", "_drop_named_events"}
     ]
-    namespace = {
+    namespace: dict[str, Any] = {
         "json": json,
         "re": re,
         "PEOPLE_CHILD": ["demochild"],
@@ -395,11 +397,14 @@ def _scrub_module(tmp_path: Path, monkeypatch):
         shutil.copy(repo / "scripts" / name, tmp_path / "scripts" / name)
     shutil.copy(repo / "demo/anon.example.json", tmp_path / "demo/anon.json")
     monkeypatch.syspath_prepend(str(tmp_path / "scripts"))
-    spec = importlib.util.spec_from_file_location(
-        "refresh_demo_data", tmp_path / "scripts/refresh-demo-data.py"
+    spec = need(
+        importlib.util.spec_from_file_location(
+            "refresh_demo_data", tmp_path / "scripts/refresh-demo-data.py"
+        ),
+        "the module spec",
     )
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    need(spec.loader, "the loader").exec_module(module)
     return module
 
 
@@ -496,7 +501,7 @@ async def test_demo_scrub_keeps_config_addresses_real_and_the_recording_clean(
     assert node not in next(iter(state.values())) and mac not in next(iter(state.values()))
 
     recording = tmp_path / "fixtures.json"
-    adapters: dict[str, list[dict]] = {}
+    adapters: dict[str, list[dict[str, Any]]] = {}
     for name, value in config.items():
         adapter, key = name.split("/", 1)
         adapters.setdefault(adapter, []).append({"key": key, "type": "text", "value": value})

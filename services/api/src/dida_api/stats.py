@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
 log = logging.getLogger("dida.api.stats")
 
@@ -32,7 +33,7 @@ COUNTER_CAPS = ("energy", "water", "gas", "rain")
 RUNTIME_CAPS = ("on_off", "motion", "occupancy")
 
 
-async def _counter_growth(ch, entity_id: str, capability: str, hours: int) -> dict | None:
+async def _counter_growth(ch, entity_id: str, capability: str, hours: int) -> dict[str, Any] | None:
     """How much a monotonic counter grew, aggregated HOURLY by ClickHouse.
 
     Not row-by-row. A meter reporting every few seconds writes millions of rows a
@@ -67,7 +68,7 @@ async def _counter_growth(ch, entity_id: str, capability: str, hours: int) -> di
     return {"capability": capability, "total": round(total, 3), "hours_seen": len(rows)}
 
 
-async def _runtime(ch, entity_id: str, capability: str, hours: int) -> dict | None:
+async def _runtime(ch, entity_id: str, capability: str, hours: int) -> dict[str, Any] | None:
     """Hours spent ON and how many times it came on.
 
     The stream is read RAW and collapsed to change points HERE, not in ClickHouse.
@@ -137,14 +138,14 @@ async def _runtime(ch, entity_id: str, capability: str, hours: int) -> dict | No
     }
 
 
-async def entity_stats(ch, entity_id: str, capabilities: list[str], days: int) -> dict:
+async def entity_stats(ch, entity_id: str, capabilities: list[str], days: int) -> dict[str, Any]:
     """Cumulatives for whichever of `capabilities` have one worth reporting.
 
     Silent about the rest: a temperature sensor has no total and no runtime, and
     inventing a zero for it would be a claim, not an absence."""
     days = max(1, min(days, MAX_DAYS))
     hours = days * 24
-    out: dict = {"days": days, "counters": [], "runtime": []}
+    out: dict[str, Any] = {"days": days, "counters": [], "runtime": []}
     for cap in capabilities:
         try:
             if cap in COUNTER_CAPS:

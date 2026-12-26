@@ -18,12 +18,16 @@ anyone notices is that a notification did not arrive months later.
 from __future__ import annotations
 
 import dataclasses
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_api import push as mod
 from dida_api.auth import AuthUser
 from fastapi import HTTPException
 from pydantic import ValidationError
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 MARKO = AuthUser(id=1, username="marko", role="admin")
 GOST = AuthUser(id=2, username="gost", role="user")
@@ -33,7 +37,7 @@ ENDPOINT = "https://fcm.googleapis.com/fcm/send/abcdef123456"
 class _Pool:
     def __init__(self, count=1) -> None:
         self.count = count
-        self.calls: list[tuple[str, tuple]] = []
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
 
     async def execute(self, sql, *a):
         self.calls.append((sql, a))
@@ -50,7 +54,7 @@ class _Pool:
 
 class _Bus:
     def __init__(self) -> None:
-        self.commands: list = []
+        self.commands: list[Any] = []
 
     async def publish_command(self, cmd):
         self.commands.append(cmd)
@@ -140,7 +144,7 @@ def test_the_subscription_keys_are_required_and_bounded():
 
 async def test_a_subscription_is_stored_against_the_logged_in_user():
     req = _Request()
-    await mod.push_subscribe(_sub(), req, user=GOST)
+    await mod.push_subscribe(_sub(), cast("Request", req), user=GOST)
     sql, args = req.pool.calls[0]
     assert "INSERT INTO push_subscriptions" in sql
     assert args[0] == GOST.id and args[1] == ENDPOINT
@@ -152,7 +156,7 @@ async def test_an_endpoint_another_user_holds_is_not_taken_over():
     still changes hands — notifications off and on subscribes it afresh."""
     req = _Request(pool=_Pool(count=None))
     with pytest.raises(HTTPException) as e:
-        await mod.push_subscribe(_sub(), req, user=GOST)
+        await mod.push_subscribe(_sub(), cast("Request", req), user=GOST)
     assert e.value.status_code == 409
     sql, _ = req.pool.calls[0]
     assert "WHERE push_subscriptions.user_id = EXCLUDED.user_id" in sql
@@ -163,7 +167,7 @@ async def test_the_user_agent_is_bounded_before_it_is_stored():
     """It is an attacker-supplied header, recorded only so a person can tell their
     phone from their laptop in the list."""
     req = _Request(agent="M" * 5000)
-    await mod.push_subscribe(_sub(), req, user=GOST)
+    await mod.push_subscribe(_sub(), cast("Request", req), user=GOST)
     assert len(req.pool.calls[0][1][4]) <= 200
 
 
@@ -175,7 +179,9 @@ async def test_unsubscribing_is_scoped_to_the_callers_own_rows():
     who learns another household member's endpoint can silence their phone — and
     the alarm that mattered then arrives nowhere, with nothing logged."""
     req = _Request()
-    await mod.push_unsubscribe(mod.PushEndpointIn(endpoint=ENDPOINT), req, user=GOST)
+    await mod.push_unsubscribe(
+        mod.PushEndpointIn(endpoint=ENDPOINT), cast("Request", req), user=GOST
+    )
     sql, args = req.pool.calls[0]
     assert "DELETE FROM push_subscriptions" in sql
     assert "user_id = $2" in sql
@@ -189,7 +195,7 @@ async def test_the_owner_of_this_browsers_subscription_is_told_apart():
     endpoint = mod.PushEndpointIn(endpoint=ENDPOINT)
     for holder, owner in ((GOST.id, "self"), (MARKO.id, "other"), (None, "none")):
         req = _Request(pool=_Pool(count=holder))
-        assert await mod.push_owner(endpoint, req, user=GOST) == {"owner": owner}
+        assert await mod.push_owner(endpoint, cast("Request", req), user=GOST) == {"owner": owner}
         sql, args = req.pool.calls[0]
         assert "SELECT user_id FROM push_subscriptions" in sql and args == (ENDPOINT,)
 
@@ -201,7 +207,7 @@ async def test_the_test_notification_goes_to_the_caller_not_a_supplied_name():
     """There is no target parameter, and there must not be one: the button would
     become a way to make another person's phone go off."""
     req = _Request()
-    await mod.push_test(mod.PushTestIn(message="bok"), req, user=GOST)
+    await mod.push_test(mod.PushTestIn(message="bok"), cast("Request", req), user=GOST)
     cmd = req.bus.commands[0]
     assert cmd.entity_id == "notify:gost"
     assert cmd.source == "user:gost"
@@ -217,7 +223,7 @@ async def test_a_user_with_no_subscription_is_told_so():
     presses Test, sees success, and waits for a notification that cannot arrive."""
     req = _Request(pool=_Pool(count=0))
     with pytest.raises(HTTPException) as e:
-        await mod.push_test(mod.PushTestIn(), req, user=GOST)
+        await mod.push_test(mod.PushTestIn(), cast("Request", req), user=GOST)
     assert e.value.status_code == 400
     assert req.bus.commands == []
 
@@ -225,11 +231,15 @@ async def test_a_user_with_no_subscription_is_told_so():
 async def test_an_empty_message_still_sends_something_readable():
     req = _Request()
     await mod.push_test(
-        mod.PushTestIn(message="   "), req, user=dataclasses.replace(MARKO, locale="hr")
+        mod.PushTestIn(message="   "),
+        cast("Request", req),
+        user=dataclasses.replace(MARKO, locale="hr"),
     )
     assert req.bus.commands[0].args["message"] == "Probna obavijest", "in the reader's language"
     await mod.push_test(
-        mod.PushTestIn(message=""), req, user=dataclasses.replace(MARKO, locale="en")
+        mod.PushTestIn(message=""),
+        cast("Request", req),
+        user=dataclasses.replace(MARKO, locale="en"),
     )
     assert req.bus.commands[1].args["message"] == "Test notification"
 
@@ -239,7 +249,7 @@ async def test_the_test_goes_through_the_same_path_an_automation_uses():
     traverse bus → notify adapter → push service → service worker, so a green
     result means the chain is whole."""
     req = _Request()
-    await mod.push_test(mod.PushTestIn(), req, user=MARKO)
+    await mod.push_test(mod.PushTestIn(), cast("Request", req), user=MARKO)
     cmd = req.bus.commands[0]
     assert (cmd.capability, cmd.command) == ("notify", "notify")
 
@@ -251,7 +261,7 @@ async def test_an_existing_keypair_is_never_regenerated(monkeypatch):
     """Every stored subscription is bound to the public key. Replacing it strands
     all of them SILENTLY — no error anywhere, and the first symptom is a
     notification that did not arrive, months later."""
-    written: list = []
+    written: list[Any] = []
 
     class _P:
         async def fetchval(self, sql, *a):
@@ -269,7 +279,7 @@ async def test_the_public_key_is_served_to_any_signed_in_user():
     """The browser needs it to subscribe at all; it is public by design."""
     req = _Request()
     req.pool.count = "BPublicKey"
-    assert (await mod.vapid_key(req, _user=GOST)) == {"key": "BPublicKey"}
+    assert (await mod.vapid_key(cast("Request", req), _user=GOST)) == {"key": "BPublicKey"}
 
 
 async def test_a_missing_keypair_is_reported_rather_than_served_empty():
@@ -278,7 +288,7 @@ async def test_a_missing_keypair_is_reported_rather_than_served_empty():
     req = _Request()
     req.pool.count = None
     with pytest.raises(HTTPException) as e:
-        await mod.vapid_key(req, _user=GOST)
+        await mod.vapid_key(cast("Request", req), _user=GOST)
     assert e.value.status_code == 503
 
 

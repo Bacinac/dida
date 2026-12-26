@@ -21,6 +21,8 @@ is wrong once is a detector nobody opens again.
 
 from __future__ import annotations
 
+from typing import Any
+
 from dida_core import (
     AREA_REFERENCES,
     SETTING_REFERENCES,
@@ -52,10 +54,10 @@ async def known_entity_ids(pool) -> set[str]:
     return known
 
 
-async def find_orphans(pool) -> list[dict]:
+async def find_orphans(pool) -> list[dict[str, Any]]:
     """Every stored object that names an entity which no longer exists."""
     known = await known_entity_ids(pool)
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
 
     def report(kind: str, id_, name: str, refs: set[str]) -> None:
         missing = sorted(r for r in refs if r not in known)
@@ -86,7 +88,9 @@ async def find_orphans(pool) -> list[dict]:
 
 
 @router.get("/system/orphans")
-async def system_orphans(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def system_orphans(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Admin-only: it names every automation in the house and what it points at."""
     orphans = await find_orphans(request.app.state.pool)
     return {

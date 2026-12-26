@@ -34,7 +34,9 @@ import re
 import shutil
 import tarfile
 import tempfile
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from typing import Any, BinaryIO, Literal
 
 import httpx
 from dida_core import house_timezone, set_app_setting
@@ -42,6 +44,7 @@ from dida_core.db import pg_password
 from dida_core.db_roles import grant
 from dida_core.history_access import RECOVERY_KEY, HistoryBusyError, HistoryRecoveryRequiredError
 from dida_core.history_partitions import HistoryRollbackError
+from dida_core.jsonshape import is_object
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -151,7 +154,9 @@ async def download_backup(
 
 
 @router.post("/system/restore")
-async def restore_backup(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def restore_backup(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Restore a `pg_dump -Fc` archive over the live database. DESTRUCTIVE: every
     object is dropped and recreated from the archive. The archive is POSTed as the
     raw request body (application/octet-stream — no multipart dep). Validates it is a
@@ -238,8 +243,12 @@ def _ch() -> tuple[str, dict[str, str], str]:
     return f"http://{host}:{port}/", headers, db
 
 
+def _binary(path: str, mode: Literal["rb", "wb"]) -> BinaryIO:
+    return open(path, mode)
+
+
 async def _ch_export(
-    client: httpx.AsyncClient, base: str, headers: dict, query: str, path: str
+    client: httpx.AsyncClient, base: str, headers: dict[str, Any], query: str, path: str
 ) -> None:
     """Stream a `... FORMAT Native` query result into a file (no in-memory buffering)."""
     async with client.stream("POST", base, headers=headers, content=query.encode()) as r:
@@ -249,7 +258,7 @@ async def _ch_export(
                 "backup.history_export_failed",
                 detail=(await r.aread()).decode(errors="replace")[:300],
             )
-        f = await asyncio.to_thread(open, path, "wb")
+        f = await asyncio.to_thread(_binary, path, "wb")
         try:
             async for chunk in r.aiter_bytes(256 * 1024):
                 await asyncio.to_thread(f.write, chunk)
@@ -257,8 +266,8 @@ async def _ch_export(
             await asyncio.to_thread(f.close)
 
 
-async def _file_chunks(path: str):
-    f = await asyncio.to_thread(open, path, "rb")
+async def _file_chunks(path: str) -> AsyncIterator[bytes]:
+    f = await asyncio.to_thread(_binary, path, "rb")
     try:
         while chunk := await asyncio.to_thread(f.read, 1 << 20):
             yield chunk
@@ -267,7 +276,7 @@ async def _file_chunks(path: str):
 
 
 async def _ch_import_native(
-    client: httpx.AsyncClient, base: str, headers: dict, table: str, path: str
+    client: httpx.AsyncClient, base: str, headers: dict[str, Any], table: str, path: str
 ) -> None:
     r = await client.post(
         base,
@@ -280,7 +289,9 @@ async def _ch_import_native(
 
 
 @router.get("/system/history/info")
-async def history_info(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def history_info(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Row count + on-disk size of the history, so the UI can show what a backup
     will weigh before the operator clicks download."""
     base, headers, db = _ch()
@@ -328,7 +339,7 @@ async def _ch_tar_to(path: str) -> None:
         await asyncio.to_thread(shutil.rmtree, tmpdir, ignore_errors=True)
 
 
-def _pack_history(tmpdir: str, path: str, manifest: dict) -> None:
+def _pack_history(tmpdir: str, path: str, manifest: dict[str, Any]) -> None:
     mpath = os.path.join(tmpdir, "manifest.json")
     with open(mpath, "w") as f:
         json.dump(manifest, f)
@@ -354,7 +365,7 @@ def _unpack_history(archive: str, tmpdir: str) -> list[str]:
             manifest_tables = json.load(f).get("tables") or []
     except (OSError, ValueError) as exc:
         raise Refusal(400, "backup.manifest_unreadable") from exc
-    tables = [t for t in manifest_tables if t in _HISTORY_TABLES]
+    tables = [str(t) for t in manifest_tables if t in _HISTORY_TABLES]
     if not tables:
         raise Refusal(400, "backup.manifest_empty")
     for tbl in tables:
@@ -393,13 +404,13 @@ async def download_history_backup(
 @router.post("/system/restore/history")
 async def restore_history_backup(
     request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     base, headers, db = _ch()
     tmpdir = tempfile.mkdtemp(prefix="dida-hist-restore-")
     try:
         archive = os.path.join(tmpdir, "up.tar.gz")
         total = 0
-        f = await asyncio.to_thread(open, archive, "wb")
+        f = await asyncio.to_thread(_binary, archive, "wb")
         try:
             async for chunk in request.stream():
                 total += len(chunk)
@@ -433,7 +444,9 @@ async def restore_history_backup(
     return {"ok": True, "bytes": total}
 
 
-def _restore_transport(client: httpx.AsyncClient, base: str, headers: dict, database: str):
+def _restore_transport(
+    client: httpx.AsyncClient, base: str, headers: dict[str, Any], database: str
+):
     async def query(sql):
         response = await client.post(
             base, headers=headers, params={"default_format": "TSVRaw"}, content=sql.encode()
@@ -451,7 +464,7 @@ def _restore_transport(client: httpx.AsyncClient, base: str, headers: dict, data
 @router.post("/system/restore/history/recover")
 async def recover_history_backup(
     request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     base, headers, db = _ch()
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(None)) as client:
@@ -471,7 +484,7 @@ async def recover_history_backup(
 # rarely and keep few). Files go to /backups (a mount separate from /state — see
 # docker-compose / DIDA_BACKUP_HOST).
 
-_BACKUP_DIR = "/backups"
+_BACKUP_DIR: str = "/backups"
 _SCHEDULE_KEY = "backup_schedule"
 _KINDS = ("config", "history")
 _SUFFIX = {"config": ".dump", "history": ".tar.gz"}
@@ -485,19 +498,19 @@ _DEFAULT_SCHEDULE = {
 _NAME_RE = re.compile(r"^dida-(config|history)-\d{8}-\d{4}\.(?:dump|tar\.gz)\Z")
 
 
-def _job(raw: object, kind: str) -> dict:
-    job = dict(_DEFAULT_SCHEDULE[kind])
-    if isinstance(raw, dict):
+def _job(raw: object, kind: str) -> dict[str, Any]:
+    job: dict[str, Any] = dict(_DEFAULT_SCHEDULE[kind])
+    if is_object(raw):
         for k in ("enabled", "freq", "time", "weekday", "keep", "last_run"):
             if k in raw:
                 job[k] = raw[k]
     return job
 
 
-async def _load_schedule(pool) -> dict:
+async def _load_schedule(pool) -> dict[str, Any]:
     """Two per-kind jobs. Migrates the old flat single-schedule format on the way."""
     raw = await get_setting(pool, _SCHEDULE_KEY)
-    loaded: dict = {}
+    loaded: dict[str, Any] = {}
     if raw:
         with contextlib.suppress(ValueError, TypeError):
             j = json.loads(raw)
@@ -528,7 +541,7 @@ async def _load_schedule(pool) -> dict:
     return {kind: _job(loaded.get(kind), kind) for kind in _KINDS}
 
 
-def _due_slot(job: dict, now: datetime) -> datetime:
+def _due_slot(job: dict[str, Any], now: datetime) -> datetime:
     """The most recent scheduled instant <= now for a job, `now` being the house's
     wall clock (`_house_now`). Due when last_run is before this (so a slot fires
     once, and a missed slot catches up on next tick)."""
@@ -585,8 +598,8 @@ async def _run_kind(kind: str, keep: int, now: datetime) -> str:
     return name
 
 
-def _list_files() -> list[dict]:
-    out: list[dict] = []
+def _list_files() -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
     try:
         names = os.listdir(_BACKUP_DIR)
     except OSError:
@@ -664,11 +677,13 @@ class ScheduleIn(BaseModel):
 
 
 @router.get("/system/backup/schedule")
-async def get_schedule(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def get_schedule(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     pool = request.app.state.pool
     sched = await _load_schedule(pool)
     now = await _house_now(pool)
-    out: dict = {}
+    out: dict[str, Any] = {}
     for kind in _KINDS:
         job = dict(sched[kind])
         if job.get("enabled"):
@@ -683,10 +698,10 @@ async def get_schedule(request: Request, _admin: AuthUser = Depends(require_admi
 @router.put("/system/backup/schedule")
 async def put_schedule(
     body: ScheduleIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     pool = request.app.state.pool
     prev = await _load_schedule(pool)
-    sched: dict = {}
+    sched: dict[str, Any] = {}
     for kind in _KINDS:
         job = getattr(body, kind).model_dump()
         if prev[kind].get("last_run"):
@@ -697,12 +712,14 @@ async def put_schedule(
 
 
 @router.get("/system/backup/list")
-def list_backups(_admin: AuthUser = Depends(require_admin)) -> list[dict]:
+def list_backups(_admin: AuthUser = Depends(require_admin)) -> list[dict[str, Any]]:
     return _list_files()
 
 
 @router.post("/system/backup/run")
-async def run_backup_now(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def run_backup_now(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Run BOTH backups NOW (a manual full snapshot), each pruned by its own keep."""
     pool = request.app.state.pool
     sched = await _load_schedule(pool)

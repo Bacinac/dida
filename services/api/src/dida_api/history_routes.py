@@ -16,6 +16,7 @@ Behaviour is unchanged; this is a move, not a rewrite.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from dida_core import house_timezone
 from fastapi import APIRouter, Depends, Request
@@ -52,7 +53,7 @@ async def history(
     capabilities: str | None = None,
     hours: int = 24,
     user: AuthUser = Depends(current_user),
-) -> dict:
+) -> dict[str, Any]:
     """Multi-series history for one entity from the ClickHouse firehose (+ rollups).
 
     Pass `capabilities=a,b,c` (or a single `capability=`). The tier (raw / hourly /
@@ -87,7 +88,7 @@ class SparklineIn(BaseModel):
 @router.post("/history/sparklines")
 async def history_sparklines(
     request: Request, body: SparklineIn, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Thumbnail series for MANY entities in one round trip — what the device cards
     need to show the shape of the last day without a request each.
 
@@ -111,7 +112,7 @@ class ReplayIn(BaseModel):
 @router.post("/history/replay")
 async def history_replay(
     request: Request, body: ReplayIn, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Everything the given entities held across a past window, in one bundle.
 
     The caller passes the entities it RENDERS — the floor plan already knows which
@@ -135,7 +136,7 @@ async def history_last_nonempty(
     entity_id: str,
     capability: str,
     user: AuthUser = Depends(current_user),
-) -> dict:
+) -> dict[str, Any]:
     """The last value this capability held, and when it stopped holding it.
 
     For a reading whose empty state is itself uninformative — a parking place with
@@ -157,7 +158,7 @@ async def history_commands(
     hours: int = 24,
     limit: int = 500,
     _admin: AuthUser = Depends(require_admin),
-) -> dict:
+) -> dict[str, Any]:
     """The command audit trail (ClickHouse command_history): WHO told WHICH entity
     to do WHAT, newest first. `source` filters by substring (a username, an
     automation name, "matter"). Admin-only — sources expose other users' actions."""
@@ -167,7 +168,7 @@ async def history_commands(
     hours = max(1, min(hours, MAX_HOURS))
     limit = max(1, min(limit, 2000))
     where = ["ts > now() - toIntervalHour({hours:UInt32})"]
-    params: dict = {"hours": hours, "limit": limit}
+    params: dict[str, Any] = {"hours": hours, "limit": limit}
     if entity_id and entity_id.strip():
         where.append("entity_id = {eid:String}")
         params["eid"] = entity_id.strip()
@@ -205,7 +206,7 @@ async def app_logs(
     hours: int = 6,
     limit: int = 500,
     _admin: AuthUser = Depends(require_admin),
-) -> dict:
+) -> dict[str, Any]:
     """Application logs (ClickHouse app_logs), newest first.
 
     Admin-only, and not a close call: log lines quote hostnames, tokens' failure
@@ -222,7 +223,7 @@ async def app_logs(
     hours = max(1, min(hours, MAX_HOURS))
     limit = max(1, min(limit, 2000))
     where = ["ts > now() - toIntervalHour({hours:UInt32})"]
-    params: dict = {"hours": hours, "limit": limit}
+    params: dict[str, Any] = {"hours": hours, "limit": limit}
     if service and service.strip():
         where.append("service = {svc:String}")
         params["svc"] = service.strip()
@@ -261,7 +262,9 @@ async def app_logs(
 
 
 @router.get("/logs/services")
-async def app_log_services(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def app_log_services(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Which services have logged in the last day — the viewer's filter options,
     read from the data rather than hardcoded, so a new adapter appears by itself."""
     ch = request.app.state.ch
@@ -277,7 +280,7 @@ async def app_log_services(request: Request, _admin: AuthUser = Depends(require_
 @router.get("/history/energy")
 async def history_energy(
     request: Request, days: int = 30, _user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Cumulative house-energy balance (consumption / production / self-sufficiency /
     grid import-export) per day over the last `days` days — the History dashboard."""
     await _require_energy_access(request.app.state.pool, _user, aggregate=True)
@@ -291,7 +294,7 @@ async def history_energy(
 @router.get("/history/energy/hourly")
 async def history_energy_hourly(
     request: Request, frm: int, to: int, _user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Per-hour energy balance for one day (unix-second [frm, to) window, client-side
     local-day bounds) — consumption up / production down on an hourly axis."""
     await _require_energy_access(request.app.state.pool, _user, aggregate=True)
@@ -305,7 +308,9 @@ async def history_energy_hourly(
 
 
 @router.get("/history/energy/config")
-async def energy_config_get(request: Request, _user: AuthUser = Depends(current_user)) -> dict:
+async def energy_config_get(
+    request: Request, _user: AuthUser = Depends(current_user)
+) -> dict[str, Any]:
     """Every energy-metering entity + its assigned/suggested role, for the config UI."""
     hidden = await _require_energy_access(request.app.state.pool, _user)
     ch = request.app.state.ch

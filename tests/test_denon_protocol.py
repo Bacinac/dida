@@ -13,12 +13,21 @@ Covers the half-step MV parse, the pass-through display, the outgoing clamp to M
 (the Volume Limit), and the SSFUN/SSSOD source-table merge.
 """
 
+from typing import TYPE_CHECKING, Any, cast, override
+
 from dida_adapter_denon.protocol import (
     build_sources,
     parse_volume,
     pct_to_raw,
     vol_to_pct,
 )
+from dida_core.need import need
+from doubles import fake
+
+if TYPE_CHECKING:
+    from asyncio import StreamWriter
+
+    from dida_core.bus import Bus
 
 
 # --- parse_volume --------------------------------------------------------------
@@ -96,7 +105,7 @@ def test_build_sources_renamed_not_in_sssod_kept():
 
 class _ReachBus:
     def __init__(self) -> None:
-        self.reach: list = []
+        self.reach: list[Any] = []
 
     async def publish_reachability(self, event) -> None:
         self.reach.append(event)
@@ -116,7 +125,7 @@ async def test_reachability_follows_the_telnet_connection():
     from dida_adapter_denon.adapter import DenonAdapter
 
     a = DenonAdapter()
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     await a._publish_reach("192.168.1.50", True)
     await a._publish_reach("192.168.1.50", False, "connection lost")
     await a._publish_reach("192.168.1.50", False, "connection lost")
@@ -129,8 +138,9 @@ async def test_reachability_follows_the_telnet_connection():
 class _StateBus(_ReachBus):
     def __init__(self) -> None:
         super().__init__()
-        self.states: list = []
+        self.states: list[Any] = []
 
+    @override
     async def publish_state(self, update) -> None:
         self.states.append((update.entity_id, update.capability, update.value))
 
@@ -169,19 +179,23 @@ def _booting_adapter(monkeypatch, empty_tables: int):
     monkeypatch.setattr(mod, "SOURCE_RETRY_SECONDS", 0)
     monkeypatch.setattr(mod, "SOURCE_SETTLE_SECONDS", 0)
     a = mod.DenonAdapter()
-    a._bus = _StateBus()
+    a._bus = cast("Bus", _StateBus())
     a._main = mod.Zone("denon:marantz_main", "Marantz")
     a._zone2 = mod.Zone("denon:marantz_zone2", "Marantz Zone 2")
-    a._writer = _BootingReceiver(a, empty_tables)
+    a._writer = cast("StreamWriter", _BootingReceiver(a, empty_tables))
     return a
 
 
 async def test_a_source_table_missed_while_booting_is_asked_for_again(monkeypatch):
     a = _booting_adapter(monkeypatch, empty_tables=2)
     await a._interrogate()
-    assert a._writer.sent.count("SSFUN ?") == 3
+    assert fake(a._writer, _BootingReceiver).sent.count("SSFUN ?") == 3
     assert a._source_options == ["MUSIC", "SHIELD"]
-    sources = [v for e, c, v in a._bus.states if e == "denon:marantz_main" and c == "source"]
+    sources = [
+        v
+        for e, c, v in fake(a._bus, _StateBus).states
+        if e == "denon:marantz_main" and c == "source"
+    ]
     assert sources == ["CD", "MUSIC"], "the bare code is corrected once the table lands"
 
 
@@ -189,7 +203,7 @@ async def test_the_retry_stops_with_the_connection(monkeypatch):
     import dida_adapter_denon.adapter as mod
 
     a = _booting_adapter(monkeypatch, empty_tables=10**6)
-    receiver = a._writer
+    receiver = fake(a._writer, _BootingReceiver)
 
     async def connection_drops(_seconds):
         a._writer = None
@@ -229,10 +243,10 @@ async def test_a_waking_zone_reports_the_mute_it_really_has(monkeypatch):
 
     monkeypatch.setattr(mod, "MUTE_REQUERY_SECONDS", 0)
     a = mod.DenonAdapter()
-    a._bus = _StateBus()
+    a._bus = cast("Bus", _StateBus())
     a._main = mod.Zone("denon:marantz_main", "Marantz")
     a._zone2 = mod.Zone("denon:marantz_zone2", "Marantz Zone 2")
-    a._writer = _UnmutedReceiver(a)
+    a._writer = cast("StreamWriter", _UnmutedReceiver(a))
     a._pw_on = True
     for zone in (a._main, a._zone2):
         zone.last.update(on_off=False, mute=True)
@@ -242,7 +256,9 @@ async def test_a_waking_zone_reports_the_mute_it_really_has(monkeypatch):
     await a._on_line("PWON")
     await asyncio.sleep(0.05)
 
-    assert a._writer.sent == ["MU?", "Z2MU?"], "only a zone that just woke is asked"
+    assert fake(a._writer, _UnmutedReceiver).sent == ["MU?", "Z2MU?"], (
+        "only a zone that just woke is asked"
+    )
     assert a._main.last["mute"] is False and a._zone2.last["mute"] is False
 
 
@@ -289,10 +305,10 @@ def _cold_adapter(monkeypatch, **receiver):
 
     monkeypatch.setattr(mod, "WAKE_CHECKS", (0.01, 0.02))
     a = mod.DenonAdapter()
-    a._bus = _StateBus()
+    a._bus = cast("Bus", _StateBus())
     a._main = mod.Zone("denon:marantz_main", "Marantz")
     a._zone2 = mod.Zone("denon:marantz_zone2", "Marantz Zone 2")
-    a._writer = _ColdReceiver(a, **receiver)
+    a._writer = cast("StreamWriter", _ColdReceiver(a, **receiver))
     a._main.last.update(on_off=False)
     return a
 
@@ -308,24 +324,26 @@ async def _wake_at_40(a):
 async def test_a_waking_zone_that_reports_its_own_volume_is_set_again(monkeypatch):
     a = _cold_adapter(monkeypatch, reset_to="00", drops_first=False)
     await _wake_at_40(a)
-    assert a._writer.volume == "40"
-    assert a._writer.sent.count("MV40") == 2
-    assert a._main.last["volume"] == 40
+    assert fake(a._writer, _ColdReceiver).volume == "40"
+    assert fake(a._writer, _ColdReceiver).sent.count("MV40") == 2
+    assert need(a._main, "the zone").last["volume"] == 40
 
 
 async def test_a_volume_the_waking_zone_never_heard_is_sent_again(monkeypatch):
     a = _cold_adapter(monkeypatch, reset_to=None, drops_first=True)
     await _wake_at_40(a)
-    assert a._writer.volume == "40"
-    assert a._main.last["volume"] == 40
+    assert fake(a._writer, _ColdReceiver).volume == "40"
+    assert need(a._main, "the zone").last["volume"] == 40
 
 
 async def test_a_zone_already_on_keeps_a_volume_changed_after_the_set(monkeypatch):
     import asyncio
 
     a = _cold_adapter(monkeypatch, reset_to=None, drops_first=False)
-    a._main.last.update(on_off=True)
-    await a._dispatch(a._main, False, "volume", "set_volume", {"value": 40})
+    need(a._main, "the zone").last.update(on_off=True)
+    await a._dispatch(need(a._main, "the zone"), False, "volume", "set_volume", {"value": 40})
     await a._on_line("MV30")
     await asyncio.sleep(0.1)
-    assert a._writer.sent == ["MV40"], "an awake zone is never asked or overridden"
+    assert fake(a._writer, _ColdReceiver).sent == ["MV40"], (
+        "an awake zone is never asked or overridden"
+    )

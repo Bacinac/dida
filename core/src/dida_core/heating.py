@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import msgspec
 
@@ -112,7 +112,7 @@ def _is_own(entity_id: str) -> bool:
 
 def classify_entities(
     rows,
-    sensor_configs: dict[int, dict | None] | None = None,
+    sensor_configs: dict[int, dict[str, Any] | None] | None = None,
 ) -> tuple[dict[int, RoomEntities], list[str]]:
     """Sort every entity into the room it is assigned to: which are thermostatic
     heads, and which are the room's own thermometers. Returns that mapping plus the
@@ -123,7 +123,7 @@ def classify_entities(
     curation the room label already uses — is honoured here rather than duplicated:
     a reading the user excluded from the room's label is not the room's temperature.
     """
-    caps = {r["entity_id"]: set(r["capabilities"] or ()) for r in rows}
+    caps: dict[str, set[str]] = {r["entity_id"]: set(r["capabilities"] or ()) for r in rows}
     valves = valve_ids(rows)
 
     def is_sensor(c: set[str]) -> bool:
@@ -160,7 +160,9 @@ def classify_entities(
     return rooms, sorted(orphans)
 
 
-def _label_includes(sensor_configs: dict[int, dict | None] | None, area: int, eid: str) -> bool:
+def _label_includes(
+    sensor_configs: dict[int, dict[str, Any] | None] | None, area: int, eid: str
+) -> bool:
     cfg = (sensor_configs or {}).get(area) or {}
     return f"{eid}:temperature" not in set(cfg.get("excluded") or ())
 

@@ -31,6 +31,7 @@ import logging
 import os
 import secrets
 import time
+from typing import Any
 
 from dida_core import EntityInfo, StateUpdate, ensure_app_setting, slug
 from fastapi import APIRouter, Request
@@ -75,7 +76,7 @@ async def _hub_name(pool) -> str:
     name = await pool.fetchval(
         "SELECT coalesce(label, name) FROM devices WHERE device_key = $1", HUB_ENTITY
     )
-    return name or "Harmony Hub"
+    return str(name or "Harmony Hub")
 
 
 class ButtonPress(BaseModel):
@@ -84,7 +85,7 @@ class ButtonPress(BaseModel):
 
 
 @router.post("/harmony/button")
-async def harmony_button(body: ButtonPress, request: Request) -> dict:
+async def harmony_button(body: ButtonPress, request: Request) -> dict[str, Any]:
     """A custom Elite button fired its HTTP-transport command. Publish it as a
     momentary `button` event; an automation binds the entity to the real action."""
     state = request.app.state

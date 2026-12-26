@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 
 import asyncpg
 from dida_core import Command, emit_journal
+from dida_core.automations import Snapshot
 
 log = logging.getLogger("dida.automation.manual")
 
@@ -68,7 +69,7 @@ class ManualOverrides:
         self._presence = presence
         self._light_area = {e: a for e, a in lights.items() if a in presence}
 
-    def _occupied(self, area: int, snapshot: dict) -> bool | None:
+    def _occupied(self, area: int, snapshot: Snapshot) -> bool | None:
         values = [snapshot.get(key) for key in self._presence.get(area, ())]
         if any(value is True for value in values):
             return True
@@ -84,7 +85,7 @@ class ManualOverrides:
         else:
             self._commanded[cmd.entity_id] = time.monotonic()
 
-    def holds(self, cmd: Command, snapshot: dict) -> bool:
+    def holds(self, cmd: Command, snapshot: Snapshot) -> bool:
         """Whether this rule command would turn off a light held by hand."""
         if cmd.capability != "on_off" or cmd.entity_id not in self._held:
             return False
@@ -113,7 +114,7 @@ class ManualOverrides:
         ):
             await self._hold(entity_id)
 
-    async def sweep(self, snapshot: dict) -> None:
+    async def sweep(self, snapshot: Snapshot) -> None:
         now = time.monotonic()
         for entity_id in list(self._held):
             area = self._light_area.get(entity_id)

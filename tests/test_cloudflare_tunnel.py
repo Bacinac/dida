@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock
 import pytest
 from dida_adapter_cloudflare.adapter import CloudflareAdapter, validate_row
 from dida_adapter_cloudflare.tunnel import CATCHALL, parse_config, render_config
+from dida_core.need import need
 
 ZONE = "example.com"
 
@@ -42,7 +43,7 @@ async def test_a_save_during_dns_work_reconciles_the_latest_saved_routes(tmp_pat
     await asyncio.wait_for(started.wait(), timeout=1)
     adapter._write_tunnel([first, second])
     release.set()
-    await asyncio.wait_for(adapter._dns_task, timeout=1)
+    await asyncio.wait_for(need(adapter._dns_task, "the task"), timeout=1)
     assert batches == [["a"], ["a", "b"]]
     assert adapter._dns_error is None
 
@@ -72,7 +73,7 @@ async def test_dns_failures_remain_visible_until_the_latest_revision_succeeds(mo
     assert errors == ["DNS: DNS unavailable"]
     adapter._schedule_dns([{"host": "a"}, {"host": "b"}])
     retry.set()
-    await asyncio.wait_for(adapter._dns_task, timeout=1)
+    await asyncio.wait_for(need(adapter._dns_task, "the task"), timeout=1)
     assert batches == [["a"], ["a", "b"]]
     assert adapter._dns_error is None
 

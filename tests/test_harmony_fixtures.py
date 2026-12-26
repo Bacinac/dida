@@ -10,6 +10,8 @@ Run inside the harmony adapter image (tests/run.sh supplies DIDA_REMOTE_FIXTURES
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, cast
+
 import httpx
 import pytest
 from dida_adapter_harmony import adapter as adapter_mod
@@ -21,6 +23,10 @@ from dida_adapter_harmony.mapping import (
     build_button_map,
 )
 from dida_remote_fixtures import frames, load
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
+    from dida_core.health import StatusReporter
 
 
 class StubBus:
@@ -34,7 +40,7 @@ class StubBus:
     async def publish_state(self, update):
         self.states.append(update)
 
-    def values(self, entity_id: str, capability: str) -> list:
+    def values(self, entity_id: str, capability: str) -> list[Any]:
         return [
             s.value for s in self.states if s.entity_id == entity_id and s.capability == capability
         ]
@@ -43,7 +49,7 @@ class StubBus:
 def _adapter() -> tuple[HarmonyAdapter, StubBus]:
     a = HarmonyAdapter()
     bus = StubBus()
-    a._bus = bus
+    a._bus = cast("Bus", bus)
     return a, bus
 
 
@@ -144,7 +150,7 @@ async def test_connect_reads_the_hub_name_and_catalog_from_the_fixtures(monkeypa
         def connecting(self, *_):
             pass
 
-    a.status = Status()
+    a.status = cast("StatusReporter", Status())
     await a._connect()
     try:
         assert a._name == load("status.json")["hub_name"] == "Test Hub"

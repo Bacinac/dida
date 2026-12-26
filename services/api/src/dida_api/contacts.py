@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import datetime
 import json
+from typing import Any
 
 from dida_core.adapter_config import house_timezone
 from dida_core.people import age_turning, birthday_offset, plain, read_export, store_book
@@ -68,7 +69,7 @@ _SCOPE = " ".join(
 _MAX_EXPORT = 8 * 1024 * 1024
 
 
-async def _cfg(request: Request) -> dict:
+async def _cfg(request: Request) -> dict[str, Any]:
     d, cfg = await client_config(request, "contacts")
     return {
         **cfg,
@@ -81,7 +82,7 @@ async def _cfg(request: Request) -> dict:
 
 
 @router.get("/status")
-async def status(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def status(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """What the Contacts card shows: whether it can connect, whether it has, how
     many people are in the book and what the last read did."""
     cfg = await _cfg(request)
@@ -105,7 +106,7 @@ async def status(request: Request, _admin: AuthUser = Depends(require_admin)) ->
 
 
 @router.get("/login")
-async def login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     return await consent_url(
         request,
         _admin,
@@ -139,7 +140,7 @@ async def callback(
 
 
 @router.post("/disconnect")
-async def disconnect(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def disconnect(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """Forget the token. The people stay: they were read, they are still the
     household, and a birth date does not stop being true."""
     return await forget(request, "contacts")
@@ -148,7 +149,7 @@ async def disconnect(request: Request, _admin: AuthUser = Depends(require_admin)
 @router.post("/import")
 async def import_export(
     request: Request, text: str = Body(..., embed=True), _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """A contacts export (vCard or CSV) — the way in that needs no consent screen
     and no token. Never prunes: an export is usually a subset, and pruning against
     one would empty the table."""
@@ -165,7 +166,9 @@ class AnnouncePatch(BaseModel):
 
 
 @router.get("/people")
-async def list_people(request: Request, _admin: AuthUser = Depends(require_admin)) -> list[dict]:
+async def list_people(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> list[dict[str, Any]]:
     rows = await request.app.state.pool.fetch(
         "SELECT id, name, born_on, contact_id, source, announce FROM people ORDER BY name"
     )
@@ -178,7 +181,7 @@ async def set_announce(
     patch: AnnouncePatch,
     request: Request,
     _admin: AuthUser = Depends(require_admin),
-) -> dict:
+) -> dict[str, Any]:
     """Whose birthday the house says out loud. The book holds everyone; the kitchen
     speaker is for the household, so this is opted into per person."""
     row = await request.app.state.pool.fetchrow(
@@ -198,7 +201,9 @@ async def set_announce(
 
 
 @router.get("/person")
-async def person(name: str, request: Request, _user: AuthUser = Depends(current_user)) -> dict:
+async def person(
+    name: str, request: Request, _user: AuthUser = Depends(current_user)
+) -> dict[str, Any]:
     """A person's birth date, looked up by name.
 
     Matched on the accent-, case- and order-free form: a caller holding a photo
@@ -224,7 +229,7 @@ async def person(name: str, request: Request, _user: AuthUser = Depends(current_
 @router.get("/birthdays")
 async def birthdays(
     request: Request, within: int = 2, _user: AuthUser = Depends(current_user)
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Who has a birthday in the next `within` days, and which age they turn.
 
     The whole book, not just the announced ones: this answers "whose birthday is

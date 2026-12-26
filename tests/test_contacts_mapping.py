@@ -7,6 +7,7 @@ look, to the pruning caller, exactly like people leaving the book.
 
 import datetime
 import json
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
@@ -14,6 +15,23 @@ from conftest import FakeBroker
 from dida_adapter_contacts.adapter import ContactsAdapter
 from dida_adapter_contacts.google import read_book
 from dida_core.broker import BrokerError
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.adapter_config import AdapterConfig
+    from dida_core.broker import Broker
+    from dida_core.bus import Bus
+
+
+def _patch_client(monkeypatch, transport: httpx.AsyncBaseTransport) -> None:
+    """Every `httpx.AsyncClient` opened from here on talks to `transport`."""
+    real = httpx.AsyncClient
+
+    def through(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", through)
 
 
 def _transport(pages):
@@ -32,12 +50,7 @@ def _transport(pages):
 
 async def _patched_read(monkeypatch, pages):
     transport, seen = _transport(pages)
-    real = httpx.AsyncClient
-
-    def factory(*a, **k):
-        return real(*a, **{**k, "transport": transport})
-
-    monkeypatch.setattr(httpx, "AsyncClient", factory)
+    _patch_client(monkeypatch, transport)
     return await read_book("cid", "csecret", "rtok"), seen
 
 
@@ -79,12 +92,7 @@ async def test_a_page_that_fails_takes_the_whole_read_with_it(monkeypatch):
             return httpx.Response(200, json={"access_token": "at-1"})
         return httpx.Response(503, text="backend error")
 
-    real = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda *a, **k: real(*a, **{**k, "transport": httpx.MockTransport(handler)}),
-    )
+    _patch_client(monkeypatch, httpx.MockTransport(handler))
     with pytest.raises(httpx.HTTPStatusError):
         await read_book("cid", "csecret", "rtok")
 
@@ -93,12 +101,7 @@ async def test_a_refused_refresh_token_says_what_google_said(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, text='{"error": "invalid_grant"}')
 
-    real = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda *a, **k: real(*a, **{**k, "transport": httpx.MockTransport(handler)}),
-    )
+    _patch_client(monkeypatch, httpx.MockTransport(handler))
     with pytest.raises(RuntimeError, match="invalid_grant"):
         await read_book("cid", "csecret", "dead-token")
 
@@ -120,7 +123,7 @@ def _at(hour, day=15):
 
 def test_the_daily_read_happens_once_a_day_and_not_before_its_hour():
     a = ContactsAdapter()
-    a._cfg = _Cfg({"sync_hour": 4})
+    a._cfg = cast("AdapterConfig", _Cfg({"sync_hour": 4}))
     assert a._due(_at(3)) is False, "before the configured hour"
     assert a._due(_at(4)) is True
     a._synced_on = "2026-06-15"
@@ -168,52 +171,57 @@ def _people(*rows):
 
 async def test_only_the_opted_in_reach_the_speaker_and_only_once():
     a = ContactsAdapter()
-    a._cfg = _Cfg({"announce_days": 1})
-    a._bus = _Bus()
+    a._cfg = cast("AdapterConfig", _Cfg({"announce_days": 1}))
+    a._bus = cast("Bus", _Bus())
     # The api answers with the announced only, so opting out is expressed by simply
     # not being in these rows — its SQL is what filters.
-    a.broker = _people(
-        ("Ana Horvat", datetime.date(1992, 6, 15)),
-        ("Marko Marić", datetime.date(2014, 6, 16)),
+    a.broker = cast(
+        "Broker",
+        _people(
+            ("Ana Horvat", datetime.date(1992, 6, 15)),
+            ("Marko Marić", datetime.date(2014, 6, 16)),
+        ),
     )
     now = datetime.datetime(2026, 6, 15, 9, 0)
 
     assert await a._publish_birthdays(now) == 2
-    assert a._bus.entities == ["contacts:birthdays"], "the catalog entry, once"
-    assert a._bus.states == [
+    assert fake(a._bus, _Bus).entities == ["contacts:birthdays"], "the catalog entry, once"
+    assert fake(a._bus, _Bus).states == [
         ("text", "0=Ana Horvat:34;1=Marko Marić:12"),
         ("binary", True),
     ]
 
     # Same day, same facts: nothing is republished. Without this the bus and the
     # history carry a duplicate every minute, for ever.
-    a._bus.states.clear()
+    fake(a._bus, _Bus).states.clear()
     assert await a._publish_birthdays(now) == 2
-    assert a._bus.states == []
+    assert fake(a._bus, _Bus).states == []
 
 
 async def test_a_day_with_nobody_in_it_says_so_rather_than_going_quiet():
     a = ContactsAdapter()
-    a._cfg = _Cfg({"announce_days": 1})
-    a._bus = _Bus()
-    a.broker = _people(("Ana Horvat", datetime.date(1992, 6, 15)))
+    a._cfg = cast("AdapterConfig", _Cfg({"announce_days": 1}))
+    a._bus = cast("Bus", _Bus())
+    a.broker = cast("Broker", _people(("Ana Horvat", datetime.date(1992, 6, 15))))
 
     assert await a._publish_birthdays(datetime.datetime(2026, 6, 15, 9, 0)) == 1
-    a._bus.states.clear()
+    fake(a._bus, _Bus).states.clear()
     # The day after: the flag has to fall, or a rule holding on it never releases.
     assert await a._publish_birthdays(datetime.datetime(2026, 6, 17, 9, 0)) == 0
-    assert a._bus.states == [("text", ""), ("binary", False)]
+    assert fake(a._bus, _Bus).states == [("text", ""), ("binary", False)]
 
 
 async def test_a_token_that_cannot_be_read_is_louder_than_no_token():
     a = ContactsAdapter()
-    a.broker = FakeBroker(stored=None)
+    a.broker = cast("Broker", FakeBroker(stored=None))
     assert await a._refresh_token() == "", "no row = an installation reading export files"
 
     # A row that will not decrypt is a connection that exists and does not work.
     # Reported as 'not connected' it looks like a deliberate choice, and the daily
     # read stops for good with a green badge above it.
-    a.broker = FakeBroker(stored=BrokerError("stored: contacts._oauth: undecryptable"))
+    a.broker = cast(
+        "Broker", FakeBroker(stored=BrokerError("stored: contacts._oauth: undecryptable"))
+    )
     with pytest.raises(RuntimeError, match="DIDA_SECRET_KEY"):
         await a._refresh_token()
 
@@ -226,8 +234,8 @@ async def test_connecting_at_noon_reads_today_not_tomorrow():
     "Nobody here yet" — with a live Google grant sitting right above the message.
     """
     a = ContactsAdapter()
-    a._cfg = _Cfg({"sync_hour": 4})
-    a.broker = FakeBroker(stored=None)  # not connected yet
+    a._cfg = cast("AdapterConfig", _Cfg({"sync_hour": 4}))
+    a.broker = cast("Broker", FakeBroker(stored=None))  # not connected yet
     noon = _at(12)
 
     assert a._due(noon) is True
@@ -281,13 +289,6 @@ def _ponistra(cards: str, status: int = 207):
     return httpx.MockTransport(handler), seen
 
 
-def _patch_client(monkeypatch, transport):
-    real = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx, "AsyncClient", lambda *a, **k: real(*a, **{**k, "transport": transport})
-    )
-
-
 _SIGNED = {
     "source": "ponistra",
     "ponistra_url": "https://p.example",
@@ -303,32 +304,38 @@ async def test_ponistra_is_read_from_the_users_own_book_and_replaces_google(monk
     )
     _patch_client(monkeypatch, transport)
     a = ContactsAdapter()
-    a._cfg = _Cfg(_SIGNED)
-    a.broker = FakeBroker(
-        store_book={
-            "read": 1,
-            "added": 0,
-            "updated": 1,
-            "unchanged": 0,
-            "removed": 0,
-            "retired": 2,
-            "kept": ["Iva Kovač"],
-            "no_year": [],
-        },
-        set_setting=None,
+    a._cfg = cast("AdapterConfig", _Cfg(_SIGNED))
+    a.broker = cast(
+        "Broker",
+        FakeBroker(
+            store_book={
+                "read": 1,
+                "added": 0,
+                "updated": 1,
+                "unchanged": 0,
+                "removed": 0,
+                "retired": 2,
+                "kept": ["Iva Kovač"],
+                "no_year": [],
+            },
+            set_setting=None,
+        ),
     )
 
     assert await a._connected() is True
     await a._sync(_at(4))
 
-    (call,) = a.broker.asked("store_book")
+    (call,) = fake(a.broker, FakeBroker).asked("store_book")
     assert call["source"] == "ponistra" and call["prune"] is True and call["retire"] == "google"
     assert call["book"] == [
         {"name": "Ana Horvat", "born": datetime.date(1990, 4, 5), "raw": "1990-04-05", "id": "u-1"}
     ]
     assert ("REPORT", "/dav/contacts/7/book/") in [(m, p) for m, p, _ in seen]
     assert all(auth.startswith("Basic ") for _, _, auth in seen)
-    assert json.loads(a.broker.asked("set_setting")[0]["value"])["source"] == "ponistra"
+    assert (
+        json.loads(fake(a.broker, FakeBroker).asked("set_setting")[0]["value"])["source"]
+        == "ponistra"
+    )
     assert a._synced_on == "2026-06-15"
 
 
@@ -336,17 +343,17 @@ async def test_a_refused_app_password_is_loud_and_the_day_stays_unread(monkeypat
     transport, _ = _ponistra("", status=401)
     _patch_client(monkeypatch, transport)
     a = ContactsAdapter()
-    a._cfg = _Cfg(_SIGNED)
-    a.broker = FakeBroker()
+    a._cfg = cast("AdapterConfig", _Cfg(_SIGNED))
+    a.broker = cast("Broker", FakeBroker())
     with pytest.raises(RuntimeError, match=r"Ponistra CardDAV: .*app password"):
         await a._sync(_at(4))
-    assert a._synced_on == "" and a.broker.asked("store_book") == []
+    assert a._synced_on == "" and fake(a.broker, FakeBroker).asked("store_book") == []
 
 
 async def test_ponistra_without_a_sign_in_is_not_connected_and_reads_nothing():
     a = ContactsAdapter()
-    a._cfg = _Cfg({**_SIGNED, "ponistra_password": ""})
-    a.broker = FakeBroker(stored=None)
+    a._cfg = cast("AdapterConfig", _Cfg({**_SIGNED, "ponistra_password": ""}))
+    a.broker = cast("Broker", FakeBroker(stored=None))
     assert await a._connected() is False
     await a._sync(_at(4))
-    assert a.broker.calls == []
+    assert fake(a.broker, FakeBroker).calls == []

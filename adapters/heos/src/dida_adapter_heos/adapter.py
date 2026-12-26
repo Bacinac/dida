@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import time
+from typing import Any
 
 from dida_core import (
     AdapterConfig,
@@ -29,6 +30,10 @@ from dida_core import (
     set_reachable,
     ssdp_msearch,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import group
 from home_core.tasks import spawn
 
 from dida_adapter_heos.mapping import NAMESPACE, entity_id, read_player, read_position
@@ -46,7 +51,7 @@ def _discover_heos_host(iface_ip: str, timeout: float = 3.0) -> str | None:
     # Only ACT-Denon devices answer this ST, so the first reply is a HEOS member.
     for sender_ip, data in ssdp_msearch(iface_ip, [ACT_DENON_ST], timeout, stop_on_first=True):
         m = re.search(rb"location:\s*https?://([0-9.]+)", data, re.IGNORECASE)
-        return m.group(1).decode() if m else sender_ip
+        return group(m, 1).decode() if m else sender_ip
     return None
 
 
@@ -75,7 +80,7 @@ def _resolve_tunein(station_id: str) -> str | None:
 
     tune = f"http://opml.radiotime.com/Tune.ashx?id={station_id}&formats=mp3,aac,ogg,flac"
     try:
-        text = urllib.request.urlopen(tune, timeout=6).read().decode("utf-8", "replace")
+        text = str(urllib.request.urlopen(tune, timeout=6).read().decode("utf-8", "replace"))
     except Exception:
         log.debug("heos: TuneIn link not resolved", exc_info=True)
         return None
@@ -97,7 +102,7 @@ def _resolve_playlist(url: str) -> str | None:
     import urllib.request
 
     try:
-        text = urllib.request.urlopen(url, timeout=6).read().decode("utf-8", "replace")
+        text = str(urllib.request.urlopen(url, timeout=6).read().decode("utf-8", "replace"))
     except Exception:
         log.debug("heos: playlist not resolved", exc_info=True)
         return None
@@ -121,12 +126,16 @@ class Tracked:
         # Group with the AVR zones (denon adapter) into one card: both key on the
         # device IP. None if pyheos doesn't expose it (then it stays standalone).
         self.device_key: str | None = getattr(player, "ip_address", None)
-        self.last: dict[str, object] = {}
+        self.last: dict[str, Value] = {}
         self.pos_base: tuple[int, float] | None = None
         self.remove_cb = None
 
 
 class HeosAdapter:
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -387,13 +396,13 @@ class HeosAdapter:
             tr.pos_base = (pos, mono)
             await self._publish(tr, "media_position", pos)
 
-    async def _publish(self, tr: Tracked, capability: str, value: object) -> None:
+    async def _publish(self, tr: Tracked, capability: str, value: Value) -> None:
         assert self._bus is not None
         await self._bus.publish_state(
             StateUpdate(
                 entity_id=tr.entity_id,
                 capability=capability,
-                value=value,  # type: ignore[arg-type]
+                value=value,
                 adapter=NAMESPACE,
                 ts_ns=time.time_ns(),
                 unit=_UNITS.get(capability),
@@ -413,7 +422,7 @@ class HeosAdapter:
         except Exception as exc:
             raise CommandRejected(f"player refused: {exc}") from exc
 
-    async def _dispatch(self, player, cap: str, cmd: str, args: dict) -> None:
+    async def _dispatch(self, player, cap: str, cmd: str, args: dict[str, Any]) -> None:
         if cap == "media_transport":
             if cmd == "play":
                 await player.play()

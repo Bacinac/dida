@@ -26,9 +26,11 @@ import os
 import re
 import tarfile
 from pathlib import Path
+from typing import Any
 
 import httpx
 from dida_core import local_ip
+from dida_core.jsonshape import is_object
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 
@@ -99,7 +101,7 @@ def _bundle_secret(path: Path) -> str | None:
     return _bundle_checked[key]
 
 
-def read_manifest(folder: Path | None = None) -> dict:
+def read_manifest(folder: Path | None = None) -> dict[str, Any]:
     """The package's manifest, checked to be whole: a signature next to it, every
     listed file present at its size, nothing secret in the hub bundle."""
     folder = folder or PACKAGE_DIR
@@ -117,7 +119,7 @@ def read_manifest(folder: Path | None = None) -> dict:
         raise PackageMissing(f"{MANIFEST} names no version: {version!r}")
     if not isinstance(platform, str) or not platform:
         raise PackageMissing(f"{MANIFEST} names no platform")
-    if not isinstance(files, dict) or HUB_BUNDLE not in files:
+    if not is_object(files) or HUB_BUNDLE not in files:
         raise PackageMissing(f"{MANIFEST} lists no {HUB_BUNDLE}")
     sig = folder / SIGNATURE
     if not sig.is_file() or not _SIG.match(sig.read_text(encoding="utf-8").strip()):
@@ -130,7 +132,7 @@ def read_manifest(folder: Path | None = None) -> dict:
                 f"{MANIFEST} lists a file name that is not a plain relative path: {name!r}"
             )
         if (
-            not isinstance(meta, dict)
+            not is_object(meta)
             or not isinstance(meta.get("size"), int)
             or not isinstance(meta.get("sha256"), str)
             or not _SHA256.match(meta["sha256"])
@@ -226,7 +228,7 @@ async def package_source(pool, version: str) -> str:
     return source
 
 
-def _verdict(package: dict | None, hub: dict) -> str | None:
+def _verdict(package: dict[str, Any] | None, hub: dict[str, Any]) -> str | None:
     """Why the package cannot be applied now (None: it can)."""
     if package is None:
         return "no_package"
@@ -248,7 +250,9 @@ def _verdict(package: dict | None, hub: dict) -> str | None:
     return None
 
 
-async def _update_state(request: Request) -> tuple[dict | None, str | None, dict]:
+async def _update_state(
+    request: Request,
+) -> tuple[dict[str, Any] | None, str | None, dict[str, Any]]:
     try:
         package, problem = await asyncio.to_thread(read_manifest), None
     except PackageMissing as exc:
@@ -258,13 +262,15 @@ async def _update_state(request: Request) -> tuple[dict | None, str | None, dict
             hub = await hub_get(http, "/api/update-status")
         except HubUnavailable as exc:
             raise _hub_error(exc) from exc
-    if not isinstance(hub, dict):
+    if not is_object(hub):
         raise Refusal(502, "hub.no_update_status")
     return package, problem, hub
 
 
 @router.get("/update")
-async def update_status(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def update_status(
+    request: Request, _admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """The package this host serves, the hub's update state (`GET /api/update-status`
     as the hub says it) and whether the package can be applied, with the reason
     when not."""
@@ -278,13 +284,15 @@ async def update_status(request: Request, _admin: AuthUser = Depends(require_adm
 
 
 @router.post("/update")
-async def update_apply(request: Request, admin: AuthUser = Depends(require_admin)) -> dict:
+async def update_apply(
+    request: Request, admin: AuthUser = Depends(require_admin)
+) -> dict[str, Any]:
     """Give the hub the package's URL (`POST /api/update-apply`). The hub fetches,
     checks and installs in the background; the state follows on GET /update."""
     pool = request.app.state.pool
     package, problem, hub = await _update_state(request)
     blocked = _verdict(package, hub)
-    if blocked == "no_package":
+    if package is None or blocked == "no_package":
         raise Refusal(503, "package.unavailable", detail=problem)
     if blocked:
         raise Refusal(409, "hub.update_blocked", reason=blocked)

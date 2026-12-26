@@ -87,7 +87,7 @@ def _load_gray(data: bytes) -> tuple[np.ndarray, int, int]:
     if (w, h) != (w0, h0):
         raw = cv2.resize(raw, (w, h), interpolation=cv2.INTER_AREA)
     if raw.dtype == np.uint16:
-        raw = (raw >> 8).astype(np.uint8)
+        raw = (raw.astype(np.uint16, copy=False) >> 8).astype(np.uint8)
     if raw.ndim == 3 and raw.shape[2] == 4:
         a = raw[:, :, 3:4].astype(np.float32) / 255.0
         comp = (raw[:, :, :3].astype(np.float32) * a + 255.0 * (1.0 - a)).astype(np.uint8)
@@ -110,7 +110,7 @@ def _stroke_mask(gray: np.ndarray) -> np.ndarray:
     thick = cv2.morphologyEx(
         black, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kt, kt))
     )
-    n, lbl, stats, _ = cv2.connectedComponentsWithStats(thick, 8)
+    n, lbl, stats, _ = cv2.connectedComponentsWithStats(thick, connectivity=8)
     keep = np.zeros_like(thick)
     for i in range(1, n):
         if max(stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT]) >= BORDER_KEEP_LEN * big:
@@ -126,7 +126,7 @@ def _segments(keep: np.ndarray, big: int) -> dict[str, list[tuple[float, float, 
     v = cv2.morphologyEx(
         keep, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, minlen))
     )
-    n, _, st, _ = cv2.connectedComponentsWithStats(v, 8)
+    n, _, st, _ = cv2.connectedComponentsWithStats(v, connectivity=8)
     for i in range(1, n):
         x, y, ww, hh = (
             st[i, cv2.CC_STAT_LEFT],
@@ -138,7 +138,7 @@ def _segments(keep: np.ndarray, big: int) -> dict[str, list[tuple[float, float, 
     hm = cv2.morphologyEx(
         keep, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (minlen, 1))
     )
-    n, _, st, _ = cv2.connectedComponentsWithStats(hm, 8)
+    n, _, st, _ = cv2.connectedComponentsWithStats(hm, connectivity=8)
     for i in range(1, n):
         x, y, ww, hh = (
             st[i, cv2.CC_STAT_LEFT],
@@ -217,9 +217,9 @@ def _rasterize(rects_pct: list[list[float]], w: int, h: int) -> np.ndarray:
     return mask
 
 
-def _room_labels(border_mask: np.ndarray) -> tuple[int, np.ndarray, np.ndarray]:
+def _room_labels(border_mask: np.ndarray) -> tuple[int, np.ndarray, np.ndarray, np.ndarray]:
     """Enclosed rooms = free space NOT reachable from the image border. Returns
-    (n_labels, labels, stats) from connected components of the enclosed free space."""
+    (n_labels, labels, stats, centroids) from connected components of the enclosed free space."""
     h, w = border_mask.shape
     free = (border_mask == 0).astype(np.uint8)
     ff = free.copy()
@@ -235,7 +235,7 @@ def _room_labels(border_mask: np.ndarray) -> tuple[int, np.ndarray, np.ndarray]:
         if ff[y, w - 1]:
             cv2.floodFill(ff, ffmask, (w - 1, y), 2)
     enclosed = (ff == 1).astype(np.uint8)
-    return cv2.connectedComponentsWithStats(enclosed, 8)
+    return cv2.connectedComponentsWithStats(enclosed, connectivity=8)
 
 
 def _mask_to_poly(comp: np.ndarray, w: int, h: int) -> list[list[float]] | None:

@@ -9,6 +9,7 @@ on delete it clears that entity's live state/registry rows.
 from __future__ import annotations
 
 from datetime import date
+from typing import Any
 
 from dida_core.schedules import schedule_active, validate_pattern
 from fastapi import APIRouter, Depends, Request
@@ -23,13 +24,13 @@ router = APIRouter(tags=["schedules"])
 class ScheduleIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     kind: str
-    params: dict = Field(default_factory=dict)
+    params: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
 
 
 class SchedulePatch(BaseModel):
     enabled: bool | None = None
-    params: dict | None = None
+    params: dict[str, Any] | None = None
     name: str | None = Field(default=None, min_length=1, max_length=64)
 
 
@@ -37,7 +38,7 @@ class SchedulePreviewIn(BaseModel):
     days: list[date] = Field(min_length=1, max_length=84)
 
 
-def _validate(kind: str, params: dict) -> None:
+def _validate(kind: str, params: dict[str, Any]) -> None:
     if kind != "calendar":
         raise Refusal(400, "schedule.bad_kind")
     try:
@@ -47,7 +48,9 @@ def _validate(kind: str, params: dict) -> None:
 
 
 @router.get("/schedules")
-async def list_schedules(request: Request, _user: AuthUser = Depends(current_user)) -> list[dict]:
+async def list_schedules(
+    request: Request, _user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     rows = await request.app.state.pool.fetch(
         "SELECT id, name, kind, params, enabled, created_at FROM schedules ORDER BY id"
     )
@@ -57,7 +60,7 @@ async def list_schedules(request: Request, _user: AuthUser = Depends(current_use
 @router.post("/schedules", status_code=201)
 async def create_schedule(
     body: ScheduleIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     _validate(body.kind, body.params)
     # Pass the dict directly — the pool's jsonb codec (jsonb_init) encodes it;
     # json.dumps() here would double-encode into a jsonb *string*.
@@ -75,7 +78,7 @@ async def create_schedule(
 @router.post("/schedules/preview")
 async def preview_schedules(
     body: SchedulePreviewIn, request: Request, _user: AuthUser = Depends(current_user)
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     rows = await request.app.state.pool.fetch(
         "SELECT id, kind, params, enabled FROM schedules ORDER BY id"
     )
@@ -98,7 +101,7 @@ async def preview_schedules(
 @router.patch("/schedules/{sid}")
 async def patch_schedule(
     sid: int, body: SchedulePatch, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     pool = request.app.state.pool
     cur = await pool.fetchrow("SELECT name, kind, params FROM schedules WHERE id = $1", sid)
     if cur is None:

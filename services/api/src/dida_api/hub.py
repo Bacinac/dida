@@ -40,7 +40,7 @@ class _Client:
         # Bounded: a client that can't keep up fills this and gets dropped (below),
         # rather than growing without limit. 256 events is generous for a UI.
         self.queue: asyncio.Queue[str] = asyncio.Queue(maxsize=256)
-        self.task: asyncio.Task | None = None
+        self.task: asyncio.Task[None] | None = None
 
 
 class Hub:

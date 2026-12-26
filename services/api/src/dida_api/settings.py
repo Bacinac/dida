@@ -12,6 +12,7 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 import httpx
 from dida_core import clear_app_setting, encrypt_secret, host_setting, set_app_setting, subnet_hosts
@@ -43,10 +44,12 @@ class SettingsOut(BaseModel):
     # worse than none.
     zigbee_console_url: str
     discovery_subnets: str  # CSV of IoT subnets to scan, e.g. "203.0.113.0/24"
-    lan_status: dict  # {address, hostname, interfaces: [{iface, address, mac, lan, default_route}]} — lanprobe
+    lan_status: dict[
+        str, Any
+    ]  # {address, hostname, interfaces: [{iface, address, mac, lan, default_route}]} — lanprobe
     managed_vlans: str  # CSV of VLAN ids DIDA brings up a sub-interface for
-    vlan_status: dict  # {vlan_id: {iface, address, mac}} — obtained by netmgr
-    vlan_config: dict  # {vlan_id: {mac, hostname}} — user overrides for netmgr
+    vlan_status: dict[str, Any]  # {vlan_id: {iface, address, mac}} — obtained by netmgr
+    vlan_config: dict[str, Any]  # {vlan_id: {mac, hostname}} — user overrides for netmgr
 
 
 class SettingsIn(BaseModel):
@@ -61,7 +64,7 @@ class SettingsIn(BaseModel):
     net_parent: str | None = Field(default=None, max_length=32)
     discovery_subnets: str | None = Field(default=None, max_length=400)
     managed_vlans: str | None = Field(default=None, max_length=200)
-    vlan_config: dict | None = None  # {vlan_id: {mac, hostname}}
+    vlan_config: dict[str, Any] | None = None  # {vlan_id: {mac, hostname}}
 
 
 class SettingsTestIn(BaseModel):
@@ -76,7 +79,7 @@ _Z2M_TOKEN = re.compile(r"^\s*auth_token:\s*(\S+)\s*$", re.M)
 
 
 @router.get("/settings/zigbee-token")
-def zigbee_token(_admin: AuthUser = Depends(require_admin)) -> dict:
+def zigbee_token(_admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """The Zigbee console's auth token, so an admin does not have to go and read a
     file on the host to open a console DIDA just linked them to.
 
@@ -175,7 +178,7 @@ async def _check_owntracks(pool) -> tuple[bool, str, int | None]:
 @router.post("/settings/test")
 async def test_setting(
     body: SettingsTestIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     """Validate a key WITHOUT storing it. Uses the typed value(s) if given, else
     the stored/env ones. Lets the UI verify before saving — one uniform surface
     for every key on the Settings page."""
@@ -242,6 +245,17 @@ async def _media_player(pool, player: str | None) -> str | None:
     return player
 
 
+type _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def _inside(net: _Network, outer: _Network) -> bool:
+    if isinstance(net, ipaddress.IPv4Network) and isinstance(outer, ipaddress.IPv4Network):
+        return net.subnet_of(outer)
+    if isinstance(net, ipaddress.IPv6Network) and isinstance(outer, ipaddress.IPv6Network):
+        return net.subnet_of(outer)
+    return False
+
+
 async def _discovery_subnets(pool, subnets: str | None) -> str | None:
     """Extra routed subnets discovery scans over L3, on top of the VLAN-presence
     subnets (they compose — see _scan_subnets). One a VLAN foot already covers is
@@ -257,7 +271,7 @@ async def _discovery_subnets(pool, subnets: str | None) -> str | None:
         except ValueError:
             raise Refusal(400, "subnet.malformed", subnet=tok) from None
         for vid, vnet in vlan_nets:
-            if net.version == vnet.version and net.subnet_of(vnet):
+            if _inside(net, vnet):
                 raise Refusal(400, "subnet.covered_by_vlan", subnet=tok, vlan=str(vid), net=vnet)
     try:
         subnet_hosts(s for s in subnets.split(",") if s.strip())
@@ -274,12 +288,12 @@ def _managed_vlans(vlans: str | None) -> str | None:
     return ",".join(t.strip() for t in vlans.split(",") if t.strip().isdigit())
 
 
-def _vlan_config(config: dict | None) -> str | None:
+def _vlan_config(config: dict[str, Any] | None) -> str | None:
     """Per-VLAN overrides netmgr applies: a fixed MAC (so the router can pin a
     reserved lease) and a DHCP host-name. Only a valid MAC or hostname is kept."""
     if config is None:
         return None
-    clean: dict[str, dict] = {}
+    clean: dict[str, dict[str, Any]] = {}
     for vid, c in config.items():
         if not str(vid).isdigit() or not isinstance(c, dict):
             continue

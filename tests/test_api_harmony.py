@@ -19,6 +19,7 @@ Runs in the api image; the runner supplies the ephemeral Postgres (tests/run.sh)
 import base64
 import copy
 import json
+from typing import Any
 
 import dida_api.app as appmod
 import dida_api.harmony as harmony
@@ -26,6 +27,7 @@ import dida_api.harmony_hub as harmony_hub
 import httpx
 from dida_api.harmony_hub import HUB_TOKEN_NAME
 from dida_core import apply_migrations, ensure_app_setting, jsonb_init, pg_pool, slug
+from dida_core.need import need
 from home_core.auth import hash_password
 from httpx import ASGITransport, AsyncClient
 
@@ -127,7 +129,7 @@ async def test_harmony_custom_button_webhook():
 # ---- hub configuration: live reads, drafts, diff, send (dida_api.harmony_hub) ----
 
 # Excerpts of what HarmonyNG v3.1.2 answered on 30.11.2026, shapes unchanged.
-_ACTIVITIES = {
+_ACTIVITIES: dict[str, Any] = {
     "activities": [
         {
             "id": "4",
@@ -155,7 +157,7 @@ _ACTIVITIES = {
     "currentId": "4",
     "state": 2,
 }
-_MAPPING = {
+_MAPPING: dict[str, Any] = {
     "remote": "Harmony Remote",
     "devices": {"2": {}},
     "activities": {
@@ -179,7 +181,7 @@ _MAPPING = {
         },
     },
 }
-_SCREEN = {
+_SCREEN: dict[str, Any] = {
     "slot": 1,
     "brightness": 2,
     "timeout": 10,
@@ -188,7 +190,7 @@ _SCREEN = {
     "language": "en",
     "version": 8,
 }
-_DEVICES = {
+_DEVICES: dict[str, Any] = {
     "commandPorts": [],
     "devices": [
         {"id": "1", "name": "Samsung TV", "type": "IR", "commands": [{"name": "InputHdmi2"}]},
@@ -222,10 +224,10 @@ class RecordingHub:
         self.mapping = copy.deepcopy(_MAPPING)
         self.screen = copy.deepcopy(_SCREEN)
         self.devices = copy.deepcopy(_DEVICES)
-        self.icons: list[dict] = []
+        self.icons: list[dict[str, Any]] = []
         self.capture: str | None = None
         self.sync_pending = False
-        self.writes: list[tuple[str, str, object]] = []
+        self.writes: list[tuple[str, str, Any]] = []
         self.refuse: set[str] = set()
         self.version = "3.1.2"
         self.archive: bytes | None = None
@@ -777,7 +779,7 @@ async def test_harmony_hub_icon_archive(monkeypatch):
         "client",
         lambda base: httpx.AsyncClient(base_url=base, transport=httpx.MockTransport(hub)),
     )
-    monkeypatch.setattr(harmony_hub, "_archive", {})
+    monkeypatch.setattr(harmony_hub, "_archive", harmony_hub._Archive())
     appmod.app.state.pool = pool
     appmod.app.state.secret_key = "harmony-hub-test-secret-0123456789abcdef"
 
@@ -990,7 +992,7 @@ async def test_the_api_reaches_a_hub_with_login_on_with_the_adapters_token(monke
         await pool.close()
 
 
-def _hub_copy(setup: dict, stamp: float) -> dict:
+def _hub_copy(setup: dict[str, Any], stamp: float) -> dict[str, Any]:
     """The broker args the harmony adapter sends: {bundle, icons} as zlib + base64."""
     import hashlib
     import zlib
@@ -1072,8 +1074,8 @@ class LoginHub:
         self.tokens: dict[str, tuple[str, str]] = {}  # id -> (name, token)
         self.fail_token = False
         self.fail_off = False
-        self.icons: list[dict] = []
-        self.imports: list[dict] = []
+        self.icons: list[dict[str, Any]] = []
+        self.imports: list[dict[str, Any]] = []
         self.n = 0
 
     def _basic(self, request) -> str | None:
@@ -1083,15 +1085,15 @@ class LoginHub:
         user, _, pw = base64.b64decode(h[6:]).decode().partition(":")
         return user if self.users.get(user) == pw else None
 
-    def _allowed(self, request) -> bool:
+    def _allowed(self, request: httpx.Request) -> bool:
         if not self.on:
             return True
-        h = request.headers.get("authorization", "")
+        h = str(request.headers.get("authorization", ""))
         return self._basic(request) is not None or (
             h.startswith("Bearer ") and h[7:] in {tok for _n, tok in self.tokens.values()}
         )
 
-    def _auth_action(self, body: dict) -> httpx.Response:
+    def _auth_action(self, body: dict[str, Any]) -> httpx.Response:
         if body.get("authEnabled") is False and self.fail_off:
             return httpx.Response(500, json={"ok": False, "error": "accounts could not be stored"})
         to_check = None
@@ -1107,7 +1109,7 @@ class LoginHub:
         self.on = body.get("authEnabled", self.on)
         return httpx.Response(200, json={"ok": True, "auth_enabled": self.on, "to_check": to_check})
 
-    def _token_route(self, request: httpx.Request, body: dict | None) -> httpx.Response:
+    def _token_route(self, request: httpx.Request, body: dict[str, Any] | None) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(
                 200,
@@ -1127,12 +1129,13 @@ class LoginHub:
             return httpx.Response(500, json={"ok": False, "error": "token file unreadable"})
         self.n += 1
         tid, tok = f"tok_{self.n:08x}", f"pat_{self.n:032x}"
-        self.tokens[tid] = (body["name"], tok)
+        name = need(body, "the request body")["name"]
+        self.tokens[tid] = (name, tok)
         return httpx.Response(
-            201, json={"ok": True, "id": tid, "name": body["name"], "role": "admin", "token": tok}
+            201, json={"ok": True, "id": tid, "name": name, "role": "admin", "token": tok}
         )
 
-    def _import(self, body: dict) -> httpx.Response:
+    def _import(self, body: dict[str, Any]) -> httpx.Response:
         self.imports.append(body)
         if "users" in body["payload"]:
             self.on, self.users = True, {"restored": "pw"}
@@ -1140,7 +1143,7 @@ class LoginHub:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
-        body = json.loads(request.content) if request.content else None
+        body: dict[str, Any] | None = json.loads(request.content) if request.content else None
         if not self._allowed(request):
             return httpx.Response(401, json={"ok": False, "error": "Unauthorized"})
         if path == "/api/auth/me":
@@ -1149,15 +1152,15 @@ class LoginHub:
             )
         if path == "/api/activity":
             return httpx.Response(200, json={"activity": "-1"})
-        if path == "/api/system-action" and body.get("action") == "auth":
-            return self._auth_action(body)
+        if path == "/api/system-action" and need(body, "the request body").get("action") == "auth":
+            return self._auth_action(need(body, "the request body"))
         if path == "/api/auth/tokens":
             return self._token_route(request, body)
         if path == "/api/custom-icons" and request.method == "POST":
-            self.icons.append(body)
+            self.icons.append(need(body, "the request body"))
             return httpx.Response(200, json={"ok": True})
         if path == "/import":
-            return self._import(body)
+            return self._import(need(body, "the request body"))
         return httpx.Response(404)
 
 

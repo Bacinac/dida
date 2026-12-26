@@ -32,6 +32,7 @@ import asyncio
 import contextlib
 import datetime
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import msgspec
 import nats.js.errors
@@ -66,6 +67,9 @@ from dida_core.events import (
     state_subject,
 )
 
+if TYPE_CHECKING:
+    from nats.aio.client import Client as NATSClient
+
 # 0xc1 is msgpack's "never used" opcode — a deterministic poison frame that no
 # decoder can ever accept (verified: raises msgspec.DecodeError).
 POISON = b"\xc1"
@@ -82,7 +86,7 @@ class FakeNats:
 
     def __init__(self) -> None:
         self.published: list[tuple[str, bytes]] = []
-        self.subscriptions: list[tuple[str, object]] = []
+        self.subscriptions: list[tuple[str, Any]] = []
         self.drained = False
         self.js: object | None = None
 
@@ -103,7 +107,7 @@ class FakeNats:
 def make_bus(name: str = "test-svc") -> tuple[Bus, FakeNats]:
     bus = Bus("nats://localhost:4222", name=name, user="mqtt")
     fake = FakeNats()
-    bus._nc = fake  # inject the fake connection past Bus.connect()
+    bus._nc = cast("NATSClient", fake)  # inject the fake connection past Bus.connect()
     return bus, fake
 
 
@@ -129,7 +133,7 @@ def a_state() -> StateUpdate:
 
 
 def a_command(**kw) -> Command:
-    base = {
+    base: dict[str, Any] = {
         "entity_id": "mqtt:kitchen_light",
         "capability": "brightness",
         "command": "set_brightness",
@@ -326,7 +330,7 @@ async def test_connect_logs_in_as_its_identity_with_the_keys_services_password(
 ):
     (tmp_path / "nats").write_text("s3cret\n")
     monkeypatch.setenv("DIDA_NATS_PASSWORD_FILE", str(tmp_path / "nats"))
-    seen: dict = {}
+    seen: dict[str, Any] = {}
 
     async def fake_connect(url, **kw):
         seen.update(kw, url=url)
@@ -493,7 +497,7 @@ class FakeJSMsg:
 class FakePullSub:
     """Serves one batch, then blocks so the loop goes idle until the test cancels."""
 
-    def __init__(self, first_batch: list, idle: asyncio.Event) -> None:
+    def __init__(self, first_batch: list[Any], idle: asyncio.Event) -> None:
         self._first_batch = first_batch
         self._idle = idle
         self._served = False
@@ -510,7 +514,7 @@ class FakeConsumeJS:
     def __init__(self, pull_sub: FakePullSub, existing=None) -> None:
         self._sub = pull_sub
         self._existing = existing
-        self.pull_subscribe_args: tuple | None = None
+        self.pull_subscribe_args: tuple[Any, ...] | None = None
         self.refiltered = None
 
     async def consumer_info(self, stream, durable):
@@ -619,7 +623,7 @@ async def test_consume_stream_naks_on_handler_failure():
 
 async def test_consume_stream_terms_undecodable():
     bus, fake = make_bus()
-    received: list = []
+    received: list[Any] = []
 
     async def handler(obj):
         received.append(obj)
@@ -650,7 +654,7 @@ async def _drive(fake, start, msgs, existing=None):
     return js
 
 
-def _collector(received: list):
+def _collector(received: list[Any]):
     async def handler(obj):
         received.append(obj)
 
@@ -800,8 +804,8 @@ async def test_consume_command_stream_wrapper():
 class RecordingStreamJS:
     def __init__(self, *, fail_add: bool = False) -> None:
         self._fail_add = fail_add
-        self.added: list = []
-        self.updated: list = []
+        self.added: list[Any] = []
+        self.updated: list[Any] = []
 
     async def add_stream(self, cfg):
         if self._fail_add:

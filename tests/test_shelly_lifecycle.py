@@ -11,10 +11,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import TYPE_CHECKING, cast
 
 import aiohttp
 import pytest
 from dida_adapter_shelly.adapter import ShellyAdapter
+
+if TYPE_CHECKING:
+    from aiohttp import ClientSession
+    from dida_core.bus import Bus
 
 DEV = "shelly1g4-boiler"
 
@@ -57,8 +62,9 @@ class _Bus:
 
 def _adapter(ws):
     adapter = ShellyAdapter()
-    adapter._session = _Session(ws)
-    adapter._bus = bus = _Bus()
+    adapter._session = cast("ClientSession", _Session(ws))
+    bus = _Bus()
+    adapter._bus = cast("Bus", bus)
 
     async def rpc(ip, method, params=None):
         return {

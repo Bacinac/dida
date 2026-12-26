@@ -31,6 +31,8 @@ command — validated at the engine boundary like any device update.
 
 from __future__ import annotations
 
+from typing import Any
+
 import starlark
 from dida_core.capabilities import Value
 
@@ -59,7 +61,7 @@ def compile_script(script: str) -> starlark.AstModule:
 
 def run(
     ast: starlark.AstModule,
-    event: dict,
+    event: dict[str, Any],
     snapshot: dict[tuple[str, str], Value],
 ) -> tuple[list[tuple[str, str, str, dict[str, Value]]], list[tuple[str, str, Value]]]:
     """Execute a compiled script. Returns (commands, states):
@@ -126,7 +128,7 @@ def run(
     return emitted, emitted_states
 
 
-def run_value(ast: starlark.AstModule, snapshot: dict[tuple[str, str], Value]) -> Value:
+def run_value(ast: starlark.AstModule, snapshot: dict[tuple[str, str], Value]) -> object:
     """Evaluate a COMPUTED-HELPER definition and return the single value it computes.
 
     A computed helper is a PURE derivation of state: the script reads `state(entity,

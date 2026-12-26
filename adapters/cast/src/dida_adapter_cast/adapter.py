@@ -16,6 +16,7 @@ import os
 import threading
 import time
 from datetime import UTC, datetime
+from typing import Any
 
 from dida_core import (
     AdapterConfig,
@@ -28,6 +29,10 @@ from dida_core import (
     local_ip,
     set_reachable,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_cast.mapping import NAMESPACE, entity_id, read_media
@@ -72,7 +77,7 @@ class CastDevice:
         # "group" = a speaker. Only screens can host the wall panel, so we surface
         # this as the media_display capability for the UI to filter on.
         self.is_display = is_display
-        self.last: dict[str, object] = {}
+        self.last: dict[str, Value] = {}
         self.pos_base: tuple[int, float] | None = None
         self.dashcast = None  # lazily-registered DashCastController (wall panel)
 
@@ -100,6 +105,10 @@ class _CastListener:
 
 
 class CastAdapter:
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker | None
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -175,7 +184,7 @@ class CastAdapter:
         # the Google Home app MIGRATES the device instead of minting a duplicate,
         # and the device row is what reachability + the card group hang off.
         caps = list(_BASE_CAPS) + (["media_display"] if dev.is_display else [])
-        await self._bus.publish_entity(
+        await need(self._bus, "the bus").publish_entity(
             EntityInfo(
                 entity_id=eid,
                 adapter=NAMESPACE,
@@ -470,14 +479,14 @@ class CastAdapter:
                 await self._publish(dev, "mute", m)
 
     async def _publish(
-        self, dev: CastDevice, capability: str, value: object, *, category: str = "control"
+        self, dev: CastDevice, capability: str, value: Value, *, category: str = "control"
     ) -> None:
         assert self._bus is not None
         await self._bus.publish_state(
             StateUpdate(
                 entity_id=dev.entity_id,
                 capability=capability,
-                value=value,  # type: ignore[arg-type]
+                value=value,
                 adapter=NAMESPACE,
                 ts_ns=time.time_ns(),
                 unit=_UNITS.get(capability),
@@ -501,7 +510,9 @@ class CastAdapter:
         except Exception as exc:
             raise CommandRejected(f"device refused: {exc}") from exc
 
-    def _dispatch(self, dev: CastDevice, cap: str, cmd: str, args: dict) -> None:  # worker thread
+    def _dispatch(
+        self, dev: CastDevice, cap: str, cmd: str, args: dict[str, Any]
+    ) -> None:  # worker thread
         cc = dev.cc
         if cap == "media_transport":
             self._transport(dev, cmd, args)
@@ -518,7 +529,7 @@ class CastAdapter:
                 cc.set_volume_muted(muted[cmd])
 
     @staticmethod
-    def _transport(dev: CastDevice, cmd: str, args: dict) -> None:  # worker thread
+    def _transport(dev: CastDevice, cmd: str, args: dict[str, Any]) -> None:  # worker thread
         mc = dev.cc.media_controller
         if cmd == "play_pause":
             cmd = "pause" if dev.last.get("media_transport") == "playing" else "play"

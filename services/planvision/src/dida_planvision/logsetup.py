@@ -26,7 +26,7 @@ def setup_logging(*, default: str = "INFO", env: str = "DIDA_LOG_LEVEL") -> int:
             "%s=%r is not one of %s — falling back to INFO", env, raw, ", ".join(LEVELS)
         )
         return logging.INFO
-    level = getattr(logging, raw)
+    level = int(getattr(logging, raw))
     logging.basicConfig(level=level, format=FORMAT)
     if level != logging.INFO:
         logging.getLogger("dida.planvision").info("log level %s (from %s)", raw, env)

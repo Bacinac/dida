@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from dida_core.bus import Bus
@@ -93,7 +93,7 @@ class StatusReporter:
     def error(self, detail: str = "") -> None:
         self.set("error", detail)
 
-    def snapshot(self) -> dict:
+    def snapshot(self) -> dict[str, Any]:
         return {"state": self._state, "detail": self._detail, "since": self._since}
 
     async def serve(self, bus: Bus) -> None:

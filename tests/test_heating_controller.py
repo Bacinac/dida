@@ -9,13 +9,19 @@ milliseconds. Times are supplied, never slept through.
 
 import json
 import time
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_automation import heating as H
 from dida_automation.heating import HeatingController
+from doubles import fake
+
+if TYPE_CHECKING:
+    from asyncpg import Pool
+    from dida_core.bus import Bus
 
 
-class Row(dict):
+class Row(dict[str, Any]):
     """asyncpg rows are mappings; dict is close enough for the columns we read."""
 
 
@@ -39,9 +45,9 @@ class FakePool:
 
     def __init__(
         self,
-        settings: dict,
-        rooms: list[tuple[int, str, dict]],
-        state: dict,
+        settings: dict[str, Any],
+        rooms: list[tuple[int, str, dict[str, Any] | None]],
+        state: dict[tuple[str, str], Any],
         entities: list[tuple[str, int | None, list[str]]],
     ):
         self.settings = settings
@@ -94,7 +100,7 @@ SENSOR = "mqtt:thbedroom"
 VALVE = "mqtt:trbedroom"
 
 
-def settings(**over) -> dict:
+def settings(**over) -> dict[str, Any]:
     base = {
         "enabled": True,
         "boiler": BOILER,
@@ -106,7 +112,7 @@ def settings(**over) -> dict:
     return base
 
 
-def room(**over) -> dict:
+def room(**over) -> dict[str, Any]:
     # No sensor, no valves: the room's own entities supply both. A config that had
     # to name them would be the same fact written down twice.
     base = {}
@@ -132,7 +138,7 @@ def house(
     outdoor=5.0,
     entities=None,
 ):
-    state = {
+    state: dict[tuple[str, str], Any] = {
         (SENSOR, "temperature"): (19.0, 60),
         (VALVE, "target_temperature"): (15.0, 60),
         (BOILER, "on_off"): (boiler_on, 60),
@@ -149,7 +155,7 @@ def house(
 
 async def run(pool, unreachable=()) -> tuple[HeatingController, FakeBus]:
     bus = FakeBus()
-    ctrl = HeatingController(bus, pool, lambda: frozenset(unreachable))
+    ctrl = HeatingController(cast("Bus", bus), pool, lambda: frozenset(unreachable))
     await ctrl.reload()
     await ctrl.tick()
     return ctrl, bus
@@ -451,7 +457,7 @@ async def test_min_burn_keeps_a_satisfied_house_running():
     """A boiler that just fired is not stopped two minutes later."""
     pool = house({(SENSOR, "temperature"): (22.0, 60)}, boiler_on=True)
     bus = FakeBus()
-    ctrl = HeatingController(bus, pool, frozenset)
+    ctrl = HeatingController(cast("Bus", bus), cast("Pool", pool), frozenset)
     await ctrl.reload()
     ctrl._boiler_on, ctrl._boiler_since = True, time.time() - 60  # just fired
     await ctrl.tick()
@@ -637,7 +643,7 @@ async def test_invalid_room_config_is_skipped_not_fatal(caplog):
     # seen not to — a silent logger would fail this, not pass it.
     caplog.set_level("ERROR", logger="dida.automation.heating")
     caplog.clear()
-    fresh = HeatingController(FakeBus(), pool, frozenset)
+    fresh = HeatingController(cast("Bus", FakeBus()), cast("Pool", pool), frozenset)
     await fresh.reload()
     assert len([r for r in caplog.records if "invalid" in r.message]) == 1, "the fault is reported"
     await fresh.reload()
@@ -792,7 +798,7 @@ async def test_the_room_reading_is_fed_to_a_head_that_takes_one():
     assert options(bus, "external_temperature_input") == [19.0]
     assert options(bus, "temperature_sensor_select") == ["remote_temperature"]
 
-    ctrl._pool.state[(f"{VALVE}:external_temperature_input", "number")] = (19.0, 5)
+    fake(ctrl._pool, FakePool).state[(f"{VALVE}:external_temperature_input", "number")] = (19.0, 5)
     bus.commands.clear()
     await ctrl.tick()
     assert options(bus, "external_temperature_input") == [], (
@@ -808,8 +814,8 @@ async def test_the_room_reading_is_fed_to_a_head_that_takes_one():
 
 async def test_a_moving_room_reading_is_fed_again():
     ctrl, bus = await run(house(SONOFF))
-    ctrl._pool.state[(f"{VALVE}:external_temperature_input", "number")] = (19.0, 5)
-    ctrl._pool.state[(SENSOR, "temperature")] = (19.0 + H.FEED_DELTA, 5)
+    fake(ctrl._pool, FakePool).state[(f"{VALVE}:external_temperature_input", "number")] = (19.0, 5)
+    fake(ctrl._pool, FakePool).state[(SENSOR, "temperature")] = (19.0 + H.FEED_DELTA, 5)
     ctrl._sent[f"{VALVE}:external_temperature_input"] = time.monotonic() - H.RESEND_S - 1
     bus.commands.clear()
     await ctrl.tick()
@@ -845,7 +851,7 @@ async def test_a_head_that_never_takes_the_reading_is_a_valve_error_and_written_
     await ctrl.tick()
     assert options(bus, "external_temperature_input") == [19.0]
 
-    ctrl._pool.state[(feed, "number")] = (19.0, 5)
+    fake(ctrl._pool, FakePool).state[(feed, "number")] = (19.0, 5)
     await ctrl.tick()
     assert published(bus, "heating:room:7", "text") != H.ST_VALVE_ERROR, (
         "an echo makes it healthy again"
@@ -855,14 +861,14 @@ async def test_a_head_that_never_takes_the_reading_is_a_valve_error_and_written_
 async def test_a_room_that_moves_while_the_head_echoes_is_never_a_valve_error():
     feed = f"{VALVE}:external_temperature_input"
     ctrl, _ = await run(house(SONOFF))
-    ctrl._pool.state[(feed, "number")] = (19.0, 5)
+    fake(ctrl._pool, FakePool).state[(feed, "number")] = (19.0, 5)
     await ctrl.tick()
     assert feed not in ctrl._written, "an echoed reading leaves nothing pending"
-    ctrl._pool.state[(SENSOR, "temperature")] = (19.4, 5)
+    fake(ctrl._pool, FakePool).state[(SENSOR, "temperature")] = (19.4, 5)
     ctrl._sent[feed] = time.monotonic() - H.RESEND_S - 1
     await ctrl.tick()
     assert ctrl._written[feed][0] == 19.4
-    ctrl._pool.state[(feed, "number")] = (19.4, 5)
+    fake(ctrl._pool, FakePool).state[(feed, "number")] = (19.4, 5)
     await ctrl.tick()
     assert feed not in ctrl._written
 
@@ -915,7 +921,7 @@ async def test_a_setting_the_head_will_not_take_is_a_valve_error():
         H.HEATING_VALVE_POSITION,
         time.monotonic() - H.VERIFY_S - 1,
     )
-    ctrl._bus = bus = FakeBus()
+    ctrl._bus = bus = cast("Bus", FakeBus())
     await ctrl.tick()
     assert published(bus, "heating:room:7", "text") == H.ST_VALVE_ERROR
 
@@ -951,7 +957,7 @@ async def test_the_room_is_warm_at_half_six_not_starting_then():
     climb begins around 05:18 and the room ARRIVES at the scheduled temperature."""
     pool = house({(SENSOR, "temperature"): (18.0, 60)}, settings_over=PREHEAT_HOUSE, outdoor=5.0)
     bus = FakeBus()
-    ctrl = HeatingController(bus, pool, frozenset)
+    ctrl = HeatingController(cast("Bus", bus), cast("Pool", pool), frozenset)
     await ctrl.reload()
 
     await ctrl.tick(monday_at(4, 30))
@@ -979,7 +985,7 @@ async def test_an_empty_room_does_not_climb_to_comfort(someone_in, target):
         entities=WITH_PRESENCE,
     )
     bus = FakeBus()
-    ctrl = HeatingController(bus, pool, frozenset)
+    ctrl = HeatingController(cast("Bus", bus), cast("Pool", pool), frozenset)
     await ctrl.reload()
     await ctrl.tick(monday_at(5, 30))
     assert ctrl._rooms[0].target == target
@@ -988,7 +994,7 @@ async def test_an_empty_room_does_not_climb_to_comfort(someone_in, target):
 async def test_a_colder_morning_starts_earlier():
     pool = house({(SENSOR, "temperature"): (18.0, 60)}, settings_over=PREHEAT_HOUSE, outdoor=-10.0)
     bus = FakeBus()
-    ctrl = HeatingController(bus, pool, frozenset)
+    ctrl = HeatingController(cast("Bus", bus), cast("Pool", pool), frozenset)
     await ctrl.reload()
     # -10 outside stretches the same climb to 3 × 20 × 1.8 = 108 min → from ~04:42.
     await ctrl.tick(monday_at(4, 30))

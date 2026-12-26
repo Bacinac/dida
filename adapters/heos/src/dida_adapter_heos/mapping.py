@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+from dida_core.capabilities import Value
+
 NAMESPACE = "heos"
 
 _SLUG = re.compile(r"[^a-z0-9_-]+")
@@ -18,7 +20,7 @@ _SLUG = re.compile(r"[^a-z0-9_-]+")
 _TRANSPORT = {"play": "playing", "pause": "paused", "stop": "stopped"}
 
 
-def entity_id(name: str) -> str:
+def entity_id(name: str | None) -> str:
     slug = _SLUG.sub("_", (name or "").strip().lower()).strip("_") or "player"
     return f"{NAMESPACE}:{slug}"
 
@@ -30,14 +32,14 @@ def _clean(text: object) -> str | None:
     return s or None
 
 
-def read_player(player) -> dict[str, object]:
+def read_player(player) -> dict[str, Value]:
     """Snapshot a pyheos HeosPlayer into {capability: value} for the media caps.
 
     HEOS is "just the player" here: transport + now-playing only. Volume/mute are
     deliberately NOT read — on a Denon/Marantz those belong to the AVR control
     plane (the denon adapter), so there's a single volume authority per device.
     Durations come from HEOS in milliseconds; we publish whole seconds (0 = live)."""
-    out: dict[str, object] = {}
+    out: dict[str, Value] = {}
 
     state = getattr(player, "state", None)
     raw = getattr(state, "value", state)

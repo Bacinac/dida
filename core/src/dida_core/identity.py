@@ -29,6 +29,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 from dida_core.broker import subject as broker_subject
 from dida_core.crypto import adapter_key, bus_password, db_password
@@ -160,7 +161,7 @@ def own_key() -> str:
         ) from exc
 
 
-def permissions(name: str) -> dict:
+def permissions(name: str) -> dict[str, Any]:
     """What bus client `name` may publish and hear: its own facts under its own
     name, requests to its broker, the commands `COMMANDS` grants; commands and
     requests addressed to it, and replies on its own inboxes."""

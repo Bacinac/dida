@@ -17,6 +17,7 @@ from __future__ import annotations
 import socket
 import sys
 import types
+from typing import Any
 
 import pytest
 from dida_core import discovery
@@ -34,9 +35,9 @@ class FakeUDP:
         connect_error=False,
         sockname=("0.0.0.0", 0),
     ):
-        self.sent: list[tuple[bytes, tuple]] = []
-        self.binds: list[tuple] = []
-        self.sockopts: list[tuple] = []
+        self.sent: list[tuple[bytes, tuple[Any, ...]]] = []
+        self.binds: list[tuple[Any, ...]] = []
+        self.sockopts: list[tuple[Any, ...]] = []
         self.closed = False
         self.timeout = None
         self.connect_addr = None
@@ -224,7 +225,7 @@ def fake_zeroconf(monkeypatch):
       updated    -> names fired with a non-Added change (must be ignored)
       info       -> per-name {"ok": bool, "addrs": [...]} or {"raise": True}
     """
-    state = {"discovered": [], "updated": [], "info": {}, "browsers": [], "zcs": []}
+    state: dict[str, Any] = {"discovered": [], "updated": [], "info": {}, "browsers": [], "zcs": []}
 
     class ServiceStateChange:
         Added = object()
@@ -277,11 +278,11 @@ def fake_zeroconf(monkeypatch):
             return state["info"][self.name]["addrs"]
 
     zmod = types.ModuleType("zeroconf")
-    zmod.ServiceStateChange = ServiceStateChange
+    monkeypatch.setattr(zmod, "ServiceStateChange", ServiceStateChange, raising=False)
     zasync = types.ModuleType("zeroconf.asyncio")
-    zasync.AsyncServiceBrowser = AsyncServiceBrowser
-    zasync.AsyncServiceInfo = AsyncServiceInfo
-    zasync.AsyncZeroconf = AsyncZeroconf
+    monkeypatch.setattr(zasync, "AsyncServiceBrowser", AsyncServiceBrowser, raising=False)
+    monkeypatch.setattr(zasync, "AsyncServiceInfo", AsyncServiceInfo, raising=False)
+    monkeypatch.setattr(zasync, "AsyncZeroconf", AsyncZeroconf, raising=False)
     monkeypatch.setitem(sys.modules, "zeroconf", zmod)
     monkeypatch.setitem(sys.modules, "zeroconf.asyncio", zasync)
     return state

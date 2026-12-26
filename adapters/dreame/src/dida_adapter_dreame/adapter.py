@@ -7,6 +7,7 @@ import json
 import logging
 import random
 import time
+from typing import Any
 
 from dida_core import (
     AdapterConfig,
@@ -19,6 +20,10 @@ from dida_core import (
     set_reachable,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_dreame.area import (
@@ -98,17 +103,23 @@ class DreameAdapter:
     MIoT actions (start / pause / return to dock) plus the suction level as the
     entity's `enum`. Implements `dida_core.Adapter`."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
         self._cfg: AdapterConfig | None = None
         self._bus: Bus | None = None
         self._cloud: DreameCloud | None = None
-        self._key: tuple | None = None  # (email, password, country) the client was built for
+        self._key: tuple[Any, ...] | None = (
+            None  # (email, password, country) the client was built for
+        )
         self._entity_id = f"{NAMESPACE}:vacuum"
         self._name = "Dreame"
         self._model = ""
-        self._last: dict[str, object] = {}  # cap -> last published (dedupe)
+        self._last: dict[tuple[str, str], Value] = {}  # last published (dedupe)
         self._fails = 0
         self._announced = False
         self._fault: str | None = None  # last reported device fault (log on transitions)
@@ -117,13 +128,15 @@ class DreameAdapter:
         self._rooms_at = 0.0
         self._last_frame = None  # the map the fit is computed against
         self._map_key = ""  # the map the robot is standing on, by name
-        self._map_cache: dict | None = None  # the rendered maps, and the stamp they were drawn from
+        self._map_cache: dict[str, Any] | None = (
+            None  # the rendered maps, and the stamp they were drawn from
+        )
         self._map_stamp = ""
         self._live = Live()  # what their broker has pushed while it works
         self._live_task = None
         self._packed_mode: int | None = None  # cleaning_mode as stored: a write edits it
 
-    def _conn_key(self) -> tuple | None:
+    def _conn_key(self) -> tuple[Any, ...] | None:
         if self._cfg is None:
             return None
         email = self._cfg.get("email").strip()
@@ -251,7 +264,7 @@ class DreameAdapter:
             )
         await self._set("boolean", linked, entity=_LINK_ENTITY, entity_name="Plan calibration")
 
-    async def _publish_mode(self, results: list[dict]) -> None:
+    async def _publish_mode(self, results: list[dict[str, Any]]) -> None:
         """The packed cleaning mode: keep the raw value (a write edits it in place)
         and publish the part of it that names what the robot does to the floor."""
         raw = next(
@@ -263,9 +276,9 @@ class DreameAdapter:
             None,
         )
         name = cleaning_mode_name(raw)
-        if name is None:
+        if name is None or raw is None:
             return
-        self._packed_mode = int(raw)  # type: ignore[arg-type]
+        self._packed_mode = int(raw)
         await self._set("vacuum_mode", name)
 
     async def _refresh_device(self) -> None:
@@ -359,7 +372,7 @@ class DreameAdapter:
         log.info("dreame vacuum %r (%s) → %s", self._name, self._model or "?", self._entity_id)
 
     async def _set(
-        self, capability: str, value: object, *, extra=None, entity: str = "", entity_name: str = ""
+        self, capability: str, value: Value, *, extra=None, entity: str = "", entity_name: str = ""
     ) -> None:
         entity_id = (
             f"{NAMESPACE}:{extra.entity if extra else entity}"
@@ -375,7 +388,7 @@ class DreameAdapter:
             StateUpdate(
                 entity_id=entity_id,
                 capability=capability,
-                value=value,  # type: ignore[arg-type]
+                value=value,
                 adapter=NAMESPACE,
                 ts_ns=time.time_ns(),
                 name=(extra.name if extra else (entity_name or self._name)),
@@ -438,8 +451,8 @@ class DreameAdapter:
         remembering where the robot is standing, and sending it to a spot."""
         assert self._cloud is not None and self._cfg is not None
         try:
-            corner_a = (float(command.args["x1"]), float(command.args["y1"]))  # type: ignore[index]
-            corner_b = (float(command.args["x2"]), float(command.args["y2"]))  # type: ignore[index]
+            corner_a = (float(command.args["x1"]), float(command.args["y1"]))
+            corner_b = (float(command.args["x2"]), float(command.args["y2"]))
         except (KeyError, TypeError, ValueError) as exc:
             raise CommandRejected("clean_area without an area (x1,y1,x2,y2 on the plan)") from exc
         try:
@@ -546,7 +559,7 @@ class DreameAdapter:
         with contextlib.suppress(Exception):
             await msg.respond(json.dumps({"ok": True, **self._live.as_json()}).encode())
 
-    async def _maps(self) -> dict:
+    async def _maps(self) -> dict[str, Any]:
         """Every saved map, drawn — from cache unless the robot changed it.
 
         Their cloud states the file's checksum in a small property beside it, so
@@ -601,7 +614,7 @@ class DreameAdapter:
             here = self._live.charger
             _entry, key = pick_map(cache["blob"], here)
             self._map_key = key
-            maps = []
+            maps: list[dict[str, Any]] = []
             for entry in cache["maps"]:
                 if entry["map_id"] == key:
                     self._last_frame = entry["_frame"]
@@ -627,7 +640,9 @@ class DreameAdapter:
         if packed is None:
             raise CommandRejected(f"unknown cleaning mode {option!r} (one of {CLEANING_MODES})")
         try:
-            await asyncio.to_thread(self._cloud.set_property, *PROP_CLEANING_MODE, packed)
+            await asyncio.to_thread(
+                need(self._cloud, "the cloud session").set_property, *PROP_CLEANING_MODE, packed
+            )
         except DreameCloudError as exc:
             self.status.error(f"cleaning mode failed: {exc}")
             raise CommandRejected(f"cloud refused: {exc}") from exc

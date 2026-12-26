@@ -8,6 +8,8 @@ the translations table. tests/test_refusals.py fails on a refusal without a
 code, and on a code without its words in both languages.
 """
 
+from typing import override
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -22,12 +24,15 @@ class Refusal(HTTPException):
             k: v if isinstance(v, str | int | float | bool) else str(v) for k, v in params.items()
         }
 
+    @override
     def __str__(self) -> str:
         # for a reader with no catalogue: a log line, the assistant's model
         return str(self.params.get("detail") or self.code)
 
 
-async def _refused(_request: Request, exc: Refusal) -> JSONResponse:
+async def _refused(_request: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, Refusal):  # the app hands this handler nothing else
+        raise exc
     return JSONResponse(
         {"detail": exc.code, "params": exc.params}, status_code=exc.status_code, headers=exc.headers
     )

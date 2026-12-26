@@ -15,6 +15,8 @@ Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
 
+from typing import Any
+
 import dida_api.app as appmod
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from home_core.auth import hash_password
@@ -332,7 +334,7 @@ async def test_entity_detail_gathers_the_whole_device():
 
     class _StubCH:
         def __init__(self):
-            self.seen: list[dict] = []
+            self.seen: list[dict[str, Any]] = []
 
         async def query(self, sql, parameters=None, **_k):
             self.seen.append(dict(parameters or {}))

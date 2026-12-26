@@ -23,6 +23,7 @@ import contextlib
 import logging
 import re
 import time
+from typing import Any
 from xml.sax.saxutils import escape
 
 from dida_core import (
@@ -38,6 +39,10 @@ from dida_core import (
     radio_stations,
     ssdp_msearch,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_dlna.mapping import NAMESPACE, entity_id, normalise_transport, read_renderer
@@ -101,22 +106,30 @@ class Renderer:
         self.name = name
         self.dmr = dmr
         self.location = location
-        self.last: dict[str, object] = {}  # cap -> last published value (dedupe)
+        self.last: dict[str, Value] = {}  # cap -> last published value (dedupe)
         # (position_s, monotonic) the UI extrapolates from
         self.pos_base: tuple[int, float] | None = None
-        self.queue: list[dict] = []  # DIDA-managed playlist (gapless via SetNextAVTransportURI)
+        self.queue: list[
+            dict[str, Any]
+        ] = []  # DIDA-managed playlist (gapless via SetNextAVTransportURI)
         self.qpos: int = -1  # index of the currently-playing queue track
         self.prev_transport: str | None = None  # for end-of-track detection
         self.switching: bool = False  # True while we change the URI (suppress auto-advance race)
         # title of what WE cast — detects renderer-initiated switches
         self.cast_title: str | None = None
-        self.radio: dict | None = None  # {url, station} while playing internet radio
-        self.icy_task: object | None = None  # bg task polling the stream's ICY now-playing
+        self.radio: dict[str, Any] | None = None  # {url, station} while playing internet radio
+        self.icy_task: asyncio.Task[None] | None = (
+            None  # bg task polling the stream's ICY now-playing
+        )
         self.radio_idle: int = 0  # consecutive stopped/idle polls while in radio mode
 
 
 class DlnaAdapter:
     """Bridges DLNA MediaRenderers onto the DIDA bus."""
+
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
 
     name = NAMESPACE
 
@@ -174,7 +187,7 @@ class DlnaAdapter:
                 self._discovery_badge(len(locations), silent)
             except Exception:
                 log.exception("discovery pass failed")
-            await asyncio.sleep(self._cfg.int("discovery_seconds", 60))
+            await asyncio.sleep(need(self._cfg, "the config").int("discovery_seconds", 60))
 
     def _discovery_badge(self, replies: int, silent: int) -> None:
         """The empty-state badge (_update_badge hands it to us): judged on what the
@@ -219,7 +232,7 @@ class DlnaAdapter:
         if any(r.location == location for r in self._renderers.values()):
             return
         try:
-            device = await self._factory.async_create_device(location)
+            device = await need(self._factory, "the UPnP factory").async_create_device(location)
         except Exception:
             log.warning("could not create device from %s", location, exc_info=True)
             return
@@ -300,7 +313,7 @@ class DlnaAdapter:
                         log.info("dlna %s reachable again", r.entity_id)
                     self._poll_fails[r.entity_id] = 0
                 self._update_badge()
-            await asyncio.sleep(self._cfg.int("poll_seconds", 3))
+            await asyncio.sleep(need(self._cfg, "the config").int("poll_seconds", 3))
 
     def _update_badge(self) -> None:
         total = len(self._renderers)
@@ -331,7 +344,7 @@ class DlnaAdapter:
     async def _poll_renderer(self, r: Renderer) -> None:
         await r.dmr.async_update()
         snap = read_renderer(r.dmr)
-        transport = snap.get("media_transport")
+        transport = str(snap["media_transport"])
 
         # Scalar caps: forward only changes. While WE drive a queue, our cast
         # metadata (artist/album/art via _apply_meta) is authoritative — the iFi
@@ -395,7 +408,7 @@ class DlnaAdapter:
         elif transport in ("stopped", "idle") and r.prev_transport in ("playing", "buffering"):
             await self._play_index(r, r.qpos + 1)
 
-    async def _follow_external(self, r: Renderer, snap: dict) -> None:
+    async def _follow_external(self, r: Renderer, snap: dict[str, Any]) -> None:
         """Renderer switched to content WE didn't cast (its own app, a station
         change) → our optimistic metadata is stale; drop the fields the renderer
         doesn't itself report, so a radio stream doesn't keep a previous library
@@ -442,13 +455,13 @@ class DlnaAdapter:
             r.pos_base = (pos, mono)
             await self._publish(r, "media_position", pos)
 
-    async def _publish(self, r: Renderer, capability: str, value: object) -> None:
+    async def _publish(self, r: Renderer, capability: str, value: Value) -> None:
         assert self._bus is not None
         await self._bus.publish_state(
             StateUpdate(
                 entity_id=r.entity_id,
                 capability=capability,
-                value=value,  # type: ignore[arg-type]
+                value=value,
                 adapter=NAMESPACE,
                 ts_ns=time.time_ns(),
                 unit=_UNITS.get(capability),
@@ -468,7 +481,7 @@ class DlnaAdapter:
             raise CommandRejected(f"device refused: {exc}") from exc
         spawn(self._poll_soon(r), log=log, name="post-command poll")
 
-    async def _dispatch(self, r: Renderer, cap: str, cmd: str, args: dict) -> None:
+    async def _dispatch(self, r: Renderer, cap: str, cmd: str, args: dict[str, Any]) -> None:
         dmr = r.dmr
         if cap == "media_transport":
             await self._transport(r, cmd, args)
@@ -486,7 +499,7 @@ class DlnaAdapter:
             if cmd in muted:
                 await dmr.async_mute_volume(muted[cmd])
 
-    async def _transport(self, r: Renderer, cmd: str, args: dict) -> None:
+    async def _transport(self, r: Renderer, cmd: str, args: dict[str, Any]) -> None:
         dmr = r.dmr
         if cmd == "play":
             await dmr.async_play()
@@ -520,7 +533,7 @@ class DlnaAdapter:
         elif cmd == "play_index" and r.queue:  # jump to a track in the current queue
             await self._play_index(r, max(0, min(int(args.get("index") or 0), len(r.queue) - 1)))
 
-    async def _play_media(self, r: Renderer, args: dict) -> None:
+    async def _play_media(self, r: Renderer, args: dict[str, Any]) -> None:
         """Play a single item (radio URL or one library track). Clears any queue."""
         url = args.get("uri") or args.get("url")
         if not url:
@@ -551,7 +564,9 @@ class DlnaAdapter:
         if radio:
             self._start_icy(r, radio)
 
-    async def _radio_cast_args(self, args: dict, upstream: str) -> tuple[dict, str | None]:
+    async def _radio_cast_args(
+        self, args: dict[str, Any], upstream: str
+    ) -> tuple[dict[str, Any], str | None]:
         """Radio cast args + the station's logo (radio carries no per-track art → the
         logo IS the cover), reporting the upstream's true quality. Returns
         (cast_args, logo).
@@ -576,7 +591,7 @@ class DlnaAdapter:
                     break
         return out, logo
 
-    def _start_icy(self, r: Renderer, radio: dict) -> None:
+    def _start_icy(self, r: Renderer, radio: dict[str, Any]) -> None:
         if r.icy_task is not None:  # cancel a prior loop WITHOUT clearing r.radio
             r.icy_task.cancel()
         # spawn (not bare create_task): a crash in the ICY loop is logged, not swallowed
@@ -590,7 +605,7 @@ class DlnaAdapter:
         if task is not None:
             task.cancel()
 
-    async def _icy_loop(self, r: Renderer, radio: dict) -> None:
+    async def _icy_loop(self, r: Renderer, radio: dict[str, Any]) -> None:
         """Poll the radio stream's ICY StreamTitle → publish artist/title; keep the
         station name as the 'album' line. The poll-loop's cap forwarding skips
         these caps for radio so we own them (see _poll_renderer)."""
@@ -626,7 +641,7 @@ class DlnaAdapter:
                     warned = True
                 await asyncio.sleep(30)
 
-    async def _play_queue(self, r: Renderer, args: dict) -> None:
+    async def _play_queue(self, r: Renderer, args: dict[str, Any]) -> None:
         """Play a list of tracks gaplessly (album). `queue` is a JSON array of
         {uri,title,artist,album,art,mime}; `start` is the first index."""
         import json
@@ -689,14 +704,18 @@ class DlnaAdapter:
         except Exception:
             log.debug("set_next failed for %s", r.entity_id, exc_info=True)
 
-    async def _set_uri(self, r: Renderer, t: dict, *, play: bool, clear_next: bool) -> None:
+    async def _set_uri(
+        self, r: Renderer, t: dict[str, Any], *, play: bool, clear_next: bool
+    ) -> None:
         r.switching = True
         try:
             await self._set_uri_inner(r, t, play=play, clear_next=clear_next)
         finally:
             r.switching = False
 
-    async def _set_uri_inner(self, r: Renderer, t: dict, *, play: bool, clear_next: bool) -> None:
+    async def _set_uri_inner(
+        self, r: Renderer, t: dict[str, Any], *, play: bool, clear_next: bool
+    ) -> None:
         url = str(t.get("uri") or t.get("url"))
         title = str(t.get("title") or "")
         meta = _meta_for(t)
@@ -730,7 +749,7 @@ class DlnaAdapter:
         # don't (so a radio stream drops a previous track's leftovers).
         await self._cast_track(r, t)
 
-    async def _cast_track(self, r: Renderer, t: dict) -> None:
+    async def _cast_track(self, r: Renderer, t: dict[str, Any]) -> None:
         """Publish a track's optimistic metadata; when it carries no quality but
         is an http stream, probe its headers for the real quality (a radio URL's ICY
         → 'MP3 192kbps'). Used on both a manual set and a gapless advance."""
@@ -744,13 +763,13 @@ class DlnaAdapter:
                 name="probe quality",
             )
 
-    async def _set(self, r: Renderer, capability: str, value: object) -> None:
+    async def _set(self, r: Renderer, capability: str, value: Value) -> None:
         """Publish a capability, de-duplicated against the last value we sent."""
         if r.last.get(capability) != value:
             r.last[capability] = value
             await self._publish(r, capability, value)
 
-    async def _apply_meta(self, r: Renderer, t: dict) -> None:
+    async def _apply_meta(self, r: Renderer, t: dict[str, Any]) -> None:
         """Publish (or clear) the optimistic now-playing metadata for a track."""
         r.cast_title = str(t.get("title") or "") or r.cast_title
         for cap, key in (
@@ -781,7 +800,7 @@ class DlnaAdapter:
                     await close()
 
 
-def _meta_for(t: dict) -> str:
+def _meta_for(t: dict[str, Any]) -> str:
     """DIDL-Lite for a queue/track dict, or '' when it carries no metadata."""
     artist = str(t.get("artist") or "")
     album = str(t.get("album") or "")
@@ -802,9 +821,9 @@ def _meta_for(t: dict) -> str:
     )
 
 
-def _as_int(v: object) -> int | None:
+def _as_int(v: str | float | None) -> int | None:
     try:
-        return int(v) if v not in (None, "") else None  # type: ignore[arg-type]
+        return int(v) if v not in (None, "") else None
     except TypeError, ValueError:
         return None
 
@@ -841,10 +860,12 @@ async def _stream_quality(url: str) -> str:
         return ""
 
 
-def _vol01(value: object) -> float:
+def _vol01(value: Value | None) -> float:
     """A 0..100 volume arg → a clamped 0..1 float for UPnP RenderingControl."""
+    if value is None:
+        return 0.0
     try:
-        v = float(value)  # type: ignore[arg-type]
+        v = float(value)
     except TypeError, ValueError:
         return 0.0
     return max(0.0, min(1.0, v / 100.0))

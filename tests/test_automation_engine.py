@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import TYPE_CHECKING, cast
 
 from dida_automation.__main__ import (
     _CHECK_FAILURES,
@@ -28,6 +29,9 @@ from dida_automation.__main__ import (
     _condition_entities,
 )
 from dida_core.automations import Condition
+
+if TYPE_CHECKING:
+    from dida_automation.__main__ import AutomationEngine
 
 # --- which entities a condition tree reads ------------------------------------
 
@@ -203,8 +207,9 @@ def test_an_ordinary_reference_is_not_flagged():
 def test_a_failed_check_says_its_reason_and_the_same_in_english():
     """The editor words `reason` in the reader's language; the assistant's author
     model reads `error`, so it stays the whole English text."""
-    bad = asyncio.run(_check_script(None, b"not json"))
+    engine = cast("AutomationEngine", object())  # a check reads nothing of the engine
+    bad = asyncio.run(_check_script(engine, b"not json"))
     assert bad == {"ok": False, "reason": "request", "details": [], "error": "Invalid request"}
-    broken = asyncio.run(_check_script(None, json.dumps({"script": "def f(:"}).encode()))
+    broken = asyncio.run(_check_script(engine, json.dumps({"script": "def f(:"}).encode()))
     assert broken["reason"] == "syntax" and len(broken["details"]) == 1
     assert broken["error"] == "\n".join([_CHECK_FAILURES["syntax"], *broken["details"]])

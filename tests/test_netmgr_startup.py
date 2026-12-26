@@ -4,6 +4,7 @@ import asyncio
 import logging
 import socket
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, Mock
 
 from dida_netmgr import __main__ as startup
@@ -83,7 +84,7 @@ async def test_later_bus_recovery_attaches_the_journal_without_restarting_the_ma
     attach = Mock()
     monkeypatch.setattr(startup, "attach_log_bus", attach)
     stop = asyncio.Event()
-    task = asyncio.create_task(startup.journal_connection(manager, stop))
+    task = asyncio.create_task(startup.journal_connection(cast("NetManager", manager), stop))
     try:
         await asyncio.sleep(0)
         assert manager.bus is None
@@ -110,7 +111,7 @@ async def test_a_failed_journal_setup_retries_and_closes_each_attempt(monkeypatc
     monkeypatch.setattr(startup, "Bus", lambda *args, **kwargs: next(buses))
     monkeypatch.setattr(startup, "attach_log_bus", Mock())
     stop = asyncio.Event()
-    task = asyncio.create_task(startup.journal_connection(manager, stop))
+    task = asyncio.create_task(startup.journal_connection(cast("NetManager", manager), stop))
     try:
         await asyncio.wait_for(manager.attached.wait(), timeout=3)
         assert first.closed
@@ -145,7 +146,7 @@ async def test_a_permanently_closed_bus_releases_its_log_handler_before_retry(mo
     monkeypatch.setattr(startup, "Bus", lambda *args, **kwargs: next(buses))
     monkeypatch.setattr(startup, "attach_log_bus", attach)
     stop = asyncio.Event()
-    task = asyncio.create_task(startup.journal_connection(manager, stop))
+    task = asyncio.create_task(startup.journal_connection(cast("NetManager", manager), stop))
     try:
         await asyncio.wait_for(attached.wait(), timeout=3)
         assert manager.bus is second

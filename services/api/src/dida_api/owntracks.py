@@ -34,6 +34,7 @@ import os
 import re
 import secrets
 import time
+from typing import Any
 
 import asyncpg
 import segno
@@ -52,7 +53,7 @@ log = logging.getLogger("dida.api.owntracks")
 router = APIRouter(tags=["owntracks"])
 
 _CACHE_TTL_S = 600.0
-_CACHE_MAX = 256  # a handful of family phones; anything beyond this is abuse
+_CACHE_MAX: int = 256  # a handful of family phones; anything beyond this is abuse
 _auth_cache: dict[str, tuple[str, float]] = {}  # sha256(basic token) -> (username, expires)
 
 # username -> the zone-set signature we last pushed to that phone as waypoints.
@@ -117,10 +118,12 @@ async def basic_user(request: Request) -> str:
         for k in [k for k, v in _auth_cache.items() if v[1] <= now] or [next(iter(_auth_cache))]:
             _auth_cache.pop(k, None)
     _auth_cache[key] = (row["username"], now + _CACHE_TTL_S)
-    return row["username"]
+    return str(row["username"])
 
 
-async def _decrypt_frame(request: Request, username: str, body: dict) -> dict | None:
+async def _decrypt_frame(
+    request: Request, username: str, body: dict[str, Any]
+) -> dict[str, Any] | None:
     """Open an OwnTracks `_type: encrypted` frame (Preferences → Security on the
     phone): libsodium secretbox, key = the shared passphrase zero-padded to 32
     bytes, data = base64(nonce ‖ ciphertext). The passphrase lives in
@@ -158,7 +161,7 @@ async def _decrypt_frame(request: Request, username: str, body: dict) -> dict | 
 
 
 @router.post("/owntracks")
-async def owntracks_report(request: Request) -> list:
+async def owntracks_report(request: Request) -> list[Any]:
     """Accept an OwnTracks publish. Location frames are resolved + published to
     the bus; everything else the app sends (waypoints, status, transitions) is
     acknowledged and ignored. The response is the protocol's expected JSON
@@ -267,8 +270,8 @@ def build_config(
     username: str,
     token: str,
     secret: str | None,
-    waypoints: list[dict] | None = None,
-) -> dict:
+    waypoints: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """An OwnTracks `_type: configuration` message pre-filled for DIDA. `mode: 3`
     is HTTP mode; `monitoring: 1` (significant-change) is the reliable, battery-
     friendly default for presence. `waypoints` are DIDA's zones pushed as phone-
@@ -313,7 +316,7 @@ def build_config(
     return cfg
 
 
-def config_inline_url(config: dict) -> str:
+def config_inline_url(config: dict[str, Any]) -> str:
     """`owntracks:///config?inline=…` — what the setup QR encodes and the "copy
     link" action yields. The payload is url-safe base64 of the compact JSON;
     OwnTracks imports it via Configuration Management → scan / open.
@@ -359,10 +362,10 @@ async def ensure_location_token(pool: asyncpg.Pool, user_id: int) -> tuple[str, 
     if not token:
         token = secrets.token_urlsafe(24)
         await pool.execute("UPDATE users SET owntracks_token = $2 WHERE id = $1", user_id, token)
-    return row["username"], token
+    return str(row["username"]), str(token)
 
 
-async def zone_waypoints(pool: asyncpg.Pool) -> list[dict]:
+async def zone_waypoints(pool: asyncpg.Pool) -> list[dict[str, Any]]:
     """DIDA's zones as OwnTracks waypoints (phone-side geofences). `tst` is the
     waypoint's stable id — the zone's creation time, so re-provisioning the same
     zone updates rather than duplicates it. Ordered home-first: iOS/Android only
@@ -402,10 +405,10 @@ async def _zones_signature(pool: asyncpg.Pool) -> str:
         "  || radius_m::text || ':' || is_home::text, '|' ORDER BY name), '')) AS sig "
         "FROM zones"
     )
-    return row["sig"] or ""
+    return str(row["sig"] or "")
 
 
-async def _waypoint_sync(pool: asyncpg.Pool, username: str) -> list[dict]:
+async def _waypoint_sync(pool: asyncpg.Pool, username: str) -> list[dict[str, Any]]:
     """Push DIDA's current zones to the phone as OwnTracks waypoints via the HTTP
     reply. The app MERGES them (by `tst` = the zone's created_at) with no user
     action, so a zone edit reaches every phone on its next ping — the QR scan is a
@@ -433,7 +436,7 @@ async def _waypoint_sync(pool: asyncpg.Pool, username: str) -> list[dict]:
     ]
 
 
-async def provision_payload(pool: asyncpg.Pool, username: str, token: str) -> dict:
+async def provision_payload(pool: asyncpg.Pool, username: str, token: str) -> dict[str, Any]:
     """Everything Settings → Users needs to render the setup panel for one user:
     the OwnTracks config, the inline import URL, a QR of it, and a fail-loud
     `reachable` flag when the public address is still loopback."""

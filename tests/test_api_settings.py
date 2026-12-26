@@ -14,10 +14,12 @@ directly — the routes read app.state.pool/.secret_key/.bus.
 """
 
 import time
+from typing import Any
 
 import dida_api.app as appmod
 import dida_api.settings as settingsmod
 from dida_core import apply_migrations, jsonb_init, pg_pool
+from dida_core.need import need
 from home_core.auth import hash_password
 from httpx import ASGITransport, AsyncClient
 
@@ -125,7 +127,7 @@ class _StubUpstream:
     """Stands in for httpx.AsyncClient inside dida_api.settings — records the
     last call and serves per-suffix canned responses."""
 
-    last = None
+    last: tuple[str, str, dict[str, Any]] | None = None
     opus_status = 200
 
     def __init__(self, **kw):
@@ -183,7 +185,7 @@ async def test_settings_test_uniform_surface(monkeypatch):
             json={"provider": "opus", "url": "http://opus.test/", "api_key": "optoken"},
         )
         assert r.json() == {"ok": True, "detail": "OPUS answers"}
-        _, url, kw = _StubUpstream.last
+        _, url, kw = need(_StubUpstream.last, "the last call")
         assert (
             url == "http://opus.test/api/radio/stations"
             and kw["headers"]["X-OPUS-Token"] == "optoken"
@@ -202,7 +204,7 @@ async def test_settings_test_uniform_surface(monkeypatch):
         assert r.status_code == 204
         r = await c.post("/settings/test", json={"provider": "opus"})
         assert r.json() == {"ok": True, "detail": "OPUS answers"}
-        _, url, kw = _StubUpstream.last
+        _, url, kw = need(_StubUpstream.last, "the last call")
         assert url == "http://opus.test/api/radio/stations"
         assert kw["headers"]["X-OPUS-Token"] == "storedtoken", "stored token decrypted and used"
 
@@ -246,7 +248,7 @@ def test_the_zigbee_token_is_read_from_the_console_own_config(tmp_path, monkeypa
         "mqtt:\n  server: mqtt://mosquitto:1883\n"
         "frontend:\n  auth_token: s3cr3t-token\n  port: 8080\n"
     )
-    assert _Z2M_TOKEN.search(cfg).group(1) == "s3cr3t-token"
+    assert need(_Z2M_TOKEN.search(cfg), "the match").group(1) == "s3cr3t-token"
     # a console with no token configured is OPEN, not broken — and must not be
     # reported as a token of empty string
     assert _Z2M_TOKEN.search("frontend:\n  port: 8080\n") is None

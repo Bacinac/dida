@@ -6,11 +6,17 @@ manual_overrides; a fake bus records commands and journal events.
 
 import asyncio
 import time
+from typing import TYPE_CHECKING, Any, cast
 
 from dida_automation import manual
 from dida_automation.__main__ import AutomationEngine, Rule
 from dida_automation.manual import ManualOverrides
 from dida_core import Action, AutomationDef, Command, StateUpdate, Trigger
+from doubles import fake
+
+if TYPE_CHECKING:
+    from asyncpg import Pool as RealPool
+    from dida_core.bus import Bus
 
 LIGHT = "mqtt:living_lamp"
 DARK = "mqtt:hall_lamp"
@@ -35,7 +41,7 @@ class FakeBus:
 class Pool:
     def __init__(self):
         self.held: dict[str, object] = {}
-        self.runs: list[tuple] = []
+        self.runs: list[tuple[Any, ...]] = []
 
     async def fetch(self, sql, *a):
         if "manual_overrides" in sql:
@@ -83,7 +89,7 @@ class Pool:
 
 async def overrides():
     pool = Pool()
-    mo = ManualOverrides(FakeBus(), pool)
+    mo = ManualOverrides(FakeBus(), cast("RealPool", pool))
     await mo.refresh()
     await mo.load_held()
     return mo, pool
@@ -206,7 +212,7 @@ async def test_one_false_sensor_and_one_unknown_sensor_do_not_prove_an_empty_roo
 async def test_a_hold_survives_a_restart():
     mo, pool = await overrides()
     await mo.on_state(LIGHT, "on_off", False, True, True)
-    again = ManualOverrides(FakeBus(), pool)
+    again = ManualOverrides(FakeBus(), cast("RealPool", pool))
     await again.refresh()
     await again.load_held()
     assert LIGHT in again.held
@@ -221,7 +227,7 @@ def _lights_off_when_empty():
 
 async def _engine():
     pool = Pool()
-    eng = AutomationEngine(FakeBus(), pool)
+    eng = AutomationEngine(cast("Bus", FakeBus()), cast("RealPool", pool))
     await eng._manual.refresh()
     eng._rules = [Rule(5, "living-off", _lights_off_when_empty())]
     eng._last = {(FP2, "occupancy"): True, (LIGHT, "on_off"): False}
@@ -240,7 +246,7 @@ async def test_a_rule_does_not_turn_off_a_light_held_by_hand():
     await eng.on_event(upd(LIGHT, "on_off", True))
     await eng.on_event(upd(FP2, "occupancy", False))
     await asyncio.sleep(0.02)
-    assert eng._bus.commands == []
+    assert fake(eng._bus, FakeBus).commands == []
     assert [r[2] for r in pool.runs] == ["held"]
 
 
@@ -252,14 +258,14 @@ async def test_the_same_rule_turns_it_off_once_a_rule_switched_it_on():
     await eng.on_event(upd(LIGHT, "on_off", True))
     await eng.on_event(upd(FP2, "occupancy", False))
     await asyncio.sleep(0.02)
-    assert [c.command for c in eng._bus.commands] == ["turn_off"]
+    assert [c.command for c in fake(eng._bus, FakeBus).commands] == ["turn_off"]
 
 
 async def test_running_the_rule_by_hand_is_not_held():
     eng, _ = await _engine()
     await eng.on_event(upd(LIGHT, "on_off", True))
     await eng.run_now(eng._rules[0])
-    assert [c.command for c in eng._bus.commands] == ["turn_off"]
+    assert [c.command for c in fake(eng._bus, FakeBus).commands] == ["turn_off"]
 
 
 WALL = "esphome:hall:wall_button"
@@ -280,7 +286,7 @@ async def test_a_light_a_button_switched_on_is_held_like_one_switched_by_hand():
     await eng.on_event(upd(LIGHT, "on_off", True))
     await eng.on_event(upd(FP2, "occupancy", False))
     await asyncio.sleep(0.02)
-    assert [c.command for c in eng._bus.commands] == ["toggle"]
+    assert [c.command for c in fake(eng._bus, FakeBus).commands] == ["toggle"]
     assert LIGHT in pool.held
 
 
@@ -290,4 +296,4 @@ async def test_the_button_turns_off_a_light_held_by_hand():
     await eng.on_event(upd(LIGHT, "on_off", True))
     await eng.on_event(upd(WALL, "button", "press"))
     await asyncio.sleep(0.02)
-    assert [c.command for c in eng._bus.commands] == ["toggle"]
+    assert [c.command for c in fake(eng._bus, FakeBus).commands] == ["toggle"]

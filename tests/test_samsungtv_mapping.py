@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_adapter_samsungtv import adapter
@@ -30,6 +31,11 @@ from dida_adapter_samsungtv.mapping import (
 )
 from dida_core import Command, CommandRejected, ReachabilityEvent
 from dida_core.health import StatusReporter
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.adapter_config import AdapterConfig
+    from dida_core.bus import Bus
 
 HOUSE_ROUTES = """Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT
 eth0	00000000	0114A8C0	0003	0	0	0	00000000	0	0	0
@@ -122,7 +128,7 @@ class _Cfg:
 class _Bus:
     def __init__(self) -> None:
         self.power: list[bool] = []
-        self.entities: list = []
+        self.entities: list[Any] = []
         self.reach: list[ReachabilityEvent] = []
 
     async def publish_state(self, update) -> None:
@@ -139,14 +145,14 @@ class _Bus:
 WAKE = dict(TV_2018)
 
 
-def _rig(answers: list[dict | None], token: str | None = "tok") -> SamsungTVAdapter:
+def _rig(answers: list[dict[str, Any] | None], token: str | None = "tok") -> SamsungTVAdapter:
     a = SamsungTVAdapter()
     a.status = StatusReporter("samsungtv")
-    a._bus = _Bus()
-    a._cfg = _Cfg()
+    a._bus = cast("Bus", _Bus())
+    a._cfg = cast("AdapterConfig", _Cfg())
     a._token = token
     script = iter(answers)
-    last: list[dict | None] = [None]
+    last: list[dict[str, Any] | None] = [None]
 
     async def describe():
         last[0] = next(script)
@@ -172,40 +178,40 @@ async def _polls(a: SamsungTVAdapter, n: int) -> None:
 async def test_a_lone_missed_request_does_not_switch_the_tv_off():
     a = _rig([TV_2018, None, TV_2018, None, None, TV_2018])
     await _polls(a, 6)
-    assert a._bus.power == [True]
+    assert fake(a._bus, _Bus).power == [True]
 
 
 async def test_a_run_of_silence_is_off():
     a = _rig([TV_2018] + [None] * _MISSES_BEFORE_OFF)
     await _polls(a, 1 + _MISSES_BEFORE_OFF)
-    assert a._bus.power == [True, False]
+    assert fake(a._bus, _Bus).power == [True, False]
 
 
 async def test_silence_at_boot_publishes_nothing_until_it_is_conclusive():
     a = _rig([None] * _MISSES_BEFORE_OFF)
     await _polls(a, _MISSES_BEFORE_OFF - 1)
-    assert a._bus.power == []
+    assert fake(a._bus, _Bus).power == []
     await a._poll()
-    assert a._bus.power == [False]
+    assert fake(a._bus, _Bus).power == [False]
 
 
 async def test_a_standby_wake_does_not_switch_the_tv_on():
     a = _rig([None] * _MISSES_BEFORE_OFF + [WAKE] * 6 + [None])
     await _polls(a, _MISSES_BEFORE_OFF + 7)
-    assert a._bus.power == [False]
+    assert fake(a._bus, _Bus).power == [False]
     assert a._device.get("mac"), "a wake still teaches the MAC the next turn_on needs"
 
 
 async def test_the_renderer_blinking_shut_does_not_switch_a_tv_off():
     a = _rig([TV_2018, WAKE, TV_2018, WAKE, WAKE, TV_2018])
     await _polls(a, 6)
-    assert a._bus.power == [True]
+    assert fake(a._bus, _Bus).power == [True]
 
 
 async def test_a_tv_whose_screen_stays_dark_switches_off():
     a = _rig([TV_2018] + [WAKE] * _MISSES_BEFORE_OFF)
     await _polls(a, 1 + _MISSES_BEFORE_OFF)
-    assert a._bus.power == [True, False]
+    assert fake(a._bus, _Bus).power == [True, False]
 
 
 async def test_a_renderer_shut_for_longer_than_any_wake_is_reported(monkeypatch):
@@ -225,7 +231,9 @@ async def test_a_renderer_shut_for_longer_than_any_wake_is_reported(monkeypatch)
 async def test_the_tv_is_announced_with_its_device_id_as_native_key():
     a = _rig([TV_2018])
     await a._poll()
-    assert [(e.entity_id, e.native_key, e.capabilities) for e in a._bus.entities][-1] == (
+    assert [(e.entity_id, e.native_key, e.capabilities) for e in fake(a._bus, _Bus).entities][
+        -1
+    ] == (
         "samsungtv:living_room_tv",
         "71c6a766-0747-4bb3-83a8-50963b964cfa",
         ["on_off", "source"],
@@ -235,16 +243,16 @@ async def test_the_tv_is_announced_with_its_device_id_as_native_key():
 async def test_switching_off_never_reads_as_unreachable():
     a = _rig([TV_2018] + [None] * 5 + [TV_2018])
     await _polls(a, 7)
-    assert [e.reachable for e in a._bus.reach] == [True]
+    assert [e.reachable for e in fake(a._bus, _Bus).reach] == [True]
 
 
 async def test_a_rename_republishes_power_under_the_new_entity():
     a = _rig([TV_2018, TV_2018])
     await a._poll()
-    a._cfg.values["name"] = "Dnevni TV"
+    fake(a._cfg, _Cfg).values["name"] = "Dnevni TV"
     await a._poll()
-    assert a._bus.power == [True, True]
-    assert [e.device_key for e in a._bus.reach] == [
+    assert fake(a._bus, _Bus).power == [True, True]
+    assert [e.device_key for e in fake(a._bus, _Bus).reach] == [
         "samsungtv:living_room_tv",
         "samsungtv:dnevni_tv",
     ]
@@ -274,8 +282,8 @@ async def _commanded(on: bool, cmd: str, capability: str = "on_off", **args) -> 
     a._entity, a._on = "samsungtv:living_room_tv", on
     sent: list[str] = []
 
-    async def key(name):
-        sent.append(name)
+    async def key(key: str) -> None:
+        sent.append(key)
 
     a._key = key
     a._send_wake = lambda: sent.append("wake")
@@ -334,7 +342,7 @@ async def test_a_wake_without_a_learned_mac_fails_loud():
 
 
 class _Remote:
-    def __init__(self, log: list) -> None:
+    def __init__(self, log: list[Any]) -> None:
         self.log, self.token = log, "tok"
 
     async def start_listening(self, callback=None):
@@ -355,7 +363,7 @@ async def test_the_power_key_waits_for_the_channel_before_pressing(monkeypatch):
     a listening connection it acts on it."""
     from dida_adapter_samsungtv import adapter as mod
 
-    log: list = []
+    log: list[Any] = []
     a = _rig([])
     a._remote = lambda: _Remote(log)
     real_sleep = asyncio.sleep

@@ -27,6 +27,7 @@ import time
 
 import pytest
 from dida_api import camera as mod
+from dida_core.need import need
 from fastapi import HTTPException
 
 
@@ -119,7 +120,7 @@ def test_the_name_is_minted_from_a_cryptographic_source():
     mint = src[src.index("async def mint_snapshot") : src.index("SNAP_CTL")]
     assert "secrets.token_urlsafe" in mint
     assert re.search(r"token_urlsafe\((\d+)\)", mint)
-    assert int(re.search(r"token_urlsafe\((\d+)\)", mint).group(1)) >= 16
+    assert int(need(re.search(r"token_urlsafe\((\d+)\)", mint), "the match").group(1)) >= 16
 
 
 # --- serving ---------------------------------------------------------------------
@@ -232,7 +233,7 @@ def test_the_sweeper_survives_a_missing_directory(monkeypatch, tmp_path):
 
 async def test_a_frame_is_minted_and_named_by_its_path(snapdir, upstream):
     pool = _Pool({"baba:gate": json.dumps(DESC)})
-    url = await mod.mint_snapshot(_App(pool), "baba:gate")
+    url = need(await mod.mint_snapshot(_App(pool), "baba:gate"), "the snapshot")
     assert url.startswith("/api/snap/")
     assert mod._SNAP_NAME_RE.match(url.rsplit("/", 1)[1])
     assert (snapdir / url.rsplit("/", 1)[1]).read_bytes() == b"\xff\xd8jpegbytes"

@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import time
+from typing import TYPE_CHECKING, Any, cast
 
 import aiohttp
 from dida_core import (
@@ -19,10 +20,17 @@ from dida_core import (
     set_reachable,
     validate_command,
 )
-from dida_core.broker import BrokerError
+from dida_core.broker import Broker, BrokerError
+from dida_core.health import StatusReporter
+from dida_core.jsonshape import is_array, is_object
+from dida_core.need import need
 from home_core.tasks import spawn
 
 from dida_adapter_smartthings.mapping import map_component, translate_command
+
+if TYPE_CHECKING:
+    from pysmartthings import Capability
+    from pysmartthings import Command as STCommand
 
 log = logging.getLogger("dida.adapter.smartthings")
 
@@ -79,6 +87,10 @@ class SmartThingsAdapter:
     A dead refresh token fails LOUD (`status.error`, "reconnect") — never a silent
     degrade. Implements `dida_core.Adapter`."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker | None
+
     name = NAMESPACE
 
     # Consecutive get_locations() failures before we escalate from debug to a
@@ -93,17 +105,17 @@ class SmartThingsAdapter:
         self._st = None  # pysmartthings.SmartThings client
         self._client_id = ""
         self._client_secret = ""
-        self._tokens: dict = {}  # {access_token, refresh_token, expires_at}
+        self._tokens: dict[str, Any] = {}  # {access_token, refresh_token, expires_at}
         self._oauth_raw: str | None = None
         self._token_lock = asyncio.Lock()  # serialise refresh (rolling token!)
         self._labels: dict[str, str] = {}  # device_id -> label
-        self._state: dict[str, dict] = {}  # entity_id -> {cap: value} (change detection)
-        self._routes: dict[str, dict] = {}  # entity_id -> {device_id, component, routes}
-        self._announced: dict[str, tuple] = {}  # entity_id -> catalog signature
+        self._state: dict[str, dict[str, Any]] = {}  # entity_id -> {cap: value} (change detection)
+        self._routes: dict[str, dict[str, Any]] = {}  # entity_id -> {device_id, component, routes}
+        self._announced: dict[str, tuple[Any, ...]] = {}  # entity_id -> catalog signature
         # entity_id -> {cap: (expected_value, expiry_ns)}: after an optimistic echo,
         # HOLD that value against a still-stale cloud poll until the cloud confirms
         # it (or the grace window lapses), so the switch doesn't flip back and forth.
-        self._pending: dict[str, dict] = {}
+        self._pending: dict[str, dict[str, Any]] = {}
         self._reach: dict[
             str, bool
         ] = {}  # device_key -> last published reachability (edge-trigger)
@@ -136,7 +148,7 @@ class SmartThingsAdapter:
 
     async def _adopt_oauth(self) -> None:
         try:
-            raw = await self.broker.call("stored", key="_oauth")
+            raw = await need(self.broker, "the broker").call("stored", key="_oauth")
             blob = json.loads(raw) if raw else None
         except (BrokerError, json.JSONDecodeError) as exc:
             await self._reset_oauth()
@@ -160,7 +172,7 @@ class SmartThingsAdapter:
 
     async def _save_oauth(self) -> None:
         value = json.dumps(self._tokens)
-        if self._oauth_raw is None or not await self.broker.call(
+        if self._oauth_raw is None or not await need(self.broker, "the broker").call(
             "store_if_current", key="_oauth", current=self._oauth_raw, value=value
         ):
             await self._reset_oauth()
@@ -202,7 +214,7 @@ class SmartThingsAdapter:
         }
         await self._save_oauth()
         log.info("smartthings: access token refreshed (expires in %ss)", tok.get("expires_in"))
-        return self._tokens["access_token"]
+        return str(self._tokens["access_token"])
 
     async def _ensure_token(self) -> str:
         async with self._token_lock:
@@ -211,7 +223,7 @@ class SmartThingsAdapter:
             if client is not None and self._st is None:
                 raise ReauthNeeded("OAuth grant changed")
             if self._tokens.get("access_token") and time.time() < self._tokens.get("expires_at", 0):
-                return self._tokens["access_token"]
+                return str(self._tokens["access_token"])
             return await self._oauth_refresh()
 
     # ── lifecycle ────────────────────────────────────────────────────────────
@@ -275,7 +287,7 @@ class SmartThingsAdapter:
         UI can offer a home-location picker. A ST account can span several homes; the
         picker lets the user scope DIDA to one (see the `location` config filter)."""
         try:
-            locs = await self._st.get_locations()
+            locs = await need(self._st, "the SmartThings client").get_locations()
         except Exception as exc:
             self._loc_fails += 1
             # Retried silently every tick otherwise, so a persistent failure (e.g. a
@@ -300,19 +312,20 @@ class SmartThingsAdapter:
             return
         self._loc_fails = 0
         payload = json.dumps([{"id": loc.location_id, "name": loc.name} for loc in locs])
-        await self.broker.call("set_setting", key="smartthings_locations", value=payload)
+        await need(self.broker, "the broker").call(
+            "set_setting", key="smartthings_locations", value=payload
+        )
         self._locations_synced = True
 
     async def _poll_once(self) -> int:
         # get_raw_devices() returns a LIST OF PAGES (each {"items":[…], "_links":…}),
         # not a flat device list — flatten the items out of every page.
-        raw = await self._st.get_raw_devices()
-        pages = raw if isinstance(raw, list) else [raw]
-        devices: list = []
+        pages: list[object] = list(await need(self._st, "the SmartThings client").get_raw_devices())
+        devices: list[Any] = []
         for page in pages:
-            if isinstance(page, dict):
+            if is_object(page):
                 devices.extend(page.get("items") or [])
-            elif isinstance(page, list):
+            elif is_array(page):
                 devices.extend(page)
         # Home-location gate: a ST account can span multiple homes; ingest only the
         # chosen location's devices so a TV at another house never enters DIDA.
@@ -357,7 +370,7 @@ class SmartThingsAdapter:
         # SmartThings (a TV unlinked from the cloud reads "switch: on" for weeks), so
         # the health endpoint is the only source that says whether those values are live.
         try:
-            health = await self._st.get_device_health(device_id)
+            health = await need(self._st, "the SmartThings client").get_device_health(device_id)
         except Exception as exc:
             if _is_auth_error(exc):
                 raise ReauthNeeded(str(exc)) from exc
@@ -379,8 +392,8 @@ class SmartThingsAdapter:
         """Fetch one device's status and project every component onto DIDA. Returns
         the entity ids it owns."""
         label = self._labels.get(device_id, device_id)
-        status = await self._st.get_raw_device_status(device_id)
-        comps = status.get("components", status) if isinstance(status, dict) else {}
+        status = await need(self._st, "the SmartThings client").get_raw_device_status(device_id)
+        comps = status.get("components", status) if is_object(status) else {}
         owned: set[str] = set()
         for comp_id, comp in comps.items():
             if not isinstance(comp, dict):
@@ -403,7 +416,7 @@ class SmartThingsAdapter:
         device_key = f"{NAMESPACE}:{device_id}"
         sig = (tuple(caps), name)
         if self._announced.get(entity_id) != sig:
-            await self._bus.publish_entity(
+            await need(self._bus, "the bus").publish_entity(
                 EntityInfo(
                     entity_id=entity_id,
                     adapter=NAMESPACE,
@@ -417,7 +430,7 @@ class SmartThingsAdapter:
             self._announced[entity_id] = sig
         prev = self._state.get(entity_id, {})
         pending = self._pending.get(entity_id, {})
-        newst: dict = {}
+        newst: dict[str, Any] = {}
         now = time.time_ns()
         for r in readings:
             val = r.value
@@ -437,7 +450,7 @@ class SmartThingsAdapter:
             # No per-reading category or diagnostic flag: the engine stamps the ENTITY with
             # whatever the last update carried, so one flagged reading hides the whole device.
             if prev.get(r.cap) != val:  # publish only real changes (history-friendly)
-                await self._bus.publish_state(
+                await need(self._bus, "the bus").publish_state(
                     StateUpdate(
                         entity_id=entity_id,
                         capability=r.cap,
@@ -474,7 +487,7 @@ class SmartThingsAdapter:
         return command
 
     @staticmethod
-    def _optimistic(cap: str, cmd: str, args: dict):
+    def _optimistic(cap: str, cmd: str, args: dict[str, Any]):
         """The value a capability will hold after `cmd` succeeds, so we can echo it
         NOW instead of waiting for SmartThings to reflect it on the next poll (its
         cloud can lag 10-30s, which reads as a sluggish UI switch). None = don't
@@ -511,8 +524,14 @@ class SmartThingsAdapter:
         except (ValueError, TypeError, KeyError) as exc:
             raise CommandRejected(f"cannot translate {command.capability}/{cmd}: {exc}") from exc
         try:
+            # The library names its enums here and only writes them into the request,
+            # and a capability its enum lacks has to go out all the same.
             await self._st.execute_device_command(
-                ent["device_id"], stcap, stcmd, component=ent["component"], argument=argument
+                ent["device_id"],
+                cast("Capability", stcap),
+                cast("STCommand", stcmd),
+                component=ent["component"],
+                argument=argument,
             )
         except Exception as exc:
             if _is_auth_error(exc):
@@ -533,7 +552,7 @@ class SmartThingsAdapter:
             )
             if self._state.get(command.entity_id, {}).get(command.capability) != opt:
                 self._state.setdefault(command.entity_id, {})[command.capability] = opt
-                await self._bus.publish_state(
+                await need(self._bus, "the bus").publish_state(
                     StateUpdate(
                         entity_id=command.entity_id,
                         capability=command.capability,

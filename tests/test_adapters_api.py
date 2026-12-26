@@ -18,12 +18,17 @@ no devices" rather than "I looked nowhere".
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_api import adapters as mod
 from dida_api.adapters import _adapter_category, _adapter_secret, _scan_subnets
+from dida_api.errors import Refusal
 from dida_core.adapter_config import DISCOVERABLE
 from fastapi import HTTPException
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 # --- the cross-service secret -------------------------------------------------
 
@@ -77,7 +82,7 @@ def test_everything_else_needs_credentials():
 
 
 class _Pool:
-    def __init__(self, settings: dict) -> None:
+    def __init__(self, settings: dict[str, Any]) -> None:
         self._settings = settings
 
 
@@ -108,7 +113,7 @@ def scan(monkeypatch):
 
         monkeypatch.setattr(mod, "vlan_networks", _vlan_networks)
         monkeypatch.setattr(mod, "get_setting", _get_setting)
-        return await _scan_subnets(_Request(_Pool({})))
+        return await _scan_subnets(cast("Request", _Request(_Pool({}))))
 
     return run
 
@@ -126,9 +131,9 @@ async def test_manual_subnets_are_ADDED_not_substituted(scan):
 
 async def test_a_range_too_wide_for_a_house_is_refused_not_cut(scan):
     """A /16 was cut to its first 1024 addresses and the rest silently not scanned."""
-    with pytest.raises(HTTPException) as e:
+    with pytest.raises(Refusal) as e:
         await scan(vlans=["192.168.20.0/24"], subnets="10.0.0.0/16")
-    assert e.value.status_code == 400 and "65792 addresses" in e.value.params["detail"]
+    assert e.value.status_code == 400 and "65792 addresses" in str(e.value.params["detail"])
 
 
 async def test_DIDAs_own_segment_is_scanned_even_with_no_config(scan):
@@ -183,7 +188,7 @@ def test_a_successful_bridge_action_passes_through():
 def test_a_z2m_refusal_is_a_400_not_a_silent_ok():
     """z2m answers a refused action with status=error; returning it as-is would let
     the UI show 'done' for a device that never paired/renamed."""
-    with pytest.raises(HTTPException) as e:
+    with pytest.raises(Refusal) as e:
         _raise_on_z2m_error({"status": "error", "error": "device not found"})
     assert e.value.status_code == 400 and e.value.params == {"detail": "device not found"}
 
@@ -213,5 +218,5 @@ async def test_a_silent_mqtt_adapter_is_a_503_not_a_hang():
     """If the MQTT adapter isn't answering its control channel, the endpoint must
     fail loud (503), not surface a confusing 500 or block the request."""
     with pytest.raises(HTTPException) as e:
-        await _mqtt_ctl(_ReqWithBus(_BoomNC()), {"action": "permit_join"}, 1)
+        await _mqtt_ctl(cast("Request", _ReqWithBus(_BoomNC())), {"action": "permit_join"}, 1)
     assert e.value.status_code == 503

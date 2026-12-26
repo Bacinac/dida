@@ -20,9 +20,14 @@ rule. A stub would prove the code calls itself.
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING, cast
 
 from dida_core import EntityInfo, apply_migrations, pg_pool
 from dida_engine.__main__ import Engine
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
+    from dida_engine.history import HistoryWriter
 
 
 class StubBus:
@@ -78,7 +83,7 @@ async def _announce(engine, slug, native, *, field=None):
 
 async def test_the_same_device_under_a_new_name_moves_instead_of_forking():
     pool = await _fresh_pool()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine, "old_name", "0xAABB")
         await _announce(engine, "old_name", "0xAABB", field="power")
@@ -107,7 +112,7 @@ async def test_the_same_device_under_a_new_name_moves_instead_of_forking():
 
 async def test_a_literal_prefix_cannot_rename_a_similarly_named_device():
     pool = await _fresh_pool()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine, "old_name", "0xAABB", field="on_off")
         await _announce(engine, "oldXname", "0xCCDD", field="temperature")
@@ -151,7 +156,7 @@ async def test_the_rules_that_named_it_are_rewritten():
     """The half that matters: moving the entity while leaving the rules behind
     would turn a stale duplicate into a reference that points at nothing."""
     pool = await _fresh_pool()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine, "old_name", "0xAABB")
         await pool.execute(
@@ -209,7 +214,7 @@ async def test_settings_and_room_configs_that_named_it_are_rewritten():
     looked at: a rename left the gate button and the room's player pointing at the
     old id."""
     pool = await _fresh_pool()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine, "old_name", "0xAABB")
         await _announce(engine, "old_name", "0xAABB", field="energy")
@@ -259,7 +264,7 @@ async def test_the_live_state_moves_with_the_entity():
     CASCADE (migration 0070). Without it the update is rejected by the foreign key
     at the last step, after the rules have already been rewritten."""
     pool = await _fresh_pool()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine, "old_name", "0xAABB")
         await pool.execute(
@@ -292,7 +297,7 @@ async def test_a_device_with_no_native_key_behaves_exactly_as_before():
     They must keep working, which means a rename there still forks. Stating it is
     the point: the guarantee is per-adapter, not global."""
     pool = await _fresh_pool()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine, "old_name", None)
         await _announce(engine, "new_name", None)
@@ -307,7 +312,7 @@ async def test_a_device_with_no_native_key_behaves_exactly_as_before():
 
 async def test_a_different_device_with_a_different_key_is_not_a_rename():
     pool = await _fresh_pool()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine, "old_name", "0xAABB")
         await _announce(engine, "new_name", "0xCCDD")
@@ -324,7 +329,7 @@ async def test_renaming_INTO_an_existing_id_is_refused_rather_than_merged():
     """Two devices whose names slug to the same thing. Proceeding would merge one
     device's state into another's — silent, and unrecoverable from the outside."""
     pool = await _fresh_pool()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine, "old_name", "0xAABB")
         await _announce(engine, "taken", "0xEEFF")
@@ -353,7 +358,7 @@ async def test_re_announcing_the_same_name_is_not_a_rename():
     """Adapters re-announce on every reconnect. Treating that as a rename would
     rewrite every rule in the house on each restart."""
     pool = await _fresh_pool()
-    engine = Engine(StubBus(), pool, StubHistory())
+    engine = Engine(cast("Bus", StubBus()), pool, cast("HistoryWriter", StubHistory()))
     try:
         await _announce(engine, "old_name", "0xAABB")
         await pool.execute(

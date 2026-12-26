@@ -16,6 +16,7 @@ purely non-numeric (enum/string) capability returns raw change points instead.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 RAW_MAX_HOURS = 24 * 90  # raw retention window (days_raw default)
 HOUR_TIER_MAX_HOURS = 24 * 366 * 2
@@ -36,7 +37,7 @@ def _bucket_seconds(hours: int, floor: int) -> int:
     return max(floor, (hours * 3600) // TARGET_POINTS)
 
 
-async def query_series(ch, entity_id: str, capability: str, hours: int, tz: str) -> dict:
+async def query_series(ch, entity_id: str, capability: str, hours: int, tz: str) -> dict[str, Any]:
     """One capability's series for the given window. `bucket` is inlined (a safe
     int derived from the clamped hours); entity/capability are bound parameters.
     Daily buckets are whole house-local days, as the daily rollup is cut."""
@@ -100,7 +101,7 @@ async def query_series(ch, entity_id: str, capability: str, hours: int, tz: str)
     }
 
 
-async def last_nonempty(ch, entity_id: str, capability: str) -> dict:
+async def last_nonempty(ch, entity_id: str, capability: str) -> dict[str, Any]:
     """The last value this capability CARRIED, and when it stopped carrying it.
 
     A place that stands empty says nothing about itself; its last occupancy still
@@ -170,7 +171,7 @@ SPARK_POINTS = 24  # a day at hourly resolution — more is invisible at this si
 SPARK_MAX_ENTITIES = 200  # bound the fan-out; a house has tens of devices, not thousands
 
 
-async def query_sparklines(ch, pairs: list[tuple[str, str]], hours: int = 24) -> dict:
+async def query_sparklines(ch, pairs: list[tuple[str, str]], hours: int = 24) -> dict[str, Any]:
     """{entity_id: [v, …]} — bucketed averages, oldest first, for each (entity,
     capability) asked for. Only numeric readings: a sparkline of a text state is a
     line at a constant height, which says nothing.
@@ -185,7 +186,8 @@ async def query_sparklines(ch, pairs: list[tuple[str, str]], hours: int = 24) ->
     bucket = max(60, (hours * 3600) // SPARK_POINTS)
     # One IN-list over the pairs. entity/capability are bound; bucket is a derived
     # int, never caller text.
-    conds, params = [], {"h": hours}
+    conds: list[str] = []
+    params: dict[str, int | str] = {"h": hours}
     for i, (e, c) in enumerate(pairs):
         conds.append(f"(entity_id = {{e{i}:String}} AND capability = {{c{i}:String}})")
         params[f"e{i}"], params[f"c{i}"] = e, c

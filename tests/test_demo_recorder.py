@@ -1,5 +1,6 @@
 import ast
 from pathlib import Path
+from typing import Any
 
 
 def _unanswered():
@@ -9,7 +10,7 @@ def _unanswered():
         for node in source.body
         if isinstance(node, ast.FunctionDef) and node.name == "unanswered"
     )
-    namespace: dict = {}
+    namespace: dict[str, Any] = {}
     exec(compile(ast.Module(body=[function], type_ignores=[]), "unanswered", "exec"), namespace)
     return namespace["unanswered"]
 

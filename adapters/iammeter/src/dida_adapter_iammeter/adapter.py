@@ -3,8 +3,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from typing import Any
 
 from dida_core import AdapterConfig, Bus, Command, EntityInfo, FailureGate, StateUpdate
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.jsonshape import is_array, is_object
+from dida_core.need import need
 from home_core.tasks import spawn
 
 log = logging.getLogger("dida.adapter.iammeter")
@@ -50,25 +55,23 @@ PHASE_FACETS = {
 
 
 def _num(v: object) -> float | None:
+    if not isinstance(v, (str, int, float)):
+        return None
     try:
-        return float(v)  # type: ignore[arg-type]
-    except TypeError, ValueError:
+        return float(v)
+    except ValueError:
         return None
 
 
-def _rows(data: object) -> list[list]:
+def _rows(data: object) -> list[list[Any]]:
     """Meter payload → one CATALOG-ordered row per phase, or [] if unrecognised."""
-    if not isinstance(data, dict):
+    if not is_object(data):
         return []
     single = data.get("Data")
     if isinstance(single, list) and len(single) >= 5:
         return [single]
     phases = data.get("Datas")
-    if (
-        isinstance(phases, list)
-        and phases
-        and all(isinstance(r, list) and len(r) >= 5 for r in phases)
-    ):
+    if is_array(phases) and phases and all(isinstance(r, list) and len(r) >= 5 for r in phases):
         return list(phases)
     return []
 
@@ -77,7 +80,7 @@ def _mains() -> list[tuple[str, str, str, bool, str | None]]:
     return [(suffix, cap, name, diag, unit) for suffix, cap, name, diag, unit, _ in CATALOG]
 
 
-def _facets(rows: list[list]) -> list[tuple[str, str, str, bool, str | None, float]]:
+def _facets(rows: list[list[Any]]) -> list[tuple[str, str, str, bool, str | None, float]]:
     """Rows → (suffix, capability, name, diagnostic, unit, value) for every reading."""
     out: list[tuple[str, str, str, bool, str | None, float]] = []
     for suffix, cap, name, diag, unit, idx in CATALOG:
@@ -115,6 +118,10 @@ class IammeterAdapter:
     the meter, so it coexists with whatever else reads it (its own cloud/MQTT
     uploads keep working). Implements `dida_core.Adapter`."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -140,8 +147,8 @@ class IammeterAdapter:
             if suffix in seen:
                 continue
             seen.add(suffix)
-            await self._bus.publish_entity(
-                EntityInfo(  # type: ignore[union-attr]
+            await need(self._bus, "the bus").publish_entity(
+                EntityInfo(
                     entity_id=f"{NAMESPACE}:{DEVICE}:{suffix}",
                     adapter=NAMESPACE,
                     capabilities=[cap],
@@ -155,7 +162,7 @@ class IammeterAdapter:
     async def _get(self, url: str) -> object:
         import aiohttp
 
-        async with self._session.get(  # type: ignore[union-attr]
+        async with need(self._session, "the session").get(
             url, timeout=aiohttp.ClientTimeout(total=10)
         ) as resp:
             # The meter's CGI can mislabel the content-type — parse anyway.
@@ -185,18 +192,22 @@ class IammeterAdapter:
                     self._emit(facets)
                     value = {f[0]: f[5] for f in facets}
                     phases = f"{len(rows)}φ · " if len(rows) > 1 else ""
-                    self._gate.ok(  # type: ignore[union-attr]
+                    need(self._gate, "the failure gate").ok(
                         f"{phases}{value.get('power', 0.0):.0f} W · "
                         f"import {value.get('import_energy', 0.0):.0f} · "
                         f"export {value.get('export_energy', 0.0):.0f} kWh"
                     )
                 else:
-                    self._gate.fail("unexpected response (no 'Data'/'Datas' field)")  # type: ignore[union-attr]
+                    need(self._gate, "the failure gate").fail(
+                        "unexpected response (no 'Data'/'Datas' field)"
+                    )
                 backoff = 1
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self._gate.fail(f"{exc}" if str(exc) else "meter unreachable")  # type: ignore[union-attr]
+                need(self._gate, "the failure gate").fail(
+                    f"{exc}" if str(exc) else "meter unreachable"
+                )
                 backoff = min(backoff * 2, 60)
                 log.warning("iammeter: poll failed: %s (retry in %ds)", exc, backoff, exc_info=True)
                 await asyncio.sleep(backoff)
@@ -208,8 +219,8 @@ class IammeterAdapter:
         for suffix, cap, name, diag, unit, value in facets:
             entity_id = f"{NAMESPACE}:{DEVICE}:{suffix}"
             spawn(
-                self._bus.publish_state(
-                    StateUpdate(  # type: ignore[union-attr]
+                need(self._bus, "the bus").publish_state(
+                    StateUpdate(
                         entity_id=entity_id,
                         capability=cap,
                         value=round(value, 3),

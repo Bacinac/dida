@@ -8,9 +8,15 @@ nothing flagged the device. Health is the only field that says the values are li
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, cast, override
+
 import pytest
 from dida_adapter_smartthings.adapter import ReauthNeeded, SmartThingsAdapter
 from dida_core import ReachabilityEvent
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
+    from pysmartthings import SmartThings
 
 
 class _Bus:
@@ -33,7 +39,7 @@ class _Health:
 
 
 class _ST:
-    def __init__(self, health: dict[str, str], devices: list[str]) -> None:
+    def __init__(self, health: dict[str, str | Exception], devices: list[str]) -> None:
         self.health = health
         self.devices = devices
 
@@ -52,8 +58,9 @@ class _ST:
 
 def _adapter(st: _ST) -> tuple[SmartThingsAdapter, _Bus]:
     a = SmartThingsAdapter()
-    a._bus = bus = _Bus()
-    a._st = st
+    bus = _Bus()
+    a._bus = cast("Bus", bus)
+    a._st = cast("SmartThings", st)
     return a, bus
 
 
@@ -105,12 +112,14 @@ async def test_no_reading_flags_its_device_as_diagnostic_or_config():
     class _Recording(_Bus):
         def __init__(self) -> None:
             super().__init__()
-            self.states: list = []
+            self.states: list[Any] = []
 
+        @override
         async def publish_state(self, update) -> None:
             self.states.append(update)
 
     class _Appliance(_ST):
+        @override
         async def get_raw_device_status(self, device_id):
             return {
                 "components": {
@@ -125,8 +134,9 @@ async def test_no_reading_flags_its_device_as_diagnostic_or_config():
             }
 
     a = SmartThingsAdapter()
-    a._bus = bus = _Recording()
-    a._st = _Appliance({"washer": "ONLINE"}, ["washer"])
+    bus = _Recording()
+    a._bus = cast("Bus", bus)
+    a._st = cast("SmartThings", _Appliance({"washer": "ONLINE"}, ["washer"]))
     await a._poll_once()
     assert {u.capability for u in bus.states} >= {"on_off", "battery", "power", "energy"}
     assert [

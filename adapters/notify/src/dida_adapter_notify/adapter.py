@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import time
+from typing import Any
 
 from dida_core import (
     AdapterConfig,
@@ -16,6 +17,10 @@ from dida_core import (
     slug,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.capabilities import Value
+from dida_core.health import StatusReporter
+from dida_core.need import need
 
 log = logging.getLogger("dida.adapter.notify")
 
@@ -37,7 +42,7 @@ DEFAULT_CONTACT = "mailto:admin@example.com"
 WEBPUSH_TTL_S = 3600
 
 
-def _parse_targets(raw: str) -> dict[str, str]:
+def _parse_targets(raw: str | None) -> dict[str, str]:
     """targets = "alex:dida-alex,sam:dida-sam" -> {entity_id: topic}."""
     out: dict[str, str] = {}
     for part in (raw or "").split(","):
@@ -67,6 +72,10 @@ class NotifyAdapter:
     reaches the phone — and `notify:all` broadcasts to everyone. WRITE-only:
     there is no device state. Implements `dida_core.Adapter`."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker | None
+
     name = NAMESPACE
 
     # A provisioned phone reports on movement or a 15-minute heartbeat, so this
@@ -86,9 +95,9 @@ class NotifyAdapter:
         self._bus: Bus | None = None
         self._server = "https://ntfy.sh"
         self._topics: dict[str, str] = {}
-        self._webpush: dict[str, list[dict]] = {}  # entity_id -> subscription_info list
+        self._webpush: dict[str, list[dict[str, Any]]] = {}  # entity_id -> subscription_info list
         self._fcm: dict[str, list[str]] = {}  # entity_id -> FCM token list
-        self._fcm_rows: list[dict] = []  # username, token, user_agent
+        self._fcm_rows: list[dict[str, Any]] = []  # username, token, user_agent
         self._screens: dict[str, tuple[str, str]] = {}  # notify target -> (device entity, name)
         self._screen_errors: dict[str, str] = {}  # device entity -> its last failure
         self._fcm_key: str | None = None
@@ -182,7 +191,7 @@ class NotifyAdapter:
         each. A screen's adapter announces it with `notify_state`; the target id
         follows the device id, never its name, so renaming the remote keeps every
         alert recipient and rule that names it."""
-        rows = await self.broker.call("entities", capability="notify_state")
+        rows = await need(self.broker, "the broker").call("entities", capability="notify_state")
         screens: dict[str, tuple[str, str]] = {}
         for r in rows:
             device = r["entity_id"]
@@ -194,7 +203,7 @@ class NotifyAdapter:
         if screens:
             devices = [d for d, _ in screens.values()]
             state: dict[str, dict[str, object]] = {}
-            for r in await self.broker.call(
+            for r in await need(self.broker, "the broker").call(
                 "state", entity_ids=devices, capabilities=["notify_state", "notify_error"]
             ):
                 state.setdefault(r["entity_id"], {})[r["capability"]] = r["value"]
@@ -247,9 +256,12 @@ class NotifyAdapter:
         # Only phones whose location this house actually tracks. Someone can hold
         # the app for notifications alone and never have been a presence entity —
         # waking their phone would be a ping about a thing nobody watches.
-        tracked = {r["entity_id"] for r in await self.broker.call("entities", prefix="presence:")}
+        tracked = {
+            r["entity_id"]
+            for r in await need(self.broker, "the broker").call("entities", prefix="presence:")
+        }
         silent_for: dict[str, float] = {}
-        for r in await self.broker.call(
+        for r in await need(self.broker, "the broker").call(
             "state", prefix="presence:", capabilities=["latitude", "longitude"]
         ):
             eid = r["entity_id"]
@@ -282,14 +294,14 @@ class NotifyAdapter:
 
     async def _wake_phone(self, user: str, token: str, silent: str) -> None:
         try:
-            result = await self._fcm_sender.send_data(
-                self._session, token, {"type": "wake_location"}
+            result = await need(self._fcm_sender, "the FCM sender").send_data(
+                need(self._session, "the HTTP session"), token, {"type": "wake_location"}
             )
         except Exception as exc:
             log.warning("notify: wake push to %s failed: %s", user, exc, exc_info=True)
             return
         if result == "gone":
-            await self.broker.call("push_prune", fcm_token=token)
+            await need(self.broker, "the broker").call("push_prune", fcm_token=token)
             log.info("notify: pruned dead FCM token while waking %s", user)
         elif result.startswith("error:"):
             log.warning("notify: wake push to %s errored: %s", user, result[6:])
@@ -325,10 +337,10 @@ class NotifyAdapter:
     async def _load_routes(self) -> None:
         """Refresh push routing: per-user web-push subscriptions and app tokens
         (owned by the API) + both signing keys."""
-        routes = await self.broker.call("push_routes")
+        routes = await need(self.broker, "the broker").call("push_routes")
         self._vapid_priv = routes["vapid_private"] or None
         self._contact = routes["contact"] or DEFAULT_CONTACT
-        webpush: dict[str, list[dict]] = {}
+        webpush: dict[str, list[dict[str, Any]]] = {}
         for r in routes["webpush"]:
             webpush.setdefault(f"{NAMESPACE}:{slug(r['username'])}", []).append(
                 {"endpoint": r["endpoint"], "keys": {"p256dh": r["p256dh"], "auth": r["auth"]}}
@@ -364,7 +376,7 @@ class NotifyAdapter:
         message = str(command.args.get("message") or command.args.get("value") or "")
         title = command.args.get("title")
 
-        def webpush_subs(eid: str) -> list[dict]:
+        def webpush_subs(eid: str) -> list[dict[str, Any]]:
             # A phone with the app installed gets the native notification; the
             # same alert to that user's browser would just buzz them twice. Web
             # push stays the route for app-less users (iPhone/desktop PWA) and
@@ -432,7 +444,7 @@ class NotifyAdapter:
         if result == "gone":
             # FCM says this registration token is dead — prune it so the roster
             # stays clean (mirrors web-push 404/410 pruning).
-            await self.broker.call("push_prune", fcm_token=token)
+            await need(self.broker, "the broker").call("push_prune", fcm_token=token)
             log.info("notify: pruned dead FCM token")
             return False
         if result.startswith("error:"):
@@ -452,7 +464,7 @@ class NotifyAdapter:
         journal and this adapter's status all show."""
         if self._bus is None:
             return False
-        args: dict[str, str] = {"message": message}
+        args: dict[str, Value] = {"message": message}
         if title:
             args["title"] = str(title)
         if image:
@@ -532,7 +544,7 @@ class NotifyAdapter:
             return False
 
     async def _send_webpush(
-        self, sub: dict, message: str, title: object, image: str | None = None
+        self, sub: dict[str, Any], message: str, title: object, image: str | None = None
     ) -> bool:
         """One Web Push send. A 404/410 from the push service means the browser
         dropped the subscription (app uninstalled, permission revoked) — the row
@@ -562,14 +574,14 @@ class NotifyAdapter:
                 vapid_claims={"sub": self._contact},
                 ttl=WEBPUSH_TTL_S,
             )
-            await self.broker.call("push_ok", endpoint=sub["endpoint"])
+            await need(self.broker, "the broker").call("push_ok", endpoint=sub["endpoint"])
             log.info("notify -> web push %s…: %r", sub["endpoint"][:40], message[:60])
             self._last_error = None
             return True
         except WebPushException as exc:
             code = getattr(exc.response, "status_code", None)
             if code in (404, 410):
-                await self.broker.call("push_prune", endpoint=sub["endpoint"])
+                await need(self.broker, "the broker").call("push_prune", endpoint=sub["endpoint"])
                 log.info("notify: pruned dead web push subscription (HTTP %s)", code)
             else:
                 log.warning("notify web push failed (HTTP %s): %s", code, exc)

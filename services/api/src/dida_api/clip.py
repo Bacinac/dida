@@ -22,6 +22,7 @@ import time
 
 import httpx
 import jwt
+from dida_core.need import need
 from fastapi import APIRouter, Request
 from fastapi.responses import Response, StreamingResponse
 
@@ -127,11 +128,11 @@ async def serve_clip(token: str, request: Request) -> Response:
         raise Refusal(404, "camera.not_found")
     pool = request.app.state.pool
     if is_film(source):
-        kind, item_id = _FILM.match(source).groups()  # type: ignore[union-attr]
+        kind, item_id = need(_FILM.match(source), "the film link").groups()
         return await _film(pool, kind, int(item_id), request)
     desc = await camera._load_descriptor(pool, source)
     url = camera._upstream(desc, "mp4") if desc else None
-    if not url:
+    if not desc or not url:
         raise Refusal(404, "camera.no_stream")
     if request.method == "HEAD":
         return Response(

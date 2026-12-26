@@ -18,6 +18,7 @@ import asyncio
 import copy
 import json
 import pathlib
+from typing import TYPE_CHECKING, Any, cast
 
 import cbor2
 import msgspec
@@ -47,6 +48,13 @@ from dida_adapter_samsung.mapping import (
 )
 from dida_core import Command, CommandRejected, StateUpdate
 from dida_core.health import StatusReporter
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.adapter_config import AdapterConfig
+    from dida_core.broker import Broker
+    from dida_core.bus import Bus
+    from smartthings_local.protocol.dtls_session import DtlsCoapSession
 
 WASHER = flatten(
     json.loads(
@@ -57,7 +65,7 @@ DEVICE_ID = "00000000-0000-4000-8000-000000000001"
 STATE = "/operational/state/vs/0"
 
 
-def _washer(**changes) -> dict:
+def _washer(**changes) -> dict[str, Any]:
     res = copy.deepcopy(WASHER)
     for href, fields in changes.items():
         res[
@@ -71,7 +79,7 @@ def _washer(**changes) -> dict:
     return res
 
 
-def _values(res) -> dict:
+def _values(res) -> dict[str, Any]:
     return {r.cap: r.value for r in readings(res)}
 
 
@@ -285,14 +293,14 @@ class _Session:
 
 def test_a_denied_certificate_is_raised_not_read_as_empty():
     link = Link("192.0.2.25", "cert", "key", lambda *a: None)
-    link._session = _Session(129)
+    link._session = cast("DtlsCoapSession", _Session(129))
     with pytest.raises(CertificateRefused):
         link.read(("device", "0"))
     with pytest.raises(CertificateRefused):
         link.write(("power", "0"), {"value": True})
-    link._session = _Session(69, cbor2.dumps({"value": True}))
+    link._session = cast("DtlsCoapSession", _Session(69, cbor2.dumps({"value": True})))
     assert link.read(("power", "0")) == {"value": True}
-    link._session = _Session(132)
+    link._session = cast("DtlsCoapSession", _Session(132))
     with pytest.raises(RuntimeError):
         link.read(("device", "0"))
 
@@ -316,9 +324,9 @@ class _Cfg:
 class _Bus:
     def __init__(self) -> None:
         self.states: dict[str, object] = {}
-        self.entities: list = []
-        self.reach: list = []
-        self.journal: list = []
+        self.entities: list[Any] = []
+        self.reach: list[Any] = []
+        self.journal: list[Any] = []
 
     async def publish_journal(self, event) -> None:
         self.journal.append(event)
@@ -356,7 +364,7 @@ class _Link:
 
     def __init__(self, host, cert, key, on_push) -> None:
         self.res = _washer(remote={"value": True})
-        self.written: list = []
+        self.written: list[Any] = []
 
     def open(self) -> None:
         pass
@@ -384,6 +392,11 @@ class _Link:
         pass
 
 
+def _wire(appliance: adapter.Appliance) -> _Link:
+    """The double standing in for the appliance's link."""
+    return fake(appliance.link, _Link)
+
+
 @pytest.fixture
 def rig(monkeypatch):
     monkeypatch.setattr(adapter, "Link", _Link)
@@ -393,13 +406,13 @@ def rig(monkeypatch):
     monkeypatch.setattr(_Link, "ignore_writes", False)
     a = SamsungAdapter()
     a.status = StatusReporter("samsung")
-    a.broker = _Broker()
-    a._bus = _Bus()
-    a._cfg = _Cfg()
+    a.broker = cast("Broker", _Broker())
+    a._bus = cast("Bus", _Bus())
+    a._cfg = cast("AdapterConfig", _Cfg())
     return a
 
 
-def _command(appliance, cap: str, command: str, args: dict) -> Command:
+def _command(appliance, cap: str, command: str, args: dict[str, Any]) -> Command:
     return Command(entity_id=appliance.entity, capability=cap, command=command, args=args, ts_ns=1)
 
 
@@ -495,7 +508,7 @@ async def test_an_appliance_that_stops_answering_becomes_unreachable(rig, monkey
 async def test_a_command_is_sent_and_read_back(rig):
     washer = await _served(rig, lambda a: a.reachable)
     await rig.handle_command(_command(washer, "enum", "set_option", {"value": "run"}))
-    assert washer.link.written == [
+    assert _wire(washer).written == [
         (("operational", "state", "vs", "0"), {"x.com.samsung.da.state": "Run"})
     ]
     assert rig._bus.states["enum"] == "run"
@@ -518,7 +531,7 @@ async def test_a_setting_is_its_own_entity_and_is_set_through_it(rig):
             ts_ns=1,
         )
     )
-    assert washer.link.written == [(("washer", "vs", "0"), {"x.com.samsung.da.spinLevel": "800"})]
+    assert _wire(washer).written == [(("washer", "vs", "0"), {"x.com.samsung.da.spinLevel": "800"})]
     assert rig._bus.states["spin/enum"] == "800"
     assert rig._bus.states["enum"] == "stop"
     await rig._drop(washer)
@@ -526,7 +539,7 @@ async def test_a_setting_is_its_own_entity_and_is_set_through_it(rig):
 
 async def test_a_setting_offers_only_its_own_value_while_smart_control_is_off(rig):
     washer = await _served(rig, lambda a: a.reachable)
-    washer.link.res["/remotectrl/0"]["value"] = False
+    _wire(washer).res["/remotectrl/0"]["value"] = False
     washer.wake.set()
     for _ in range(200):
         if rig._bus.states["spin/enum_options"] == '["1400"]':
@@ -549,7 +562,7 @@ async def test_a_command_the_model_cannot_take_never_leaves(rig):
     washer = await _served(rig, lambda a: a.reachable)
     with pytest.raises(CommandRejected, match="power"):
         await rig.handle_command(_command(washer, "on_off", "turn_on", {}))
-    assert washer.link.written == []
+    assert _wire(washer).written == []
     await rig._drop(washer)
 
 
@@ -573,10 +586,10 @@ async def test_finish_at_chosen_before_its_time_waits_for_the_time_and_then_is_s
     assert rig._bus.states["delay/enum"] == "off"
     assert rig._bus.states["delay_at/time"] == 3 * 60 + 55
     await rig.handle_command(_setting(washer, "delay", "enum", "set_option", "finish at"))
-    assert washer.link.written == []  # no time chosen yet: nothing leaves
+    assert _wire(washer).written == []  # no time chosen yet: nothing leaves
     assert rig._bus.states["delay/enum"] == "finish at"
     await rig.handle_command(_setting(washer, "delay_at", "time", "set_time", 10 * 60))
-    path, body = washer.link.written[-1]
+    path, body = _wire(washer).written[-1]
     assert path == ("operational", "state", "vs", "0")
     assert body == {"x.com.samsung.da.delayEndTime": "08:49:00"}  # 01:11 → 10:00
     assert rig._bus.states["delay/enum"] == "finish at"
@@ -588,8 +601,8 @@ async def test_a_time_chosen_first_is_sent_when_finish_at_is_chosen(rig, monkeyp
     monkeypatch.setattr(SamsungAdapter, "_now", lambda self: 1 * 3600 + 11 * 60)
     washer = await _served(rig, lambda a: a.reachable)
     await rig.handle_command(_setting(washer, "delay_at", "time", "set_time", 10 * 60))
-    assert washer.link.written == []  # off: the time is only kept
+    assert _wire(washer).written == []  # off: the time is only kept
     assert rig._bus.states["delay_at/time"] == 10 * 60
     await rig.handle_command(_setting(washer, "delay", "enum", "set_option", "finish at"))
-    assert washer.link.written[-1][1] == {"x.com.samsung.da.delayEndTime": "08:49:00"}
+    assert _wire(washer).written[-1][1] == {"x.com.samsung.da.delayEndTime": "08:49:00"}
     await rig._drop(washer)

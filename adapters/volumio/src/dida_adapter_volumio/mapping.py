@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import contextlib
 import re
+from typing import Any
+
+from dida_core.capabilities import Value
 
 NAMESPACE = "volumio"
 
@@ -48,7 +51,7 @@ _TRANSPORT = {
 }
 
 
-def entity_id(name: str) -> str:
+def entity_id(name: str | None) -> str:
     """Stable, subject-safe entity_id from the device name (e.g. 'iFi' → volumio:ifi)."""
     slug = _SLUG.sub("_", (name or "").strip().lower()).strip("_") or "player"
     return f"{NAMESPACE}:{slug}"
@@ -71,7 +74,7 @@ def _clean(text: object) -> str | None:
 _NON_CODEC = {"WEBRADIO", "HTTP", "HTTPS", "STREAMING", ""}
 
 
-def _quality(state: dict) -> str:
+def _quality(state: dict[str, Any]) -> str:
     """Compose a human quality string from Volumio's real playback fields.
     e.g. trackType 'flac' + '44.1 kHz' + '16 bit' → 'FLAC 44.1kHz/16bit'. This is
     the DEVICE's measured format (authoritative), better than probing the URL.
@@ -143,13 +146,13 @@ def source_of(uri: str, service: str) -> str:
     return ""
 
 
-def read_state(state: dict, host: str) -> dict[str, object]:
+def read_state(state: dict[str, Any], host: str) -> dict[str, Value]:
     """Snapshot a Volumio getState dict into {capability: value} for canonical caps.
 
     Only includes a capability when Volumio actually reports it (never a phantom).
     seek is milliseconds → seconds; albumart relative paths → absolute on the host.
     """
-    out: dict[str, object] = {"media_transport": normalise_transport(state.get("status"))}
+    out: dict[str, Value] = {"media_transport": normalise_transport(state.get("status"))}
 
     vol = state.get("volume")
     if vol is not None and not state.get("disableVolumeControl"):

@@ -8,9 +8,17 @@ reconnect. Frames are dida-remote's recordings (tests/dida_remote_fixtures.py).
 from __future__ import annotations
 
 import copy
+from typing import TYPE_CHECKING, cast
 
 from dida_adapter_harmony.adapter import HarmonyAdapter
+from dida_core.need import need
 from dida_remote_fixtures import frames, load
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.broker import Broker
+    from dida_core.bus import Bus as RealBus
+    from dida_core.health import StatusReporter
 
 
 async def test_a_recorded_config_change_of_the_devices_queues_a_catalog_refresh():
@@ -136,7 +144,7 @@ def _backup_adapter(hub, token=TOKEN) -> HarmonyAdapter:
     a._client = httpx.AsyncClient(
         base_url="http://hub:8089", headers=a._auth_headers(), transport=httpx.MockTransport(hub)
     )
-    a.broker = _Broker()
+    a.broker = cast("Broker", _Broker())
     return a
 
 
@@ -144,7 +152,7 @@ async def test_the_copy_carries_the_bundle_and_the_uploaded_icons_to_the_api():
     hub = _LoginHub()
     a = _backup_adapter(hub)
     await a._maybe_backup()
-    [(op, args)] = a.broker.calls
+    [(op, args)] = fake(a.broker, _Broker).calls
     plain = zlib.decompress(base64.b64decode(args["copy"]))
     assert op == "harmony_hub_backup" and hashlib.sha256(plain).hexdigest() == args["sha256"]
     copy = json.loads(plain)
@@ -158,7 +166,7 @@ async def test_the_copy_carries_the_bundle_and_the_uploaded_icons_to_the_api():
 async def test_a_bundle_cut_short_on_the_way_is_never_kept():
     a = _backup_adapter(_LoginHub(crc="deadbeef"))
     await a._maybe_backup()
-    assert a.broker.calls == []
+    assert fake(a.broker, _Broker).calls == []
     left = a._backup_due - time.monotonic()
     assert 0 < left <= adapter_mod.BACKUP_RETRY_S, "tried again after a pause, not on every poll"
 
@@ -180,7 +188,7 @@ async def test_an_icon_outside_the_hubs_icon_path_fails_the_copy():
     )
     with pytest.raises(ValueError, match="not under /assets/icons/"):
         await a._backup()
-    assert a.broker.calls == []
+    assert fake(a.broker, _Broker).calls == []
 
 
 async def test_a_copy_waits_until_the_hub_is_quiet_after_a_change():
@@ -191,16 +199,18 @@ async def test_a_copy_waits_until_the_hub_is_quiet_after_a_change():
     left = a._backup_due - time.monotonic()
     assert 0 < left <= adapter_mod.BACKUP_SETTLE_S, "but a change of the setup is copied soon"
     await a._maybe_backup()
-    assert a.broker.calls == [], "not while the hub may still be edited"
+    assert fake(a.broker, _Broker).calls == [], "not while the hub may still be edited"
 
 
 async def test_without_the_token_a_hub_with_login_on_refuses_and_says_why():
     hub = _LoginHub()
     a = _backup_adapter(hub, token="")
     with pytest.raises(PermissionError, match="access token"):
-        await a._get(a._client, "/api/activities")
+        await a._get(need(a._client, "the client"), "/api/activities")
     a = _backup_adapter(hub)
-    assert await a._get(a._client, "/api/custom-icons"), "with the token it answers"
+    assert await a._get(need(a._client, "the client"), "/api/custom-icons"), (
+        "with the token it answers"
+    )
 
 
 async def test_the_token_comes_from_the_adapter_config_and_reaches_every_request(monkeypatch):
@@ -239,7 +249,8 @@ async def test_the_token_comes_from_the_adapter_config_and_reaches_every_request
             pass
 
     a = HarmonyAdapter()
-    a._bus, a.status, a._host, a._token = Bus(), Status(), "hub.test", TOKEN
+    a._bus, a.status = cast("RealBus", Bus()), cast("StatusReporter", Status())
+    a._host, a._token = "hub.test", TOKEN
     await a._connect()
     try:
         assert a._name == "Test Hub"

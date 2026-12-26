@@ -22,12 +22,18 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_api import history_routes as mod
 from dida_api.auth import AuthUser, current_user, require_admin
 from dida_api.history import MAX_HOURS
 from fastapi import HTTPException
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+    from starlette.requests import Request
 
 ADMIN = AuthUser(id=1, username="marko", role="admin")
 GOST = AuthUser(id=2, username="gost", role="user")
@@ -36,7 +42,7 @@ GOST = AuthUser(id=2, username="gost", role="user")
 class _CH:
     def __init__(self, rows=None) -> None:
         self.rows = rows or []
-        self.queries: list[tuple[str, dict]] = []
+        self.queries: list[tuple[str, dict[str, Any]]] = []
 
     async def query(self, sql, parameters=None):
         self.queries.append((sql, parameters or {}))
@@ -46,7 +52,7 @@ class _CH:
 class _Request:
     def __init__(self, ch=None) -> None:
         self.ch = _CH() if ch is None else ch
-        self.app = type("A", (), {"state": type("S", (), {"pool": object(), "ch": self.ch})()})()
+        self.app = SimpleNamespace(state=SimpleNamespace(pool=object(), ch=self.ch))
 
 
 @pytest.fixture(autouse=True)
@@ -86,7 +92,9 @@ def boundary(monkeypatch):
 async def test_the_past_of_a_fenced_off_entity_is_not_readable():
     """Gating the present and not the past leaks the same picture a day late."""
     with pytest.raises(HTTPException) as e:
-        await mod.history(_Request(), entity_id="secret:vault", capability="on_off", user=GOST)
+        await mod.history(
+            cast("Request", _Request()), entity_id="secret:vault", capability="on_off", user=GOST
+        )
     assert e.value.status_code == 404
 
 
@@ -94,12 +102,16 @@ async def test_the_refusal_does_not_confirm_the_entity_exists():
     """404, not 403 — the distinction between "not yours" and "not there" is
     itself the disclosure."""
     with pytest.raises(HTTPException) as e:
-        await mod.history(_Request(), entity_id="secret:vault", capability="on_off", user=GOST)
+        await mod.history(
+            cast("Request", _Request()), entity_id="secret:vault", capability="on_off", user=GOST
+        )
     assert e.value.status_code != 403
 
 
 async def test_an_admin_reads_the_same_history():
-    out = await mod.history(_Request(), entity_id="secret:vault", capability="on_off", user=ADMIN)
+    out = await mod.history(
+        cast("Request", _Request()), entity_id="secret:vault", capability="on_off", user=ADMIN
+    )
     assert out["entity_id"] == "secret:vault"
 
 
@@ -108,7 +120,7 @@ async def test_last_nonempty_carries_the_same_gate():
     reading is the reading."""
     with pytest.raises(HTTPException) as e:
         await mod.history_last_nonempty(
-            _Request(), entity_id="secret:vault", capability="occupancy", user=GOST
+            cast("Request", _Request()), entity_id="secret:vault", capability="occupancy", user=GOST
         )
     assert e.value.status_code == 404
 
@@ -116,7 +128,7 @@ async def test_last_nonempty_carries_the_same_gate():
 async def test_a_history_request_naming_no_capability_is_refused():
     """Otherwise it is a request for every series the entity ever had."""
     with pytest.raises(HTTPException) as e:
-        await mod.history(_Request(), entity_id="light:kitchen", user=GOST)
+        await mod.history(cast("Request", _Request()), entity_id="light:kitchen", user=GOST)
     assert e.value.status_code == 400
 
 
@@ -124,7 +136,7 @@ async def test_capabilities_are_deduplicated():
     """`capabilities=on_off,on_off&capability=on_off` would otherwise run the same
     ClickHouse query three times and return it three times."""
     out = await mod.history(
-        _Request(),
+        cast("Request", _Request()),
         entity_id="light:kitchen",
         capabilities="on_off,on_off",
         capability="on_off",
@@ -138,7 +150,11 @@ async def test_the_window_is_clamped(hours, expect):
     """The caller picks this. Unclamped it is a full scan of the history firehose,
     requested from a browser."""
     out = await mod.history(
-        _Request(), entity_id="light:kitchen", capability="on_off", hours=hours, user=GOST
+        cast("Request", _Request()),
+        entity_id="light:kitchen",
+        capability="on_off",
+        hours=hours,
+        user=GOST,
     )
     assert out["hours"] == expect
 
@@ -149,7 +165,9 @@ async def test_a_missing_history_store_is_reported_not_answered_empty():
     req = _Request()
     req.app.state.ch = None
     with pytest.raises(HTTPException) as e:
-        await mod.history(req, entity_id="light:kitchen", capability="on_off", user=GOST)
+        await mod.history(
+            cast("Request", req), entity_id="light:kitchen", capability="on_off", user=GOST
+        )
     assert e.value.status_code == 503
 
 
@@ -160,7 +178,7 @@ async def test_a_fenced_off_entity_is_dropped_from_a_sparkline_batch():
     """Deliberately NOT a 404: the caller is a page rendering what it can see, and
     one fenced-off device must not blank every chart on it."""
     out = await mod.history_sparklines(
-        _Request(),
+        cast("Request", _Request()),
         mod.SparklineIn(pairs=[("light:kitchen", "on_off"), ("secret:vault", "on_off")]),
         user=GOST,
     )
@@ -188,7 +206,9 @@ async def test_replay_drops_fenced_off_entities_but_serves_the_rest():
     """The floor plan replays what it renders. A narrow-scoped login still gets a
     replay of its own surface."""
     out = await mod.history_replay(
-        _Request(), mod.ReplayIn(frm=0, to=1, entities=["light:kitchen", "secret:vault"]), user=GOST
+        cast("Request", _Request()),
+        mod.ReplayIn(frm=0, to=1, entities=["light:kitchen", "secret:vault"]),
+        user=GOST,
     )
     assert out["entities"] == ["light:kitchen"]
 
@@ -197,7 +217,9 @@ async def test_a_replay_of_nothing_visible_is_a_404_not_an_empty_bundle():
     """An empty bundle renders as a plan where nothing ever happened."""
     with pytest.raises(HTTPException) as e:
         await mod.history_replay(
-            _Request(), mod.ReplayIn(frm=0, to=1, entities=["secret:vault"]), user=GOST
+            cast("Request", _Request()),
+            mod.ReplayIn(frm=0, to=1, entities=["secret:vault"]),
+            user=GOST,
         )
     assert e.value.status_code == 404
 
@@ -205,7 +227,7 @@ async def test_a_replay_of_nothing_visible_is_a_404_not_an_empty_bundle():
 async def test_replay_deduplicates_before_it_bounds():
     """Otherwise the cap is spent on repeats and the tail of a real plan is cut."""
     out = await mod.history_replay(
-        _Request(),
+        cast("Request", _Request()),
         mod.ReplayIn(frm=0, to=1, entities=["light:kitchen", "light:kitchen"]),
         user=GOST,
     )
@@ -236,21 +258,21 @@ async def test_a_log_level_filter_takes_everything_at_or_above_it():
     """Asking for WARNING and not being shown the ERROR beside it is never what
     was meant — and at 03:14 it reads as "nothing was wrong"."""
     ch = _CH()
-    await mod.app_logs(_Request(ch), level="warning", _admin=ADMIN)
+    await mod.app_logs(cast("Request", _Request(ch)), level="warning", _admin=ADMIN)
     assert ch.queries[0][1]["levels"] == ["WARNING", "ERROR", "CRITICAL"]
 
 
 async def test_an_unknown_log_level_is_ignored_rather_than_returning_nothing():
     """A typo'd level that filtered to the empty set would read as a quiet system."""
     ch = _CH()
-    await mod.app_logs(_Request(ch), level="LOUD", _admin=ADMIN)
+    await mod.app_logs(cast("Request", _Request(ch)), level="LOUD", _admin=ADMIN)
     assert "levels" not in ch.queries[0][1]
 
 
 @pytest.mark.parametrize("limit,expect", [(0, 1), (-1, 1), (10**6, 2000), (50, 50)])
 async def test_the_log_limit_is_clamped(limit, expect):
     ch = _CH()
-    await mod.app_logs(_Request(ch), limit=limit, _admin=ADMIN)
+    await mod.app_logs(cast("Request", _Request(ch)), limit=limit, _admin=ADMIN)
     assert ch.queries[0][1]["limit"] == expect
 
 
@@ -258,7 +280,7 @@ async def test_log_filters_are_bound_parameters_not_interpolated():
     """`q` is a free-text substring typed by a person. Interpolated into the SQL it
     would be a ClickHouse injection on an admin session."""
     ch = _CH()
-    await mod.app_logs(_Request(ch), q="'; DROP TABLE app_logs --", _admin=ADMIN)
+    await mod.app_logs(cast("Request", _Request(ch)), q="'; DROP TABLE app_logs --", _admin=ADMIN)
     sql, params = ch.queries[0]
     assert "DROP TABLE" not in sql
     assert params["q"] == "'; DROP TABLE app_logs --"
@@ -267,7 +289,7 @@ async def test_log_filters_are_bound_parameters_not_interpolated():
 async def test_the_command_trail_filters_are_bound_too():
     ch = _CH()
     await mod.history_commands(
-        _Request(ch), entity_id="'; DROP --", source="' OR 1=1 --", _admin=ADMIN
+        cast("Request", _Request(ch)), entity_id="'; DROP --", source="' OR 1=1 --", _admin=ADMIN
     )
     sql, params = ch.queries[0]
     assert "DROP" not in sql and "1=1" not in sql
@@ -277,7 +299,7 @@ async def test_the_command_trail_filters_are_bound_too():
 @pytest.mark.parametrize("limit,expect", [(0, 1), (10**6, 2000)])
 async def test_the_command_trail_limit_is_clamped(limit, expect):
     ch = _CH()
-    await mod.history_commands(_Request(ch), limit=limit, _admin=ADMIN)
+    await mod.history_commands(cast("Request", _Request(ch)), limit=limit, _admin=ADMIN)
     assert ch.queries[0][1]["limit"] == expect
 
 
@@ -285,13 +307,11 @@ async def test_a_missing_log_store_is_reported():
     req = _Request()
     req.app.state.ch = None
     with pytest.raises(HTTPException) as e:
-        await mod.app_logs(req, _admin=ADMIN)
+        await mod.app_logs(cast("Request", req), _admin=ADMIN)
     assert e.value.status_code == 503
 
 
 def test_clickhouse_that_is_still_booting_is_retried_until_it_answers(monkeypatch):
-    from types import SimpleNamespace
-
     from dida_api import app as app_mod
 
     client = object()
@@ -314,7 +334,7 @@ def test_clickhouse_that_is_still_booting_is_retried_until_it_answers(monkeypatc
     monkeypatch.setattr(app_mod.asyncio, "sleep", no_wait)
     target = SimpleNamespace(state=SimpleNamespace(ch=None))
 
-    asyncio.run(app_mod.connect_clickhouse(target))
+    asyncio.run(app_mod.connect_clickhouse(cast("FastAPI", target)))
 
     assert target.state.ch is client, "the history store is reachable once ClickHouse answers"
     assert attempts == [], "a refused connection does not end the attempts"

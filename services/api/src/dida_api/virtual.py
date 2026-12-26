@@ -7,6 +7,7 @@ live state/registry rows on delete).
 from __future__ import annotations
 
 import re
+from typing import Any
 
 import asyncpg
 from fastapi import APIRouter, Depends, Request
@@ -39,7 +40,9 @@ class VirtualIn(BaseModel):
 
 
 @router.get("/virtual")
-async def list_virtual(request: Request, _user: AuthUser = Depends(current_user)) -> list[dict]:
+async def list_virtual(
+    request: Request, _user: AuthUser = Depends(current_user)
+) -> list[dict[str, Any]]:
     rows = await request.app.state.pool.fetch(
         "SELECT entity_id, name, capability, options, category, created_at "
         "FROM virtual_entities ORDER BY category, entity_id"
@@ -50,13 +53,13 @@ async def list_virtual(request: Request, _user: AuthUser = Depends(current_user)
 @router.post("/virtual", status_code=201)
 async def create_virtual(
     body: VirtualIn, request: Request, _admin: AuthUser = Depends(require_admin)
-) -> dict:
+) -> dict[str, Any]:
     cap = body.capability
     if cap not in VIRTUAL_CAPS:
         raise Refusal(400, "capability.not_allowed", allowed=", ".join(sorted(VIRTUAL_CAPS)))
     if body.category not in VIRTUAL_CATEGORIES:
         raise Refusal(400, "helper.bad_category", allowed=", ".join(sorted(VIRTUAL_CATEGORIES)))
-    opts: list[str] | dict | None = [o.strip() for o in (body.options or []) if o.strip()]
+    opts: list[str] | dict[str, Any] | None = [o.strip() for o in (body.options or []) if o.strip()]
     if cap == "enum" and len(opts) < 2:
         raise Refusal(400, "helper.enum_needs_options")
     if cap == "number":

@@ -20,12 +20,19 @@ ADB.
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from adb_shell.exceptions import TcpTimeoutException
 from dida_adapter_androidtv.adapter import AndroidTVAdapter
 from dida_core import Command, CommandRejected
 from dida_core.health import StatusReporter
+from doubles import fake
+
+if TYPE_CHECKING:
+    from androidtv.androidtv.androidtv_async import AndroidTVAsync
+    from dida_core.adapter_config import AdapterConfig
+    from dida_core.bus import Bus
 
 
 class _Atv:
@@ -66,12 +73,12 @@ def _rig(update, shell=None, apps=None):
     # app_friendly — the shape of a fixture is part of what a test asserts.
     a = AndroidTVAdapter()
     a.status = StatusReporter("androidtv")
-    a._bus = _Bus()
+    a._bus = cast("Bus", _Bus())
     a._entity = "androidtv:shield"
     a._name = "Shield"
     a._host = "192.168.1.30"
     a._apps = apps or []
-    a._atv = _Atv(update, shell)
+    a._atv = cast("AndroidTVAsync", _Atv(update, shell))
     return a
 
 
@@ -192,9 +199,9 @@ async def test_a_device_without_volume_does_not_announce_it():
 async def test_an_unchanged_value_is_not_republished():
     a = _rig(_upd(vol=0.5), shell={"dumpsys power": "mWakefulness=Awake"})
     await a._poll_once()
-    a._bus.states.clear()
+    fake(a._bus, _Bus).states.clear()
     await a._poll_once()
-    assert a._bus.states == []
+    assert fake(a._bus, _Bus).states == []
 
 
 # --- reachability: the verdict from the source, edge-triggered --------------------
@@ -202,7 +209,7 @@ async def test_an_unchanged_value_is_not_republished():
 
 class _ReachBus:
     def __init__(self) -> None:
-        self.reach: list = []
+        self.reach: list[Any] = []
 
     async def publish_reachability(self, event) -> None:
         self.reach.append(event)
@@ -222,7 +229,7 @@ async def test_reachability_is_keyed_by_the_tv_host():
     from dida_adapter_androidtv.adapter import AndroidTVAdapter
 
     a = AndroidTVAdapter()
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     a._host = "192.168.1.30"
     await a._publish_reach(True)
     await a._publish_reach(False, "connection lost")
@@ -233,6 +240,7 @@ async def test_reachability_is_keyed_by_the_tv_host():
 
 
 class _DeadAtv(_Atv):
+    @override
     async def adb_shell(self, query: str):
         raise TcpTimeoutException("Reading from 192.168.1.30:5555 timed out (9.0 seconds)")
 
@@ -240,7 +248,7 @@ class _DeadAtv(_Atv):
 def _linked(atv):
     a = AndroidTVAdapter()
     a.status = StatusReporter("androidtv")
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     a._entity = "androidtv:shield"
     a._host = "192.168.1.30"
     a._atv = atv
@@ -268,12 +276,12 @@ async def test_a_command_that_times_out_ends_the_link_instead_of_reusing_the_dea
 
 async def test_a_poll_that_times_out_ends_the_link_at_once():
     a = _linked(_Atv(_upd()))
-    a._cfg = type("Cfg", (), {"int": lambda self, key, default: default})()
+    a._cfg = cast("AdapterConfig", type("Cfg", (), {"int": lambda self, key, default: default})())
 
     async def dead(**kw):
         raise TcpTimeoutException("timed out")
 
-    a._atv.update = dead
+    fake(a._atv, _Atv).update = dead
     await asyncio.wait_for(a._poll_until_disconnect(), timeout=1)
     assert a._connected is False
     assert _rkeys(a._bus) == [("192.168.1.30", False)]

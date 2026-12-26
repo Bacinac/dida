@@ -6,6 +6,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 from dida_core import (
     AdapterConfig,
@@ -16,7 +17,13 @@ from dida_core import (
     StateUpdate,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.need import need
 from home_core.tasks import spawn
+
+if TYPE_CHECKING:
+    from aio_panasonic_comfort_cloud import PanasonicDeviceInfo, constants
 
 log = logging.getLogger("dida.adapter.panasonic")
 
@@ -45,7 +52,7 @@ class _Facet:
 
 @dataclass(frozen=True)
 class _Enum(_Facet):
-    values: dict = field(default_factory=dict)  # vendor constant -> canonical name
+    values: dict[object, str] = field(default_factory=dict)  # vendor constant -> canonical name
 
     @property
     def options(self) -> list[str]:
@@ -64,7 +71,7 @@ class _Toggle(_Facet):
     off: object = None
 
     def read(self, params) -> bool:
-        return getattr(params, self.attr) == self.on
+        return bool(getattr(params, self.attr) == self.on)
 
 
 class PanasonicAdapter:
@@ -80,6 +87,10 @@ class PanasonicAdapter:
     `dida_core.Adapter`.
     """
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -87,21 +98,21 @@ class PanasonicAdapter:
         self._bus: Bus | None = None
         self._session = None  # aiohttp ClientSession
         self._client = None  # ApiClient
-        self._active_key: tuple | None = None
+        self._active_key: tuple[Any, ...] | None = None
         self._lock = asyncio.Lock()  # a command and a poll never share a call
         # Every entity we publish, back to the unit that owns it and the facet it
         # drives ("" = the climate control itself) — commands route through this.
-        self._targets: dict[str, tuple[object, str]] = {}
+        self._targets: dict[str, tuple[PanasonicDeviceInfo, str]] = {}
         self._last: dict[tuple[str, str], object] = {}
-        self._mode_to_str: dict = {}
-        self._str_to_mode: dict = {}
-        self._fan_to_str: dict = {}
-        self._str_to_fan: dict = {}
-        self._facets: dict[str, _Facet] = {}
+        self._mode_to_str: dict[constants.OperationMode, str] = {}
+        self._str_to_mode: dict[str, constants.OperationMode] = {}
+        self._fan_to_str: dict[constants.FanSpeed, str] = {}
+        self._str_to_fan: dict[str, constants.FanSpeed] = {}
+        self._facets: dict[str, _Enum | _Toggle] = {}
         self._power = None
         self._zone_mode = None
 
-    def _conn_key(self) -> tuple | None:
+    def _conn_key(self) -> tuple[Any, ...] | None:
         """Comfort Cloud account from the DB, or None while it is unset."""
         email = (self._cfg.get("username") if self._cfg else "").strip()
         password = (self._cfg.get("password") if self._cfg else "").strip()
@@ -264,7 +275,7 @@ class PanasonicAdapter:
                 self._active_key = None
             await asyncio.sleep(self._cfg.int("poll_seconds", 60) if self._cfg else 60)
 
-    async def _connect(self, key: tuple | None) -> None:
+    async def _connect(self, key: tuple[Any, ...] | None) -> None:
         await self._disconnect()
         self._active_key = key
         if key is None:
@@ -314,21 +325,19 @@ class PanasonicAdapter:
             self._session = None
 
     async def _poll(self) -> None:
-        infos = self._client.get_devices()
+        infos = need(self._client, "the client").get_devices()
         if not infos:
             # An account with no units is a configuration mistake, not a quiet
             # success: say so rather than sit green with nothing to show.
             self.status.error("account has no air conditioners")
             return
         for info in infos:
-            device = await self._client.get_device(info)
-            if device is None:
-                continue
+            device = await need(self._client, "the client").get_device(info)
             self._publish(info, device)
-        self.status.ok(f"{self._active_key[0]} ({len(infos)} unit(s))")
+        self.status.ok(f"{need(self._active_key, 'the account')[0]} ({len(infos)} unit(s))")
 
     def _hvac_mode(self, params) -> str:
-        if params.power != self._power.On:
+        if params.power != need(self._power, "the Power enum").On:
             return "off"
         return self._mode_to_str.get(params.mode, "auto")
 
@@ -444,7 +453,7 @@ class PanasonicAdapter:
             self._pub(
                 zeid,
                 "boolean",
-                zone.mode == self._zone_mode.On,
+                zone.mode == need(self._zone_mode, "the ZoneMode enum").On,
                 name=zname,
                 device=eid,
                 device_name=info.name,
@@ -494,7 +503,7 @@ class PanasonicAdapter:
         self._last[(entity_id, cap)] = value
         unit = "°C" if cap in ("temperature", "target_temperature") else None
         spawn(
-            self._bus.publish_state(
+            need(self._bus, "the bus").publish_state(
                 StateUpdate(
                     entity_id=entity_id,
                     capability=cap,
@@ -529,8 +538,6 @@ class PanasonicAdapter:
         try:
             async with self._lock:
                 device = await self._client.get_device(info)
-                if device is None:
-                    raise CommandRejected("vanished from the account")
                 builder = ChangeRequestBuilder(device)
                 self._apply_command(builder, command, facet, device.parameters)
                 if not builder.has_changes:
@@ -540,8 +547,7 @@ class PanasonicAdapter:
                 # reading back too soon would publish the pre-command state.
                 await asyncio.sleep(3)
                 device = await self._client.get_device(info)
-            if device is not None:
-                self._publish(info, device)
+            self._publish(info, device)
         except CommandRejected:
             raise
         except (KeyError, ValueError, TypeError) as exc:
@@ -560,16 +566,18 @@ class PanasonicAdapter:
         if cap == "hvac_mode":  # set_hvac_mode
             mode = str(args.get("value"))
             if mode == "off":
-                builder.set_power_mode(self._power.Off)
+                builder.set_power_mode(need(self._power, "the Power enum").Off)
             else:
-                builder.set_power_mode(self._power.On)
+                builder.set_power_mode(need(self._power, "the Power enum").On)
                 builder.set_hvac_mode(self._str_to_mode[mode])
         elif cap == "target_temperature":  # set_temperature
-            builder.set_target_temperature(float(args.get("value")))
+            builder.set_target_temperature(float(args["value"]))
         elif cap == "fan_mode":  # set_fan_mode
             builder.set_fan_speed(self._str_to_fan[str(args.get("value"))])
 
-    def _apply_facet_command(self, builder, command: Command, facet: _Facet, params) -> None:
+    def _apply_facet_command(
+        self, builder, command: Command, facet: _Enum | _Toggle, params
+    ) -> None:
         setter = getattr(builder, facet.setter)
         if isinstance(facet, _Enum):  # set_option
             setter(facet.to_vendor(str(command.args.get("value"))))
@@ -580,12 +588,15 @@ class PanasonicAdapter:
         kind, _, raw_id = facet.partition(":")
         zone_id = int(raw_id)
         if kind == "zone_level":  # set_value
-            builder.set_zone_damper(zone_id, int(float(command.args.get("value"))))
+            builder.set_zone_damper(zone_id, int(float(command.args["value"])))
             return
         zone = params.get_zone(zone_id)
-        on_now = zone.mode == self._zone_mode.On
+        on_now = zone.mode == need(self._zone_mode, "the ZoneMode enum").On
         builder.set_zone_mode(
-            zone_id, self._zone_mode.Off if self._wants_off(command, on_now) else self._zone_mode.On
+            zone_id,
+            need(self._zone_mode, "the ZoneMode enum").Off
+            if self._wants_off(command, on_now)
+            else need(self._zone_mode, "the ZoneMode enum").On,
         )
 
     @staticmethod

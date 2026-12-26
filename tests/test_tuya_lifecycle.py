@@ -23,10 +23,14 @@ import json
 import logging
 import socket
 import time
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from dida_adapter_tuya.adapter import _STALE_REOPEN, TuyaAdapter, _fresh
 from dida_core.health import StatusReporter
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 
 @pytest.mark.parametrize("scale, raw, expected", [(0, 23, 23), (1, 230, 23), (2, -1250, -12.5)])
@@ -91,7 +95,7 @@ class _Bus:
 def rig():
     a = TuyaAdapter()
     a.status = StatusReporter("tuya")
-    a._bus = _Bus()
+    a._bus = cast("Bus", _Bus())
     return a
 
 
@@ -292,7 +296,7 @@ async def test_nothing_decodable_publishes_nothing(rig):
 
 class _ReachBus:
     def __init__(self) -> None:
-        self.reach: list = []
+        self.reach: list[Any] = []
 
     async def publish_reachability(self, event) -> None:
         self.reach.append(event)
@@ -349,7 +353,7 @@ class _FastCfg:
 
 
 async def _poll_until(rig, handles, done):
-    made: list = []
+    made: list[Any] = []
 
     def make(dev):
         made.append(handles[min(len(made), len(handles) - 1)])
@@ -395,6 +399,7 @@ class _Script(_Handle):
         super().__init__(None)
         self.replies = list(replies)
 
+    @override
     def status(self):
         self.polls += 1
         return self.replies[min(self.polls, len(self.replies)) - 1]
@@ -429,7 +434,7 @@ class _SeqHandle:
     def __init__(self, replies, write_reply=None) -> None:
         self.replies = list(replies)
         self.polls = 0
-        self.writes: list = []
+        self.writes: list[Any] = []
         self.write_reply = write_reply
 
     def status(self):
@@ -448,7 +453,7 @@ class _SeqHandle:
 class _JournalBus(_Bus):
     def __init__(self) -> None:
         super().__init__()
-        self.journal: list = []
+        self.journal: list[Any] = []
 
     async def publish_journal(self, event) -> None:
         self.journal.append(event.kind)

@@ -21,8 +21,10 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from dida_core import CapabilityKind
+from dida_core.need import group
 
 log = logging.getLogger("dida.adapter.govee.discovery")
 
@@ -60,7 +62,7 @@ def _json_key(template: str | None) -> str | None:
     if not template:
         return None
     m = _VJSON_DOT.search(template) or _VJSON_IDX.search(template)
-    return m.group(1) if m else None
+    return group(m, 1) if m else None
 
 
 # HA MQTT Discovery abbreviations (Tasmota and friends publish these instead of
@@ -112,10 +114,10 @@ _TOPIC_KEYS = (
 )
 
 
-def expand_config(cfg: dict) -> dict:
+def expand_config(cfg: dict[str, Any]) -> dict[str, Any]:
     """De-abbreviate a discovery payload and resolve the `~` base-topic shortcut.
     Full-name payloads pass through unchanged."""
-    out: dict = {}
+    out: dict[str, Any] = {}
     for k, v in cfg.items():
         out[_ABBREV.get(k, k)] = expand_config(v) if isinstance(v, dict) else v
     base = out.get("~")
@@ -164,7 +166,7 @@ class Entity:
     commands: dict[str, CommandSpec] = field(default_factory=dict)
 
 
-def _device_key(payload: dict, object_id: str) -> str:
+def _device_key(payload: dict[str, Any], object_id: str) -> str:
     dev = payload.get("device") or {}
     ident = dev.get("identifiers")
     if isinstance(ident, list) and ident:
@@ -173,9 +175,9 @@ def _device_key(payload: dict, object_id: str) -> str:
     return f"{NAMESPACE}:{key}"
 
 
-def _name(payload: dict, object_id: str) -> str:
+def _name(payload: dict[str, Any], object_id: str) -> str:
     dev = payload.get("device") or {}
-    return dev.get("name") or payload.get("name") or object_id
+    return str(dev.get("name") or payload.get("name") or object_id)
 
 
 class Registry:
@@ -190,7 +192,7 @@ class Registry:
         return set(self.by_topic)
 
     def add_config(
-        self, component: str, object_id: str, payload: dict
+        self, component: str, object_id: str, payload: dict[str, Any]
     ) -> tuple[Entity | None, bool]:
         """Ingest one discovery config. Returns (entity, changed) — `changed` is
         True only when a new entity/capability/command was actually added, so the
@@ -201,7 +203,7 @@ class Registry:
             return self._add_device_based(payload)
         return self._ingest(component, object_id, expand_config(payload))
 
-    def _add_device_based(self, payload: dict) -> tuple[Entity | None, bool]:
+    def _add_device_based(self, payload: dict[str, Any]) -> tuple[Entity | None, bool]:
         """homeassistant/device/<id>/config: one payload bundling many entities
         under `components`, sharing the device + `~` base topic."""
         top = expand_config(payload)
@@ -226,7 +228,9 @@ class Registry:
             changed = changed or ch
         return last, changed
 
-    def _ingest(self, component: str, object_id: str, cfg: dict) -> tuple[Entity | None, bool]:
+    def _ingest(
+        self, component: str, object_id: str, cfg: dict[str, Any]
+    ) -> tuple[Entity | None, bool]:
         states, commands = _parse(component, cfg)
         if not states and not commands:
             return None, False
@@ -250,7 +254,7 @@ class Registry:
                 changed = True
         return ent, changed
 
-    def snapshot(self) -> dict:
+    def snapshot(self) -> dict[str, Any]:
         """Serialise the registry so it survives an adapter restart (discovery
         configs aren't retained on the broker — without this, a restart loses
         every device until a bridge re-announces)."""
@@ -265,7 +269,7 @@ class Registry:
             for eid, ent in self.entities.items()
         }
 
-    def load(self, data: dict) -> None:
+    def load(self, data: dict[str, Any]) -> None:
         # Rebuild from scratch. _restore_registry runs on EVERY HA reconnect against
         # this same long-lived Registry; without clearing, by_topic accumulates
         # duplicate (entity_id, binding) pairs and each inbound state is then
@@ -283,7 +287,7 @@ class Registry:
             self.entities[eid] = ent
 
 
-def _parse(component: str, p: dict) -> tuple[list[StateBinding], list[CommandSpec]]:
+def _parse(component: str, p: dict[str, Any]) -> tuple[list[StateBinding], list[CommandSpec]]:
     on = str(p.get("payload_on", "ON"))
     off = str(p.get("payload_off", "OFF"))
 
@@ -402,7 +406,7 @@ def _parse(component: str, p: dict) -> tuple[list[StateBinding], list[CommandSpe
             commands.append(
                 CommandSpec(
                     CapabilityKind.OPEN_CLOSE.value,
-                    cmd or set_pos_t,
+                    str(cmd or set_pos_t),
                     "cover",
                     str(p.get("payload_open", "OPEN")),
                     str(p.get("payload_close", "CLOSE")),
@@ -422,7 +426,7 @@ def _parse(component: str, p: dict) -> tuple[list[StateBinding], list[CommandSpe
     return [], []
 
 
-def _parse_light(p: dict) -> tuple[list[StateBinding], list[CommandSpec]]:
+def _parse_light(p: dict[str, Any]) -> tuple[list[StateBinding], list[CommandSpec]]:
     on = str(p.get("payload_on", "ON"))
     off = str(p.get("payload_off", "OFF"))
     states: list[StateBinding] = []
@@ -582,7 +586,7 @@ def decode(binding: StateBinding, raw_payload: bytes) -> Value | None:
     return None
 
 
-def encode(spec: CommandSpec, command: str, args: dict) -> tuple[str, str] | None:
+def encode(spec: CommandSpec, command: str, args: dict[str, Any]) -> tuple[str, str] | None:
     """Turn a DIDA command into (topic, payload). None if not expressible."""
     k = spec.kind
     if k == "onoff":

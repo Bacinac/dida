@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from dida_core import decrypt_secret
 from dida_core.entity_identity import rewrite_entity_references
 from dida_core.frigate_sites import camera_key, parse_sites, site_key
 
 
-async def migrate_sites(pool, secret: str) -> dict:
+async def migrate_sites(pool, secret: str) -> dict[str, Any]:
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock($1)", 0x44494441465249)
         raw = await conn.fetchval(

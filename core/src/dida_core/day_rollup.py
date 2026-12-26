@@ -16,6 +16,8 @@ from __future__ import annotations
 import logging
 import re
 
+from dida_core.need import group
+
 log = logging.getLogger("dida.day_rollup")
 
 TABLE = "state_history_1d"
@@ -66,7 +68,7 @@ async def _tag(ch, name: str) -> str | None:
     if not res.result_rows:
         return None
     m = re.fullmatch(re.escape(_TAG) + r"(.+)", res.result_rows[0][0] or "")
-    return m.group(1) if m else _UNTAGGED
+    return group(m, 1) if m else _UNTAGGED
 
 
 async def _rebucket(ch, old: str, new: str) -> None:

@@ -15,7 +15,10 @@ from dida_core import (
     slug,
     validate_command,
 )
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
 from dida_core.identity import COMMANDS
+from dida_core.need import need
 from home_core.tasks import spawn
 
 log = logging.getLogger("dida.adapter.announce")
@@ -84,6 +87,10 @@ class AnnounceAdapter:
     the `announce:*` entity registers and shows up in the editor. Implements
     `dida_core.Adapter`."""
 
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
+
     name = NAMESPACE
 
     def __init__(self) -> None:
@@ -94,8 +101,8 @@ class AnnounceAdapter:
         self._names: dict[str, str] = {}  # announce entity_id -> friendly label
         self._lang = "hr"  # default; DB (app_settings.announce_lang) overrides via _config_loop
         self._spoken = False  # once True, stop re-seeding "" (would clobber state)
-        self._seed_task: asyncio.Task | None = None
-        self._config_task: asyncio.Task | None = None
+        self._seed_task: asyncio.Task[None] | None = None
+        self._config_task: asyncio.Task[None] | None = None
 
     async def start(self, bus: Bus) -> None:
         self._bus = bus
@@ -258,7 +265,7 @@ class AnnounceAdapter:
         # the relay. `announce` says it is a sentence over what plays rather than a
         # new programme, so a player that can gives the music back after it.
         url = _TTS_URL.format(lang=quote(lang), q=quote(chunk))
-        await self._bus.publish_command(
+        await need(self._bus, "the bus").publish_command(
             Command(
                 entity_id=speaker,
                 capability="media_transport",

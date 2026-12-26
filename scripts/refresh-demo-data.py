@@ -34,12 +34,13 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
+from typing import Any, cast
 
 from demo_history import HistoryRollbackError, replace_history
 from demo_records import stand_in_records
 
 
-def _load_anon() -> dict:
+def _load_anon() -> dict[str, Any]:
     """The real person/place/geo mapping. Gitignored — it names real people and
     places — so a public checkout has only demo/anon.example.json. Fail loud
     rather than run the pipeline with an empty map (which would publish
@@ -107,7 +108,7 @@ def sh(cmd: list[str], **kw) -> str:
     if r.returncode != 0:
         # psql's own message is the useful part; a bare CalledProcessError hides it
         raise RuntimeError(f"{' '.join(cmd[:4])}… exited {r.returncode}\n{r.stderr.strip()[:800]}")
-    return r.stdout
+    return str(r.stdout)
 
 
 def prod_psql(sql: str) -> str:
@@ -340,7 +341,7 @@ def _assert_injective(mapping: dict[str, str]) -> None:
 
 
 def _rewrite_statements(mapping: dict[str, str]) -> list[str]:
-    stmts = ["BEGIN;"]
+    stmts: list[str] = ["BEGIN;"]
     cascaded = cascaded_columns()
     # Longest identifier first: replace() is plain substring, and running
     # '10.0.0.1' before '10.0.0.11' rewrites the longer key's prefix
@@ -401,7 +402,7 @@ def scrub_identifiers() -> None:
     # times in three days, left the curated camera stills behind under ids no
     # camera had any more, and put A→B and B→C into one mapping, whose outcome
     # then depended on the order of the UPDATEs.
-    uuid_map: dict[str, str] = _A.setdefault("uuid_map", {})
+    uuid_map = cast("dict[str, str]", _A.setdefault("uuid_map", {}))
     macs, ips, uips, uuids, taken = _found_identifiers(set(uuid_map.values()))
 
     # The dotted and underscored spellings of one address deliberately resolve
@@ -432,8 +433,8 @@ def geo(lat: float, lon: float) -> tuple[float, float]:
     t = math.radians(GEO_ROT_DEG)
     rx, ry = dx * math.cos(t) - dy * math.sin(t), dx * math.sin(t) + dy * math.cos(t)
     return (
-        GEO_TO[0] + ry / 110540.0,
-        GEO_TO[1] + rx / (math.cos(math.radians(GEO_TO[0])) * 111320.0),
+        float(GEO_TO[0] + ry / 110540.0),
+        float(GEO_TO[1] + rx / (math.cos(math.radians(GEO_TO[0])) * 111320.0)),
     )
 
 
@@ -530,7 +531,7 @@ def text_columns() -> list[tuple[str, str, bool]]:
 
 
 def anonymise() -> None:
-    stmts = ["BEGIN;"]
+    stmts: list[str] = ["BEGIN;"]
 
     # 0. the dev instance's own public address names the family domain (app_url
     # exists for push and share links, neither of which the demo recording
@@ -580,7 +581,7 @@ def anonymise() -> None:
     # (StandIns never hands one identity's stand-in to another): the real-named
     # row beside it is dev's adapter reporting that device again. The stand-in
     # keeps production's metadata, so the live copy is the one that goes.
-    stmts = ["BEGIN;"]
+    stmts: list[str] = ["BEGIN;"]
     ids = [
         r
         for r in dev_psql(
@@ -784,7 +785,7 @@ def move_the_world() -> None:
         if r.strip()
     ]
     seen: dict[str, int] = {}
-    stmts = ["BEGIN;"]
+    stmts: list[str] = ["BEGIN;"]
     for r in rows:
         zid, name, lat, lon = r.split("|")
         base = ZONE_RENAME.get(name)
@@ -885,17 +886,18 @@ def _pause_history_writer():
     running = (
         sh(["docker", "inspect", "--format", "{{.State.Running}}", "dida-engine"]).strip() == "true"
     )
-    resume = True
     try:
         if running:
             sh(["docker", "stop", "dida-engine"])
         yield
     except HistoryRollbackError:
-        resume = False
-        raise
-    finally:
-        if running and resume:
+        raise  # the writer stays down until the history is recovered
+    except BaseException:
+        if running:
             sh(["docker", "start", "dida-engine"])
+        raise
+    if running:
+        sh(["docker", "start", "dida-engine"])
 
 
 def copy_history(days: int = 8) -> None:
@@ -932,7 +934,7 @@ def copy_history(days: int = 8) -> None:
     )
 
 
-def _host_re() -> re.Pattern:
+def _host_re() -> re.Pattern[str]:
     """Matches `<label>.<family domain>` and the bare domain itself."""
     doms = "|".join(re.escape(d) for d in _A.get("domains", []))
     return re.compile(rf"\b(?:[a-z0-9-]+\.)*(?:{doms})\b", re.I) if doms else re.compile(r"(?!)")
@@ -950,7 +952,7 @@ def _demo_host(host: str) -> str:
     return f"{label}.example"
 
 
-def _drop_named_events(fixtures: dict) -> int:
+def _drop_named_events(fixtures: dict[str, Any]) -> int:
     """Live journal rows can arrive after anonymisation; filter the final recording."""
     people = re.compile(rf"(?i)(?<![a-z])({'|'.join(PEOPLE_CHILD + PEOPLE_ADULT)})(?![a-z])")
     glued = re.compile(rf"({camel(PEOPLE_CHILD + PEOPLE_ADULT)})(?![a-z])")

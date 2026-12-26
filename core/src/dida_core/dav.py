@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
+from typing import override
 from urllib.parse import urljoin
 
 import httpx
@@ -35,6 +36,7 @@ class Collection:
     def __init__(self, href: str, name: str) -> None:
         self.href, self.name = href, name
 
+    @override
     def __repr__(self) -> str:
         return f"Collection({self.href!r}, {self.name!r})"
 
@@ -90,9 +92,10 @@ class Dav:
     @staticmethod
     def _href(root: ET.Element, prop: str) -> str:
         found = root.find(f".//{prop}/{{{D}}}href")
-        if found is None or not (found.text or "").strip():
+        text = "" if found is None else (found.text or "").strip()
+        if not text:
             raise DavError(f"the server names no {prop.rpartition('}')[2]}")
-        return found.text.strip()
+        return text
 
     async def home(self, kind: str) -> str:
         """The user's address-book (`carddav`) or calendar (`caldav`) home."""
@@ -125,7 +128,7 @@ class Dav:
 
     @staticmethod
     def _data(root: ET.Element, prop: str) -> list[str]:
-        return [each.text for each in root.iter(prop) if (each.text or "").strip()]
+        return [text for each in root.iter(prop) if (text := each.text or "").strip()]
 
     async def cards(self, book: Collection) -> str:
         """Every vCard in the address book, as one stream."""

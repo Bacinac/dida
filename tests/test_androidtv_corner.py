@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from dida_adapter_androidtv import tvapp
@@ -19,19 +20,25 @@ from dida_adapter_androidtv.mapping import CORNER_ENTITY, SCREEN_ENTITY
 from dida_core import Command, CommandRejected, db
 from dida_core.broker import BrokerError
 from dida_core.health import StatusReporter
+from doubles import fake
+
+if TYPE_CHECKING:
+    from androidtv.androidtv.androidtv_async import AndroidTVAsync
+    from dida_core.broker import Broker
+    from dida_core.bus import Bus
 
 EID = "androidtv:shield"
 CLIP = "/api/clip/eyJhbGciOiJIUzI1NiJ9.eyJzcmMiOiJiYWJhOmdhdGUifQ.c2ln"
 
 
-def _said(status: dict) -> str:
+def _said(status: dict[str, Any]) -> str:
     return f'Broadcasting: Intent {{ act=x }}\nBroadcast completed: result=1, data="{json.dumps(status)}"'
 
 
 class _Atv:
     def __init__(self, replies: dict[str, str]) -> None:
         self.replies = replies
-        self.orders: list[dict] = []
+        self.orders: list[dict[str, Any]] = []
 
     async def adb_shell(self, query: str):
         if ".CORNER" in query:
@@ -55,7 +62,7 @@ class _Bus:
 class _Broker:
     def __init__(self, clip: str | Exception = CLIP) -> None:
         self.clip = clip
-        self.asked: list[tuple[str, dict]] = []
+        self.asked: list[tuple[str, dict[str, Any]]] = []
 
     async def call(self, op, **kw):
         self.asked.append((op, kw))
@@ -77,15 +84,15 @@ def _fresh_settings():
 def _rig(replies=None, *, screen_on=True, broker=None, ready=True):
     a = AndroidTVAdapter()
     a.status = StatusReporter("androidtv")
-    a._bus = _Bus()
+    a._bus = cast("Bus", _Bus())
     a._entity = EID
     a._name = "Shield"
     a._host = "192.168.1.30"
-    a._atv = _Atv(replies or {})
+    a._atv = cast("AndroidTVAsync", _Atv(replies or {}))
     a._connected = True
     a._app_ready = ready
     a._last[(EID, "on_off")] = screen_on
-    a.broker = broker or _Broker()
+    a.broker = cast("Broker", broker or _Broker())
     return a
 
 
@@ -125,8 +132,8 @@ def test_the_apps_word_is_read_whole_through_its_quotes():
 async def test_the_box_is_handed_the_api_link_and_nothing_else():
     a = _rig({"play": _said({"state": "buffering", "error": ""})})
     await a.handle_command(_cmd(source="baba:gate"))
-    assert a.broker.asked[0] == ("clip", {"source": "baba:gate"})
-    (play,) = a._atv.orders
+    assert fake(a.broker, _Broker).asked[0] == ("clip", {"source": "baba:gate"})
+    (play,) = fake(a._atv, _Atv).orders
     assert play == {
         "op": "play",
         "url": f"http://192.168.1.100:5273{CLIP}",
@@ -144,28 +151,28 @@ async def test_the_box_is_handed_the_api_link_and_nothing_else():
 async def test_a_film_is_not_played_as_live():
     a = _rig({"play": PLAYING})
     await a.handle_command(_cmd(source="opus:movie:7"))
-    assert a._atv.orders[0]["live"] is False
+    assert fake(a._atv, _Atv).orders[0]["live"] is False
 
 
 async def test_a_source_the_capability_refuses_never_reaches_the_broker():
     a = _rig()
     with pytest.raises(CommandRejected):
         await a.handle_command(_cmd(source="http://192.0.2.1:1984/api/stream.mp4?src=gate"))
-    assert a.broker.asked == [] and a._atv.orders == []
+    assert fake(a.broker, _Broker).asked == [] and fake(a._atv, _Atv).orders == []
 
 
 async def test_a_source_the_api_will_not_link_is_a_source_fault():
     a = _rig(broker=_Broker(BrokerError("baba:gate has no stream")))
     with pytest.raises(CommandRejected, match="no stream"):
         await a.handle_command(_cmd(source="baba:gate"))
-    assert a._atv.orders == []
+    assert fake(a._atv, _Atv).orders == []
     assert _corner(a)["corner_state"] == "failed" and _corner(a)["corner_error"] == "source"
 
 
 async def test_a_sleeping_screen_gets_no_corner_and_says_so():
     a = _rig(screen_on=False)
     await a.handle_command(_cmd(source="baba:gate"))
-    assert a._atv.orders == [] and a.broker.asked == []
+    assert fake(a._atv, _Atv).orders == [] and fake(a.broker, _Broker).asked == []
     assert _corner(a)["corner_error"] == "asleep"
 
 
@@ -193,7 +200,7 @@ async def test_the_screen_entity_does_not_take_a_corner():
                 args={"source": "baba:gate"},
             )
         )
-    assert a._atv.orders == []
+    assert fake(a._atv, _Atv).orders == []
 
 
 # --- sound and close ------------------------------------------------------------
@@ -203,7 +210,7 @@ async def test_sound_is_asked_for_on_its_own():
     a = _rig({"play": PLAYING, "sound": _said({"state": "playing", "sound": True})})
     await a.handle_command(_cmd(source="baba:gate"))
     await a.handle_command(_cmd("corner_sound", "set_corner_sound", value=True))
-    assert a._atv.orders[-1] == {"op": "sound", "on": True}
+    assert fake(a._atv, _Atv).orders[-1] == {"op": "sound", "on": True}
     assert _corner(a)["corner_sound"] is True
 
 
@@ -211,14 +218,14 @@ async def test_sound_without_a_corner_is_refused():
     a = _rig()
     with pytest.raises(CommandRejected, match="nothing is in the corner"):
         await a.handle_command(_cmd("corner_sound", "set_corner_sound", value=True))
-    assert a._atv.orders == []
+    assert fake(a._atv, _Atv).orders == []
 
 
 async def test_close_empties_the_corner():
     a = _rig({"play": PLAYING, "close": _said({"state": "idle"})})
     await a.handle_command(_cmd(source="baba:gate"))
     await a.handle_command(_cmd(command="close"))
-    assert a._atv.orders[-1] == {"op": "close"}
+    assert fake(a._atv, _Atv).orders[-1] == {"op": "close"}
     assert _corner(a)["corner"] == "" and _corner(a)["corner_state"] == "idle"
 
 
@@ -246,7 +253,7 @@ async def test_the_corner_follows_the_box(status, state, error, source):
 async def test_a_box_that_stops_answering_drops_the_corner_loudly():
     a = _rig({"play": PLAYING})
     await a.handle_command(_cmd(source="baba:gate"))
-    a._atv.replies.pop("play")
+    fake(a._atv, _Atv).replies.pop("play")
     await a._follow_corner()
     assert (_corner(a)["corner_state"], _corner(a)["corner_error"]) == ("failed", "remote")
 
@@ -256,17 +263,17 @@ async def test_a_screen_turned_off_closes_the_corner():
     await a.handle_command(_cmd(source="baba:gate"))
     a._last[(EID, "on_off")] = False
     await a._follow_corner()
-    assert a._atv.orders[-1] == {"op": "close"}
+    assert fake(a._atv, _Atv).orders[-1] == {"op": "close"}
     assert _corner(a)["corner_state"] == "idle"
 
 
 async def test_a_corner_left_by_an_earlier_run_is_closed():
     a = _rig({"status": _said({"state": "playing"})})
     await a._adopt_corner()
-    assert [o["op"] for o in a._atv.orders] == ["status", "close"]
+    assert [o["op"] for o in fake(fake(a._atv, _Atv), _Atv).orders] == ["status", "close"]
 
 
 async def test_an_empty_corner_is_left_alone():
     a = _rig({"status": _said({"state": "idle"})})
     await a._adopt_corner()
-    assert [o["op"] for o in a._atv.orders] == ["status"]
+    assert [o["op"] for o in fake(a._atv, _Atv).orders] == ["status"]

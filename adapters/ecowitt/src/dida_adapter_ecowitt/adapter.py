@@ -5,8 +5,14 @@ import contextlib
 import logging
 import re
 import time
+from collections.abc import Callable
+from typing import Any
 
 from dida_core import AdapterConfig, Bus, Command, StateUpdate, set_reachable, slug
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.jsonshape import is_object
+from dida_core.need import need
 from home_core.tasks import spawn
 
 log = logging.getLogger("dida.adapter.ecowitt")
@@ -44,24 +50,24 @@ PUSH_PATH = "/data/report"
 PUSH_STALE_S = 300
 
 
-def _f_to_c(v: object) -> float:
+def _f_to_c(v: str | float) -> float:
     return round((float(v) - 32) * 5 / 9, 2)
 
 
-def _inhg_to_hpa(v: object) -> float:
+def _inhg_to_hpa(v: str | float) -> float:
     return round(float(v) * 33.8639, 1)
 
 
-def _mph_to_ms(v: object) -> float:
+def _mph_to_ms(v: str | float) -> float:
     return round(float(v) * 0.44704, 2)
 
 
-def _in_to_mm(v: object) -> float:
+def _in_to_mm(v: str | float) -> float:
     return round(float(v) * 25.4, 2)
 
 
 # Ecowitt push field (imperial) -> (entity suffix, capability, converter to metric).
-_PUSH_MAP: dict[str, tuple[str, str, object]] = {
+_PUSH_MAP: dict[str, tuple[str, str, Callable[[str | float], float]]] = {
     "tempf": ("outdoor", "temperature", _f_to_c),
     "humidity": ("outdoor", "humidity", float),
     "baromrelin": ("outdoor", "pressure", _inhg_to_hpa),
@@ -84,6 +90,10 @@ class EcowittAdapter:
     sensors as capabilities. Read-only; never reconfigures the gateway, so it
     coexists with the gateway's existing push targets. Implements
     `dida_core.Adapter`."""
+
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
 
     name = NAMESPACE
 
@@ -190,7 +200,7 @@ class EcowittAdapter:
             )
         return station == self._pinned_station
 
-    def _emit_push(self, data: dict) -> None:
+    def _emit_push(self, data: dict[str, Any]) -> None:
         # One physical station per upload; keyed by model so two stations stay
         # distinct cards (outdoor/indoor entities, same shape as the poll path).
         raw_model = str(data.get("model") or data.get("stationtype") or "console")
@@ -217,7 +227,7 @@ class EcowittAdapter:
                 continue
             entity_id = f"{NAMESPACE}:{station}:{suffix}"
             spawn(
-                self._bus.publish_state(
+                need(self._bus, "the bus").publish_state(
                     StateUpdate(
                         entity_id=entity_id,
                         capability=cap,
@@ -265,7 +275,7 @@ class EcowittAdapter:
     async def _get(self, ip: str, path: str) -> object:
         import aiohttp
 
-        async with self._session.get(  # type: ignore[union-attr]
+        async with need(self._session, "the session").get(
             f"http://{ip}{path}", timeout=aiohttp.ClientTimeout(total=8)
         ) as resp:
             return await resp.json(content_type=None)
@@ -280,7 +290,7 @@ class EcowittAdapter:
         while gw is None:
             try:
                 ver = await self._get(ip, "/get_version")
-                text = ver.get("version", "") if isinstance(ver, dict) else ""
+                text = ver.get("version", "") if is_object(ver) else ""
                 m = re.search(r"([A-Za-z]+\d+[A-Za-z]?)", text)
                 gw = slug(m.group(1)) if m else slug(text or "gateway")
             except asyncio.CancelledError:
@@ -301,7 +311,7 @@ class EcowittAdapter:
         while True:
             try:
                 data = await self._get(ip, "/get_livedata_info")
-                if isinstance(data, dict):
+                if is_object(data):
                     self._emit(gw, data)
                 self._set_source(ip, True, gw.upper())
                 await self._reach_verdict(gw, True)
@@ -317,7 +327,7 @@ class EcowittAdapter:
                 continue
             await asyncio.sleep(self._cfg.int("poll_seconds", 30) if self._cfg else 30)
 
-    def _emit(self, gw: str, data: dict) -> None:
+    def _emit(self, gw: str, data: dict[str, Any]) -> None:
         readings: list[tuple[str, str, float]] = []  # (entity_suffix, cap, value)
 
         for item in data.get("common_list", []):
@@ -351,7 +361,7 @@ class EcowittAdapter:
         for suffix, cap, value in readings:
             entity_id = f"{NAMESPACE}:{gw}:{suffix}"
             spawn(
-                self._bus.publish_state(
+                need(self._bus, "the bus").publish_state(
                     StateUpdate(
                         entity_id=entity_id,
                         capability=cap,

@@ -13,8 +13,14 @@ precedence for radio, the ms->s duration/position conversion (including the
 """
 
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 from dida_adapter_heos.mapping import _clean, entity_id, read_player, read_position
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_adapter_heos.adapter import Tracked
+    from dida_core.bus import Bus
 
 
 # --- entity_id -----------------------------------------------------------------
@@ -128,7 +134,7 @@ def test_read_position():
 
 class _ReachBus:
     def __init__(self) -> None:
-        self.reach: list = []
+        self.reach: list[Any] = []
 
     async def publish_reachability(self, event) -> None:
         self.reach.append(event)
@@ -153,15 +159,15 @@ async def test_the_one_sockets_verdict_fans_out_to_every_player():
     from dida_adapter_heos.adapter import HeosAdapter
 
     a = HeosAdapter()
-    a._bus = _ReachBus()
+    a._bus = cast("Bus", _ReachBus())
     a._tracked = {
-        1: _Tracked("192.168.1.40"),
-        2: _Tracked("192.168.1.41"),
-        3: _Tracked(None),
-    }  # a player with no ip contributes nothing
+        1: cast("Tracked", _Tracked("192.168.1.40")),
+        2: cast("Tracked", _Tracked("192.168.1.41")),
+        3: cast("Tracked", _Tracked(None)),  # a player with no ip contributes nothing
+    }
     await a._publish_reach(False, "connection lost")
     assert _rkeys(a._bus) == [("192.168.1.40", False), ("192.168.1.41", False)]
     await a._publish_reach(False, "still lost")
-    assert len(a._bus.reach) == 2, "the reconnect cycle must not spam the bus"
+    assert len(fake(a._bus, _ReachBus).reach) == 2, "the reconnect cycle must not spam the bus"
     await a._publish_reach(True)
     assert _rkeys(a._bus)[2:] == [("192.168.1.40", True), ("192.168.1.41", True)]

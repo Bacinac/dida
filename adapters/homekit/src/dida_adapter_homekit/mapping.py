@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from typing import Any
 
 from aiohomekit.model.characteristics import CharacteristicsTypes as C
 from dida_core import CAPABILITIES, CapabilityKind
@@ -35,6 +36,11 @@ def _num(v: object) -> float | None:
     return None
 
 
+def _percent(v: object) -> int | None:
+    n = _num(v)
+    return None if n is None else max(0, min(100, int(n)))
+
+
 def _bool(v: object) -> bool | None:
     """HAP booleans arrive as 0/1 ints (or bool). Return None for anything else.
 
@@ -53,7 +59,7 @@ READ_MAP: dict[str, tuple[str, Callable[[object], Value | None], bool]] = {
     C.ON: (CapabilityKind.ON_OFF.value, _bool, False),
     C.BRIGHTNESS: (
         CapabilityKind.BRIGHTNESS.value,
-        lambda v: max(0, min(100, int(v))) if _num(v) is not None else None,
+        _percent,
         False,
     ),
     C.OCCUPANCY_DETECTED: (CapabilityKind.OCCUPANCY.value, _bool, False),
@@ -72,7 +78,7 @@ READ_MAP: dict[str, tuple[str, Callable[[object], Value | None], bool]] = {
     ),
     C.POSITION_CURRENT: (
         CapabilityKind.OPEN_CLOSE.value,
-        lambda v: max(0, min(100, int(v))) if _num(v) is not None else None,
+        _percent,
         False,
     ),
 }
@@ -97,7 +103,7 @@ def normalize_type(t: str) -> str:
         return t
 
 
-def encode_command(capability: str, command: str, args: dict) -> Value:
+def encode_command(capability: str, command: str, args: dict[str, Any]) -> Value:
     """Canonical command -> HAP target-characteristic value."""
     if capability == CapabilityKind.ON_OFF.value:
         return command == "turn_on"

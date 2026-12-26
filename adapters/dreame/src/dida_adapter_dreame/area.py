@@ -27,6 +27,7 @@ import math
 import struct
 import zlib
 from dataclasses import dataclass
+from typing import Any
 
 MIN_ZONE_MM = 300.0  # the robot refuses anything under ~2 cells; keep clear of it
 MAX_ZONE_MM = 8000.0
@@ -83,7 +84,7 @@ class MapFrame:
         return next((r for r in self.rooms if r.id == room_id), None)
 
 
-def _entry_charger(entry: dict) -> tuple[int, int] | None:
+def _entry_charger(entry: dict[str, Any]) -> tuple[int, int] | None:
     try:
         raw = zlib.decompress(
             base64.urlsafe_b64decode(entry["map"] + "=" * (-len(entry["map"]) % 4))
@@ -93,14 +94,14 @@ def _entry_charger(entry: dict) -> tuple[int, int] | None:
         return None
 
 
-def map_key(entry: dict) -> str:
+def map_key(entry: dict[str, Any]) -> str:
     """What an arrangement is filed under. The NAME the owner gave the map in the app,
     because the id beside it is the slot in a list and slots shuffle."""
     name = str(entry.get("name") or "").strip()
     return name or f"#{entry.get('id', 0)}"
 
 
-def pick_map(blob: bytes, charger: tuple[int, int] | None = None) -> tuple[dict, str]:
+def pick_map(blob: bytes, charger: tuple[int, int] | None = None) -> tuple[dict[str, Any], str]:
     """The map the robot is standing on, and the key its arrangement is filed under.
 
     Not by the file's `curr_id`: with two storeys saved it reads 8 while the entries
@@ -116,11 +117,11 @@ def pick_map(blob: bytes, charger: tuple[int, int] | None = None) -> tuple[dict,
         entry = maps[0]
         if charger is not None:
 
-            def distance(candidate: dict) -> float:
+            def distance(candidate: dict[str, Any]) -> float:
                 own = _entry_charger(candidate)
                 if own is None:
                     return float("inf")
-                return ((own[0] - charger[0]) ** 2 + (own[1] - charger[1]) ** 2) ** 0.5
+                return float(((own[0] - charger[0]) ** 2 + (own[1] - charger[1]) ** 2) ** 0.5)
 
             nearest = min(maps, key=distance)
             if distance(nearest) < 1000:  # the dock never moves a metre on its own
@@ -155,17 +156,17 @@ def decode_map(blob: bytes, charger: tuple[int, int] | None = None) -> MapFrame:
     if grid <= 0 or width <= 0 or height <= 0:
         raise MapError("map has no grid yet — the robot has not mapped the house")
     origin = (i16(23), i16(25))
-    charger = (i16(11), i16(13))
+    dock = (i16(11), i16(13))
 
-    extra: dict = {}
+    extra: dict[str, Any] = {}
     tail = raw[27 + width * height :]
     try:
         text = tail.decode("utf-8", "replace")
         extra = json.loads(text[text.index("{") : text.rindex("}") + 1])
     except ValueError:
         extra = {}
-    origin = tuple(extra.get("origin") or origin)  # type: ignore[assignment]
-    charger = tuple(extra.get("charger") or charger)  # type: ignore[assignment]
+    origin = tuple(extra.get("origin") or origin)
+    dock = tuple(extra.get("charger") or dock)
 
     grid_bytes = raw[27 : 27 + width * height]
 
@@ -215,7 +216,7 @@ def decode_map(blob: bytes, charger: tuple[int, int] | None = None) -> MapFrame:
                 area_m2=round(n * (grid / 1000) ** 2, 1),
             )
         )
-    return MapFrame(grid, crop_w, crop_h, origin, charger, tuple(rooms), bytes(cells))
+    return MapFrame(grid, crop_w, crop_h, origin, dock, tuple(rooms), bytes(cells))
 
 
 @dataclass(frozen=True)
@@ -323,7 +324,7 @@ def _png(width: int, height: int, rgba: bytearray) -> bytes:
     )
 
 
-def all_maps(blob: bytes) -> list[tuple[str, dict]]:
+def all_maps(blob: bytes) -> list[tuple[str, dict[str, Any]]]:
     """Every saved map, by key. A storey the robot is not standing on right now is
     still a storey whose picture someone may need to lay over its plan."""
     try:
@@ -333,7 +334,7 @@ def all_maps(blob: bytes) -> list[tuple[str, dict]]:
         raise MapError(f"unreadable map file: {exc}") from exc
 
 
-def render_entry(entry: dict) -> tuple[bytes, MapFrame]:
+def render_entry(entry: dict[str, Any]) -> tuple[bytes, MapFrame]:
     """One named map from the file, drawn."""
     return render(json.dumps({"mapstr": [entry], "curr_id": entry.get("id", 0)}).encode())
 

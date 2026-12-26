@@ -13,6 +13,7 @@ existing key/value store.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from dida_core import CapabilityError, prepare_command, set_app_setting
 from fastapi import APIRouter, Depends, Request
@@ -50,7 +51,7 @@ def _open_action(caps: list[str]) -> tuple[str, str] | None:
     return None
 
 
-async def _load(pool) -> dict:
+async def _load(pool) -> dict[str, Any]:
     raw = await get_setting(pool, SETTING_KEY)
     if not raw:
         return {}
@@ -61,7 +62,7 @@ async def _load(pool) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-async def _entity(pool, entity_id: str) -> dict | None:
+async def _entity(pool, entity_id: str) -> dict[str, Any] | None:
     row = await pool.fetchrow(
         "SELECT entity_id, name, label, capabilities FROM entities WHERE entity_id = $1",
         entity_id,
@@ -138,7 +139,7 @@ class EntryActionIn(BaseModel):
 @router.post("/entry/action")
 async def entry_action(
     body: EntryActionIn, request: Request, user: AuthUser = Depends(current_user)
-) -> dict:
+) -> dict[str, Any]:
     """Open one access point. The real security boundary (NOT the page): the same
     is_hidden + require_control checks as /command run on the resolved entity, so a
     limited-trust user can only ever open the gates/door explicitly granted them.

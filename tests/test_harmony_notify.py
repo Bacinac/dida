@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+from typing import TYPE_CHECKING, cast
 
 import httpx
 import pytest
@@ -30,7 +31,11 @@ from dida_adapter_harmony.mapping import (
 )
 from dida_adapter_harmony.notify import frame_jpeg, icon_png
 from dida_core import Command, CommandRejected
+from doubles import fake
 from PIL import Image
+
+if TYPE_CHECKING:
+    from dida_core.bus import Bus
 
 HUB_FIELDS = {"title", "text", "icon", "frame", "duration"}
 
@@ -71,7 +76,7 @@ def _adapter(hub, monkeypatch) -> HarmonyAdapter:
     monkeypatch.setattr(harmony, "NOTIFY_POLL_S", 0)
     a = HarmonyAdapter()
     a._client = httpx.AsyncClient(base_url="http://hub:8089", transport=httpx.MockTransport(hub))
-    a._bus = _Bus()
+    a._bus = cast("Bus", _Bus())
     a._screens = {1: "Harmony Elite"}
     a._icon = b"icon-bytes"
     return a
@@ -87,7 +92,7 @@ class _Hub:
     """POST answers `post`; each GET of the notification answers the next of
     `states`."""
 
-    def __init__(self, post, states=()):
+    def __init__(self, post: httpx.Response, states=()):
         self.post = post
         self.states = list(states)
         self.bodies = []
@@ -122,7 +127,7 @@ async def test_a_shown_notification_sends_only_hub_fields_and_publishes_the_verd
     assert hub.paths[0] == ("POST", "/api/rf/notify", "slot=1")
     assert hub.paths[-1] == ("GET", "/api/rf/notify", "slot=1")
     eid = remote_entity(1)
-    assert a._bus.states == [
+    assert fake(a._bus, _Bus).states == [
         (eid, "notify_state", "sending"),
         (eid, "notify_error", ""),
         (eid, "notify_state", "shown"),
@@ -193,7 +198,7 @@ async def test_a_hub_firmware_without_notifications_is_refused_loudly(monkeypatc
     a = _adapter(hub, monkeypatch)
     with pytest.raises(CommandRejected, match="no notifications"):
         await a.handle_command(_cmd(message="Alarm"))
-    assert a._bus.states == []
+    assert fake(a._bus, _Bus).states == []
 
 
 async def test_a_busy_hub_is_refused_with_its_reason(monkeypatch):
@@ -217,7 +222,7 @@ async def test_no_verdict_in_time_is_failed(monkeypatch):
     monkeypatch.setattr(harmony, "NOTIFY_POLL_S", 0.01)
     with pytest.raises(CommandRejected, match="no verdict"):
         await a.handle_command(_cmd(message="Alarm"))
-    assert a._bus.states[-2][2] == "failed"
+    assert fake(a._bus, _Bus).states[-2][2] == "failed"
 
 
 async def test_a_remote_takes_nothing_but_a_notification_or_its_home_states(monkeypatch):

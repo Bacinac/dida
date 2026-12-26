@@ -1,5 +1,7 @@
 """Shared pytest fixtures for the DIDA suite."""
 
+from typing import Any
+
 import pytest
 
 
@@ -32,7 +34,7 @@ class FakeBroker:
 
     def __init__(self, **answers):
         self.answers = answers
-        self.calls: list[tuple[str, dict]] = []
+        self.calls: list[tuple[str, dict[str, Any]]] = []
 
     async def call(self, op, **args):
         self.calls.append((op, args))
@@ -41,5 +43,5 @@ class FakeBroker:
             raise answer
         return answer(**args) if callable(answer) else answer
 
-    def asked(self, op) -> list[dict]:
+    def asked(self, op) -> list[dict[str, Any]]:
         return [args for o, args in self.calls if o == op]

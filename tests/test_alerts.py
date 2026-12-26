@@ -11,7 +11,7 @@ import json
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar, override
 
 import dida_api.alerts as alerts
 from dida_api.alerts import Evaluator, Msg, _disk_free_pct
@@ -105,6 +105,8 @@ class StubPool:
 
 
 class StubState:
+    secret_key: str
+
     def __init__(self, pool, bus, ch):
         self.pool, self.bus, self.ch = pool, bus, ch
 
@@ -481,6 +483,7 @@ class _LiveBus(StubBus):
         super().__init__()
         self.ages = ages
 
+    @override
     async def request(self, subject, data, timeout):
         svc = subject.removeprefix("dida.alive.")
         if svc not in self.ages or self.ages[svc] == "silent":
@@ -532,11 +535,13 @@ class _HousePool(StubPool):
         self.baba = list(baba)  # (entity_id, part, state, site, reachable)
         self.lenses = list(lenses)  # (entity_id, on, name)
 
+    @override
     async def fetchval(self, q, *a):
         if "app_settings" in q and a and a[0] == "heating":
             return self.heating
         return await super().fetchval(q, *a)
 
+    @override
     async def fetch(self, q, *a):
         if "heating:room:" in q:
             return [{"entity_id": e, "status": st, "nm": nm} for e, st, nm in self.rooms]
@@ -705,8 +710,8 @@ async def test_an_emergency_copy_that_stopped_coming_is_raised(monkeypatch, tmp_
 class _Versions:
     """httpx.AsyncClient that answers /version per site, or fails for a None one."""
 
-    answers: ClassVar[dict] = {}
-    asked: ClassVar[list] = []
+    answers: ClassVar[dict[str, Any]] = {}
+    asked: ClassVar[list[Any]] = []
 
     def __init__(self, **_):
         pass
@@ -733,7 +738,8 @@ def _behind(monkeypatch, tmp_path, *, own=142, age_h=3.0, emergency=None, peers=
 
     rev = tmp_path / "revision.json"
     rev.write_text(json.dumps({"version": f"1.0.{own}", "count": own, "sha": "6b2bc05c"}))
-    os.utime(rev, (time.time() - age_h * 3600,) * 2)
+    written = time.time() - age_h * 3600
+    os.utime(rev, (written, written))
     monkeypatch.setattr(alerts, "REVISION_FILE", str(rev))
     monkeypatch.setattr(alerts, "_BACKUP_DIR", str(tmp_path))
     monkeypatch.delenv("DIDA_EMERGENCY", raising=False)
@@ -834,6 +840,10 @@ def _templates() -> set[str]:
     tables, the BABA `why`, and the frames _notify wraps a message in."""
     import ast
 
+    def text(node: ast.expr) -> str:
+        assert isinstance(node, ast.Constant) and isinstance(node.value, str), ast.dump(node)
+        return node.value
+
     found: set[str] = set()
     for path in ("services/api/src/dida_api/alerts.py", "services/api/src/dida_api/push.py"):
         for node in ast.walk(ast.parse(Path(path).read_text())):
@@ -851,12 +861,18 @@ def _templates() -> set[str]:
                 and getattr(node.func, "attr", None) == "_notify"
                 and len(node.args) == 3
             ):
-                found.add(node.args[2].value)
+                found.add(text(node.args[2]))
             elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
                 name = node.targets[0].id
                 if name in ("_HEATING_FAULTS", "_BABA_FAULTS", "_BABA_OK"):
-                    found |= {v.value for v in node.value.values}
-                elif name == "why" and isinstance(node.value, ast.Constant):
+                    table = node.value
+                    assert isinstance(table, ast.Dict), ast.dump(table)
+                    found |= {text(v) for v in table.values}
+                elif (
+                    name == "why"
+                    and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                ):
                     found.add(node.value.value)
     return found
 
@@ -938,6 +954,7 @@ class _HubPool(StubPool):
         super().__init__()
         self.host, self.hours, self.asked = host, hours, []
 
+    @override
     async def fetchval(self, q, *a):
         self.asked.append(q)
         if "adapter_config" in q and "'harmony'" in q and "'host'" in q:

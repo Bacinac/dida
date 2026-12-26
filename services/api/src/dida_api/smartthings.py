@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
@@ -28,13 +29,13 @@ _SCOPES = "r:devices:* x:devices:* r:locations:*"
 
 
 @router.get("/status")
-async def status(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def status(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     _, cfg = await client_config(request, "smartthings")
     return {"configured": client_ready(cfg), "connected": cfg["connected"]}
 
 
 @router.get("/locations")
-async def locations(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def locations(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     """The account's SmartThings locations [{id, name}], published to app_settings by
     the adapter on connect. Feeds the home-location picker in the ST card."""
     raw = await request.app.state.pool.fetchval(
@@ -48,7 +49,7 @@ async def locations(request: Request, _admin: AuthUser = Depends(require_admin))
 
 
 @router.get("/login")
-async def login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def login(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     return await consent_url(
         request,
         _admin,
@@ -84,5 +85,5 @@ async def callback(
 
 
 @router.post("/disconnect")
-async def disconnect(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict:
+async def disconnect(request: Request, _admin: AuthUser = Depends(require_admin)) -> dict[str, Any]:
     return await forget(request, "smartthings")

@@ -19,6 +19,7 @@ from dida_adapter_androidtv.mapping import (
     KNOWN_APPS,
     NAV_KEYS,
     TRANSPORT_STATE,
+    App,
     app_friendly,
     app_link,
     app_options,
@@ -31,6 +32,7 @@ from dida_adapter_androidtv.mapping import (
     parse_launchable,
     parse_media_session,
 )
+from dida_core.need import need
 
 
 # --- entity_id ---------------------------------------------------------------
@@ -119,7 +121,7 @@ def test_parse_apps():
 
 # --- app_options: visible-app-name dropdown source ---------------------------
 def test_app_options():
-    apps = [
+    apps: list[App] = [
         {"name": "Netflix", "link": "x", "hidden": False},
         {"name": "Hidden App", "link": "y", "hidden": True},
         {"name": "Z Show", "link": "z", "hidden": False},
@@ -142,13 +144,13 @@ def test_app_friendly():
     )
 
     # a user's saved/renamed app takes precedence over the KNOWN_APPS brand name
-    apps = [{"name": "My Netflix Alias", "link": "com.netflix.ninja", "hidden": False}]
+    apps: list[App] = [{"name": "My Netflix Alias", "link": "com.netflix.ninja", "hidden": False}]
     assert app_friendly("com.netflix.ninja", apps) == "My Netflix Alias", (
         "configured apps list wins over the built-in KNOWN_APPS table"
     )
 
     # name match is case-insensitive
-    apps2 = [{"name": "CustomApp", "link": "com.other.thing", "hidden": False}]
+    apps2: list[App] = [{"name": "CustomApp", "link": "com.other.thing", "hidden": False}]
     assert app_friendly("customapp", apps2) == "CustomApp", (
         "app_id matching an app's name (any case) resolves it"
     )
@@ -164,7 +166,7 @@ def test_app_link():
     assert app_link(None, []) is None, "None name -> nothing to launch"
     assert app_link("   ", []) is None, "whitespace-only name -> nothing to launch"
 
-    apps = [{"name": "Netflix", "link": "com.netflix.ninja", "hidden": False}]
+    apps: list[App] = [{"name": "Netflix", "link": "com.netflix.ninja", "hidden": False}]
     assert app_link("Netflix", apps) == "com.netflix.ninja", "known name -> its package id"
     assert app_link(" Netflix ", apps) == "com.netflix.ninja", "name is stripped before matching"
     assert app_link("com.raw.pkg.id", []) == "com.raw.pkg.id", (
@@ -174,7 +176,7 @@ def test_app_link():
 
 # --- merge_pulled: device apps + saved prefs ---------------------------------
 def test_merge_pulled():
-    existing = [
+    existing: list[App] = [
         {"name": "Custom Tool (renamed)", "link": "com.custom.tool", "hidden": True},
         {"name": "Old Removed App", "link": "com.old.removed.app", "hidden": False},
     ]
@@ -202,7 +204,7 @@ def test_merge_pulled():
 
 def test_merge_pulled_upgrades_raw_name_when_known():
     # Saved before the package entered KNOWN_APPS -> name == raw package id.
-    existing = [
+    existing: list[App] = [
         {
             "name": "com.uniqcast.uniqtv.eronet",
             "link": "com.uniqcast.uniqtv.eronet",
@@ -255,7 +257,7 @@ def test_parse_media_session():
         "  DURATION=3600000\n"
         "  ART_URI=https://example.com/art.jpg\n"
     )
-    r2 = parse_media_session(multi)
+    r2 = need(parse_media_session(multi), "the media session")
     assert r2["transport"] == "playing", (
         "the title-carrying session wins over the earlier titleless one"
     )

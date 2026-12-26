@@ -18,6 +18,7 @@ import base64
 import json
 import os
 import time
+from typing import Any
 
 import dida_api.app as appmod
 import dida_api.owntracks as ot
@@ -50,7 +51,7 @@ class StubBus:
         pass
 
 
-def _basic(username: str, token: str) -> dict:
+def _basic(username: str, token: str) -> dict[str, Any]:
     creds = base64.b64encode(f"{username}:{token}".encode()).decode()
     return {"Authorization": f"Basic {creds}"}
 

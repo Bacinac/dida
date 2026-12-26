@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from dida_api import radio_tuner
 from dida_api.radio_tuner import _pick_index
 from dida_core import Command
+from dida_core.need import need
 
 # List order = index order (the caller sorts by sort_order,id before calling).
 stations = [
@@ -90,7 +91,7 @@ async def _tuner(monkeypatch, settings):
     monkeypatch.setattr(radio_tuner.opus, "stations", opus_stations)
     bus = _Bus()
     await radio_tuner.start(SimpleNamespace(state=SimpleNamespace(bus=bus, pool=None)))
-    await bus.handler(
+    await need(bus.handler, "the handler")(
         Command(
             entity_id="radio:tuner",
             capability="media_transport",

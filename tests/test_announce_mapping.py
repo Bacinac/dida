@@ -13,10 +13,16 @@ spoken aloud (a full alarm sentence) was the one that could not be.
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING, cast, override
 
 import pytest
 from dida_adapter_announce.adapter import _TTS_LIMIT, AnnounceAdapter, _parse_targets, _tts_chunks
 from dida_core import Command, CommandRejected
+from doubles import fake
+
+if TYPE_CHECKING:
+    from dida_core.broker import Broker
+    from dida_core.bus import Bus
 
 
 def cmd(entity_id, command="say", capability="announce", source="user:marko", **args):
@@ -30,25 +36,35 @@ def cmd(entity_id, command="say", capability="announce", source="user:marko", **
     )
 
 
+class _Recording(AnnounceAdapter):
+    """The adapter with every clip and every published sentence kept instead of sent."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.played: list[tuple[str, str, str, str]] = []
+        self.sequences: list[tuple[str, str, list[str], str]] = []
+        self.states: list[tuple[str, str]] = []
+
+    @override
+    async def _play(self, speaker: str, lang: str, chunk: str, source: str) -> None:
+        self.played.append((speaker, lang, chunk, source))
+
+    @override
+    async def _play_sequence(self, speaker: str, lang: str, chunks: list[str], source: str) -> None:
+        self.sequences.append((speaker, lang, list(chunks), source))
+        for c in chunks:
+            await self._play(speaker, lang, c, source)
+
+    @override
+    async def _publish_state(self, eid: str, text: str) -> None:
+        self.states.append((eid, text))
+
+
 def _adapter(targets=None):
-    a = AnnounceAdapter()
+    a = _Recording()
     a._targets = targets if targets is not None else {}
     a._lang = "hr"
-    a._bus = object()
-    a.played, a.sequences, a.states = [], [], []
-
-    async def play(speaker, lang, chunk, source):
-        a.played.append((speaker, lang, chunk, source))
-
-    async def play_seq(speaker, lang, chunks, source):
-        a.sequences.append((speaker, lang, list(chunks), source))
-        for c in chunks:
-            await play(speaker, lang, c, source)
-
-    async def pub(eid, text):
-        a.states.append((eid, text))
-
-    a._play, a._play_sequence, a._publish_state = play, play_seq, pub
+    a._bus = cast("Bus", object())
     return a
 
 
@@ -149,9 +165,9 @@ async def test_the_INITIATOR_is_propagated_not_the_relay():
             self.commands.append(c)
 
     a = AnnounceAdapter()
-    a._bus = StubBus()
+    a._bus = cast("Bus", StubBus())
     await a._play("cast:s", "hr", "hi", "automation:12:Evening")
-    (sent,) = a._bus.commands
+    (sent,) = fake(a._bus, StubBus).commands
     assert sent.source == "automation:12:Evening", "the initiator survives the relay"
     assert sent.entity_id == "cast:s"
     assert sent.capability == "media_transport" and sent.command == "play_media"
@@ -175,7 +191,7 @@ async def test_a_speaker_that_would_take_what_plays_is_not_offered():
             ]
 
     a = AnnounceAdapter()
-    a.broker = StubBroker()
+    a.broker = cast("Broker", StubBroker())
     a._explicit = {}
     found = {speaker: aid for aid, speaker, _f in await a._discover_speakers()}
     assert found == {"cast:kitchen": "announce:kitchen", "opus:dac": "announce:ifi"}, (

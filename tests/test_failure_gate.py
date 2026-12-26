@@ -9,7 +9,12 @@ Pure logic over a stub StatusReporter — no infra.
       -c "python -m pytest tests/test_failure_gate.py"
 """
 
+from typing import TYPE_CHECKING, cast
+
 from dida_core import FailureGate
+
+if TYPE_CHECKING:
+    from dida_core.health import StatusReporter
 
 
 class StubStatus:
@@ -25,7 +30,7 @@ class StubStatus:
 
 def test_threshold_suppresses_single_blips():
     s = StubStatus()
-    g = FailureGate(s, threshold=3)
+    g = FailureGate(cast("StatusReporter", s), threshold=3)
     g.fail("blip")
     assert not g.failing and s.calls == [], (
         "one failure below threshold: no error badge, not failing"
@@ -40,7 +45,7 @@ def test_threshold_suppresses_single_blips():
 
 def test_ok_resets_the_streak():
     s = StubStatus()
-    g = FailureGate(s, threshold=3)
+    g = FailureGate(cast("StatusReporter", s), threshold=3)
     g.fail()
     g.fail()
     g.ok("recovered")
@@ -54,7 +59,7 @@ def test_flapping_backend_never_shows_hard_error():
     # fail,fail,ok,fail,fail — never 3 CONSECUTIVE failures, so the badge must
     # never go error (the whole point of the gate: suppress flaps).
     s = StubStatus()
-    g = FailureGate(s, threshold=3)
+    g = FailureGate(cast("StatusReporter", s), threshold=3)
     g.fail()
     g.fail()
     g.ok()
@@ -70,7 +75,7 @@ def test_reset_clears_streak_without_touching_badge():
     # reset() is for a caller that sets its own non-error status (e.g. 'expected
     # offline') — it clears the streak but must NOT emit ok/error itself.
     s = StubStatus()
-    g = FailureGate(s, threshold=3)
+    g = FailureGate(cast("StatusReporter", s), threshold=3)
     g.fail()
     g.fail()
     g.reset()

@@ -18,6 +18,7 @@ import json
 import struct
 import sys
 import types
+from typing import Any
 
 from dida_automation import starlark_worker as worker
 
@@ -27,7 +28,7 @@ def _frame(payload: bytes) -> bytes:
     return struct.pack(">I", len(payload)) + payload
 
 
-def _read_response(buf: io.BytesIO) -> dict:
+def _read_response(buf: io.BytesIO) -> dict[str, Any]:
     """Pull one response frame back off a worker's output buffer."""
     raw = worker._read_frame(buf)
     assert raw is not None, "expected a response frame, got EOF"

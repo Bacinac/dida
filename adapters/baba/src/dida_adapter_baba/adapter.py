@@ -62,6 +62,7 @@ import json
 import logging
 import time
 from functools import partial
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -82,7 +83,11 @@ from dida_core import (
     validate_command,
 )
 from dida_core.baba_sites import BabaSite, incomplete_sites, parse_sites
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
 from dida_core.journal import JournalKind, emit_journal
+from dida_core.jsonshape import is_object
+from dida_core.need import need
 from home_core.tasks import spawn
 
 log = logging.getLogger("dida.adapter.baba")
@@ -206,7 +211,7 @@ def _descriptor_site(value: object) -> str | None:
             value = json.loads(value)
         except ValueError:
             return None
-    return value.get("site") if isinstance(value, dict) else None
+    return cast("str | None", value.get("site")) if is_object(value) else None
 
 
 # go2rtc (host-net on the BABA box) exposes each camera under its stream name.
@@ -256,7 +261,7 @@ def _light_values(payload: object) -> tuple[bool, int | None]:
     device on every request. `on` is not optional: without it there is no state to
     mirror, and inventing one would put a switch position on the wall that nobody
     set. `bright` is — a lamp that only switches has no brightness to report."""
-    if not isinstance(payload, dict) or not isinstance(payload.get("on"), bool):
+    if not is_object(payload) or not isinstance(payload.get("on"), bool):
         raise RuntimeError(f"light state without `on`: {payload!r}")
     bright = payload.get("bright")
     if isinstance(bright, bool) or not isinstance(bright, (int, float)):
@@ -309,6 +314,10 @@ class _Site:
 class BabaAdapter:
     """Mirrors BABA's pushed vision state onto the DIDA bus. Implements
     `dida_core.Adapter`; read-only — handle_command is a no-op (see module docs)."""
+
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker | None
 
     name = NAMESPACE
 
@@ -466,7 +475,7 @@ class BabaAdapter:
             await w.wait_closed()
         return True
 
-    async def _identify(self, ip: str) -> dict | None:
+    async def _identify(self, ip: str) -> dict[str, Any] | None:
         if not await self._port_open(ip, self.API_PORT):
             return None
         assert self._session is not None
@@ -487,7 +496,7 @@ class BabaAdapter:
             nats_url = f"ws://{ip}:{self.NATS_WS_PORT}"
         return {"ip": ip, "version": version, "nats_url": nats_url}
 
-    async def _discover(self, subnets: list[str]) -> dict:
+    async def _discover(self, subnets: list[str]) -> dict[str, Any]:
         found = await probe_hosts(subnet_hosts(subnets), self._identify)
         configured = {urlsplit(s.nats_url).hostname for s in self._configured_sites()}
         devices = []
@@ -544,7 +553,7 @@ class BabaAdapter:
         # Supervise (presence/mqtt pattern): an edited location reconnects only
         # itself, so a Settings → Adapters change applies live and touching one
         # house never interrupts the mirror of another.
-        active: dict[str, tuple] = {}
+        active: dict[str, BabaSite] = {}
         while True:
             try:
                 await self._cfg.load()
@@ -759,7 +768,7 @@ class BabaAdapter:
         self._mirror_identities(st, cid, dev)
         self._mirror_objects(st, cid, dev)
 
-    async def _mirror_online(self, st: dict, cid: str, dev: str) -> None:
+    async def _mirror_online(self, st: dict[str, Any], cid: str, dev: str) -> None:
         # `online` is BABA's verdict on whether analysed frames still arrive from
         # this camera. Absent means BABA does not know: an event-manager in its
         # first minutes, or a BABA older than the field. Then a camera BABA last
@@ -780,7 +789,7 @@ class BabaAdapter:
             log.warning("baba: %s (since %s)", detail, st.get("since"))
         await set_reachable(self._bus, dev, NAMESPACE, reachable, detail=detail)
 
-    def _mirror_zones(self, st: dict, cid: str, dev: str) -> None:
+    def _mirror_zones(self, st: dict[str, Any], cid: str, dev: str) -> None:
         # `zones` / `scenes` are keyed by the zone/region UUID and the ROSTER is the only
         # thing that maps that to a name — so an id the roster never declared is skipped
         # LOUDLY. It cannot be a startup race (the roster is awaited before subscribing),
@@ -805,7 +814,7 @@ class BabaAdapter:
                     device=dev,
                 )
 
-    def _mirror_scenes(self, st: dict, cid: str, dev: str) -> None:
+    def _mirror_scenes(self, st: dict[str, Any], cid: str, dev: str) -> None:
         # `scenes` only appears once a region has an evaluated state — BABA omits
         # rather than guessing, so a missing key is "not evaluated", not "unknown".
         scenes = st.get("scenes")
@@ -849,7 +858,7 @@ class BabaAdapter:
                 )
                 self._pub(f"{dev}:scene:{rid}", "parked_vehicle", vehicle, name=label, device=dev)
 
-    def _mirror_identities(self, st: dict, cid: str, dev: str) -> None:
+    def _mirror_identities(self, st: dict[str, Any], cid: str, dev: str) -> None:
         # `identities` = {gid: name} lists the people PRESENT right now; the parallel
         # `identity_sources` = {gid: "face"|"body"} says how surely each is recognised.
         # Unlike zones (which enumerate every zone with a bool each snapshot), this map
@@ -900,7 +909,7 @@ class BabaAdapter:
                 )
                 self._pub(eid, "identity_since", "", name=self._person_names.get(gid), device=dev)
 
-    def _mirror_objects(self, st: dict, cid: str, dev: str) -> None:
+    def _mirror_objects(self, st: dict[str, Any], cid: str, dev: str) -> None:
         # `object_identities` = {gid: name} lists the PET/VEHICLE subjects present now;
         # `object_identity_kinds` = {gid: "pet"|"vehicle"} says which. Same sparse-map +
         # absence-by-omission contract as `identities`, but a SEPARATE map so a car is
@@ -1039,7 +1048,7 @@ class BabaAdapter:
         except Exception:
             log.exception("baba: roster handler failed (%s)", site.name)
 
-    def _handle_roster(self, site: _Site, r: dict) -> None:
+    def _handle_roster(self, site: _Site, r: dict[str, Any]) -> None:
         """Seed EVERY camera + zone from BABA's inventory, so the full set shows up
         front (not only ones that have pushed state yet), and prune whatever BABA no
         longer has. The roster is the authoritative inventory; state carries values."""
@@ -1070,7 +1079,7 @@ class BabaAdapter:
             site.roster, site.live_subs, site.camera_ids = live, live_subs, slugs
             spawn(self._prune_stale(), log=log, name="baba prune stale")
 
-    def _roster_zones(self, cam: dict, cid: str, dev: str) -> set[str]:
+    def _roster_zones(self, cam: dict[str, Any], cid: str, dev: str) -> set[str]:
         subs: set[str] = set()
         for z in cam.get("zones") or []:
             if not isinstance(z, dict) or not z.get("id"):
@@ -1093,7 +1102,7 @@ class BabaAdapter:
                 self._disabled_zones.discard(zid)
         return subs
 
-    def _roster_scenes(self, cam: dict, cid: str, dev: str) -> set[str]:
+    def _roster_scenes(self, cam: dict[str, Any], cid: str, dev: str) -> set[str]:
         """Scene regions are catalog too: BABA declares them (with their own
         operator-defined state vocabulary) before any is evaluated, so the
         automation editor can target a gate before it first reads open."""
@@ -1147,8 +1156,8 @@ class BabaAdapter:
         if any(not s.roster for s in self._sites.values()):
             log.debug("baba: prune skipped — not every location has reported a roster")
             return
-        live: set[str] = set().union(*(s.roster for s in self._sites.values()))
-        live_subs: set[str] = set().union(*(s.live_subs for s in self._sites.values()))
+        live = set[str]().union(*(s.roster for s in self._sites.values()))
+        live_subs = set[str]().union(*(s.live_subs for s in self._sites.values()))
         keys = {
             dk
             for r in await self.broker.call("entities", own=True)
@@ -1297,7 +1306,7 @@ class BabaAdapter:
         # carries every camera's RTSP credentials, and BABA refuses it to a peer. A
         # media path with no `src` passes the same credential check and then answers
         # "stream not found" without opening a camera.
-        async with self._session.get(  # type: ignore[union-attr]
+        async with need(self._session, "the session").get(
             f"{go2rtc.rstrip('/')}/api/stream.mp4",
             timeout=aiohttp.ClientTimeout(total=8),
             headers=headers,
@@ -1685,7 +1694,9 @@ class BabaAdapter:
             name=f"announce {eid}",
         )
 
-    async def _journal_health(self, site: _Site, part: str, state: str, body: dict) -> None:
+    async def _journal_health(
+        self, site: _Site, part: str, state: str, body: dict[str, Any]
+    ) -> None:
         k = (site.key, part)
         was = self._health_state.get(k)
         self._health_state[k] = state
@@ -1763,7 +1774,7 @@ class BabaAdapter:
         if target is None:
             return None
         url, headers = target
-        async with self._session.get(  # type: ignore[union-attr]
+        async with need(self._session, "the session").get(
             url,
             headers=headers,
             timeout=aiohttp.ClientTimeout(total=10),
@@ -1899,7 +1910,7 @@ class BabaAdapter:
                 "on": bool(known[0]) if known else False,
                 "bright": max(0, min(100, int(value))),
             }
-        async with self._session.post(  # type: ignore[union-attr]
+        async with need(self._session, "the session").post(
             url,
             headers=headers,
             json=body,

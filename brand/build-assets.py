@@ -86,7 +86,10 @@ def ink_box(body: str, viewbox: tuple[float, float, float, float]) -> tuple[floa
     x, y, w, h = viewbox
     px = 20
     img = render(document(f"{x} {y} {w} {h}", body), round(w * px), round(h * px))
-    x0, y0, x1, y1 = img.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+    box = img.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+    if box is None:
+        raise ValueError("the drawing renders no ink to measure")
+    x0, y0, x1, y1 = box
     return x + x0 / px, y + y0 / px, x + x1 / px, y + y1 / px
 
 

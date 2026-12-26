@@ -11,6 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
@@ -70,18 +71,20 @@ def scrub_cloudflare(fixtures: dict[str, object]) -> int:
     ents = fixtures.get("/entities")
     if not isinstance(ents, list):
         return 0
-    names = {e.get("name") for e in ents if str(e.get("entity_id", "")).startswith("cloudflare:")}
+    rows = cast("list[dict[str, Any]]", ents)
+    names = {e.get("name") for e in rows if str(e.get("entity_id", "")).startswith("cloudflare:")}
     if not names:
         return 0
     dropped = 0
     for key, body in list(fixtures.items()):
         if not isinstance(body, list):
             continue
+        listed = cast("list[dict[str, Any]]", body)
         path = key.split("?", 1)[0]
         if path in ("/entities", "/state"):
-            keep = [r for r in body if not str(r.get("entity_id", "")).startswith("cloudflare:")]
+            keep = [r for r in listed if not str(r.get("entity_id", "")).startswith("cloudflare:")]
         elif path == "/translations/keys":
-            keep = [r for r in body if r.get("key") not in names]
+            keep = [r for r in listed if r.get("key") not in names]
         else:
             continue
         dropped += len(body) - len(keep)
@@ -89,7 +92,9 @@ def scrub_cloudflare(fixtures: dict[str, object]) -> int:
     return dropped
 
 
-def unanswered(errors: dict[str, dict], fixtures: dict[str, object]) -> dict[str, dict]:
+def unanswered(
+    errors: dict[str, dict[str, Any]], fixtures: dict[str, object]
+) -> dict[str, dict[str, Any]]:
     """The error replies to calls that never once answered 200.
 
     Dropping them left a hole the replay filled with `[]`, a body of the wrong
@@ -121,7 +126,7 @@ def visit(page, route: str, seen: list[str], fixtures: dict[str, object]) -> boo
 
 def main() -> int:
     fixtures: dict[str, object] = {}
-    errors: dict[str, dict] = {}
+    errors: dict[str, dict[str, Any]] = {}
     misses: list[str] = []
     seen: list[str] = []  # every answer, error or not, in order — the liveness signal
     gone: set[str] = set()

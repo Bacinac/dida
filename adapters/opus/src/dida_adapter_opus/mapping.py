@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
+
+from dida_core.capabilities import Value
 
 NAMESPACE = "opus"
 TV = "opus:tv"
@@ -44,7 +47,7 @@ _SOURCE = {"track": "library", "station": "url", "movie": "external", "episode":
 _DAC_SOURCE = {"track": "library", "station": "radio", "external": "external"}
 
 
-def read_now(now: dict) -> dict[str, object]:
+def read_now(now: dict[str, Any]) -> dict[str, Value]:
     """The player's `/api/tv/now` → {capability: value}.
 
     Two ways of having nothing on, told apart because the house acts on the
@@ -71,7 +74,7 @@ def read_now(now: dict) -> dict[str, object]:
     }
 
 
-def read_dac(now: dict) -> dict[str, object]:
+def read_dac(now: dict[str, Any]) -> dict[str, Value]:
     """The player's `/api/dac/now` → {capability: value}. The DAC has no `idle`:
     it is always there to be given something, and a player that cannot reach it
     says so by not answering."""
@@ -106,7 +109,7 @@ def read_dac(now: dict) -> dict[str, object]:
     }
 
 
-def stream_quality(now: dict) -> str:
+def stream_quality(now: dict[str, Any]) -> str:
     """Source codec/rate from a probe; compressed bitrate measured by MPD.
 
     A decoded PCM depth is NOT the quality of a lossy source.
@@ -124,13 +127,13 @@ def stream_quality(now: dict) -> str:
 _DSD_CODECS = ("dsf", "dff")
 
 
-def quality(codec: object, rate_hz: object, bits: object) -> str:
+def quality(codec: object, rate_hz: str | float | None, bits: object) -> str:
     """The file as the Library measured it — 'FLAC 44.1kHz/16bit', or 'DSD64'
     for the one format whose rate is a multiple of the CD one rather than a
     depth/rate pair of its own."""
     if str(codec or "").lower() in _DSD_CODECS:
         try:
-            family = round(int(rate_hz) / 44100) if rate_hz else None  # type: ignore[arg-type]
+            family = round(int(rate_hz) / 44100) if rate_hz else None
         except TypeError, ValueError:
             family = None
         return f"DSD{family}" if family else "DSD"
@@ -138,7 +141,7 @@ def quality(codec: object, rate_hz: object, bits: object) -> str:
     if codec:
         parts.append(str(codec).upper())
     try:
-        khz = f"{int(rate_hz) / 1000:g}kHz" if rate_hz else ""  # type: ignore[arg-type]
+        khz = f"{int(rate_hz) / 1000:g}kHz" if rate_hz else ""
     except TypeError, ValueError:
         khz = ""
     depth = f"{bits}bit" if bits else ""
@@ -147,7 +150,7 @@ def quality(codec: object, rate_hz: object, bits: object) -> str:
     return " ".join(parts)
 
 
-def _empty(transport: str) -> dict[str, object]:
+def _empty(transport: str) -> dict[str, Value]:
     return {
         "media_transport": transport,
         "media_title": "",
@@ -160,14 +163,16 @@ def _empty(transport: str) -> dict[str, object]:
     }
 
 
-def _seconds(value: object) -> int:
+def _seconds(value: str | float | None) -> int:
+    if value is None:
+        return 0
     try:
-        return max(0, int(float(value)))  # type: ignore[arg-type]
+        return max(0, int(float(value)))
     except TypeError, ValueError:
         return 0
 
 
-def order_from_queue(args: dict) -> dict | None:
+def order_from_queue(args: dict[str, Any]) -> dict[str, Any] | None:
     """A `play_queue` command → the body of the player's `/play` for either output.
 
     The player plays records by the library's own ids, not by addresses: it hands
@@ -203,7 +208,7 @@ def _picture(address: object) -> str | None:
     return path if _PICTURE.match(path) else None
 
 
-def order_from_media(args: dict) -> dict | None:
+def order_from_media(args: dict[str, Any]) -> dict[str, Any] | None:
     """A `play_media` command — a station — → the body of the player's `/play`."""
     uri = str(args.get("uri") or args.get("url") or "")
     if not uri.startswith("http"):
@@ -224,7 +229,7 @@ def order_from_media(args: dict) -> dict | None:
     }
 
 
-def order_from_address(args: dict) -> tuple[str, dict] | None:
+def order_from_address(args: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     """A `play_media` of an `opus:` address → the television's own route and its
     body. These name what only the player's television does, each asked for by
     what the house says aloud rather than by an id:
@@ -250,7 +255,7 @@ def order_from_address(args: dict) -> tuple[str, dict] | None:
     return None
 
 
-def _track(row: dict, fallback_id: int) -> dict | None:
+def _track(row: dict[str, Any], fallback_id: int) -> dict[str, Any] | None:
     art = _picture(row.get("art") or row.get("cover_url"))
     base = {
         "title": str(row.get("title") or ""),

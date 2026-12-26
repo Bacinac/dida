@@ -17,6 +17,7 @@ between tests) is why this test only makes a handful of Basic-auth attempts.
 
 import base64
 import time
+from typing import Any
 
 import dida_api.app as appmod
 from dida_core import apply_migrations, jsonb_init, pg_pool
@@ -46,7 +47,7 @@ class StubBus:
         pass
 
 
-def _basic(username: str, token: str) -> dict:
+def _basic(username: str, token: str) -> dict[str, Any]:
     creds = base64.b64encode(f"{username}:{token}".encode()).decode()
     return {"Authorization": f"Basic {creds}"}
 

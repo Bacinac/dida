@@ -6,9 +6,14 @@ import logging
 import math
 import os
 import time
+from typing import Any
 from urllib.parse import urlsplit
 
 from dida_core import MAX_ACCURACY_M, AdapterConfig, Bus, Command, StateUpdate, resolve_zone, slug
+from dida_core.broker import Broker
+from dida_core.health import StatusReporter
+from dida_core.jsonshape import decode
+from dida_core.need import need
 from home_core.tasks import spawn
 
 log = logging.getLogger("dida.adapter.presence")
@@ -23,6 +28,10 @@ class PresenceAdapter:
     definitions) like the virtual adapter, and partly an MQTT broker like the
     mqtt adapter — it joins the two.
     """
+
+    # Handed over by the runner before start().
+    status: StatusReporter
+    broker: Broker
 
     name = NAMESPACE
 
@@ -39,19 +48,23 @@ class PresenceAdapter:
         self._zones: list[tuple[str, float, float, float]] = []  # (name, lat, lon, radius_m)
         self._last: dict[tuple[str, str], object] = {}  # (entity_id, cap) -> last value
 
-    def _conn_key(self) -> tuple:
+    def _conn_key(self) -> tuple[Any, ...]:
         """Connection-relevant config as a comparable tuple — the supervise loop
         reconnects when a UI edit changes it (broker was boot-frozen before)."""
-        url = urlsplit(self._cfg.get("mqtt_url") or "mqtt://mosquitto:1883")
+        url = urlsplit(need(self._cfg, "the config").get("mqtt_url") or "mqtt://mosquitto:1883")
         # Unconfigured means DIDA's own broker, which requires auth — so fall back
         # to the credentials the stack generated for it rather than connecting
         # anonymously and being rejected on a loop.
         return (
             url.hostname or "mosquitto",
             url.port or 1883,
-            self._cfg.get("username") or os.getenv("DIDA_MQTT_USERNAME") or None,
-            self._cfg.get("password") or os.getenv("DIDA_MQTT_PASSWORD") or None,
-            self._cfg.get("topic_prefix") or "owntracks",
+            need(self._cfg, "the config").get("username")
+            or os.getenv("DIDA_MQTT_USERNAME")
+            or None,
+            need(self._cfg, "the config").get("password")
+            or os.getenv("DIDA_MQTT_PASSWORD")
+            or None,
+            need(self._cfg, "the config").get("topic_prefix") or "owntracks",
         )
 
     async def start(self, bus: Bus) -> None:
@@ -60,8 +73,8 @@ class PresenceAdapter:
         # Supervise (mqtt/ha pattern): reload config + zones each tick; a changed
         # broker/creds/prefix cancels the consume task and starts a fresh one, so
         # Settings → Adapters edits apply live instead of needing a restart.
-        consume_task: asyncio.Task | None = None
-        active_key: tuple | None = None
+        consume_task: asyncio.Task[None] | None = None
+        active_key: tuple[Any, ...] | None = None
         last_zone_reload = 0.0
         while True:
             try:
@@ -141,7 +154,7 @@ class PresenceAdapter:
             return
         user = parts[1]
         try:
-            payload = json.loads(raw)  # type: ignore[arg-type]
+            payload = decode(raw)
         except json.JSONDecodeError, TypeError, UnicodeDecodeError:
             log.debug("presence: undecodable frame on %s", topic)
             return

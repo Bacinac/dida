@@ -86,7 +86,13 @@ class MainScreen(carContext: CarContext) : Screen(carContext) {
                 Action.Builder()
                     .setTitle(carContext.getString(R.string.car_open_gate))
                     .setEnabled(!opening)
-                    .setOnClickListener { openGate() }
+                    .setOnClickListener {
+                        if (!opening && screenManager.top === this) {
+                            screenManager.pushForResult(ConfirmGateScreen(carContext)) { result ->
+                                if (result == true) openGate()
+                            }
+                        }
+                    }
                     .build()
             )
         }
@@ -105,6 +111,26 @@ class MainScreen(carContext: CarContext) : Screen(carContext) {
         }
         return destinationsGrid(header.build(), destinations)
     }
+}
+
+private class ConfirmGateScreen(context: CarContext) : Screen(context) {
+    private fun choice(label: Int, confirmed: Boolean): Action =
+        Action.Builder()
+            .setTitle(carContext.getString(label))
+            .setOnClickListener {
+                if (screenManager.top === this) {
+                    setResult(confirmed)
+                    screenManager.pop()
+                }
+            }
+            .build()
+
+    override fun onGetTemplate(): Template =
+        MessageTemplate.Builder(carContext.getString(R.string.car_confirm_gate))
+            .setHeader(Header.Builder().setStartHeaderAction(Action.BACK).build())
+            .addAction(choice(R.string.car_cancel, false))
+            .addAction(choice(R.string.car_open, true))
+            .build()
 }
 
 private class MoreDestinations(context: CarContext, private val zones: List<Zone>) : Screen(context) {

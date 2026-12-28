@@ -3,6 +3,9 @@
     <string name="app_name">DIDA Auto</string>
     <string name="ua_label">DIDA-Auto</string>
     <string name="car_open_gate">Otvori kapiju</string>
+    <string name="car_confirm_gate">Otvoriti kapiju?</string>
+    <string name="car_cancel">Odustani</string>
+    <string name="car_open">Otvori</string>
     <string name="car_gate_opened">Kapija se otvara</string>
     <string name="car_no_gate">Kapija za auto nije konfigurirana u DIDA-i</string>
     <string name="car_error">Poslužitelj nije dostupan</string>

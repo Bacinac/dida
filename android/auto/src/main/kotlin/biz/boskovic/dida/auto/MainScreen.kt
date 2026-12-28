@@ -1,103 +1,157 @@
 package biz.boskovic.dida.auto
 
+import android.content.Intent
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
 import androidx.car.app.Screen
+import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
-import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarIcon
+import androidx.car.app.model.GridItem
+import androidx.car.app.model.GridTemplate
+import androidx.car.app.model.Header
 import androidx.car.app.model.ItemList
-import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.MessageTemplate
-import androidx.car.app.model.Row
 import androidx.car.app.model.Template
-import biz.boskovic.dida.shared.Prefs
+import androidx.core.graphics.drawable.IconCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
+import biz.boskovic.dida.shared.Prefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** One screen, one command: open the car gate. Navigation to a DIDA zone lives
- * behind the header button. Nothing else — a car needs the gate open, not the
- * house. */
 class MainScreen(carContext: CarContext) : Screen(carContext) {
-    private var configured = false
-    private var loading = true
-    private var error = false
+    private var gate: Boolean? = null
+    private var zones: List<Zone>? = null
+    private var loaded = false
     private var opening = false
 
     init {
-        lifecycleScope.launch {
-            if (Prefs.configured(carContext)) {
-                try {
-                    configured = DidaClient.carGateConfigured(carContext)
-                } catch (e: Exception) {
-                    error = true
-                }
+        if (Prefs.configured(carContext)) {
+            lifecycleScope.launch {
+                gate = load { DidaClient.carGateConfigured(carContext) }
+                if (gate == null) toast(R.string.car_error)
+                invalidate()
             }
-            loading = false
-            invalidate()
+            lifecycleScope.launch {
+                zones = load { DidaClient.zones(carContext) }
+                loaded = true
+                invalidate()
+            }
         }
     }
 
+    private suspend fun <T> load(fetch: suspend () -> T): T? = try {
+        fetch()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
     private fun openGate() {
+        if (opening || gate != true) return
         opening = true
         invalidate()
         lifecycleScope.launch {
             try {
                 DidaClient.openCarGate(carContext)
-                toast(carContext.getString(R.string.car_gate_opened))
+                toast(R.string.car_gate_opened)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                toast(carContext.getString(R.string.car_command_failed))
+                toast(R.string.car_command_failed)
+            } finally {
+                opening = false
+                invalidate()
             }
-            opening = false
-            invalidate()
         }
     }
 
-    private fun toast(msg: String) =
-        CarToast.makeText(carContext, msg, CarToast.LENGTH_SHORT).show()
+    private fun toast(id: Int) =
+        CarToast.makeText(carContext, carContext.getString(id), CarToast.LENGTH_SHORT).show()
 
     override fun onGetTemplate(): Template {
-        val navStrip = ActionStrip.Builder()
-            .addAction(
-                Action.Builder()
-                    .setTitle(carContext.getString(R.string.car_nav))
-                    .setOnClickListener { screenManager.push(NavScreen(carContext)) }
-                    .build()
-            )
-            .build()
-
         if (!Prefs.configured(carContext)) {
             return MessageTemplate.Builder(carContext.getString(R.string.car_not_configured))
                 .setTitle(carContext.getString(R.string.app_name))
                 .setIcon(CarIcon.APP_ICON)
                 .build()
         }
-        if (loading) {
-            return ListTemplate.Builder()
-                .setTitle(carContext.getString(R.string.app_name))
-                .setHeaderAction(Action.APP_ICON)
-                .setLoading(true)
-                .build()
-        }
-        if (error || !configured) {
-            return MessageTemplate.Builder(
-                carContext.getString(if (error) R.string.car_error else R.string.car_no_gate)
-            )
-                .setTitle(carContext.getString(R.string.app_name))
-                .setIcon(if (error) CarIcon.ERROR else CarIcon.APP_ICON)
-                .setActionStrip(navStrip)
-                .build()
-        }
-
-        val row = Row.Builder()
-            .setTitle(carContext.getString(R.string.car_open_gate))
-            .setOnClickListener { if (!opening) openGate() }
-            .build()
-        return ListTemplate.Builder()
+        val header = Header.Builder()
             .setTitle(carContext.getString(R.string.app_name))
-            .setHeaderAction(Action.APP_ICON)
-            .setActionStrip(navStrip)
-            .setSingleList(ItemList.Builder().addItem(row).build())
-            .build()
+            .setStartHeaderAction(Action.APP_ICON)
+        if (gate == true) {
+            header.addEndHeaderAction(
+                Action.Builder()
+                    .setTitle(carContext.getString(R.string.car_open_gate))
+                    .setEnabled(!opening)
+                    .setOnClickListener { openGate() }
+                    .build()
+            )
+        }
+        if (!loaded) return GridTemplate.Builder().setHeader(header.build()).setLoading(true).build()
+        val destinations = zones
+        if (destinations.isNullOrEmpty()) {
+            val message = when {
+                destinations == null -> R.string.car_error
+                gate == false -> R.string.car_no_gate
+                else -> R.string.car_nav_empty
+            }
+            return MessageTemplate.Builder(carContext.getString(message))
+                .setHeader(header.build())
+                .setIcon(if (destinations == null) CarIcon.ERROR else CarIcon.APP_ICON)
+                .build()
+        }
+        return destinationsGrid(header.build(), destinations)
     }
+}
+
+private class MoreDestinations(context: CarContext, private val zones: List<Zone>) : Screen(context) {
+    override fun onGetTemplate(): Template = destinationsGrid(
+        Header.Builder()
+            .setTitle(carContext.getString(R.string.car_nav))
+            .setStartHeaderAction(Action.BACK)
+            .build(),
+        zones
+    )
+}
+
+private fun Screen.destinationsGrid(header: Header, zones: List<Zone>): Template {
+    val limit = if (carContext.carAppApiLevel >= 2) {
+        carContext.getCarService(ConstraintManager::class.java)
+            .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_GRID)
+    } else {
+        6
+    }
+    val list = ItemList.Builder()
+    fun item(title: String, icon: Int, onClick: () -> Unit) {
+        list.addItem(
+            GridItem.Builder()
+                .setTitle(title)
+                .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, icon)).build())
+                .setOnClickListener { onClick() }
+                .build()
+        )
+    }
+    val count = if (zones.size > limit) (limit - 1).coerceAtLeast(1) else zones.size
+    zones.take(count).forEach { zone ->
+        item(zone.name, if (zone.isHome) R.drawable.ic_home else R.drawable.ic_pin) {
+            try {
+                carContext.startCarApp(
+                    Intent(CarContext.ACTION_NAVIGATE, "geo:${zone.lat},${zone.lon}".toUri())
+                )
+            } catch (e: Exception) {
+                CarToast.makeText(
+                    carContext, carContext.getString(R.string.car_command_failed), CarToast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+    if (count < zones.size) {
+        item(carContext.getString(R.string.car_more), R.drawable.ic_more) {
+            screenManager.push(MoreDestinations(carContext, zones.drop(count)))
+        }
+    }
+    return GridTemplate.Builder().setHeader(header).setSingleList(list.build()).build()
 }

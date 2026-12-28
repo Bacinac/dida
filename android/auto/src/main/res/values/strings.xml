@@ -9,6 +9,6 @@
     <string name="car_not_configured">Otvorite aplikaciju DIDA Auto na telefonu i povežite se s poslužiteljem</string>
     <string name="car_command_failed">Naredba nije uspjela</string>
     <string name="car_nav">Navigacija</string>
-    <string name="car_nav_home">Dom</string>
+    <string name="car_more">Više</string>
     <string name="car_nav_empty">Nema definiranih zona</string>
 </resources>

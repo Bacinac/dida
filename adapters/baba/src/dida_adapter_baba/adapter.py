@@ -45,7 +45,9 @@ are per-install and DO collide; the UUID does not). Entities stay flat `baba:<uu
 with the location's name in the camera descriptor, so adding a second install
 migrates nothing about the first.
 
-DIDA commands BABA in exactly ONE place: the floodlight on a camera that has one.
+DIDA commands BABA in two places: the floodlight on a camera that has one, and the
+install's position, which DIDA keeps (the zone a location stands in) and BABA reads
+for its floodlight timers.
 Turning a lamp on is not vision tuning — whether it is dark outside is a fact about
 the house, measured by a sensor DIDA already owns, while the camera's credentials
 and its vendor API live in BABA, which therefore stays the only writer to the
@@ -119,6 +121,12 @@ PLACE_KINDS: tuple[JournalKind, ...] = ("vehicle_arrived", "vehicle_left")
 # Full inventory: pushed on every change + served on request (we may start later).
 ROSTER_SUBJECT = "baba.roster"
 ROSTER_REQUEST = "baba.roster.get"
+# How often the installs' positions are checked against their zones, and how often
+# an unchanged one is sent again (BABA's own admin cannot overwrite it, but a restored
+# BABA database can).
+PLACE_PERIOD_S = 30
+PLACE_REASSERT_S = 300
+
 # Each install's watchdog + backup snapshot (BABA routes_health.py).
 HEALTH_SUBJECT = "baba.health"
 # BABA's mirror account may subscribe to replies under this prefix only. The
@@ -388,6 +396,15 @@ class BabaAdapter:
         # apart from `_reach`, which a silent install also turns false: when the
         # install speaks again, only BABA's `online: true` brings these back.
         self._no_picture: set[str] = set()
+        # The position each placed install last took: site key -> ((api_url, lat,
+        # lon), monotonic time), so an unchanged one goes out only every
+        # PLACE_REASSERT_S. `_released` names the installs whose position is no
+        # longer ours, released once this run. `_place_error`: site name -> why it
+        # could not be placed, on the card beside the connection errors.
+        self._placed: dict[str, tuple[tuple[str, float, float], float]] = {}
+        self._released: set[str] = set()
+        self._place_error: dict[str, str] = {}
+        self._place_wake = asyncio.Event()
 
     # ------------------------------------------------------------------ config
     def _incomplete_sites(self) -> list[str]:
@@ -419,13 +436,14 @@ class BabaAdapter:
                 )
             )
             return
+        placing = [f"{name}: {why}" for name, why in sorted(self._place_error.items())]
         if not self._sites:
             # An installation with no location yet is onboarding, not broken — that
             # is what `idle` means everywhere else (frigate says the same on its
             # card). A location that IS configured and has no live connection is a
             # fault, and stays loud.
             if self._configured_sites():
-                self.status.error("configured location is not connected")
+                self.status.error(" · ".join(["configured location is not connected", *placing]))
             else:
                 self.status.idle("add a BABA location in Settings → Adapters")
             return
@@ -433,7 +451,7 @@ class BabaAdapter:
             f"{s.name}: {s.error or s.media_error}"
             for s in self._sites.values()
             if s.error or s.media_error
-        ]
+        ] + placing
         if broken:
             self.status.error(" · ".join(broken))
             return
@@ -549,6 +567,7 @@ class BabaAdapter:
         spawn(self._camera_refresh_loop(), log=log, name="baba camera refresh")
         spawn(self._light_refresh_loop(), log=log, name="baba light refresh")
         spawn(self._silence_loop(), log=log, name="baba silence watch")
+        spawn(self._place_loop(), log=log, name="baba site position")
 
         # Supervise (presence/mqtt pattern): an edited location reconnects only
         # itself, so a Settings → Adapters change applies live and touching one
@@ -650,6 +669,7 @@ class BabaAdapter:
         )
         self._sites[site.key] = site
         site.error = ""
+        self._place_wake.set()
         await site.nc.subscribe(ROSTER_SUBJECT, cb=partial(self._on_roster, site))
         # Pull the roster BEFORE subscribing to state, and AWAIT it. BABA publishes it
         # once on its own connect, which we may have missed by starting later;
@@ -1332,6 +1352,94 @@ class BabaAdapter:
                 device=dev,
             )
         self._ok_status()
+
+    # ------------------------------------------------------------ site position
+    async def _place_loop(self) -> None:
+        """Keep each install's position on the box: the latitude and longitude of
+        the DIDA zone its location names. BABA takes an unchanged position as a
+        no-op, so the round only bounds how late a moved zone arrives."""
+        while True:
+            try:
+                await self._place_sites()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.exception("baba: placing the installs failed")
+                self._place_error = {"zones": str(exc) or type(exc).__name__}
+                self._ok_status()
+            self._place_wake.clear()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._place_wake.wait(), PLACE_PERIOD_S)
+
+    async def _place_sites(self) -> None:
+        sites = self._configured_sites()
+        zones: dict[str, tuple[float, float]] = {}
+        if any(s.zone for s in sites):
+            rows = await need(self.broker, "the broker").call("zones")
+            zones = {str(z["name"]): (float(z["latitude"]), float(z["longitude"])) for z in rows}
+        errors: dict[str, str] = {}
+        for s in sites:
+            try:
+                if s.zone:
+                    await self._place(s, zones)
+                else:
+                    await self._release(s)
+            except (aiohttp.ClientError, TimeoutError, RuntimeError, ValueError) as exc:
+                log.warning("baba: position of %s: %s", s.name, exc)
+                errors[s.name] = str(exc) or type(exc).__name__
+        if errors != self._place_error:
+            self._place_error = errors
+            self._ok_status()
+
+    async def _place(self, site: BabaSite, zones: dict[str, tuple[float, float]]) -> None:
+        if not site.api_url or not site.peer_key:
+            raise RuntimeError(f"zone {site.zone} needs the API address and the peer key")
+        where = zones.get(site.zone)
+        if where is None:
+            raise RuntimeError(f"zone {site.zone} does not exist")
+        lat, lon = where
+        want = (site.api_url, lat, lon)
+        last = self._placed.get(site.key)
+        now = time.monotonic()
+        if last is not None and last[0] == want and now - last[1] < PLACE_REASSERT_S:
+            return
+        async with need(self._session, "the session").put(
+            f"{site.api_url}/system/site",
+            json={"lat": lat, "lon": lon},
+            headers=site.archive_headers(),
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
+            if resp.status in (401, 403):
+                raise RuntimeError(f"BABA refused the peer key ({resp.status})")
+            if resp.status == 404:
+                raise RuntimeError("this BABA does not take a position (404)")
+            resp.raise_for_status()
+            body = await resp.json(content_type=None)
+        if not is_object(body) or not body.get("source"):
+            raise RuntimeError(f"BABA did not keep the position as ours: {body!r}")
+        if last is None or last[0] != want:
+            log.info("baba: %s placed at %s (%s, %s)", site.name, site.zone, lat, lon)
+        self._placed[site.key] = (want, now)
+        self._released.discard(site.key)
+
+    async def _release(self, site: BabaSite) -> None:
+        """A location without a zone leaves its position to BABA's own admin:
+        the position stays on the box, only its source is cleared. Once a run,
+        since the zone may have been emptied while this adapter was down."""
+        if site.key in self._released or not site.api_url or not site.peer_key:
+            return
+        async with need(self._session, "the session").delete(
+            f"{site.api_url}/system/site/source",
+            headers=site.archive_headers(),
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
+            if resp.status in (401, 403):
+                raise RuntimeError(f"BABA refused the peer key ({resp.status})")
+            # A BABA older than positions has none of ours to release.
+            if resp.status != 404:
+                resp.raise_for_status()
+        self._placed.pop(site.key, None)
+        self._released.add(site.key)
 
     # --------------------------------------------------------------- announcing
     def _register_camera(self, camera_id: str) -> None:

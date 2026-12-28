@@ -38,6 +38,9 @@ class BabaSite:
     go2rtc_password: str = ""
     api_url: str = ""
     peer_key: str = ""
+    # The DIDA zone this install stands in: DIDA keeps its position on the box
+    # (BABA's floodlight timers run sunset to sunrise there). Empty: not placed.
+    zone: str = ""
 
     @property
     def key(self) -> str:

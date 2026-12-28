@@ -2114,7 +2114,7 @@ export interface SlideshowPhoto {
 export interface AdapterField {
   key: string;
   label: string;
-  type: string; // text | number | password | bool | select | textarea | entity | records
+  type: string; // text | number | password | bool | select | textarea | entity | records | zone
   secret: boolean;
   placeholder: string;
   help: string;

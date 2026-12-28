@@ -39,7 +39,8 @@ class ConfigField:
 
     key: str
     label: str
-    type: str = "text"  # text | number | password | bool | select | textarea | entity | records
+    # text | number | password | bool | select | textarea | entity | records | zone
+    type: str = "text"
     secret: bool = False  # stored encrypted, masked in the UI
     default: str = ""
     placeholder: str = ""
@@ -125,6 +126,7 @@ ADAPTER_CONFIG: dict[str, list[ConfigField]] = {
                 ConfigField("go2rtc_password", "go2rtc password", type="password", secret=True),
                 ConfigField("api_url", "API address", placeholder="http://baba.example:8080"),
                 ConfigField("peer_key", "Peer key", type="password", secret=True),
+                ConfigField("zone", "Zone", type="zone"),
             ),
         ),
     ],

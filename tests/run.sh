@@ -455,7 +455,7 @@ adapter_test dreame
 adapter_test samsung
 adapter_test samsungtv
 adapter_test opus tests/test_opus_announce.py tests/test_opus_lifecycle.py
-adapter_test baba tests/test_baba_light.py
+adapter_test baba tests/test_baba_light.py tests/test_baba_site_position.py
 adapter_test panasonic
 # unifi maps people to controller CLIENTS, not to device state, so its suite is
 # test_unifi_presence.py rather than the _mapping.py the helper assumes. A person

@@ -82,3 +82,13 @@ def test_every_reader_and_namespace_it_reads_is_a_client():
     for reader, namespaces in identity.READS.items():
         assert reader in identity.CLIENTS
         assert namespaces <= identity.ADAPTERS
+
+
+async def test_zones_reach_only_the_adapters_that_place_by_them():
+    pool = _Pool()
+    reply = await api.answer(api.Ctx(pool, "root"), "tuya", {"op": "zones", "args": {}})
+    assert "not open to tuya" in reply["error"]
+    assert pool.queries == []
+    reply = await api.answer(api.Ctx(pool, "root"), "baba", {"op": "zones", "args": {}})
+    assert reply == {"result": []}
+    assert len(pool.queries) == 1

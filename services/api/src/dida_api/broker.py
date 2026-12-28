@@ -568,7 +568,7 @@ OPS: dict[str, tuple[Handler, frozenset[str] | None]] = {
     "take_setting": (_take_setting, None),
     "house": (_house, None),
     "media_output": (_media_output, frozenset({"volumio"})),
-    "zones": (_zones, frozenset({"astro", "presence"})),
+    "zones": (_zones, frozenset({"astro", "baba", "presence"})),
     "people": (_people, frozenset({"contacts"})),
     "store_book": (_store_book, frozenset({"contacts"})),
     "schedules": (_schedules, frozenset({"calendar"})),

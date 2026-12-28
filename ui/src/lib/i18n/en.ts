@@ -1400,6 +1400,7 @@ export const en = {
 	'runtime.svc.cloudflareTunnel': 'Cloudflare tunnel (connectors)',
 	'adapters.rescan': 'Rescan',
 	'adapters.noRoom': '— no area —',
+	'adapters.noZone': '— no zone —',
 	'adapters.deviceType': 'Device type',
 	'adapters.connecting': 'connecting…',
 	'adapters.connError': 'error',

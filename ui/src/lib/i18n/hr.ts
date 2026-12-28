@@ -1400,6 +1400,7 @@ export const hr = {
 	'runtime.svc.cloudflareTunnel': 'Cloudflare tunel (konektori)',
 	'adapters.rescan': 'Skeniraj',
 	'adapters.noRoom': '— bez prostora —',
+	'adapters.noZone': '— bez zone —',
 	'adapters.deviceType': 'Vrsta uređaja',
 	'adapters.connecting': 'spajanje…',
 	'adapters.connError': 'greška',

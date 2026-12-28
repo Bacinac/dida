@@ -398,7 +398,7 @@
       {#if transportTarget && transportTarget.adapter !== "androidtv" && browseTabs.length}
         <div class="flex flex-wrap gap-1.5 *:min-w-[6rem] *:flex-1 sm:*:min-w-[7rem]">
           {#each browseTabs as b (b)}
-            <Button selected={b === playingTab} onclick={() => { openBrowse(b); }}>{browseLabel(b)}</Button>
+            <Button selected={b === playingTab} onclick={() => { openBrowse(b); }} disabled={!transportTarget.reachable}>{browseLabel(b)}</Button>
           {/each}
         </div>
       {/if}

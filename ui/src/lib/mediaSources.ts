@@ -153,7 +153,8 @@ export async function selectSource(rs: ResolvedSource): Promise<void> {
       await api.sendCommand({ entity_id: s.zone, capability: "source", command: "set_source", args: { value: s.zone_input } });
     }
   }
-  if (rs.player && !["playing", "buffering"].includes(transport(rs.player))) {
+  // a player nobody answers for is not asked: the route above is still the user's
+  if (rs.player?.reachable && !["playing", "buffering"].includes(transport(rs.player))) {
     await api.sendCommand({ entity_id: rs.player.entityId, capability: "media_transport", command: "play" });
   }
 }

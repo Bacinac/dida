@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 from dida_api import emergency, opus
 from dida_api.auth import AuthUser, current_user
+from dida_api.entities import reachable
 from dida_api.errors import Refusal
 from dida_api.permissions import require_control
 from dida_api.visibility import is_hidden
@@ -148,6 +149,11 @@ async def play(
     ):
         raise Refusal(404, "player.unknown")
     await require_control(pool, user, body.player_id, "media_transport")
+    # A player nobody answers for takes no order: said here, where the person
+    # pressed play, and not as a 200 whose command then fails in the adapter's log
+    # (28 Dec: six stations sent to the DAC of a machine that had fallen).
+    if not await reachable(pool, body.player_id):
+        raise Refusal(409, "player.unreachable")
     # The television only takes an order while the player is open on it; said
     # here, where the person pressed play, rather than lost in the adapter's log.
     if body.player_id == TV:

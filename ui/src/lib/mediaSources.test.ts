@@ -25,10 +25,10 @@ const SHIELD = {
 const HUB_IDS = JSON.stringify(["4", "1", "-1"]);
 const HUB_NAMES = JSON.stringify({ "4": "SHIELD TV", "1": "MUSIC", "-1": "PowerOff" });
 
-function seed(entityId: string, caps: Record<string, unknown>) {
+function seed(entityId: string, caps: Record<string, unknown>, reachable = true) {
   devices.byId[entityId] = {
     entityId, rawName: entityId, name: entityId, label: null, adapter: entityId.split(":")[0],
-    deviceKey: null, hasOwnName: true, areaId: null, exposed: true, hiddenCaps: [],
+    deviceKey: null, hasOwnName: true, areaId: null, exposed: true, hiddenCaps: [], reachable,
     caps: Object.fromEntries(Object.entries(caps).map(([k, v]) => [k, { value: v, unit: null, updatedAt: 1 }])),
   } as never;
 }
@@ -101,6 +101,17 @@ describe("picking a source", () => {
     expect(api.sendCommand.mock.calls.at(-1)?.[0]).toEqual(
       { entity_id: "opus:dac", capability: "media_transport", command: "play" },
     );
+  });
+
+  // 28 Dec, the emergency install holding the house: the DAC stayed on the machine
+  // that fell, and every press sent it an order nobody was there to take.
+  it("a player nobody answers for is routed but not asked to play", async () => {
+    house("-1", { on: false, input: "MUSIC" }, "stopped");
+    seed("opus:dac", { media_transport: "stopped" }, false);
+    await selectSource(source("zen"));
+    expect(api.sendCommand.mock.calls.map(([c]): unknown => (c as { entity_id: string }).entity_id)).toEqual([
+      "harmony:hub", "denon:marantz_main", "denon:marantz_main",
+    ]);
   });
 
   it("a source without a declared input leaves the amp to Harmony", async () => {

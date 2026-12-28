@@ -571,6 +571,9 @@ def test_the_house_hands_out_its_adapters_and_their_state(tmp_path):
     (state / "zigbee2mqtt" / "log").mkdir()
     (state / "adapter-govee").mkdir()
     (state / "adapter-govee" / "token").write_text("t")
+    (state / "api" / "floorplan").mkdir(parents=True)
+    (state / "api" / "floorplan" / "ground.png").write_text("png")
+    (state / "api" / "secret-key").write_text("k")
     (state / "ingress").mkdir()
     (home / ".env").write_text(f'DIDA_STATE_HOST="{state}"\nCOMPOSE_PROFILES=mqtt,homekit,matter\n')
 
@@ -590,9 +593,48 @@ def test_the_house_hands_out_its_adapters_and_their_state(tmp_path):
         .split()
     )
     assert "zigbee2mqtt/database.db" in names and "adapter-govee/token" in names
+    # 28 Dec: the copied database named ground.png, the file had stayed on the house,
+    # and the emergency install drew a broken image under every marker.
+    assert "api/floorplan/ground.png" in names, "the floor plan images the database names"
     assert not any(n.startswith(("ingress", "zigbee2mqtt/log")) for n in names), (
-        "only z2m's four files and adapters"
+        "only z2m's four files, adapters and floor plans"
     )
+    assert not any(n.startswith("api/") and "floorplan" not in n for n in names), (
+        "nothing else of the api's state, its key least of all"
+    )
+
+
+def test_a_house_without_floor_plans_still_hands_out_its_state(tmp_path):
+    home = tmp_path / "house"
+    (home / "deploy" / "emergency").mkdir(parents=True)
+    script = home / "deploy" / "emergency" / "serve.sh"
+    script.write_text((ROOT / "deploy" / "emergency" / "serve.sh").read_text())
+    state = tmp_path / "state"
+    (state / "zigbee2mqtt").mkdir(parents=True)
+    for f in ("configuration.yaml", "coordinator_backup.json", "database.db", "state.json"):
+        (state / "zigbee2mqtt" / f).write_text(f)
+    (home / ".env").write_text(f'DIDA_STATE_HOST="{state}"\n')
+    out = subprocess.run(
+        ["sh", str(script)],
+        env={"SSH_ORIGINAL_COMMAND": "state", "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+    )
+    assert out.returncode == 0, out.stderr
+    names = subprocess.run(["tar", "-tf", "-"], input=out.stdout, capture_output=True).stdout
+    assert b"zigbee2mqtt/database.db" in names
+
+
+def test_the_copy_puts_the_floor_plans_where_the_api_reads_them():
+    """The api serves a floor's image from <state>/api/floorplan (dida_api.floors._DIR
+    under its /state mount); a floor the house has dropped leaves no image behind."""
+    code = (ROOT / "deploy" / "emergency" / "sync.sh").read_text()
+    drop = code.index('rm -rf "${STATE_HOST:?}/api/floorplan"')
+    put = code.index('cp -a "$tmp/state/api/floorplan" "$STATE_HOST/api/floorplan"')
+    assert drop < put < code.index('touch "$STATE/synced"'), "installed before the copy counts"
+    floors = (ROOT / "services" / "api" / "src" / "dida_api" / "floors.py").read_text()
+    assert '_DIR = Path("/state/floorplan")' in floors, "where the api reads them"
+    compose = (ROOT / "docker-compose.yml").read_text()
+    assert "${DIDA_STATE_HOST}/api:/state" in compose, "the api's state mount"
 
 
 def test_the_emergency_install_runs_the_house_adapters_but_those_that_must_exist_once():

@@ -13,11 +13,12 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
   dump)
     exec docker compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' ;;
   state)
-    # z2m's own files and every adapter's state directory (govee, broadlink, ...).
+    # z2m's own files, every adapter's state directory (govee, broadlink, ...) and
+    # the floor plan images, which the database names but does not hold.
     cd "$(env_read DIDA_STATE_HOST)"
     set -- zigbee2mqtt/configuration.yaml zigbee2mqtt/coordinator_backup.json \
       zigbee2mqtt/database.db zigbee2mqtt/state.json
-    for dir in adapter-*/; do [ -d "$dir" ] && set -- "$@" "$dir"; done
+    for dir in adapter-*/ api/floorplan/; do [ -d "$dir" ] && set -- "$@" "$dir"; done
     exec tar -cf - "$@" ;;
   profiles)
     env_read COMPOSE_PROFILES ;;

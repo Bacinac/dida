@@ -557,13 +557,20 @@ async function jsonOrThrow<T>(r: Response): Promise<T> {
   return (await r.json()) as T;
 }
 
+/** `/healthz`. `emergency` stands only on an emergency install holding the house:
+ *  whether its takeover is whole, and the services that are not up. */
+export interface Health {
+  ok: boolean;
+  emergency?: { whole: boolean; down: string[] };
+}
+
 /** The body of a request, as the type its caller declares. */
 async function answer<T>(path: string, init: Sending = {}): Promise<T> {
   return jsonOrThrow(await request(path, init));
 }
 
 export const api = {
-  health: (): Promise<{ ok: boolean }> =>
+  health: (): Promise<Health> =>
     answer(`/healthz`),
 
   version: (): Promise<Revision> =>

@@ -9,7 +9,7 @@
   // duplication that had to be kept in sync, on every screen, for a yearly action.
   import { onMount } from "svelte";
   import { devices } from "#lib/store.svelte.js";
-  import { api } from "#lib/api.js";
+  import { api, type Health } from "#lib/api.js";
   import { auth } from "#lib/auth.svelte.js";
   import { ui } from "#lib/shell.svelte.js";
   import { t } from "#lib/i18n/index.js";
@@ -23,8 +23,15 @@
   // API health — polled here so the signal is visible app-wide (this was the old
   // Status page's job; that page is gone, its signals live in the header now).
   let apiOk = $state<boolean | null>(null);
+  // Set while an emergency install holds the house. An api that stopped answering
+  // says nothing either way, so the last answer stands.
+  let emergency = $state<Health["emergency"]>(undefined);
   async function pingApi() {
-    try { apiOk = (await api.health()).ok; } catch { apiOk = false; }
+    try {
+      const health = await api.health();
+      apiOk = health.ok;
+      emergency = health.emergency;
+    } catch { apiOk = false; }
   }
   // A page that has just opened is still connecting, and so is every healthy
   // start: the bus badge waits this long before it calls that a state. Once the
@@ -42,6 +49,11 @@
   const busTone: TagTone = $derived(conn === "connecting" ? "warn" : "err");
 </script>
 
+<!-- Whoever is signed in sees that the emergency install runs the house: it is
+     why some of what the house has stands disabled. -->
+{#if emergency}
+  <Tag tone={emergency.whole ? "warn" : "err"}>{t("system.emergency")}</Tag>
+{/if}
 <!-- Connection/health signals are ops info — admin only; a regular user (family)
      doesn't need them (a real outage shows as a stale UI anyway). A healthy
      system shows neither: each badge appears only while its link is not live. -->

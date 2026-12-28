@@ -12,6 +12,9 @@
 
   let stations = $state<OpusStation[]>([]);
   let err = $state<string | null>(null);
+  // A logo is a picture OPUS serves: one that does not come leaves the station
+  // standing by its name, not behind a broken image.
+  const logoless = $state<Record<number, true>>({});
 
   onMount(async () => {
     try { stations = await api.opusStations(); } catch (e) { err = errMsg(e); }
@@ -37,7 +40,7 @@
             <!-- A solid white tile with padding: logos carry wildly different baked-in
                  backgrounds, and one ground makes the grid read as a single wall. -->
             <div class="aspect-square w-full bg-white p-3">
-              {#if s.logo}<img src={api.opusArt(s.logo, 256)} alt="" loading="lazy" class="h-full w-full object-contain" />
+              {#if s.logo && !logoless[s.id]}<img src={api.opusArt(s.logo, 256)} alt="" loading="lazy" class="h-full w-full object-contain" onerror={() => { logoless[s.id] = true; }} />
               {:else}<div class="h-full w-full" style:background="{gradient(s.name)}"></div>{/if}
             </div>
             <div class="absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/70 to-transparent p-1.5">

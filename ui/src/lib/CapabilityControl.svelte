@@ -192,7 +192,9 @@
   // View-only user (or per-user control restriction baseline): interactive
   // controls are disabled. The API enforces the real boundary; this hides the
   // affordance so a view-only user isn't offered a control that would 403.
-  const readOnly = $derived(!auth.canControl);
+  // The same for a device its adapter calls unreachable, or whose adapter is
+  // silent: the command would reach nobody.
+  const readOnly = $derived(!auth.canControl || devices.byId[entityId]?.reachable === false);
 </script>
 
 <div class="flex min-w-0 flex-col gap-1 py-1.5" class:opacity-60={busy}>

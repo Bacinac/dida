@@ -23,6 +23,26 @@ log = logging.getLogger("dida.api.entities")
 
 router = APIRouter(tags=["entities"])
 
+# Reachability is a device property; an entity inherits its device's. No device
+# row (ungrouped) or no adapter verdict yet → reachable, so nothing reads as dead
+# until an adapter actually says so — or its adapter has gone silent, when the
+# verdict it left behind is nobody's any more. Over `devices d` and
+# `adapter_liveness l` joined to the entity.
+REACHABLE = "COALESCE(d.reachable, true) AND COALESCE(l.alive, true)"
+
+
+async def reachable(pool: Any, entity_id: str) -> bool:
+    """The verdict `/entities` shows for this entity, for a route that would
+    otherwise hand an order to a device nobody answers for."""
+    return bool(
+        await pool.fetchval(
+            "SELECT " + REACHABLE + " FROM entities e "  # noqa: S608
+            "LEFT JOIN devices d ON d.device_key = e.device_key "
+            "LEFT JOIN adapter_liveness l ON l.adapter = e.adapter WHERE e.entity_id = $1",
+            entity_id,
+        )
+    )
+
 
 class AreaIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
@@ -73,11 +93,7 @@ async def entities(
         "SELECT e.entity_id, e.name, e.label, e.adapter, e.device_type, e.area_id, e.diagnostic, e.category, "
         "       e.exposed, e.voice_exposed, e.voice_effective, e.hidden_caps, e.device_key, e.fp_floor, e.fp_x, e.fp_y, "
         "       e.fp_motion_floor, e.fp_motion_x, e.fp_motion_y, e.fp_glow, e.fp_style, e.capabilities, e.last_seen, "
-        # Reachability is a device property; an entity inherits its device's. No
-        # device row (ungrouped) or no adapter verdict yet → reachable, so nothing
-        # reads as dead until an adapter actually says so — or its adapter has gone
-        # silent, when the verdict it left behind is nobody's any more.
-        "       COALESCE(d.reachable, true) AND COALESCE(l.alive, true) AS reachable, "
+        "       " + REACHABLE + " AS reachable, "
         "       CASE WHEN l.alive = false AND COALESCE(d.reachable, true) THEN l.since "
         "            ELSE d.reachable_since END AS reachable_since, "
         "       m.since AS manual_since "

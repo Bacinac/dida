@@ -20,8 +20,11 @@
     // so the player stays bit-perfect and the slider drives the real loudness knob.
     volumeDevice?: Device | null;
   } = $props();
-  const readOnly = $derived(!auth.canControl); // view-only user: no transport control
   const volDev = $derived(volumeDevice ?? device);
+  // No transport for a view-only user, nor on a player nobody answers for; the
+  // volume may live on another device (an AVR zone), which answers for itself.
+  const readOnly = $derived(!auth.canControl || !device.reachable);
+  const volumeOff = $derived(!auth.canControl || !volDev.reachable);
 
   // NB: not named `state` — that collides with the `$state` rune and breaks
   // svelte-check (it reads `$state(…)` as store-subscribing this variable).
@@ -235,7 +238,7 @@
 
 {#snippet volumeRow()}
   <button
-    type="button" onclick={() => run(mediaCmd.toggleMute(volDev.entityId))} disabled={readOnly}
+    type="button" onclick={() => run(mediaCmd.toggleMute(volDev.entityId))} disabled={volumeOff}
     aria-label={muted ? t("media.unmute") : t("media.mute")} title={muted ? t("media.unmute") : t("media.mute")}
     class="tap grid shrink-0 place-items-center text-dida-text-muted hover:text-dida-text disabled:opacity-50" class:opacity-60={muted}
   >
@@ -243,7 +246,7 @@
   </button>
   <input
     type="range" min="0" max="100" step="1" bind:value={localVol}
-    oninput={() => (dragging = true)} onchange={commitVol} disabled={readOnly}
+    oninput={() => (dragging = true)} onchange={commitVol} disabled={volumeOff}
     aria-label={t("media.volume")} class="w-full accent-dida-accent disabled:opacity-50"
   />
   <span class="w-9 shrink-0 text-right font-mono text-s tabular-nums text-dida-text-faint">{Math.round(localVol)}%</span>
@@ -347,8 +350,8 @@
           <ul class="divide-y divide-dida-border/40">
             {#each queueData.items as tr, i (i)}
               <li>
-                <button type="button" onclick={() => { playFrom(i); }}
-                        class="tap flex w-full items-center gap-3 px-3 py-2 text-left transition hover:bg-dida-panel-2/50 {i === queueData.current ? 'bg-dida-accent/10' : ''}">
+                <button type="button" onclick={() => { playFrom(i); }} disabled={!device.reachable}
+                        class="tap flex w-full items-center gap-3 px-3 py-2 text-left transition hover:bg-dida-panel-2/50 disabled:opacity-50 disabled:hover:bg-transparent {i === queueData.current ? 'bg-dida-accent/10' : ''}">
                   <span class="grid w-5 shrink-0 place-items-center">
                     {#if i === queueData.current}<span class="inline-flex text-dida-accent"><Icon name="play" /></span>
                     {:else}<span class="font-mono text-s text-dida-text-faint">{i + 1}</span>{/if}

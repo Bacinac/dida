@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copies the house onto the emergency install, one way only: the whole Postgres
-# database (configuration, users, rules; 21 MB in December 2026) and z2m's own
-# files. History stays behind. Runs from dida-emergency-sync.timer while the
+# database (configuration, users, rules; 21 MB in December 2026), z2m's own files,
+# the adapters' state and the floor plan images. History stays behind. Runs from dida-emergency-sync.timer while the
 # install stands by; never while it holds the house, since it would then overwrite
 # what the house is running on.
 #
@@ -80,6 +80,12 @@ for dir in "$tmp"/state/adapter-*/; do
   name="$(basename "$dir")"
   rm -rf "${STATE_HOST:?}/$name" && cp -a "$dir" "$STATE_HOST/$name"
 done
+# The floor plan images: the copied database names them (floors.img_path) and the
+# api reads them from its state directory. A house without any leaves none here.
+rm -rf "${STATE_HOST:?}/api/floorplan"
+if [ -d "$tmp/state/api/floorplan" ]; then
+  mkdir -p "$STATE_HOST/api" && cp -a "$tmp/state/api/floorplan" "$STATE_HOST/api/floorplan"
+fi
 
 if [ "$(env_read COMPOSE_PROFILES)" != "$profiles" ]; then
   sed -i '/^COMPOSE_PROFILES=/d' .env && echo "COMPOSE_PROFILES=$profiles" >> .env

@@ -34,9 +34,11 @@ class MainScreen(carContext: CarContext) : Screen(carContext) {
                 invalidate()
             }
             lifecycleScope.launch {
-                zones = load { DidaClient.zones(carContext) }
-                loaded = true
-                invalidate()
+                Destinations.changes.collect {
+                    zones = load { Destinations.selected(carContext, DidaClient.zones(carContext)) }
+                    loaded = true
+                    invalidate()
+                }
             }
         }
     }
@@ -101,7 +103,7 @@ class MainScreen(carContext: CarContext) : Screen(carContext) {
         if (destinations.isNullOrEmpty()) {
             val message = when {
                 destinations == null -> R.string.car_error
-                gate == false -> R.string.car_no_gate
+                Destinations.filtered(carContext) -> R.string.car_selection_empty
                 else -> R.string.car_nav_empty
             }
             return MessageTemplate.Builder(carContext.getString(message))

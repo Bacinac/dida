@@ -10,7 +10,9 @@ import kotlinx.coroutines.launch
 
 /** One-time pairing UI shared by the car apps: DIDA login → long-lived car
  * token into Prefs. After this the car screen works with no phone interaction. */
-class SetupActivity : ComponentActivity() {
+open class SetupActivity : ComponentActivity() {
+    protected open fun onConnected() = Unit
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_setup)
@@ -25,6 +27,7 @@ class SetupActivity : ComponentActivity() {
         server.setText(Prefs.baseUrl(this))
         if (Prefs.configured(this)) {
             status.setText(R.string.setup_connected)
+            onConnected()
         }
 
         connect.setOnClickListener {
@@ -39,6 +42,7 @@ class SetupActivity : ComponentActivity() {
                     Prefs.save(this@SetupActivity, base, token)
                     password.text.clear()
                     status.setText(R.string.setup_connected)
+                    onConnected()
                 } catch (e: BadCredentials) {
                     status.setText(R.string.setup_bad_credentials)
                 } catch (e: Exception) {

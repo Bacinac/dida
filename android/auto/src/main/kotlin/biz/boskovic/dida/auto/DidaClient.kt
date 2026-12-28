@@ -6,7 +6,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Zone(val name: String, val lat: Double, val lon: Double, val isHome: Boolean)
+data class Zone(val id: Long, val name: String, val lat: Double, val lon: Double, val isHome: Boolean)
 
 /** DIDA API surface the car needs, on the shared bearer HTTP core. */
 object DidaClient {
@@ -34,6 +34,7 @@ object DidaClient {
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             Zone(
+                o.getLong("id"),
                 o.getString("name"),
                 o.getDouble("latitude"),
                 o.getDouble("longitude"),

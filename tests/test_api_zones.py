@@ -8,7 +8,10 @@ Postgres (see tests/run.sh). Bypasses the app lifespan by wiring app.state
 directly. rate_limit.LOGIN is reset per-test by tests/conftest.py.
 """
 
+import asyncpg
 import dida_api.app as appmod
+import pytest
+from dida_api import broker
 from dida_core import apply_migrations, jsonb_init, pg_pool
 from home_core.auth import hash_password
 from httpx import ASGITransport, AsyncClient
@@ -78,6 +81,33 @@ async def test_zones_crud():
         # patch with an empty body → 400
         r = await c.patch(f"/zones/{zid1}", json={})
         assert r.status_code == 400, "empty patch body is rejected"
+
+        # a name is one zone's, whatever its letter case or the spaces around it
+        r = await c.post("/zones", json={**body, "name": " ZZTEST_zone1_Renamed "})
+        assert r.status_code == 409 and r.json()["detail"] == "zone.name_taken", (
+            "a second zone of the same name is refused"
+        )
+        r = await c.post("/zones", json={**body, "name": "zztest_zone_other"})
+        assert r.status_code == 201
+        other = r.json()["id"]
+        r = await c.patch(f"/zones/{other}", json={"name": "zztest_zone1_renamed"})
+        assert r.status_code == 409, "and so is renaming another zone onto it"
+        r = await c.patch(f"/zones/{zid1}", json={"name": "zztest_zone1_renamed"})
+        assert r.status_code == 200, "a zone keeps its own name"
+        assert (await c.delete(f"/zones/{other}")).status_code == 204
+        for blank in ("", "   "):
+            r = await c.post("/zones", json={**body, "name": blank})
+            assert r.status_code == 422, "a name of nothing is not a name"
+            r = await c.patch(f"/zones/{zid1}", json={"name": blank})
+            assert r.status_code == 422
+        with pytest.raises(asyncpg.CheckViolationError):
+            await pool.execute("INSERT INTO zones (name, latitude, longitude) VALUES ('  ', 1, 1)")
+
+        # the adapters that place by a zone get its id, which a rename leaves alone
+        reply = await broker.answer(broker.Ctx(pool, "root"), "baba", {"op": "zones", "args": {}})
+        assert {"id": zid1, "name": "zztest_zone1_renamed"}.items() <= next(
+            z for z in reply["result"] if z["id"] == zid1
+        ).items()
 
         # patch a non-existent zone → 404
         r = await c.patch("/zones/999999999", json={"name": "ghost"})

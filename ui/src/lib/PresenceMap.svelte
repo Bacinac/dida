@@ -5,7 +5,7 @@
   import { auth } from "#lib/auth.svelte.js";
   import { errMsg } from "#lib/errors.js";
   import { t } from "#lib/i18n/index.js";
-  import { presenceStatus, presenceToneClass, type Person, type LastZone } from "#lib/presence.js";
+  import { freeZoneName, presenceStatus, presenceToneClass, type Person, type LastZone } from "#lib/presence.js";
   import ZoneMap from "#lib/ZoneMap.svelte";
 
   // A focused map for ONE person: their point + the zone circles for
@@ -20,7 +20,7 @@
   }
   onMount(loadZones);
   async function createZoneAt(latitude: number, longitude: number) {
-    try { await api.createZone({ name: t("zones.newName"), latitude, longitude, radius_m: 100, is_home: false }); await loadZones(); }
+    try { await api.createZone({ name: freeZoneName(zones, t("zones.newName")), latitude, longitude, radius_m: 100, is_home: false }); await loadZones(); }
     catch (e) { toasts.error(errMsg(e)); }
   }
 

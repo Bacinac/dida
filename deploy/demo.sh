@@ -154,7 +154,32 @@ docker run --rm --pull=never -v "$ROOT:/w:ro" -v "$WORK/demo-dist:/site:ro" \
     --entrypoint python dida/api:latest /w/scripts/demo-visual-gate.py /site
 
 echo "== deploying to $PROJECT =="
-docker run --rm --user "$AS_ME" -e HOME=/tmp -v "$WORK/demo-dist":/site -w /site \
+# This container holds the Cloudflare token, so what runs in it is fixed: the node
+# image by digest and wrangler with its whole tree from deploy/demo-publish's
+# lockfile (`npm ci` installs nothing the lock does not name, and no install
+# script runs). A newer wrangler or node is a change to those two, made on purpose.
+PUBLISH_IMAGE="node:26@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a"
+docker run --rm --user "$AS_ME" -e HOME=/tmp -v "$WORK/demo-dist":/site:ro \
+    -v "$ROOT/deploy/demo-publish":/lock:ro -w /tmp \
     -e CLOUDFLARE_API_TOKEN="$(tr -d ' \n' < "$CF_TOKEN_FILE")" \
-    -e CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT" node:26 \
-    sh -lc "npx -y wrangler@latest pages deploy /site --project-name $PROJECT 2>&1 | grep -E 'Deployment complete|error'"
+    -e CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT" "$PUBLISH_IMAGE" \
+    sh -lc "mkdir /tmp/publish && cp /lock/package.json /lock/package-lock.json /tmp/publish/ && cd /tmp/publish \
+      && npm ci --ignore-scripts --no-audit --no-fund >/dev/null \
+      && ./node_modules/.bin/wrangler pages deploy /site --project-name $PROJECT 2>&1 | grep -E 'Deployment complete|error'"
+
+echo "== headers of the published demo =="
+# The policy is written by ui/build-demo.sh into _headers; a rule the edge does not
+# apply (a typo, a line over its limit) would otherwise go unseen.
+DEMO_URL="https://demo-dida.boskovic.biz/"
+missing="strict-transport-security content-security-policy x-frame-options"
+for _ in $(seq 1 12); do
+    got="$(curl -fsS -D - -o /dev/null "$DEMO_URL" | tr '[:upper:]' '[:lower:]')"
+    missing=""
+    for h in strict-transport-security content-security-policy x-frame-options; do
+        grep -q "^$h:" <<<"$got" || missing="$missing $h"
+    done
+    grep -q "^content-security-policy:.*frame-ancestors 'none'" <<<"$got" || missing="$missing frame-ancestors"
+    [[ -z "$missing" ]] && break
+    sleep 10
+done
+[[ -z "$missing" ]] || { echo "the published demo answers without:$missing" >&2; exit 1; }

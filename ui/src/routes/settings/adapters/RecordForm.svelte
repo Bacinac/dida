@@ -41,7 +41,7 @@
   async function loadZones() {
     try {
       zones = (await api.listZones())
-        .map((z) => ({ value: z.name, label: z.name }))
+        .map((z) => ({ value: String(z.id), label: z.name }))
         .sort((a, b) => a.label.localeCompare(b.label, "hr", { sensitivity: "base" }));
     } catch (e) {
       onerror(e);

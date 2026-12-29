@@ -339,6 +339,37 @@ async def test_baba_nats_credentials_have_their_own_masked_fields():
     assert lifted["nats_url"] == "wss://cabin.example/nats"
     assert (lifted["nats_user"], lifted["nats_password"]) == ("dida", "p%40ss")
 
+    # A site that named its zone holds the zone's id after boot; a name no zone
+    # carries is emptied; an id is left as it is.
+    from dida_api.adapters import baba_site_zone_ids
+
+    await pool.execute("DELETE FROM zones WHERE name = 'zzsite_zone'")
+    zone = await pool.fetchval(
+        "INSERT INTO zones (name, latitude, longitude) VALUES ('zzsite_zone', 1, 2) RETURNING id"
+    )
+    named = [
+        {"name": "Cabin", "nats_url": "wss://cabin.example/nats", "zone": "zzsite_zone"},
+        {"name": "Seaside", "nats_url": "wss://seaside.example/nats", "zone": "zzsite_gone"},
+        {"name": "Third", "nats_url": "wss://third.example/nats", "zone": "424242"},
+        {"name": "Fourth", "nats_url": "wss://fourth.example/nats"},
+    ]
+    await pool.execute(
+        "UPDATE adapter_config SET value = $1 WHERE adapter = 'baba' AND key = 'sites'",
+        encrypt_secret(key, json.dumps(named)),
+    )
+    await baba_site_zone_ids(pool)
+    await baba_site_zone_ids(pool)
+    after = json.loads(
+        decrypt_secret(
+            key,
+            await pool.fetchval(
+                "SELECT value FROM adapter_config WHERE adapter = 'baba' AND key = 'sites'"
+            ),
+        )
+    )
+    assert zone is not None and [s.get("zone") for s in after] == [str(zone), "", "424242", None]
+    await pool.execute("DELETE FROM zones WHERE name = 'zzsite_zone'")
+
     await clean()
     await pool.close()
 

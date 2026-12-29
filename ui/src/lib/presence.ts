@@ -151,3 +151,13 @@ export const presenceToneClass: Record<PresenceTone, string> = {
   lastKnown: "",
   unknown: "text-dida-text-muted",
 };
+
+/** A name no zone carries yet: `base`, then `base 2`, `base 3`… Zone names are
+ * unique whatever their letter case, and a zone placed on the map is named before
+ * anyone types. */
+export function freeZoneName(zones: { name: string }[], base: string): string {
+  const taken = new Set(zones.map((z) => z.name.trim().toLowerCase()));
+  let name = base;
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}`;
+  return name;
+}

@@ -6,6 +6,7 @@
 // nobody would notice was mistaken until they relied on it.
 import { describe, expect, it } from "vitest";
 import {
+  freeZoneName,
   LAST_ZONE_MAX_MS, PRESENCE_STALE_MS, lastKnownColor, locationLabel, persons,
   presenceStatus,
 } from "#lib/presence.js";
@@ -154,5 +155,14 @@ describe("the away label", () => {
 
   it("only the literal `away` becomes the translated word", () => {
     expect(locationLabel("away")).not.toBe("away");
+  });
+});
+
+describe("freeZoneName", () => {
+  it("keeps the base while no zone carries it", () => {
+    expect(freeZoneName([{ name: "Home" }], "New zone")).toBe("New zone");
+  });
+  it("numbers past the names taken, whatever their case", () => {
+    expect(freeZoneName([{ name: "new ZONE" }, { name: " New zone 2 " }], "New zone")).toBe("New zone 3");
   });
 });

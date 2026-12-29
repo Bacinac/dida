@@ -76,6 +76,8 @@ class StubPool:
         self.unreachable = list(unreachable)
         # {(key, scope): until} — None means until the alert resolves.
         self.silences = dict(silences or {})
+        # {(key, scope): row}: the alert_active table, as a restarted api finds it.
+        self.active = {}
         self.executed = []
 
     async def fetchval(self, q, *a):
@@ -86,6 +88,8 @@ class StubPool:
     async def fetch(self, q, *a):
         if "alert_silences" in q:
             return [{"key": k, "scope": s, "until": u} for (k, s), u in self.silences.items()]
+        if "FROM alert_active" in q:
+            return list(self.active.values())
         if "reachable = false" in q:
             return [{"device_key": k, "nm": nm} for k, nm in self.unreachable]
         if "FROM users" in q:
@@ -102,6 +106,22 @@ class StubPool:
             self.silences = {k: u for k, u in self.silences.items() if u is None or u > now}
         elif q.startswith("DELETE FROM alert_silences"):
             self.silences.pop(tuple(a), None)
+        elif q.startswith("INSERT INTO alert_active"):
+            key, scope, severity, since, message, params, value = a
+            self.active.setdefault(
+                (key, scope),
+                {
+                    "key": key,
+                    "scope": scope,
+                    "severity": severity,
+                    "since": datetime.fromtimestamp(since, UTC),
+                    "message": message,
+                    "params": params,
+                    "value": value,
+                },
+            )
+        elif q.startswith("DELETE FROM alert_active"):
+            self.active.pop(tuple(a), None)
 
 
 class StubState:
@@ -288,6 +308,56 @@ async def test_resolve_when_condition_clears(monkeypatch):
     events = [i[1][0][4] for i in ch.inserts]
     assert events == ["fired", "resolved"], "recorded fired then resolved"
     assert len(bus.commands) == 2, "notified on fire AND on resolve (critical)"
+
+
+async def test_a_restarted_api_resumes_its_alerts_instead_of_firing_them_again(monkeypatch):
+    snap = {"backlog": 5000}
+    _patch_gather(monkeypatch, lambda: _snapshot(backlog=snap["backlog"]))
+    pool = StubPool()
+    rules = {"consumer_lag": ALL_RULES["consumer_lag"]}
+
+    first = Evaluator(StubApp(pool=pool, bus=StubBus(), ch=StubCH()))
+    monkeypatch.setattr(first, "_rules", lambda: _async(rules))
+    await first.tick()
+    since = first._active[("consumer_lag", "")]["since"]
+    assert list(pool.active) == [("consumer_lag", "")], "the fired alert is kept in the database"
+
+    # The api restarts: a new evaluator over the same database, the condition unchanged.
+    bus, ch = StubBus(), StubCH()
+    second = Evaluator(StubApp(pool=pool, bus=bus, ch=ch))
+    monkeypatch.setattr(second, "_rules", lambda: _async(rules))
+    await second.tick()
+    assert ("consumer_lag", "") in second._active, "the alert is still active after the restart"
+    assert abs(second._active[("consumer_lag", "")]["since"] - since) < 0.001, (
+        "and keeps when it began"
+    )
+    assert second._active[("consumer_lag", "")]["msg"].params, "with its words"
+    assert ch.inserts == [], "no second `fired` row for the same alert"
+    assert bus.commands == [], "and no second push"
+
+    snap["backlog"] = 0
+    await second.tick()
+    assert [i[1][0][4] for i in ch.inserts] == ["resolved"], "it resolves once, as one alert"
+    assert len(bus.commands) == 1, "and says so once"
+    assert pool.active == {}, "and leaves the database"
+
+
+async def test_an_alert_that_ended_while_the_api_was_down_is_resolved_on_start(monkeypatch):
+    snap = {"backlog": 5000}
+    _patch_gather(monkeypatch, lambda: _snapshot(backlog=snap["backlog"]))
+    pool = StubPool()
+    rules = {"consumer_lag": ALL_RULES["consumer_lag"]}
+    first = Evaluator(StubApp(pool=pool, bus=StubBus(), ch=StubCH()))
+    monkeypatch.setattr(first, "_rules", lambda: _async(rules))
+    await first.tick()
+
+    snap["backlog"] = 0
+    ch = StubCH()
+    second = Evaluator(StubApp(pool=pool, bus=StubBus(), ch=ch))
+    monkeypatch.setattr(second, "_rules", lambda: _async(rules))
+    await second.tick()
+    assert [i[1][0][4] for i in ch.inserts] == ["resolved"], "the open alert gets its end"
+    assert pool.active == {}
 
 
 async def test_hold_suppresses_flapping(monkeypatch):

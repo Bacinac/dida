@@ -320,7 +320,9 @@ def _adapter_msg(name: str, state: str | None, broken: bool, detail: str) -> Msg
 
 class Evaluator:
     """Holds the anti-flap hold timers, the active-alert set, and the buffer-drop
-    edge baseline across ticks. One instance per API process, on app.state."""
+    edge baseline across ticks. One instance per API process, on app.state. The
+    active set is mirrored in `alert_active`, so a restarted api resumes the alerts
+    it had instead of firing them again."""
 
     def __init__(self, app) -> None:
         self.app = app
@@ -330,6 +332,7 @@ class Evaluator:
         self._active: dict[
             tuple[str, str], dict[str, Any]
         ] = {}  # (key, scope) -> live alert record
+        self._restored = False  # the active set was read back from alert_active
         self._last_dropped: int | None = None  # baseline for the buffer_drop edge
         self._silences: dict[
             tuple[str, str], datetime | None
@@ -863,7 +866,25 @@ class Evaluator:
     def unsilence(self, k: tuple[str, str]) -> None:
         self._silences.pop(k, None)
 
+    async def _restore(self) -> None:
+        rows = await self.app.state.pool.fetch(
+            "SELECT key, scope, severity, since, message, params, value FROM alert_active"
+        )
+        for r in rows:
+            params = r["params"]
+            self._active[(r["key"], r["scope"])] = {
+                "key": r["key"],
+                "scope": r["scope"],
+                "severity": r["severity"],
+                "msg": Msg(r["message"], json.loads(params) if isinstance(params, str) else params),
+                "value": r["value"],
+                "since": r["since"].timestamp(),
+            }
+        self._restored = True
+
     async def tick(self) -> None:
+        if not self._restored:
+            await self._restore()
         await self._load_silences()
         rules = await self._rules()
         conditions = await self._conditions(rules)
@@ -898,13 +919,28 @@ class Evaluator:
                 self._pending.pop(k, None)
 
     async def _fire(self, key: str, scope: str, severity: str, value: float, msg: Msg) -> None:
+        since = time.time()
+        # The row first: a write that fails leaves the alert unfired, and the next
+        # tick fires it whole.
+        await self.app.state.pool.execute(
+            "INSERT INTO alert_active (key, scope, severity, since, message, params, value) "
+            "VALUES ($1, $2, $3, to_timestamp($4), $5, $6::text::jsonb, $7) "
+            "ON CONFLICT (key, scope) DO NOTHING",
+            key,
+            scope,
+            severity,
+            since,
+            msg.text,
+            json.dumps(msg.params, ensure_ascii=False),
+            float(value),
+        )
         self._active[(key, scope)] = {
             "key": key,
             "scope": scope,
             "severity": severity,
             "msg": msg,
             "value": value,
-            "since": time.time(),
+            "since": since,
         }
         log.warning(
             "ALERT fired %s%s [%s]: %s", key, f"/{scope}" if scope else "", severity, msg.render()
@@ -914,9 +950,12 @@ class Evaluator:
             await self._notify("⚠️ ", msg)
 
     async def _resolve(self, k: tuple[str, str], msg: Msg) -> None:
-        rec = self._active.pop(k, None)
-        if rec is None:
+        if k not in self._active:
             return
+        await self.app.state.pool.execute(
+            "DELETE FROM alert_active WHERE key = $1 AND scope = $2", *k
+        )
+        rec = self._active.pop(k)
         self._pending.pop(k, None)
         log.info("ALERT resolved %s%s", k[0], f"/{k[1]}" if k[1] else "")
         await self._record(k[0], k[1], rec["severity"], "resolved", msg, rec.get("value", 0.0))

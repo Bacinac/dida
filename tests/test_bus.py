@@ -38,17 +38,20 @@ import msgspec
 import nats.js.errors
 import pytest
 from dida_core.bus import (
+    _MAX_DELIVER,
     COMMANDS_STREAM,
     EVENTS_STREAM,
     JOURNAL_STREAM,
     LOGS_STREAM,
     STATE_STREAM,
     Bus,
+    Unavailable,
     _command_decoder,
     _encoder,
     _entity_decoder,
     _journal_decoder,
     _log_decoder,
+    _outage,
     _state_decoder,
 )
 from dida_core.events import (
@@ -482,6 +485,7 @@ class FakeJSMsg:
         self.acked = False
         self.nak_delay: float | None = None
         self.termed = False
+        self.held = 0
         self.metadata = SimpleNamespace(timestamp=datetime.datetime.now(datetime.UTC))
 
     async def ack(self):
@@ -489,6 +493,9 @@ class FakeJSMsg:
 
     async def nak(self, delay=None):
         self.nak_delay = delay
+
+    async def in_progress(self):
+        self.held += 1
 
     async def term(self):
         self.termed = True
@@ -619,6 +626,107 @@ async def test_consume_stream_naks_on_handler_failure():
 
     assert msg.nak_delay == 3.0, "a raising handler → nak with the default delay (redeliver)"
     assert not msg.acked and not msg.termed
+
+
+class _PgAway(Exception):
+    """What asyncpg raises while Postgres is in crash recovery."""
+
+    sqlstate = "57P03"
+
+
+async def test_a_store_that_is_away_spends_no_delivery_and_the_message_is_handled_once_back():
+    bus, fake = make_bus()
+    calls = []
+
+    async def handler(obj):
+        calls.append(obj)
+        if len(calls) < 4:
+            raise _PgAway("the database system is in recovery mode")
+
+    first = FakeJSMsg("dida.command.mqtt.mqtt:x", _encoder.encode(a_command()))
+    second = FakeJSMsg("dida.command.mqtt.mqtt:x", _encoder.encode(a_command()))
+    idle = asyncio.Event()
+    fake.js = FakeConsumeJS(FakePullSub([first, second], idle))
+    task = await bus.consume_stream(
+        stream=COMMANDS_STREAM,
+        durable="audit",
+        filter_subject="dida.command.>",
+        decoder=_command_decoder,
+        handler=handler,
+        nak_delay=0.01,
+    )
+    await asyncio.wait_for(idle.wait(), timeout=2)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+    assert len(calls) == 5, "tried in place until the store answered, then the next message"
+    assert first.acked and second.acked, "both are done"
+    assert first.nak_delay is None and second.nak_delay is None, "no nak: no delivery was spent"
+    assert first.held == 3, "the message stayed ours through each wait"
+    assert second.held == 3, "and so did the one fetched behind it"
+
+
+async def test_a_store_that_is_away_holds_a_whole_batch():
+    bus, fake = make_bus()
+    calls = []
+
+    async def handler(objs):
+        calls.append(len(objs))
+        if len(calls) < 3:
+            raise ConnectionRefusedError("clickhouse")
+
+    msgs = [FakeJSMsg("dida.command.mqtt.mqtt:x", _encoder.encode(a_command())) for _ in range(3)]
+    idle = asyncio.Event()
+    fake.js = FakeConsumeJS(FakePullSub(msgs, idle))
+    task = await bus.consume_stream_batched(
+        stream=COMMANDS_STREAM,
+        durable="audit",
+        filter_subject="dida.command.>",
+        decoder=_command_decoder,
+        handler=handler,
+        nak_delay=0.01,
+    )
+    await asyncio.wait_for(idle.wait(), timeout=2)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+    assert calls == [3, 3, 3]
+    assert all(m.acked and m.nak_delay is None and m.held == 2 for m in msgs)
+
+
+def test_what_counts_as_an_outage():
+    wrapped = RuntimeError("write failed")
+    wrapped.__cause__ = _PgAway("recovery")
+    closed = type("Closed", (Exception,), {"sqlstate": "08003"})()
+    for exc in (
+        _PgAway(),
+        closed,
+        ConnectionResetError(),
+        TimeoutError(),
+        Unavailable("x"),
+        wrapped,
+    ):
+        assert _outage(exc), f"{exc!r} is the store being away"
+    unique = type("Unique", (Exception,), {"sqlstate": "23505"})()
+    for exc in (RuntimeError("bug"), KeyError("k"), unique, FileNotFoundError()):
+        assert not _outage(exc), f"{exc!r} is the handler failing on the message"
+
+
+async def test_a_message_the_handler_fails_on_is_still_dead_lettered_at_the_limit(caplog):
+    bus, fake = make_bus()
+
+    async def handler(obj):
+        raise KeyError("no such thing")
+
+    msg = FakeJSMsg("dida.command.mqtt.mqtt:x", _encoder.encode(a_command()))
+    msg.metadata.num_delivered = _MAX_DELIVER
+    with caplog.at_level("ERROR"):
+        await _run_consumer(bus, fake, decoder=_command_decoder, handler=handler, msgs=[msg])
+
+    assert msg.nak_delay == 3.0 and msg.held == 0, "naked, never held"
+    assert "DEAD-LETTER" in caplog.text, "and its last delivery says so"
 
 
 async def test_consume_stream_terms_undecodable():

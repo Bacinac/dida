@@ -1373,10 +1373,13 @@ class BabaAdapter:
 
     async def _place_sites(self) -> None:
         sites = self._configured_sites()
-        zones: dict[str, tuple[float, float]] = {}
+        zones: dict[str, tuple[str, float, float]] = {}
         if any(s.zone for s in sites):
             rows = await need(self.broker, "the broker").call("zones")
-            zones = {str(z["name"]): (float(z["latitude"]), float(z["longitude"])) for z in rows}
+            zones = {
+                str(z["id"]): (str(z["name"]), float(z["latitude"]), float(z["longitude"]))
+                for z in rows
+            }
         errors: dict[str, str] = {}
         for s in sites:
             try:
@@ -1391,13 +1394,13 @@ class BabaAdapter:
             self._place_error = errors
             self._ok_status()
 
-    async def _place(self, site: BabaSite, zones: dict[str, tuple[float, float]]) -> None:
-        if not site.api_url or not site.peer_key:
-            raise RuntimeError(f"zone {site.zone} needs the API address and the peer key")
+    async def _place(self, site: BabaSite, zones: dict[str, tuple[str, float, float]]) -> None:
         where = zones.get(site.zone)
         if where is None:
-            raise RuntimeError(f"zone {site.zone} does not exist")
-        lat, lon = where
+            raise RuntimeError("its zone no longer exists")
+        zone, lat, lon = where
+        if not site.api_url or not site.peer_key:
+            raise RuntimeError(f"zone {zone} needs the API address and the peer key")
         want = (site.api_url, lat, lon)
         last = self._placed.get(site.key)
         now = time.monotonic()
@@ -1418,7 +1421,7 @@ class BabaAdapter:
         if not is_object(body) or not body.get("source"):
             raise RuntimeError(f"BABA did not keep the position as ours: {body!r}")
         if last is None or last[0] != want:
-            log.info("baba: %s placed at %s (%s, %s)", site.name, site.zone, lat, lon)
+            log.info("baba: %s placed at %s (%s, %s)", site.name, zone, lat, lon)
         self._placed[site.key] = (want, now)
         self._released.discard(site.key)
 

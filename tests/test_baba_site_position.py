@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from dida_core.broker import Broker
 
 API = "http://198.51.100.11:8080"
-HOME = {"name": "Home", "latitude": 10.5, "longitude": 20.25, "radius_m": 150}
+HOME = {"id": 7, "name": "Home", "latitude": 10.5, "longitude": 20.25, "radius_m": 150}
 
 
 class _Resp:
@@ -91,7 +91,7 @@ PLACED = _Resp(200, {"lat": 10.5, "lon": 20.25, "source": "dida"})
 
 @pytest.mark.asyncio
 async def test_a_location_with_a_zone_takes_that_zones_position():
-    a = _adapter({"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "Home"}, PLACED)
+    a = _adapter({"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "7"}, PLACED)
     await a._place_sites()
     assert _calls(a) == [
         (
@@ -106,9 +106,7 @@ async def test_a_location_with_a_zone_takes_that_zones_position():
 
 @pytest.mark.asyncio
 async def test_an_unchanged_position_is_not_sent_every_round_but_a_moved_zone_is():
-    a = _adapter(
-        {"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "Home"}, PLACED, PLACED
-    )
+    a = _adapter({"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "7"}, PLACED, PLACED)
     await a._place_sites()
     await a._place_sites()
     assert len(_calls(a)) == 1
@@ -121,25 +119,45 @@ async def test_an_unchanged_position_is_not_sent_every_round_but_a_moved_zone_is
 
 
 @pytest.mark.asyncio
+async def test_a_renamed_zone_keeps_its_location():
+    renamed = {**HOME, "name": "Somewhere else"}
+    a = _adapter(
+        {"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "7"}, PLACED, zones=(renamed,)
+    )
+    await a._place_sites()
+    assert a._place_error == {}
+    assert [(c[0], c[2]) for c in _calls(a)] == [("PUT", {"lat": 10.5, "lon": 20.25})]
+
+
+@pytest.mark.asyncio
+async def test_a_zone_that_took_the_old_name_is_not_taken_for_it():
+    other = {"id": 9, "name": "Home", "latitude": 1.0, "longitude": 2.0, "radius_m": 50}
+    a = _adapter({"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "7"}, zones=(other,))
+    await a._place_sites()
+    assert a._place_error == {"Kuća": "its zone no longer exists"}
+    assert _calls(a) == []
+
+
+@pytest.mark.asyncio
 async def test_a_zone_that_does_not_exist_is_said_on_the_card():
-    a = _adapter({"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "Vikendica"})
+    a = _adapter({"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "8"})
     await a._place_sites()
     assert _calls(a) == []
-    assert a._place_error == {"Kuća": "zone Vikendica does not exist"}
+    assert a._place_error == {"Kuća": "its zone no longer exists"}
     assert fake(a.status, _Status).last[0] == "error"
-    assert "zone Vikendica does not exist" in fake(a.status, _Status).last[1]
+    assert "its zone no longer exists" in fake(a.status, _Status).last[1]
 
 
 @pytest.mark.asyncio
 async def test_a_refused_peer_key_is_said_on_the_card():
-    a = _adapter({"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "Home"}, _Resp(401))
+    a = _adapter({"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "7"}, _Resp(401))
     await a._place_sites()
     assert a._place_error == {"Kuća": "BABA refused the peer key (401)"}
 
 
 @pytest.mark.asyncio
 async def test_an_emptied_zone_releases_the_position_once():
-    site = {"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "Home"}
+    site = {"name": "Kuća", "api_url": API, "peer_key": "PEER", "zone": "7"}
     a = _adapter(site, PLACED, _Resp(200, {"lat": 10.5, "lon": 20.25, "source": None}))
     await a._place_sites()
     raw = json.dumps([{"nats_url": "nats://198.51.100.11:4222", **site, "zone": ""}])
@@ -162,5 +180,5 @@ async def test_a_location_without_a_zone_never_reads_the_zones():
 
 
 def test_the_zone_survives_parsing():
-    (s,) = parse_sites(json.dumps([{"nats_url": "nats://x:4222", "zone": " Home "}]))
-    assert s.zone == "Home"
+    (s,) = parse_sites(json.dumps([{"nats_url": "nats://x:4222", "zone": " 7 "}]))
+    assert s.zone == "7"

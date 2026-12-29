@@ -1,0 +1,8 @@
+# Overlay of tests/pg-orphan.sh: the product's own `postgres` service, stripped of
+# what ties it to an install (name, port, data directory).
+services:
+  postgres:
+    container_name: !reset null
+    ports: !reset []
+    volumes: !reset []
+    restart: "no"

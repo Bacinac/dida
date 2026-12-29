@@ -374,6 +374,10 @@ as_app -e UV_CACHE_DIR=/uvcache -v dida-uv-cache:/uvcache \
         tests/test_api_translations.py tests/test_onboarding_flow.py \
         tests/test_api_panel.py tests/test_api_assistant.py tests/test_api_heating.py \
         tests/test_api_contacts.py tests/test_api_oauth.py tests/test_api_upkeep.py tests/test_api_broker.py tests/test_api_ai.py"
+# The compose file's own `postgres` service, not the throwaway above: an orphan that
+# exits non-zero must not read to the postmaster as a crashed backend.
+echo "== postgres service: an orphan's exit code (compose) =="
+sh "$ROOT/tests/pg-orphan.sh" || { echo "FAILED: postgres service and an orphan's exit code" >&2; exit 1; }
 # The roles themselves, in their own database from the superuser's seat: the upgrade
 # a house takes (tables the superuser owns, handed over, the new migration applied by
 # the app role) and what each role is refused.

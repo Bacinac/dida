@@ -3,7 +3,7 @@
   import { api, type Zone } from "#lib/api.js";
   import { errMsg } from "#lib/errors.js";
   import { devices } from "#lib/store.svelte.js";
-  import { persons } from "#lib/presence.js";
+  import { freeZoneName, persons } from "#lib/presence.js";
   import { Button, Card, Input, SaveButton, Tag, Toggle, dialog, formatNumber } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
@@ -60,7 +60,7 @@
   async function createZoneAt(latitude: number, longitude: number) {
     zoneMsg = null;
     try {
-      const z = await api.createZone({ name: t("zones.newName"), latitude, longitude, radius_m: 100, is_home: false });
+      const z = await api.createZone({ name: freeZoneName(zones, t("zones.newName")), latitude, longitude, radius_m: 100, is_home: false });
       await loadZones();
       startEditZone(z);
       await tick();

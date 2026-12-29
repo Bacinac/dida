@@ -70,11 +70,9 @@
   <section class="{cls} flex items-center gap-1" aria-label={t("presence.title")}>
     {#each people as p (p.entityId)}
       {const st = $derived(presenceStatus(p, lastZones[p.entityId], now))}
-      <button type="button" title="{p.name} · {st.text}" onclick={() => (mapPerson = p)}
-        class="grid size-7 place-items-center rounded-full border-2 bg-black/40 text-s font-semibold backdrop-blur
-          {st.tone === 'present' ? 'border-dida-ok text-white' : st.tone === 'lastKnown' ? 'border-dida-warn text-white/80' : 'border-white/20 text-white/50'}">
-        {p.name.slice(0, 1).toUpperCase()}
-      </button>
+      <Button square size="small" title="{p.name} · {st.text}" label="{p.name} · {st.text}" onclick={() => (mapPerson = p)}>
+        <span class="font-semibold {presenceToneClass[st.tone]}" style:color={st.color}>{p.name.slice(0, 1).toUpperCase()}</span>
+      </Button>
     {/each}
   </section>
   {:else}

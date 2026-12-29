@@ -168,6 +168,7 @@ async def lifespan(app: FastAPI):
     # The environment's one say: copy what it declared into app_settings, once.
     await seed_from_env(app.state.pool)
     await adapters.lift_baba_nats_credentials(app.state.pool)
+    await adapters.baba_site_zone_ids(app.state.pool)
     app.state.bus = Bus(os.environ["DIDA_NATS_URL"], name="dida-api", user=CORE)
     await app.state.bus.connect()
     attach_log_bus(app.state.bus, "api")

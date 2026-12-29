@@ -39,10 +39,20 @@
   let didFit = false;
 
   const leaflet = () => need(L, "the map library");
-  const homeIcon = () => leaflet().divIcon({ className: "", html: zonePin(true), iconSize: [16, 16], iconAnchor: [8, 8] });
-  const zoneIcon = () => leaflet().divIcon({ className: "", html: zonePin(false), iconSize: [14, 14], iconAnchor: [7, 7] });
-  const personIcon = (label: string, stale: boolean) =>
-    leaflet().divIcon({ className: "", html: personPin(label, stale), iconSize: [26, 26], iconAnchor: [13, 13] });
+  // A pin is drawn small and pressed large: Leaflet sizes a marker in pixels, so
+  // its box is the touch target of the kit (--tap on a phone) and the dot sits in
+  // the middle of it.
+  const HIT = 44;
+  const pin = (html: string) =>
+    leaflet().divIcon({
+      className: "",
+      html: `<span style="display:grid;place-items:center;width:${HIT}px;height:${HIT}px">${html}</span>`,
+      iconSize: [HIT, HIT],
+      iconAnchor: [HIT / 2, HIT / 2],
+    });
+  const homeIcon = () => pin(zonePin(true));
+  const zoneIcon = () => pin(zonePin(false));
+  const personIcon = (label: string, stale: boolean) => pin(personPin(label, stale));
 
   function zonePin(home: boolean): string {
     const c = home ? "#f59e0b" : "#38bdf8";
@@ -51,7 +61,7 @@
   function personPin(label: string, stale: boolean): string {
     const bg = stale ? "#64748b" : "#10b981";
     const op = stale ? "opacity:.55;" : "";
-    return `<span style="${op}display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:9999px;background:${bg};color:#06281d;border:2px solid #0b1020;font:600 11px system-ui;box-shadow:0 1px 4px rgba(0,0,0,.5)">${label}</span>`;
+    return `<span style="${op}display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:9999px;background:${bg};color:#06281d;border:2px solid #0b1020;font:600 12px system-ui;box-shadow:0 1px 4px rgba(0,0,0,.5)">${label}</span>`;
   }
 
   function drawZones() {
@@ -178,6 +188,9 @@
 </div>
 
 <style>
+  .relative :global(.leaflet-control-attribution) {
+    font-size: var(--fs-xs);
+  }
   .relative :global(.leaflet-touch .leaflet-bar a) {
     width: max(30px, var(--tap));
     height: max(30px, var(--tap));

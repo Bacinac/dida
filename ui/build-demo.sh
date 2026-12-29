@@ -91,6 +91,49 @@ done
     done
 } > "$OUT/_redirects"
 
-printf '/api/camera/*\n  Content-Type: image/jpeg\n' > "$OUT/_headers"
+# The demo answers with the policy production answers with. Production allows its
+# boot script by a per-request nonce; a static page has no request to make one
+# in, so every inline script of every built page is allowed by its hash.
+python3 - "$OUT" > "$OUT/_headers" <<'PY'
+import base64, hashlib, pathlib, re, sys
+
+out = pathlib.Path(sys.argv[1])
+hashes = sorted(
+    {
+        "'sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode() + "'"
+        for page in out.rglob("*.html")
+        for body in re.findall(r"<script(?![^>]*\ssrc=)[^>]*>(.*?)</script>", page.read_text(), re.S)
+    }
+)
+if not hashes:
+    sys.exit("build-demo: no inline script found in the built pages, the policy would block the app")
+csp = "; ".join(
+    [
+        "default-src 'self'",
+        # the edge adds its visit counter to every page, a script and a beacon
+        "script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com " + " ".join(hashes),
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob: https:",
+        "media-src 'self' blob:",
+        "connect-src 'self' https://cloudflareinsights.com",
+        "font-src 'self' data:",
+        "worker-src 'self'",
+        "manifest-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ]
+)
+line = "  Content-Security-Policy: " + csp
+if len(line) > 2000:  # the edge drops a longer header line without a word
+    sys.exit(f"build-demo: the policy line is {len(line)} characters, over the edge's 2000")
+print("/*")
+print("  Strict-Transport-Security: max-age=31536000; includeSubDomains")
+print("  X-Frame-Options: DENY")
+print(line)
+print("/api/camera/*")
+print("  Content-Type: image/jpeg")
+PY
 
 echo "demo built → $OUT"

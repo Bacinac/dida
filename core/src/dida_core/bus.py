@@ -13,8 +13,9 @@ Delivery model is DUAL-MODE:
   * `dida.state.>` + `dida.entity.>` + `dida.events` are captured by JetStream
     streams (DIDA_STATE / DIDA_EVENTS) and consumed by the engine/automation via
     DURABLE pull consumers with explicit ack — at-least-once. The consumer acks
-    only after its work (the DB write) succeeded; a failure naks for redelivery,
-    and a restart resumes from the last acked position. Publishers stay plain
+    only after its work (the DB write) succeeded; a failure naks for redelivery
+    (bounded, see `_MAX_DELIVER`), a store that is not answering is waited out with
+    the message held, and a restart resumes from the last acked position. Publishers stay plain
     `nc.publish` — the stream captures core-NATS publishes on its subjects, so
     adapters need no changes; core subscribers (api WS, matter-bridge) also keep
     receiving live copies unchanged.
@@ -34,6 +35,7 @@ import dataclasses
 import logging
 import os
 import re
+import socket
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -105,8 +107,36 @@ _MAX_BYTES = 512 * 1024 * 1024  # per stream; nats.conf caps the whole store at 
 
 # Redeliveries before JetStream drops a message. Handlers are idempotent, so the
 # real reason to bound it is a decodable message whose handler ALWAYS raises — nak
-# it a few times, then dead-letter it loudly rather than loop on it forever.
+# it a few times, then dead-letter it loudly rather than loop on it forever. A
+# store that is away is not such a message and does not spend these: see `_outage`.
 _MAX_DELIVER = 8
+
+# SQLSTATEs of a Postgres that is not taking work: the connection class (08), a
+# shutdown by the administrator or a crash (57P01, 57P02), still starting or in
+# recovery (57P03), out of connections (53300).
+_PG_AWAY = ("57P01", "57P02", "57P03", "53300")
+
+
+class Unavailable(Exception):
+    """Raised by a handler whose store is not answering, when the failure is not
+    one of the connection errors `_outage` already knows."""
+
+
+def _outage(exc: BaseException) -> bool:
+    """Whether a handler failed because what it writes to is not answering, as
+    opposed to failing on the message. Such a failure says nothing about the
+    message, so it must not count toward `_MAX_DELIVER`: a database four minutes
+    in crash recovery once dead-lettered every message that arrived meanwhile."""
+    seen: BaseException | None = exc
+    while seen is not None:
+        if isinstance(seen, Unavailable | ConnectionError | TimeoutError | socket.gaierror):
+            return True
+        state = getattr(seen, "sqlstate", None)
+        if isinstance(state, str) and (state.startswith("08") or state in _PG_AWAY):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
 
 _encoder = msgspec.msgpack.Encoder()
 _state_decoder = msgspec.msgpack.Decoder(StateUpdate)
@@ -205,6 +235,45 @@ async def _admit[T](
         await settle(msg.term, "term", msg.subject)
         return _REJECTED
     return obj
+
+
+async def _handled(
+    work: Callable[[], Awaitable[None]],
+    held: list[Msg],
+    settle: Settle,
+    delay: float,
+    where: str,
+) -> BaseException | None:
+    """Run the handler's `work`; None once it is done, or the exception it failed
+    on. While the failure is an outage of its store the work is tried again in
+    place every `delay` seconds, and every message fetched and not yet settled
+    (`held`) is marked in progress, so JetStream neither redelivers nor counts a
+    delivery for any of them."""
+    waiting = False
+    while True:
+        try:
+            await work()
+        except asyncio.CancelledError:
+            # Shutdown mid-message: leave it unacked; redelivered next boot.
+            raise
+        except Exception as exc:  # noqa: BLE001 — handed to the caller, which logs and naks it
+            if not _outage(exc):
+                return exc
+            if not waiting:
+                waiting = True
+                log.error(
+                    "handler's store is away (%s), holding %d msgs until it answers: %s",
+                    where,
+                    len(held),
+                    exc,
+                )
+            for msg in held:
+                await settle(msg.in_progress, "in_progress", msg.subject)
+            await asyncio.sleep(delay)
+            continue
+        if waiting:
+            log.info("handler's store answers again (%s)", where)
+        return None
 
 
 def _failure_line(msg: Msg) -> tuple[str, int]:
@@ -309,8 +378,11 @@ class Bus:
         stop). Ack discipline is exception-driven and is THE at-least-once core:
 
           * handler returns          → ack   (work committed — done forever)
-          * handler raises           → nak(delay) (transient failure, e.g. DB
-                                       down → redelivered until it succeeds)
+          * handler raises           → nak(delay), at most `_MAX_DELIVER`
+                                       deliveries, then dead-lettered loudly
+          * handler's store is away  → held and tried again in place until the
+                                       store answers (`_outage`); no delivery
+                                       is spent on it
           * message won't decode     → term  (poison frame; redelivery can never
                                        help — drop loudly, don't loop)
           * claims another publisher → term  (see `_forged`)
@@ -320,7 +392,8 @@ class Bus:
 
         async def _loop() -> None:
             while True:
-                for msg in await _fetch(sub, batch, stream, durable):
+                fetched = await _fetch(sub, batch, stream, durable)
+                for at, msg in enumerate(fetched):
                     obj = await _admit(msg, decoder, claim, settle)
                     if isinstance(obj, _Rejected):
                         continue
@@ -328,12 +401,14 @@ class Bus:
                         obj = msgspec.structs.replace(
                             obj, received_ns=int(msg.metadata.timestamp.timestamp() * 1e9)
                         )
-                    try:
-                        await handler(obj)
-                    except asyncio.CancelledError:
-                        # Shutdown mid-message: leave it unacked; redelivered next boot.
-                        raise
-                    except Exception as exc:
+                    exc = await _handled(
+                        lambda o=obj: handler(o),
+                        fetched[at:],
+                        settle,
+                        nak_delay,
+                        f"{stream}/{durable}",
+                    )
+                    if exc is not None:
                         line, delivered = _failure_line(msg)
                         log.error(line, msg.subject, delivered, exc, exc_info=exc)
                         await settle(lambda m=msg: m.nak(delay=nak_delay), "nak", msg.subject)
@@ -364,7 +439,8 @@ class Bus:
         turns a cheap flush into hundreds of them. Undecodable frames are still
         termed individually (one poison message must not take a batch down with
         it); a handler that raises naks everything that decoded, so the batch
-        redelivers whole and the sink's block-hash dedup drops the duplicate.
+        redelivers whole and the sink's block-hash dedup drops the duplicate. A
+        sink that is away is waited out with the batch held, as in consume_stream.
         """
         sub = await self._durable(stream, durable, filter_subject)
         settle = _settler(stream, durable)
@@ -380,11 +456,10 @@ class Bus:
                         good.append(msg)
                 if not good:
                     continue
-                try:
-                    await handler(objs)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
+                exc = await _handled(
+                    lambda o=objs: handler(o), good, settle, nak_delay, f"{stream}/{durable}"
+                )
+                if exc is not None:
                     log.error(
                         "batch handler failed (%s/%s, %d msgs, will redeliver): %s",
                         stream,

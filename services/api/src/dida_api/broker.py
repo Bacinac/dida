@@ -326,7 +326,7 @@ async def _house(ctx: Ctx, adapter: str) -> dict[str, Any]:
 
 async def _zones(ctx: Ctx, adapter: str) -> list[dict[str, Any]]:
     rows = await ctx.pool.fetch(
-        "SELECT name, latitude, longitude, radius_m, is_home FROM zones ORDER BY name"
+        "SELECT id, name, latitude, longitude, radius_m, is_home FROM zones ORDER BY name"
     )
     return [dict(r) for r in rows]
 

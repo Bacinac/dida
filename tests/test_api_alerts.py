@@ -332,3 +332,72 @@ async def test_recipients_and_silences_over_http():
             )
         await pool.execute("DELETE FROM users WHERE username IN ('aladmin', 'aluser')")
         await pool.close()
+
+
+async def test_active_alerts_survive_a_restart_in_postgres():
+    """The evaluator's active set over the real table, on both kinds of pool the
+    api can hand it: an alert fired by one evaluator is resumed by the next one
+    with its words and start time, fires no second time and leaves on resolve."""
+    from types import SimpleNamespace
+    from typing import Any, override
+
+    from dida_api.alerts import Evaluator, Msg
+
+    class Recorder:
+        def __init__(self):
+            self.events = []
+
+        async def insert(self, table, rows, column_names):
+            self.events.append(rows[0][4])
+
+    for init in (jsonb_init, None):
+        pool = await pg_pool(min_size=1, max_size=2, init=init)
+        await apply_migrations(pool, "db/migrations")
+        await pool.execute("DELETE FROM alert_active")
+        on = {"v": True}
+        msg = Msg("Adapter “{name}” is not answering", {"name": "peer"})
+
+        class Fixed(Evaluator):
+            """One rule and one condition, switched by `on`."""
+
+            @override
+            async def _rules(self) -> dict[str, dict[str, Any]]:
+                return {"adapter_offline": {"severity": "warning", "threshold": None, "hold_s": 0}}
+
+            @override
+            async def _conditions(
+                self, rules: dict[str, dict[str, Any]], on=on, msg=msg
+            ) -> list[tuple[str, str, bool, float, Msg]]:
+                return [("adapter_offline", "peer", on["v"], 1.0, msg)]
+
+        def evaluator(ch, pool=pool):
+            return Fixed(SimpleNamespace(state=SimpleNamespace(pool=pool, ch=ch, bus=StubBus())))
+
+        try:
+            first_ch = Recorder()
+            first = evaluator(first_ch)
+            await first.tick()
+            assert first_ch.events == ["fired"]
+            row = await pool.fetchrow(
+                "SELECT severity, message, params->>'name' AS name FROM alert_active "
+                "WHERE key = 'adapter_offline' AND scope = 'peer'"
+            )
+            assert row is not None and row["name"] == "peer", (
+                "params are a JSON object in the table"
+            )
+
+            second_ch = Recorder()
+            second = evaluator(second_ch)
+            await second.tick()
+            rec = second._active[("adapter_offline", "peer")]
+            assert second_ch.events == [], "the restarted evaluator does not fire it again"
+            assert rec["msg"].params == {"name": "peer"} and rec["severity"] == "warning"
+            assert abs(rec["since"] - first._active[("adapter_offline", "peer")]["since"]) < 0.01
+
+            on["v"] = False
+            await second.tick()
+            assert second_ch.events == ["resolved"]
+            assert await pool.fetchval("SELECT count(*) FROM alert_active") == 0
+        finally:
+            await pool.execute("DELETE FROM alert_active")
+            await pool.close()

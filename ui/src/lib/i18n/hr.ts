@@ -2315,5 +2315,6 @@ export const hr = {
 	'err.zigbee.config_unreadable': 'Konfiguracija zigbee2mqtt-a ne može se pročitati: {detail}',
 	'err.zigbee.console_open': 'zigbee2mqtt nema auth token pa mu je konzola otvorena.',
 	'err.zigbee.refused': 'zigbee2mqtt je odbio zahtjev.',
+	'err.zone.name_taken': 'Zona s imenom {name} već postoji.',
 	'err.zone.not_found': 'Zona ne postoji.',
 } as const;

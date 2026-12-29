@@ -1,0 +1,8 @@
+{
+  "name": "dida-demo-publish",
+  "private": true,
+  "description": "The one tool deploy/demo.sh publishes the demo with, at a locked version: it runs with the Cloudflare token in its environment.",
+  "dependencies": {
+    "wrangler": "4.177.0"
+  }
+}

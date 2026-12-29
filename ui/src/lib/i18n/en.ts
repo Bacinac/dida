@@ -2315,5 +2315,6 @@ export const en = {
 	'err.zigbee.config_unreadable': 'The zigbee2mqtt configuration cannot be read: {detail}',
 	'err.zigbee.console_open': 'zigbee2mqtt has no auth token, so its console is open.',
 	'err.zigbee.refused': 'zigbee2mqtt refused the request.',
+	'err.zone.name_taken': 'A zone named {name} already exists.',
 	'err.zone.not_found': 'Zone not found.',
 } as const;

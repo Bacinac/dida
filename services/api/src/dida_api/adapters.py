@@ -667,6 +667,43 @@ async def lift_baba_nats_credentials(pool) -> None:
         log.info("baba: NATS credentials moved out of the URL for %s", ", ".join(moved))
 
 
+async def baba_site_zone_ids(pool) -> None:
+    """Locations saved while a site named its zone carry the zone's name; a site
+    holds the zone's id. Each name becomes its id once, at boot; a name no zone
+    carries is emptied and said in the log."""
+    row = await pool.fetchrow(
+        "SELECT value FROM adapter_config WHERE adapter = 'baba' AND key = 'sites'"
+    )
+    if not row:
+        return
+    sites = json.loads(decrypt_secret(_adapter_secret(), row["value"]))
+    named = [
+        d
+        for d in (sites if isinstance(sites, list) else [])
+        if isinstance(d, dict) and d.get("zone") and not str(d["zone"]).isdecimal()
+    ]
+    if not named:
+        return
+    ids = {r["name"]: str(r["id"]) for r in await pool.fetch("SELECT id, name FROM zones")}
+    for d in named:
+        zone = ids.get(str(d["zone"]).strip(), "")
+        if zone:
+            log.info(
+                "baba location %s: zone %s is kept by its id %s", d.get("name"), d["zone"], zone
+            )
+        else:
+            log.warning(
+                "baba location %s: no zone is named %s, the location has no zone now",
+                d.get("name"),
+                d["zone"],
+            )
+        d["zone"] = zone
+    await pool.execute(
+        "UPDATE adapter_config SET value = $1, updated_at = now() WHERE adapter = 'baba' AND key = 'sites'",
+        encrypt_secret(_adapter_secret(), json.dumps(sites, indent=2)),
+    )
+
+
 # --- Tuya cloud onboarding ----------------------------------------------
 # Tuya devices need a per-device local key, only obtainable from the Tuya cloud.
 # The user enters their Tuya IoT Platform creds (Settings → Adapters); the adapter

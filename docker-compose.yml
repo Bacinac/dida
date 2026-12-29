@@ -130,6 +130,11 @@ services:
     # A new major is a move, not an update: deploy/pg-major.sh (run by upgrade.sh).
     image: pgvector/pgvector:pg19
     container_name: dida-postgres
+    # The postmaster must not be PID 1: as PID 1 it reaps every orphan in the
+    # container, and an orphan that exits non-zero (a `docker exec` shell whose
+    # child outlives it) reads to it as a crashed backend, so it drops every
+    # connection and runs crash recovery. tini reaps instead.
+    init: true
     security_opt:
       - "no-new-privileges:true"
     <<: *dida-logging
@@ -148,7 +153,7 @@ services:
       - ${DIDA_STATE_HOST}/pgdata:/var/lib/postgresql
     restart: ${DIDA_RESTART:-unless-stopped}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dida} -d ${POSTGRES_DB:-dida}"]
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER:-dida}", "-d", "${POSTGRES_DB:-dida}"]
       interval: 10s
       timeout: 3s
       retries: 5

@@ -27,6 +27,7 @@ from dida_core import (
     ch_client,
     house_timezone,
 )
+from dida_core.bus import Unavailable
 from dida_core.capabilities import Value
 from dida_core.history_access import HistoryBusyError, HistoryRecoveryRequiredError, history_access
 from dida_core.need import need
@@ -241,7 +242,7 @@ class HistoryWriter:
         ]
         async with self._access(self._pool) as connection:
             if not await self._ensure(connection):
-                raise RuntimeError("clickhouse unavailable — command audit will redeliver")
+                raise Unavailable("clickhouse unavailable — command audit waits for it")
             try:
                 await need(self._client, "the client").insert(
                     "command_history", [row], column_names=CMD_COLUMNS

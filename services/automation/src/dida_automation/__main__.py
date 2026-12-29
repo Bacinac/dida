@@ -16,6 +16,7 @@ import asyncpg
 import msgspec
 from dida_core import (
     CORE,
+    Action,
     AutomationDef,
     Bus,
     CapabilityError,
@@ -38,6 +39,7 @@ from dida_core import (
 )
 from dida_core.automations import Snapshot
 from dida_core.capabilities import Value
+from dida_core.events import HEARTBEAT_S
 from dida_core.liveness import serve_liveness
 from home_core.health import HealthMarker
 from home_core.tasks import spawn
@@ -53,6 +55,9 @@ log = logging.getLogger("dida.automation")
 
 REFRESH_INTERVAL = 3.0  # how often to reload enabled rules from Postgres
 ACTION_TIMEOUT = 5.0  # per-firing wall-clock cap (conditions + actions)
+# How long a resumed sequence waits for its adapters' heartbeats, as the engine's
+# own bound on an adapter's silence.
+ADAPTERS_BACK_S = 4.0 * HEARTBEAT_S
 STARLARK_WORKERS = 3  # warm sandbox worker processes
 STARLARK_TIMEOUT = 2.0  # per-evaluation wall-clock cap (real: overrun → SIGKILL)
 RUN_SUBJECT = "dida.automation.run"  # API → engine: force-run a rule's actions now
@@ -268,6 +273,8 @@ class AutomationEngine:
         self._unreachable: frozenset[str] = frozenset()
         self._manual = ManualOverrides(bus, pool)
         self._house = HouseButtons(bus, pool, self._manual.note_command)
+        # Adapters heard on the bus since this process started.
+        self._beating: set[str] = set()
 
     def _snapshot(self) -> dict[tuple[str, str], Value]:
         if not self._unreachable:
@@ -859,6 +866,7 @@ class AutomationEngine:
             ran = await asyncio.wait_for(self._run(rule, trig, update), timeout=timeout)
         except Exception as exc:
             log.debug("rule %s failed", rule.id, exc_info=True)
+            await self._forget_sequence(rule)
             await self._on_error(rule, exc)
         else:
             rule.errors = 0
@@ -937,27 +945,150 @@ class AutomationEngine:
         return await self._run_actions(rule, by_hand=by_hand)
 
     async def _run_actions(self, rule: Rule, *, by_hand: bool = False) -> bool:
-        # Actions run IN ORDER, honouring each action's delay — that's how a
-        # timed sequence (gate click-wait-click, a blink) is executed.
+        return await self._run_sequence(rule, list(rule.defn.actions), 0, None, by_hand)
+
+    async def _run_sequence(
+        self, rule: Rule, actions: list[Action], start: int, wait: float | None, by_hand: bool
+    ) -> bool:
+        """Actions run IN ORDER, honouring each action's delay — that's how a timed
+        sequence (gate click-wait-click, a blink) is executed.
+
+        A sequence that waits is kept in automation_sequences, so a restart during the
+        wait resumes it (`start`, and `wait` seconds before that action) instead of
+        dropping the rest. The row moves on BEFORE each action is sent: an action is
+        sent at most once, and one that takes the service down is not sent again."""
+        kept = wait is not None or any(a.delay_ms for a in actions[start:])
+        if kept:
+            first = actions[start].delay_ms / 1000.0 if wait is None else wait
+            await self._keep_sequence(rule, actions, start, first, by_hand)
         sent = 0
-        for act in rule.defn.actions:
-            if act.delay_ms:
-                await asyncio.sleep(act.delay_ms / 1000.0)
-            sent += await self._publish(
-                rule,
-                await prepare_command(
-                    self._pool,
-                    act.entity_id,
-                    act.capability,
-                    act.command,
-                    act.args,
-                    source=f"automation:{rule.id}:{rule.name}",
-                ),
-                by_hand=by_hand,
+        for i in range(start, len(actions)):
+            act = actions[i]
+            delay = wait if wait is not None and i == start else act.delay_ms / 1000.0
+            if delay:
+                await asyncio.sleep(delay)
+            cmd = await prepare_command(
+                self._pool,
+                act.entity_id,
+                act.capability,
+                act.command,
+                act.args,
+                source=f"automation:{rule.id}:{rule.name}",
             )
+            if kept and i + 1 < len(actions):
+                await self._keep_sequence(
+                    rule, actions, i + 1, actions[i + 1].delay_ms / 1000.0, by_hand
+                )
+            elif kept:
+                await self._forget_sequence(rule)
+            sent += await self._publish(rule, cmd, by_hand=by_hand)
         if sent:
             log.info("fired %r (id=%s)", rule.name, rule.id)
         return bool(sent)
+
+    async def _keep_sequence(
+        self, rule: Rule, actions: list[Action], nxt: int, delay: float, by_hand: bool
+    ) -> None:
+        await self._pool.execute(
+            "INSERT INTO automation_sequences (automation_id, actions, next_action, due_at, by_hand) "
+            "VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5) "
+            "ON CONFLICT (automation_id) DO UPDATE SET actions = EXCLUDED.actions, "
+            "next_action = EXCLUDED.next_action, due_at = EXCLUDED.due_at, by_hand = EXCLUDED.by_hand",
+            rule.id,
+            msgspec.to_builtins(actions),
+            nxt,
+            delay,
+            by_hand,
+        )
+
+    async def _forget_sequence(self, rule: Rule) -> None:
+        await self._pool.execute(
+            "DELETE FROM automation_sequences WHERE automation_id = $1", rule.id
+        )
+
+    async def on_heartbeat(self, adapter: str) -> None:
+        self._beating.add(adapter)
+
+    async def resume_sequences(self) -> None:
+        """Pick up the timed sequences a restart cut short, each at its next action
+        and no sooner than that action was due."""
+        rows = await self._pool.fetch(
+            "SELECT automation_id, actions, next_action, by_hand, "
+            "GREATEST(0, EXTRACT(EPOCH FROM due_at - now()))::float8 AS wait "
+            "FROM automation_sequences ORDER BY due_at"
+        )
+        for row in rows:
+            rule = next((r for r in self._rules if r.id == row["automation_id"]), None)
+            if rule is None:
+                log.warning(
+                    "automation id=%s is no longer enabled; its interrupted sequence is dropped",
+                    row["automation_id"],
+                )
+                await self._pool.execute(
+                    "DELETE FROM automation_sequences WHERE automation_id = $1",
+                    row["automation_id"],
+                )
+                continue
+            actions = msgspec.convert(row["actions"], list[Action])
+            self._firing.add(rule.id)
+            spawn(
+                self._resume(
+                    rule,
+                    actions,
+                    int(row["next_action"]),
+                    time.monotonic() + float(row["wait"]),
+                    bool(row["by_hand"]),
+                ),
+                log=log,
+                name=f"resume {rule.name}",
+            )
+
+    async def _resume(
+        self, rule: Rule, actions: list[Action], start: int, due: float, by_hand: bool
+    ) -> None:
+        log.warning(
+            "automation %r (id=%s): resuming the sequence a restart interrupted, at action %d of %d",
+            rule.name,
+            rule.id,
+            start + 1,
+            len(actions),
+        )
+        try:
+            await self._adapters_back(actions[start:])
+            wait = max(0.0, due - time.monotonic())
+            timeout = ACTION_TIMEOUT + wait + sum(a.delay_ms for a in actions[start + 1 :]) / 1000.0
+            ran = await asyncio.wait_for(
+                self._run_sequence(rule, actions, start, wait, by_hand), timeout=timeout
+            )
+        except Exception as exc:
+            log.debug("rule %s resume failed", rule.id, exc_info=True)
+            await self._forget_sequence(rule)
+            await self._on_error(rule, exc)
+        else:
+            if ran:
+                await self._pool.execute(
+                    "UPDATE automations SET last_triggered_at = now(), last_error = NULL WHERE id = $1",
+                    rule.id,
+                )
+                await self._record_run(rule, "fired")
+        finally:
+            self._release(rule)
+
+    async def _adapters_back(self, actions: list[Action]) -> None:
+        """Wait until every adapter these actions command has been heard on the bus.
+        A command is not stored anywhere: one sent after a deploy, before its adapter
+        is listening again, is lost."""
+        rows = await self._pool.fetch(
+            "SELECT DISTINCT adapter FROM entities WHERE entity_id = ANY($1)",
+            [a.entity_id for a in actions],
+        )
+        needed = {r["adapter"] for r in rows}
+        deadline = time.monotonic() + ADAPTERS_BACK_S
+        while not needed <= self._beating:
+            if time.monotonic() >= deadline:
+                missing = ", ".join(sorted(needed - self._beating))
+                raise TimeoutError(f"interrupted sequence not resumed: no heartbeat from {missing}")
+            await asyncio.sleep(0.2)
 
     async def _publish(self, rule: Rule, cmd: Command, *, by_hand: bool) -> bool:
         if not by_hand and self._manual.holds(cmd, self._last):
@@ -1004,6 +1135,7 @@ class AutomationEngine:
                 )
         except Exception as exc:
             log.debug("rule %s run failed", rule.id, exc_info=True)
+            await self._forget_sequence(rule)
             await self._on_error(rule, exc)
         finally:
             self._release(rule)
@@ -1376,6 +1508,7 @@ async def _boot(engine: AutomationEngine) -> None:
     await engine._manual.load_held()
     await engine.reconstruct_holds()
     await engine.reconstruct_schedule_triggers()
+    await engine.resume_sequences()
     # Computed helpers AFTER the snapshot is seeded, so their first eval sees real
     # state. Their published values also prime the cache before consuming the stream.
     await engine.reload_helpers()
@@ -1419,6 +1552,7 @@ async def main() -> None:
     await bus.connect()
     attach_log_bus(bus, "automation")
     engine = AutomationEngine(bus, pool)
+    await bus.subscribe_heartbeats(engine.on_heartbeat)
     await _boot(engine)
     # Durable JetStream consumer: events missed while down are replayed instead of
     # silently skipped. Note the two different guarantees this buys: the last-value

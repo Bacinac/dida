@@ -743,3 +743,176 @@ async def test_a_from_hold_does_not_fire_when_the_value_came_back():
     await eng.on_event(upd("harmony:hub", "source", "1"))
     await asyncio.sleep(0.08)
     assert fake(eng._bus, FakeBus).commands == []
+
+
+# --- a timed sequence outlives a restart --------------------------------------
+
+
+class SequencePool(FakePool):
+    """automation_sequences as the service writes it, kept across two engines."""
+
+    def __init__(self) -> None:
+        self.rows: dict[int, dict[str, Any]] = {}
+        self.adapters: list[str] = []
+        self.triggered: list[int] = []
+
+    @override
+    async def execute(self, *a, **k):
+        sql, args = a[0], a[1:]
+        if sql.startswith("INSERT INTO automation_sequences"):
+            rid, actions, nxt, delay, by_hand = args
+            self.rows[rid] = {
+                "automation_id": rid,
+                "actions": actions,
+                "next_action": nxt,
+                "due": time.monotonic() + delay,
+                "by_hand": by_hand,
+            }
+        elif sql.startswith("DELETE FROM automation_sequences"):
+            self.rows.pop(args[0], None)
+        elif "SET last_triggered_at" in sql:
+            self.triggered.append(args[0])
+
+    @override
+    async def fetch(self, *a, **k):
+        if "FROM automation_sequences" in a[0]:
+            return [
+                {**row, "wait": max(0.0, row["due"] - time.monotonic())}
+                for row in self.rows.values()
+            ]
+        if "FROM entities" in a[0]:
+            return [{"adapter": name} for name in self.adapters]
+        return []
+
+
+def _gate_rule(rid: int = 30, wait_ms: float = 150) -> Rule:
+    """A pulse, a wait, and the reset of the helper that triggered it."""
+    defn = AutomationDef(
+        triggers=[Trigger(entity_id="virtual:gate", capability="on_off", to=True)],
+        actions=[
+            Action(entity_id="mqtt:relay", capability="on_off", command="turn_on"),
+            Action(entity_id="mqtt:relay", capability="on_off", command="turn_off", delay_ms=20),
+            Action(
+                entity_id="virtual:gate", capability="on_off", command="turn_off", delay_ms=wait_ms
+            ),
+        ],
+    )
+    return Rule(rid, "gate", defn)
+
+
+def _sent(eng: AutomationEngine) -> list[tuple[str, str]]:
+    return [(c.entity_id, c.command) for c in fake(eng._bus, FakeBus).commands]
+
+
+async def _cut_mid_wait(pool: SequencePool, rule: Rule) -> AutomationEngine:
+    """Fire `rule` and stop the service, as a restart does, during its long wait."""
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", pool))
+    eng._rules = [rule]
+    eng._last = {("virtual:gate", "on_off"): False}
+    await eng.on_event(upd("virtual:gate", "on_off", True))
+    await asyncio.sleep(0.08)  # past the pulse, inside the wait before the reset
+    running = [t for t in asyncio.all_tasks() if t.get_name() == "fire gate"]
+    assert len(running) == 1, "the sequence must still be running when the service stops"
+    running[0].cancel()
+    await asyncio.gather(*running, return_exceptions=True)
+    return eng
+
+
+async def test_a_sequence_cut_by_a_restart_is_finished_by_the_next_start():
+    """The reset of the helper is the last action; dropped, the helper stays on and
+    the rule, which triggers on its turning on, never runs again."""
+    pool = SequencePool()
+    before = await _cut_mid_wait(pool, _gate_rule())
+    assert _sent(before) == [("mqtt:relay", "turn_on"), ("mqtt:relay", "turn_off")]
+    assert pool.rows[30]["next_action"] == 2
+
+    after = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", pool))
+    after._rules = [_gate_rule()]
+    await after.resume_sequences()
+    assert 30 in after._firing, "a trigger during the resumed run must not start a second one"
+    await asyncio.sleep(0.03)
+    assert _sent(after) == [], "the reset must not come before it was due"
+    await asyncio.sleep(0.3)
+    assert _sent(after) == [("virtual:gate", "turn_off")], (
+        "only the actions not yet sent, each once"
+    )
+    assert pool.rows == {}
+    assert pool.triggered == [30]
+    assert not after._firing
+
+
+async def test_a_resumed_sequence_runs_as_it_started_not_as_the_rule_reads_now():
+    pool = SequencePool()
+    await _cut_mid_wait(pool, _gate_rule())
+    edited = AutomationDef(
+        triggers=[Trigger(entity_id="virtual:gate", capability="on_off", to=True)],
+        actions=[Action(entity_id="mqtt:lamp", capability="on_off", command="turn_on")],
+    )
+    after = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", pool))
+    after._rules = [Rule(30, "gate", edited)]
+    await after.resume_sequences()
+    await asyncio.sleep(0.3)
+    assert _sent(after) == [("virtual:gate", "turn_off")]
+
+
+async def test_a_sequence_that_finished_leaves_nothing_to_resume():
+    pool = SequencePool()
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", pool))
+    eng._rules = [_gate_rule(wait_ms=30)]
+    eng._last = {("virtual:gate", "on_off"): False}
+    await eng.on_event(upd("virtual:gate", "on_off", True))
+    await asyncio.sleep(0.01)
+    assert 30 in pool.rows, "a waiting sequence must be on record while it waits"
+    await asyncio.sleep(0.2)
+    assert len(_sent(eng)) == 3
+    assert pool.rows == {}
+
+
+async def test_a_sequence_that_failed_is_not_resumed():
+    """Its error is on the rule; running the rest at the next start would be a
+    second, unannounced attempt."""
+    pool = SequencePool()
+    eng = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", pool))
+    broken = AutomationDef(
+        triggers=[Trigger(entity_id="virtual:gate", capability="on_off", to=True)],
+        actions=[
+            Action(entity_id="mqtt:relay", capability="on_off", command="turn_on"),
+            Action(entity_id="mqtt:relay", capability="on_off", command="no_such", delay_ms=30),
+        ],
+    )
+    eng._rules = [Rule(31, "broken", broken)]
+    eng._last = {("virtual:gate", "on_off"): False}
+    await eng.on_event(upd("virtual:gate", "on_off", True))
+    await asyncio.sleep(0.01)
+    assert 31 in pool.rows
+    await asyncio.sleep(0.2)
+    assert _sent(eng) == [("mqtt:relay", "turn_on")]
+    assert pool.rows == {}
+
+
+async def test_the_sequence_of_a_rule_no_longer_enabled_is_dropped():
+    pool = SequencePool()
+    await _cut_mid_wait(pool, _gate_rule())
+    after = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", pool))
+    await after.resume_sequences()
+    await asyncio.sleep(0.3)
+    assert _sent(after) == []
+    assert pool.rows == {}
+
+
+async def test_a_resumed_sequence_waits_for_its_adapters_to_be_back():
+    """A command is not stored on the bus: sent before the adapter listens again
+    after a deploy, it is lost and the helper stays on after all."""
+    pool = SequencePool()
+    await _cut_mid_wait(pool, _gate_rule())
+    pool.adapters = ["virtual"]
+    after = AutomationEngine(cast("RealBus", FakeBus()), cast("Pool", pool))
+    after._rules = [_gate_rule()]
+    await after.resume_sequences()
+    await asyncio.sleep(0.4)
+    assert _sent(after) == [], "nothing is sent while the adapter is silent"
+    assert 30 in pool.rows
+    await after.on_heartbeat("virtual")
+    await asyncio.sleep(0.4)
+    assert _sent(after) == [("virtual:gate", "turn_off")]
+    assert pool.rows == {}

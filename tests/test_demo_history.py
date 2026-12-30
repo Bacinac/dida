@@ -337,7 +337,7 @@ def test_real_writer_pause_does_not_restart_an_engine_whose_history_rollback_fai
     assert [args[1] for args in commands] == ["inspect", "stop"]
 
 
-def test_demo_drops_named_live_logs_and_alerts_from_the_final_recording():
+def test_demo_drops_named_live_logs_alerts_and_commands_from_the_final_recording():
     source = ast.parse((Path(__file__).parents[1] / "scripts/refresh-demo-data.py").read_text())
     functions: list[ast.stmt] = [
         node
@@ -365,9 +365,13 @@ def test_demo_drops_named_live_logs_and_alerts_from_the_final_recording():
             "history": [{"title": "Connection restored"}],
         },
         "/logs/services": ["engine", "journal"],
+        "/history/commands?hours=24&limit=500": {
+            "commands": [{"args": '{"text":"Demochild"}'}, {"command": "stop"}],
+        },
         "/account": {"name": "Demoadult"},
     }
-    assert namespace["_drop_named_events"](fixtures) == 3
+    assert namespace["_drop_named_events"](fixtures) == 4
+    assert fixtures["/history/commands?hours=24&limit=500"] == {"commands": [{"command": "stop"}]}
     assert fixtures["/logs?hours=6&limit=500"] == {
         "logs": [{"message": "adapter ready"}],
         "next": 42,
@@ -406,6 +410,24 @@ def _scrub_module(tmp_path: Path, monkeypatch):
     module = importlib.util.module_from_spec(spec)
     need(spec.loader, "the loader").exec_module(module)
     return module
+
+
+def test_demo_moves_zones_before_person_names_can_collide(tmp_path, monkeypatch):
+    scrub = _scrub_module(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(sys, "argv", ["refresh-demo-data.py"])
+    monkeypatch.setattr(scrub, "copy_tables", lambda work: calls.append("copy"))
+    monkeypatch.setattr(scrub, "move_the_world", lambda: calls.append("move"))
+    monkeypatch.setattr(scrub, "anonymise", lambda: calls.append("names"))
+    for step in ("copy_settings", "rename_place_words", "scrub_identifiers", "copy_history"):
+        monkeypatch.setattr(scrub, step, lambda: None)
+    monkeypatch.setattr(scrub, "verify", lambda: 0)
+    assert scrub.main() == 0
+    assert calls == ["copy", "move", "names"]
+    calls.clear()
+    monkeypatch.setattr(sys, "argv", ["refresh-demo-data.py", "--anonymise-only"])
+    assert scrub.main() == 0
+    assert calls == ["names"]
 
 
 async def test_demo_scrub_keeps_config_addresses_real_and_the_recording_clean(

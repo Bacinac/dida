@@ -958,9 +958,11 @@ def _drop_named_events(fixtures: dict[str, Any]) -> int:
     glued = re.compile(rf"({camel(PEOPLE_CHILD + PEOPLE_ADULT)})(?![a-z])")
     dropped = 0
     for key, body in fixtures.items():
-        parts = {"/system/alerts": ("active", "history"), "/logs": ("logs",)}.get(
-            key.split("?", 1)[0]
-        )
+        parts = {
+            "/system/alerts": ("active", "history"),
+            "/logs": ("logs",),
+            "/history/commands": ("commands",),
+        }.get(key.split("?", 1)[0])
         if parts is None or not isinstance(body, dict):
             continue
         for part in parts:
@@ -1113,10 +1115,11 @@ def main() -> int:
         work = Path(tmp)
         print("== copying production tables ==", flush=True)
         copy_tables(work)
-        print("== anonymising ==", flush=True)
-        anonymise()
+        # Assign unique zone names before two personal names can both become "Child".
         print("== moving zones and trackers ==", flush=True)
         move_the_world()
+        print("== anonymising ==", flush=True)
+        anonymise()
         print("== presentation settings ==", flush=True)
         copy_settings()
         print("== place words ==", flush=True)

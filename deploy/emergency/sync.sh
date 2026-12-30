@@ -45,10 +45,11 @@ mkdir "$tmp/state" && tar -C "$tmp/state" -xf "$tmp/state.tar" && [ -s "$tmp/sta
 # the living room read as empty and the amplifier went off), so this install runs
 # the same ones, but for those that must exist once: matter (Google would see the
 # house twice), frigate (the cameras, beyond this install) and cloudflare (the
-# address is Ponistra OS's).
+# address is Ponistra OS's), and for dlna, whose SSDP answers (UDP) this guest's
+# firewall drops, so here it could only raise adapter_offline.
 house_profiles="$(ssh -o BatchMode=yes -o ConnectTimeout=15 dida-house profiles)" || fail "the house's adapters did not come"
 [ -n "$house_profiles" ] || fail "the house names no adapters"
-profiles="$(tr ',' '\n' <<< "$house_profiles" | grep -vxE 'matter|frigate|cloudflare|cloudflare-tunnel' | paste -sd, -)"
+profiles="$(tr ',' '\n' <<< "$house_profiles" | grep -vxE 'matter|frigate|cloudflare|cloudflare-tunnel|dlna' | paste -sd, -)"
 
 # Restore beside the live database and swap names, so a restore that breaks half way
 # leaves the previous copy in place. Nothing but this script is connected while the

@@ -169,6 +169,13 @@ _MAX_META = 512  # bound on identifier/label strings (entity_id, name, unit, dev
 _MAX_FUTURE_NS = 5 * 60 * 1_000_000_000  # reject a ts_ns more than 5 min ahead of now (clock skew)
 # Four missed heartbeats: one lost message or a slow reconnect is not a death.
 ADAPTER_SILENCE_S = 4 * HEARTBEAT_S
+# How long after its own start the engine waits for an adapter it has not heard yet.
+# Compose starts an adapter only once the api is healthy, and the api may take its
+# whole health budget (the api's healthcheck in docker-compose.yml: start_period +
+# retries x (interval + timeout)) before it is; past that budget compose starts no
+# adapter at all. A started adapter then has the usual silence bound to be heard.
+API_HEALTH_BUDGET_S = 20 + 4 * (15 + 5)
+STACK_STARTUP_S = API_HEALTH_BUDGET_S + ADAPTER_SILENCE_S
 # per (kind, entity/capability): one journal row a minute, not per message
 _JOURNAL_THROTTLE_S = 60.0
 
@@ -422,16 +429,20 @@ class Engine:
     async def judge_liveness(self) -> None:
         """An adapter namespace that owns devices and has not been heard from for
         ADAPTER_SILENCE_S is silent: its devices keep the last verdict it gave, and
-        that verdict is no longer anybody's. Nothing is judged until the engine has
-        itself been up that long, so a restart of the engine is not a silence."""
+        that verdict is no longer anybody's. One the engine has not heard since its
+        own start keeps the verdict the database holds until STACK_STARTUP_S has
+        passed: the engine comes up before the adapters, so neither its restart nor
+        the start of the whole stack is a silence."""
         now = time.monotonic()
-        if now - self._started < ADAPTER_SILENCE_S:
-            return
+        starting = now - self._started < STACK_STARTUP_S
         owners = {
             r["adapter"] for r in await self._pool.fetch("SELECT DISTINCT adapter FROM devices")
         }
         for adapter in owners | self._beats.keys():
-            alive = now - self._beats.get(adapter, float("-inf")) < ADAPTER_SILENCE_S
+            beat = self._beats.get(adapter)
+            if beat is None and starting:
+                continue
+            alive = beat is not None and now - beat < ADAPTER_SILENCE_S
             if self._alive.get(adapter) is not alive:
                 await self._set_alive(adapter, alive)
 

@@ -219,40 +219,150 @@ async def _fresh_liveness(pool):
     await pool.execute("DELETE FROM adapter_liveness WHERE adapter = 'rch'")
 
 
-async def test_a_silent_adapter_takes_its_devices_down():
+async def _alive(pool):
+    return await pool.fetchval("SELECT alive FROM adapter_liveness WHERE adapter = 'rch'")
+
+
+def _rch(bus):
+    # Other tests' adapters share the database and are judged in the same sweep.
+    return [e.kind for e in bus.journals if e.device_key == "rch_dev"]
+
+
+async def _restarted(pool, bus, *, stored: bool | None):
+    """An engine that has just started over a database holding `stored` as the
+    verdict on the adapter, which it has not heard yet."""
+    await _fresh_liveness(pool)
+    engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
+    await _announce(engine)
+    if stored is not None:
+        await pool.execute(
+            "INSERT INTO adapter_liveness (adapter, alive) VALUES ('rch', $1)", stored
+        )
+    return engine
+
+
+async def test_an_adapter_lost_after_a_heartbeat_takes_its_devices_down():
     from dida_engine.__main__ import ADAPTER_SILENCE_S
 
     pool = await _fresh()
-    await _fresh_liveness(pool)
     bus = StubBus()
-    engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
-    await _announce(engine)
+    engine = await _restarted(pool, bus, stored=None)
     await engine.on_heartbeat("rch")
-    assert await pool.fetchval("SELECT alive FROM adapter_liveness WHERE adapter = 'rch'") is True
+    assert await _alive(pool) is True
     assert _kinds(bus) == []  # a first heartbeat is not news
 
+    # Heard once and then lost while the stack is still starting: the startup
+    # allowance is for the adapters not heard yet, not for this one.
     engine._started -= ADAPTER_SILENCE_S + 1
     engine._beats["rch"] -= ADAPTER_SILENCE_S + 1
     await engine.judge_liveness()
-    assert await pool.fetchval("SELECT alive FROM adapter_liveness WHERE adapter = 'rch'") is False
-    # Other tests' adapters share the database and fall silent in the same sweep.
-    assert [e.kind for e in bus.journals if e.device_key == "rch_dev"] == ["offline"]
+    assert await _alive(pool) is False
+    assert _rch(bus) == ["offline"]
 
     await engine.on_heartbeat("rch")
-    assert await pool.fetchval("SELECT alive FROM adapter_liveness WHERE adapter = 'rch'") is True
-    assert [e.kind for e in bus.journals if e.device_key == "rch_dev"] == ["offline", "online"]
+    assert await _alive(pool) is True
+    assert _rch(bus) == ["offline", "online"]
     await pool.close()
 
 
 async def test_an_engine_restart_is_not_a_silence():
     pool = await _fresh()
-    await _fresh_liveness(pool)
     bus = StubBus()
-    engine = Engine(cast("Bus", bus), pool, cast("HistoryWriter", StubHistory()))
-    await _announce(engine)
+    engine = await _restarted(pool, bus, stored=None)
     await engine.judge_liveness()  # no heartbeat yet, but the engine only just started
-    assert await pool.fetchval("SELECT alive FROM adapter_liveness WHERE adapter = 'rch'") is None
+    assert await _alive(pool) is None
     await pool.close()
+
+
+async def test_adapters_that_start_after_the_engine_are_not_silent():
+    """A takeover: compose brings the adapters up once the api is healthy, more
+    than ADAPTER_SILENCE_S after the engine. Judged silent at that point, every one
+    of them took its devices down and brought them back seconds later."""
+    from dida_engine.__main__ import ADAPTER_SILENCE_S, STACK_STARTUP_S
+
+    pool = await _fresh()
+    bus = StubBus()
+    engine = await _restarted(pool, bus, stored=True)
+    started = engine._started
+    for up in (ADAPTER_SILENCE_S + 1, STACK_STARTUP_S - 1):
+        engine._started = started - up
+        await engine.judge_liveness()
+        assert await _alive(pool) is True, f"declared silent {up} s into the start"
+    await engine.on_heartbeat("rch")
+    await engine.judge_liveness()
+    assert await _alive(pool) is True
+    assert _rch(bus) == [], "a start of the stack is not news"
+    await pool.close()
+
+
+async def test_a_stored_silence_is_kept_until_the_adapter_is_heard():
+    from dida_engine.__main__ import STACK_STARTUP_S
+
+    pool = await _fresh()
+    bus = StubBus()
+    engine = await _restarted(pool, bus, stored=False)
+    since = await pool.fetchval("SELECT since FROM adapter_liveness WHERE adapter = 'rch'")
+    engine._started -= STACK_STARTUP_S - 1
+    await engine.judge_liveness()
+    assert await _alive(pool) is False
+    assert (
+        await pool.fetchval("SELECT since FROM adapter_liveness WHERE adapter = 'rch'") == since
+    ), "the silence began before the restart, not at it"
+    assert _rch(bus) == []
+    await engine.on_heartbeat("rch")
+    assert await _alive(pool) is True
+    assert _rch(bus) == ["online"]
+    await pool.close()
+
+
+async def test_an_adapter_never_heard_is_silent_once_the_stack_has_started():
+    from dida_engine.__main__ import STACK_STARTUP_S
+
+    pool = await _fresh()
+    bus = StubBus()
+    engine = await _restarted(pool, bus, stored=True)
+    engine._started -= STACK_STARTUP_S + 1
+    await engine.judge_liveness()
+    assert await _alive(pool) is False
+    assert _rch(bus) == ["offline"]
+    await pool.close()
+
+
+def test_the_startup_deadline_is_the_one_the_compose_file_gives_the_adapters():
+    """The engine cannot read docker-compose.yml, so its figures are pinned here:
+    every adapter waits for a healthy api, and the api's healthcheck bounds how
+    long that wait can last."""
+    import re
+    from pathlib import Path
+
+    from dida_engine.__main__ import ADAPTER_SILENCE_S, API_HEALTH_BUDGET_S, STACK_STARTUP_S
+
+    compose = (Path(__file__).resolve().parent.parent / "docker-compose.yml").read_text()
+    blocks = dict(
+        re.findall(
+            r"^  ([a-z0-9-]+):\n((?:(?:    .*)?\n)+)", compose.split("\nservices:\n")[1], re.M
+        )
+    )
+    adapters = [name for name in blocks if name.startswith("adapter-")]
+    assert len(adapters) > 20
+    for name in adapters:
+        assert re.search(
+            r"^    depends_on:\n(?:      .*\n)*?      api:\n        condition: service_healthy$",
+            blocks[name],
+            re.M,
+        ), f"{name} no longer waits for a healthy api: STACK_STARTUP_S assumes it does"
+    check = dict(
+        re.findall(
+            r"^      (interval|timeout|retries|start_period): (\d+)s?$",
+            blocks["api"].split("    healthcheck:\n")[1],
+            re.M,
+        )
+    )
+    budget = int(check["start_period"]) + int(check["retries"]) * (
+        int(check["interval"]) + int(check["timeout"])
+    )
+    assert budget == API_HEALTH_BUDGET_S
+    assert budget + ADAPTER_SILENCE_S == STACK_STARTUP_S
 
 
 async def test_bus_heartbeats_for_every_namespace_it_speaks_for():

@@ -640,9 +640,8 @@ def test_the_copy_puts_the_floor_plans_where_the_api_reads_them():
 def test_the_emergency_install_runs_the_house_adapters_but_those_that_must_exist_once():
     code = (ROOT / "deploy" / "emergency" / "sync.sh").read_text()
     assert "dida-house profiles" in code
-    assert "grep -vxE 'matter|frigate|cloudflare|cloudflare-tunnel'" in code
     line = next(ln for ln in code.splitlines() if "grep -vxE" in ln)
-    house = "androidtv,cloudflare,frigate,homekit,matter,mqtt,zigbee"
+    house = "androidtv,cloudflare,cloudflare-tunnel,dlna,frigate,homekit,matter,mqtt,zigbee"
     got = subprocess.run(
         ["bash", "-c", line.strip() + '\necho "$profiles"'],
         env={"house_profiles": house, "PATH": "/usr/bin:/bin"},
